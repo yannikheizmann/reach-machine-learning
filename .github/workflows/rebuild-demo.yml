@@ -1,10 +1,14 @@
 name: rebuild-demo
 
-# The encyclopedia demo (docs/) is compiled from reach's webapp
-# sources, which live in the private yannikheizmann/reach repo.
-# When this repo's content changes, ask reach to rebuild the demo
-# (its publish-ml-demo workflow does the compile and pushes docs/
-# back here).
+# Rebuilds this repo's demo (docs/) — the compiled reach webapp —
+# whenever the encyclopedia content changes, plus a daily run that
+# picks up webapp-logic changes from the private reach repo (the
+# trigger for those can't live there, so this polls: a push to
+# reach is reflected here within a day, or immediately via a
+# manual run).
+#
+# Content lives here; webapp sources and the compiler live in
+# reach. This workflow joins the two and pushes docs/ back.
 
 on:
   push:
@@ -14,23 +18,66 @@ on:
       - 'GOAL.md'
       - 'GRAPH.json'
       - '.github/workflows/rebuild-demo.yml'
+  schedule:
+    - cron: '0 6 * * *'
   workflow_dispatch:
 
 permissions:
   contents: read
 
+concurrency:
+  group: rebuild-demo
+  cancel-in-progress: true
+
 jobs:
-  trigger:
+  rebuild:
     runs-on: ubuntu-latest
     steps:
-      - name: Dispatch the rebuild in reach
+      - name: Checkout reach-machine-learning (content + demo)
+        uses: actions/checkout@v4
+
+      - name: Checkout reach (webapp sources + compiler)
         env:
-          ML_TOKEN: ${{ secrets.ML_DEMO_TOKEN }}
+          REACH_TOKEN: ${{ secrets.REACH_TOKEN }}
         run: |
-          code=$(curl -sS -o /dev/null -w '%{http_code}' -X POST \
-            -H "Authorization: Bearer ${ML_TOKEN}" \
-            -H "Accept: application/vnd.github+json" \
-            https://api.github.com/repos/yannikheizmann/reach/dispatches \
-            -d '{"event_type":"ml-content-changed"}')
-          echo "dispatch status: ${code}"
-          test "${code}" = 204
+          git clone --depth 1 \
+            "https://x-access-token:${REACH_TOKEN}@github.com/yannikheizmann/reach.git" \
+            reach
+
+      - uses: astral-sh/setup-uv@v6
+
+      - name: Compile the encyclopedia
+        # the crawler stamps an out-dir that already holds the webapp
+        # sources, so the template goes to build/ first, then the
+        # graph data lands in it. the socket timeout guards against
+        # hung fetches for any paper not yet cached in _reach/.
+        run: |
+          cd reach && uv sync --frozen && cd ..
+          rsync -a reach/webapp/ build-webapp/
+          reach/.venv/bin/python - <<'EOF'
+          import os, socket, sys
+          socket.setdefaulttimeout(45)
+          from reach.cli import main
+          sys.argv = ["reach", os.environ["GITHUB_WORKSPACE"], "-o", "build-webapp"]
+          main()
+          EOF
+
+      - name: Publish docs/
+        run: |
+          rsync -a --delete --delete-excluded \
+            --exclude='__probe.html' \
+            --exclude='data/.pdf-cache' \
+            --exclude='.DS_Store' \
+            --exclude='*.md' \
+            --exclude='layouts/bench' \
+            build-webapp/ docs/
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A docs
+          if git diff --cached --quiet; then
+            echo "docs unchanged — nothing to publish"
+            exit 0
+          fi
+          git commit -m "Rebuild demo from reach@$(git -C reach rev-parse --short HEAD)"
+          git push
+          echo "published → https://yannikheizmann.github.io/reach-machine-learning/"
