@@ -329,30 +329,17 @@ export class App {
     const samples = 40, bars = [];
     for (let i = 0; i < samples; i++)
       bars.push(`<span style="flex:1;background:${t.familyColor(i / (samples - 1))}"></span>`);
+    const familySamples = t.familySamples(n);
     const rows = fams.map((fid, r) => {
-      const th = (r + .5) / n;
-      const fold = n >= 8;
-      let u;
-      if (fold) {
-        const span = n > 2 ? n / (n - 2) : 1;
-        u = Math.max(0, Math.min(1,
-          .5 + ((1 - Math.abs(1 - 2 * th)) - .5) * span));
-      } else {
-        const mid = Math.floor(n / 2);
-        u = r === 0 ? 0
-          : r === mid ? 1
-          : r < mid ? r / (mid + 1)
-          : 1 - (n - r) / (mid + 1);
-      }
-      const hex = t.familyColor(u, fold ? th : undefined),
-        tx = t.familyText(hex);
+      const { th, fold, u, fill: hex, wave } = familySamples[r];
+      const tx = t.familyText(hex);
       return `<div style="display:flex;align-items:center;gap:12px;margin:6px 0">
         <span style="width:34px;height:22px;border-radius:4px;background:${hex};
           color:${tx};display:inline-flex;align-items:center;
           justify-content:center;font-weight:600">Aa</span>
         <code style="color:${hex}">${hex}</code>
         <code style="color:${tx}">${tx}</code>
-        <span style="opacity:.55;width:210px">rank ${r} · theta ${th.toFixed(3)} · u ${u.toFixed(3)}${fold ? " (folded)" : " (diametric)"}</span>
+        <span style="opacity:.55;width:210px">rank ${r} · theta ${th.toFixed(3)} · u ${u.toFixed(3)}${fold ? " (folded)" : " (diametric)"}${wave ? " · light/dark" : ""}</span>
         <span style="flex:1">${((m.get(fid) || {}).title || fid).slice(0, 60)}</span>
       </div>`;
     }).join("");
@@ -370,9 +357,9 @@ export class App {
         ? "the fold walks the ramp out and back (adjacent strands color-close, opposite strands paired by the lightness wave) — this many strands cover the whole interval, so the original system stands"
         : "the diametric walk — the end strands (rank 0 and its opposite) sit on the interval's two ends, each side fills the middle toward the end it sits heuristically nearer; every opposing pair lands on u and 1-u"}</p>
       ${rows}
-      <p style="opacity:.55;margin-top:20px">piecewise RGB between the anchors${n >= 8
-        ? "; the lightness wave (lift = " + t.profile.family.lift + ") keeps the fold's mirrored pairs unique"
-        : "; no fold, no lightness wave — with four strands every family lands on a ramp anchor exactly"}</p>`;
+      <p style="opacity:.55;margin-top:20px">piecewise RGB between the anchors;
+        the lightness wave (lift = ${t.profile.family.lift}) distinguishes
+        repeated hues in either walk; unique small-set ramp anchors stay exact</p>`;
     document.body.appendChild(el);
   }
 

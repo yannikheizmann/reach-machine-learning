@@ -19,6 +19,21 @@
 const escH = (s) => String(s).replace(/[&<>"]/g,
   c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 
+let markdownVendor = null, markdownParser = null;
+function parser() {
+  if (markdownVendor !== window.marked) {
+    markdownVendor = window.marked;
+    markdownParser = typeof markdownVendor.Marked === "function"
+      ? new markdownVendor.Marked({ tokenizer: {
+          // A single tilde is ordinary prose (~2000 regions, ~50 s),
+          // not an opening/closing strike spanning the whole sentence.
+          // Returning false delegates explicit ~~...~~ to Marked.
+          del(src) { if (src.startsWith("~~")) return false; },
+        } }) : markdownVendor;
+  }
+  return markdownParser;
+}
+
 // The same expressions recur across summaries, hover cards and search.
 // KaTeX is deterministic for these fixed options; retain a bounded LRU
 // of its exact HTML, independently for inline and display math.
@@ -93,8 +108,8 @@ export function md(src, opts) {
   if (!window.marked) return inline ? escH(s) : `<p>${escH(s)}</p>`;
   const { text, math } = _extract(s);
   let body = inline ? _inlinePlain(text) : text;
-  let html = inline ? window.marked.parseInline(body)
-    : window.marked.parse(body);
+  const markdown = parser();
+  let html = inline ? markdown.parseInline(body) : markdown.parse(body);
   if (math.length)
     html = html.replace(/%%M(\d+)%%/g, (m, i) => {
       const mm = math[+i];

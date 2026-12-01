@@ -8,6 +8,52 @@ import { reachWeb } from "./profiles.js";
 
 const PROFILE = reachWeb;        // <- swap the color profile here
 
+function distinctFills(samples) {
+  const reserved = new Set(samples.map(s => s.fill)), used = new Set();
+  return samples.map(s => {
+    let fill = s.fill;
+    if (used.has(fill)) {
+      // With large sets, 8-bit rounding can collapse nearby wave samples.
+      // Nudge only a collision, never a distinct existing palette color.
+      const rgb = [1, 3, 5].map(i => parseInt(fill.slice(i, i + 2), 16));
+      const preferred = Math.sin(2 * Math.PI * s.th) >= 0 ? 1 : -1;
+      outer: for (let step = 1; step <= 255; step++) for (const sign of [preferred, -preferred]) {
+        const candidate = '#' + rgb.map(v => Math.max(0, Math.min(255, v + sign * step))
+          .toString(16).padStart(2, '0')).join('');
+        if (!reserved.has(candidate) && !used.has(candidate)) { fill = candidate; break outer; }
+      }
+    }
+    used.add(fill);
+    return { ...s, fill };
+  });
+}
+
+/** One sampler for the canvas and the color inspector. Small graphs
+ * retain exact ramp anchors where unique; repeated ramp samples get
+ * the same light/dark wave that already distinguishes folded pairs. */
+export function sampleFamilies(tokens, count) {
+  const fold = count >= 8, mid = Math.floor(count / 2);
+  const span = count > 2 ? count / (count - 2) : 1;
+  const samples = Array.from({ length: count }, (_, rank) => {
+    const th = (rank + .5) / count;
+    const u = fold ? Math.max(0, Math.min(1,
+      .5 + ((1 - Math.abs(1 - 2 * th)) - .5) * span))
+      : rank === 0 ? 0 : rank === mid ? 1
+      : rank < mid ? rank / (mid + 1) : 1 - (count - rank) / (mid + 1);
+    return { u, th, fold };
+  });
+  if (fold) return distinctFills(samples.map(s => ({ ...s, wave: true, fill: tokens.familyColor(s.u, s.th) })));
+  const counts = new Map();
+  for (const s of samples) {
+    s.fill = tokens.familyColor(s.u);
+    counts.set(s.fill, (counts.get(s.fill) || 0) + 1);
+  }
+  return distinctFills(samples.map(s => {
+    const wave = counts.get(s.fill) > 1;
+    return { ...s, wave, fill: wave ? tokens.familyColor(s.u, s.th) : s.fill };
+  }));
+}
+
 export const Theme = {
   meta: { name: "codex/" + PROFILE.name, kind: "Theme" },
 
@@ -74,6 +120,7 @@ export const Theme = {
           Math.round(parseInt(hex.slice(i, i + 2), 16) * k)
             .toString(16).padStart(2, "0")).join("");
       },
+      familySamples(count) { return sampleFamilies(this, count); },
       // u in [0,1] across the family ramp anchors (piecewise RGB);
       // th in [0,1) is the family's position on the circle. The
       // lightness wave lift*sin(2*pi*th) runs one full period
@@ -134,7 +181,8 @@ export const Theme = {
       order: {},
       // passed to the Layouter (see layouts/radial.js for the keys)
       radial: { leafAlign: "depth", leafSpacing: 6, innerRadius: 580,
-        ringGap: 260, branchGap: 7.5, stagger: "auto", startAngle: 0 },
+        ringGap: 260, branchGap: 7.5, stagger: "auto", startAngle: 0,
+        compact: true, badgeKinds: ["literature"] },
       // the boot framing: what the page opens on and what a
       // double click glides back to — the hub plus the first
       // ring. fitLayer: the deepest ring the frame is built

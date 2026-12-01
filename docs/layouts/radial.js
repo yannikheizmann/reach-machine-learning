@@ -24,7 +24,11 @@
  *                orthogonal beside it; unfolded, they join the fan
  *   satGap       px placeholder along the ring (renderer measures)
  *   satDrop      px placeholder radial shift (renderer measures)
+ *   compact      re-pack inflated depth bands independently, keeping
+ *                the first ring fixed and measured boxes separated
  */
+import { compactDepthBands } from "./compact.js";
+
 export const DEFAULTS = {
   leafAlign: "rim", leafSpacing: 6, innerRadius: 280, ringGap: 110,
   ringRoom: 46, branchGap: 7.5,
@@ -32,6 +36,7 @@ export const DEFAULTS = {
   satKinds: ["literature"],
   stagger: "auto",   // "auto" | true | false — see below
   chipRows: 4, chipGap: 4,   // attribute chip grid beside a node
+  compact: false,          // independently pack inflated depth bands
 };
 
 export const Layouter = {
@@ -404,7 +409,7 @@ export const Layouter = {
 
     // pass 2: radii (fixed pitch, sublevels where staggered),
     // absolute angles
-    const radius = rimMode
+    let radius = rimMode
       ? rimR + (leafStag ? stagDr : 0)
       : ringAt(maxDepth, scale)
         + (stagD.get(maxDepth) ? radialAll.get(maxDepth) + g : 0);
@@ -418,10 +423,21 @@ export const Layouter = {
       n.x = n.r * Math.sin(n.a);
       n.y = -n.r * Math.cos(n.a);
     }
+    const compact = o.compact && !rimMode && scale > 1.001
+      ? compactDepthBands(model, out, { sizes, gap: g, ringGap: rG,
+          branchAir: o.branchGap * o.leafSpacing, startAngle: o.startAngle,
+          stagger: wantStagger, children: id => kids(id).filter(c => !isA(c)),
+          badgeKinds: o.badgeKinds || [] }) : null;
+    if (compact) {
+      radius = compact.radius;
+      stagD.clear();
+      for (const band of compact.bands) if (band.stagger) stagD.set(band.depth, true);
+    }
     // diagnostics: per-ring angular load vs capacity
     const diag = { scale, total: +(total * f).toFixed(2),
       rimStag: leafStag, rimR: Math.round(rimR),
       stagRings: [...stagD.keys()], rings: [] };
+    if (compact) diag.compact = compact;
     {
       const load = new Map();
       for (const d of [...stagD.keys()].length ? stagD.keys() : []) {}
@@ -430,8 +446,8 @@ export const Layouter = {
         if (!rs.length) continue;
         diag.rings.push({ d, stag: !!stagD.get(d),
           load: +(rs.reduce((t, id) => t + runPxOf(id), 0)
-            / Math.max(ringAt(d, scale), 1)).toFixed(2),
-          r: Math.round(ringAt(d, scale)) });
+            / Math.max(compact?.bands.find(b => b.depth === d)?.r || ringAt(d, scale), 1)).toFixed(2),
+          r: Math.round(compact?.bands.find(b => b.depth === d)?.r || ringAt(d, scale)) });
       }
     }
     // verification guard: adjacent boxes on the same ring (or the

@@ -140,6 +140,20 @@ export const Renderer = {
     return out.length ? out : [""];
   },
 
+  /** Both placement and drawing must budget the SAME displayed lines,
+   * including the ellipsis. Hidden third/fourth lines are not boxes. */
+  _labelLines(text, maxW, size, weight, family) {
+    let lines = this.wrap(text, maxW, size, weight, family);
+    if (lines.length > this.t.box.maxLines) {
+      lines = lines.slice(0, this.t.box.maxLines);
+      let last = lines[lines.length - 1];
+      while (last.length > 1 && this.mw(last + "…", size, weight, family) > maxW)
+        last = last.slice(0, -1);
+      lines[lines.length - 1] = last + "…";
+    }
+    return lines;
+  },
+
   /** chip size of an attribute: circles are round */
   _chip(m, id) {
     const t = this.t, sh = t.nodeStyle(m, id).shape;
@@ -220,7 +234,7 @@ export const Renderer = {
           : t.label.size;
         const fw = d === 1 ? [t.label.branchFont, t.label.branchWeight]
           : [t.label.deepFont, t.label.deepWeight];
-        const lines = this.wrap(n.title + (folded ? " +" : ""),
+        const lines = this._labelLines(n.title + (folded ? " +" : ""),
           d === 1 ? t.label.branchWidth : t.box.maxWidth,
           size, fw[1], fw[0]);
         const lw = Math.max(...lines.map(l => this.mw(l, size, fw[1], fw[0])));
@@ -261,35 +275,9 @@ export const Renderer = {
       const fams = (state.order && state.order.get(root))
         || m.children(root);
       const famText = t.familyText;
-      const n = fams.length;
-      const fold = n >= 8;
-      // centered families only reach u in [1/n, 1 - 1/n] of the
-      // ramp; stretch so the outermost families land on the very
-      // purple and the very blue end of the range
-      const span = n > 2 ? n / (n - 2) : 1;
-      // few strands: the diametric walk. The strand at rank 0
-      // and its diametric opposite (rank mid = floor(n/2)) sit
-      // on the interval's two ends — exact opposites, never
-      // adjacent; each side walks the interval between them in
-      // (mid+1)-ths, the strand heuristically closer to an end
-      // taking the position nearer it, and every opposing pair
-      // landing on u and 1-u. Four strands hit the four ramp
-      // anchors exactly: pink, lavender, teal, periwinkle.
-      const mid = Math.floor(n / 2);
+      const samples = t.familySamples(fams.length);
       fams.forEach((fid, r) => {
-        const th = (r + .5) / n;
-        let fill;
-        if (fold) {
-          fill = t.familyColor(
-            Math.max(0, Math.min(1,
-              .5 + ((1 - Math.abs(1 - 2 * th)) - .5) * span)), th);
-        } else {
-          const u = r === 0 ? 0
-            : r === mid ? 1
-            : r < mid ? r / (mid + 1)
-            : 1 - (n - r) / (mid + 1);
-          fill = t.familyColor(u);
-        }
+        const fill = samples[r].fill;
         famTint.set(fid, {
           fill, text: famText(fill),
           label: t.kindColor("direction").label,
@@ -438,16 +426,8 @@ export const Renderer = {
       const fw = p.depth === 1
         ? [t.label.branchFont, t.label.branchWeight]
         : [t.label.deepFont, t.label.deepWeight];
-      let lines = this.wrap(n.title + (folded ? " +" : ""),
+      const lines = this._labelLines(n.title + (folded ? " +" : ""),
         maxW, size, fw[1], fw[0]);
-      if (lines.length > t.box.maxLines) {          // cut with "…", then
-        lines = lines.slice(0, t.box.maxLines);      // re-fit the last line
-        let last = lines[lines.length - 1];
-        while (last.length > 1 &&
-               this.mw(last + "…", size, fw[1], fw[0]) > maxW)
-          last = last.slice(0, -1);
-        lines[lines.length - 1] = last + "…";
-      }
       const lw = Math.max(...lines.map(l => this.mw(l, size, fw[1], fw[0])));
       const w = lw + 2 * t.box.padX;                // radial length
       const h = lines.length * size * t.box.lineGap + 2 * t.box.padY;
