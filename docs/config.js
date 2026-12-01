@@ -16,6 +16,7 @@
  */
 import { Registry } from "./kernel/registry.js";
 import { App } from "./kernel/app.js";
+import { Loading } from "./kernel/loading.js";
 import { codexPack } from "./stylepacks/codex/index.js";
 // import { minimalPack } from "./stylepacks/minimal/index.js";
 // import { classicPack } from "./stylepacks/classic/index.js";
@@ -43,8 +44,6 @@ window.addEventListener("keydown", (ev) => {
 new App(registry).boot().then((app) => {
   window.__rvApp = app;
 }).catch((err) => {
-  document.body.insertAdjacentHTML("afterbegin",
-    `<div class="fatal">Failed to start: ${err.message}
-     <pre>${err.stack || ""}</pre></div>`);
+  Loading.fail(err);
   console.error(err);
 });

@@ -12,6 +12,7 @@
  */
 import { md } from "../../kernel/md.js";
 import { fitClamp } from "../../kernel/cardfit.js";
+import { quadraticLength, quadraticSlice, quadraticViewport } from "./curves.js";
 const esc = (s) => String(s).replace(/[&<>"]/g,
   c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 const f = (v) => v.toFixed(1);
@@ -182,6 +183,7 @@ export const Renderer = {
 
   update(state, { visible }) {
     const m = state.model, t = this.t;
+    this._frame = this.el.getBoundingClientRect();
     // the ACTIVE world's hub — the home's own is the goal; a
     // graph tab's hub is its opened node, wearing the reach
     // mark above its own title
@@ -656,11 +658,11 @@ export const Renderer = {
         // for the hover in _hover. Never a ghost: an arc is
         // either shown or simply not there
         const inSel = selN && (e.from === selN || e.to === selN);
-        cross.push(`<path d="M${f(a.x)},${f(a.y)}Q` +
+        cross.push(`<g data-a="${esc(e.from)}" data-b="${esc(e.to)}"` +
+          ` data-full="1" data-ghost="0"${inSel ? "" : ` opacity="0"`}>` +
+          `<path d="M${f(a.x)},${f(a.y)}Q` +
           `${f((a.x + b.x) / 2 * q)},${f((a.y + b.y) / 2 * q)} ` +
-          `${f(b.x)},${f(b.y)}" data-a="${esc(e.from)}" data-b="${esc(e.to)}"` +
-          ` data-full="1" data-ghost="0"${inSel
-            ? "" : ` opacity="0"`}/>`);
+          `${f(b.x)},${f(b.y)}"/></g>`);
       }
     }
 
@@ -751,13 +753,17 @@ export const Renderer = {
       .find(w => w.meta && w.meta.name === "codex-legend");
     leg?.setContent(this._legend(inView));
 
+    // Resolve the camera while the old/empty SVG is still in place.
+    // Reading the container after inserting a large unculled drawing
+    // makes WebKit lay out the entire offscreen corpus before first paint.
+    this.fit();
     this.g.innerHTML =
-      `<g fill="none" stroke="${t.link.crossColor}"
+      `<g fill="none" pointer-events="none" stroke="${t.link.crossColor}"
         stroke-width="${t.link.crossWidth}"
         stroke-dasharray="${t.link.crossDash}"
         stroke-linecap="round"
         opacity="${t.link.crossOpacity}">${cross.join("")}</g>
-       <g fill="none" stroke-width="${t.link.width}"
+       <g fill="none" pointer-events="none" stroke-width="${t.link.width}"
         opacity="${t.link.opacity}">${tree.join("")}</g>
        <g style="cursor:pointer">${boxes.join("")}</g>
        <g data-hub transform="rotate(${f(-(this.rot || 0) * 180 / Math.PI)})">${hub.svg}</g>`;
@@ -779,8 +785,31 @@ export const Renderer = {
         dims: dims.get(id),
       }));
       this._treeEls = [...this.g.querySelectorAll("path[data-to]")];
-      this._crossEls = [...this.g.querySelectorAll("path[data-a]")];
+      this._crossEls = [...this.g.querySelectorAll("g[data-a]")];
       this._badgeEls = this._nodeEls.filter(n => n.badge);
+      this._cullNodes = this._nodeEls.filter(n => n.dims).map(n => {
+        const d = n.dims;
+        const radius = Math.max(Math.hypot(d.w, d.h) / 2, d.h / 2 + 65) + 8;
+        return { el: n.el, bounds: [d.p.x - radius, d.p.y - radius,
+          d.p.x + radius, d.p.y + radius] };
+      });
+      this._cullNodes.push({ el: this._hubG,
+        bounds: [-this.hubR, -this.hubR, this.hubR, this.hubR] });
+      const boundsOf = el => {
+        const path = el.hasAttribute("data-a") ? el.firstElementChild : el;
+        const numbers = path.getAttribute("d").match(/-?\d+(?:\.\d+)?/g).map(Number);
+        if (el.hasAttribute("data-a")) el._curve = numbers;
+        const xs = [], ys = [];
+        for (let i = 0; i < numbers.length; i += 2) {
+          xs.push(numbers[i]); ys.push(numbers[i + 1]);
+        }
+        // A Bezier curve stays within its control-point hull.
+        return [Math.min(...xs) - 4, Math.min(...ys) - 4,
+          Math.max(...xs) + 4, Math.max(...ys) + 4];
+      };
+      this._cullPaths = [...this._treeEls, ...this._crossEls]
+        .map(el => ({ el, cross: el.hasAttribute("data-a"), bounds: boundsOf(el) }));
+      this._cullEnabled = this._cullNodes.length > 300;
     }
 
     this._geometry = { model: m, theme: t, order: state.order,
@@ -791,8 +820,74 @@ export const Renderer = {
     //                        redraw; the next pointerover re-lights
     this._selId = selN || null;   // the hover pass
     //        must never unlift the selection's presented badges
-    this.fit();
+    this._cull(this._pv || { ...this.view, r: this.rot || 0 });
     this._laid = true;
+  },
+
+  /** Rendering only: retain the complete model, layout and SVG, but do
+   * not ask the browser to rasterize/hit-test things outside the window.
+   * The generous margin includes badges, strokes and approaching nodes.
+   * Camera paints update this synchronously, before the next frame. */
+  _cull(view) {
+    if (!this._cullEnabled || !this._frame) return;
+    const c = Math.cos(view.r || 0), s = Math.sin(view.r || 0);
+    const ac = Math.abs(c), as = Math.abs(s), k = view.k;
+    const { width, height } = this._frame;
+    const margin = 160, now = performance.now();
+    const outside = b => {
+      const x = (b[0] + b[2]) / 2, y = (b[1] + b[3]) / 2;
+      const hx = (b[2] - b[0]) / 2, hy = (b[3] - b[1]) / 2;
+      const sx = view.x + k * (c * x - s * y);
+      const sy = view.y + k * (s * x + c * y);
+      const dx = k * (ac * hx + as * hy), dy = k * (as * hx + ac * hy);
+      return sx + dx < -margin || sy + dy < -margin ||
+        sx - dx > width + margin || sy - dy > height + margin;
+    };
+    const show = (el, hidden) => {
+      const display = hidden ? "none" : "";
+      if (el.style.display !== display) el.style.display = display;
+    };
+    for (const n of this._cullNodes) show(n.el, outside(n.bounds));
+    for (const p of this._cullPaths) {
+      const asleep = p.cross && !+p.el.style.opacity &&
+        p.el.getAttribute("opacity") === "0" && !(p.el._fadeUntil > now);
+      let hidden = asleep || outside(p.bounds);
+      if (p.cross && !hidden) hidden = !this._clipCross(p.el, view, width, height,
+        Math.max(8, this.t.link.crossWidth * k + 2));
+      show(p.el, hidden);
+    }
+  },
+
+  /** Draw only the on-window pieces of a dashed reference. WebKit
+   * otherwise tessellates the whole long curve on every pinch frame,
+   * even when its giant middle section lies entirely offscreen. Dash
+   * offsets use the original curve's arc length, so clipping never
+   * restarts or slides the visible pattern. Opacity lives on the group:
+   * both pieces retain the same existing hover/selection transition. */
+  _clipCross(el, view, width, height, margin) {
+    const curve = el._curve;
+    const intervals = quadraticViewport(curve, view, width, height, margin);
+    if (!intervals.length) return false;
+    const dash = String(this.t.link.crossDash || "").split(/[ ,]+/).map(Number);
+    const period = dash.reduce((sum, n) => sum + n, 0) * (dash.length % 2 ? 2 : 1);
+    const precise = n => +n.toFixed(6);
+    intervals.forEach(([lo, hi], i) => {
+      let path = el.children[i];
+      if (!path) {
+        path = document.createElementNS(this.svg.namespaceURI, "path");
+        el.appendChild(path);
+      }
+      if (path.style.display) path.style.display = "";
+      if (path._lo === lo && path._hi === hi) return;
+      const p = quadraticSlice(curve, lo, hi).map(precise);
+      attr(path, "d", `M${p[0]},${p[1]}Q${p[2]},${p[3]} ${p[4]},${p[5]}`);
+      attr(path, "stroke-dashoffset", lo && period
+        ? precise(quadraticLength(curve, lo) % period) : null);
+      path._lo = lo; path._hi = hi;
+    });
+    for (let i = intervals.length; i < el.children.length; i++)
+      el.children[i].style.display = "none";
+    return true;
   },
 
   /** Paint-only update. Geometry, labels, badge anchors and paths are
@@ -855,6 +950,7 @@ export const Renderer = {
       attr(el, "opacity", opacity < 1 ? opacity : null);
     }
     for (const el of this._crossEls) {
+      el._fadeUntil = 0;
       if (el.style.opacity) el.style.opacity = "";
       if (selN && (el.dataset.a === selN || el.dataset.b === selN))
         attr(el, "opacity", null);
@@ -960,6 +1056,7 @@ export const Renderer = {
     // node sits centered in the canvas that remains beside the
     // open detail panel.
     const { width: w, height: h } = this.el.getBoundingClientRect();
+    this._frame = { width: w, height: h };
     if (!w || !h) return;
     // the boot's snap is armed for TWO fits: focusNode's own
     // (the node centered) and the select redraw's refit — by
@@ -1218,6 +1315,7 @@ export const Renderer = {
     // live geometry frame by frame, in lockstep with the
     // grid's own animation — never a tween beside it
     if (this._track) glide = false;
+    this._busyUntil = performance.now() + (glide ? 500 : 160);
     // the framing eases over instead of cutting: a selection
     // (and the turn it takes) GLIDES — the graph reads as one
     // continuous place. this.view keeps the committed framing
@@ -1228,6 +1326,7 @@ export const Renderer = {
     const D2R = 180 / Math.PI;
     const to = { x: v.x, y: v.y, k: v.k, r: this.rot || 0 };
     const tf = (s) => {
+      this._cull(s);
       this.g.setAttribute("transform",
         `translate(${f(s.x)},${f(s.y)}) scale(${s.k.toFixed(4)})` +
         ` rotate(${f(s.r * D2R)})`);
@@ -1387,6 +1486,17 @@ export const Renderer = {
         : onTree(el.dataset.to) ? el.dataset.full || "" : el.dataset.ghost || "";
       if (el.style.opacity !== opacity) el.style.opacity = opacity;
     }
+    let reveal = null;
+    if (this._cullEnabled) for (const el of this._crossEls || []) {
+      if (!searchLive && id && (el.dataset.a === id || el.dataset.b === id) &&
+          el.style.display === "none") {
+        el.style.display = "";
+        reveal = el;
+      }
+    }
+    // Newly surfaced arcs start at their baked opacity, preserving the
+    // existing hover fade rather than snapping in after display:none.
+    if (reveal) getComputedStyle(reveal).opacity;
     for (const el of this._crossEls || []) {
       // an arc surfaces when the hovered node is one of its
       // ends; every other arc falls back to its baked state —
@@ -1394,8 +1504,15 @@ export const Renderer = {
       const hit = !searchLive && id &&
         (el.dataset.a === id || el.dataset.b === id);
       const opacity = hit ? el.dataset.full || "" : "";
-      if (el.style.opacity !== opacity) el.style.opacity = opacity;
+      if (el.style.opacity !== opacity) {
+        el._fadeUntil = performance.now() + 480;
+        el.style.opacity = opacity;
+      }
     }
+    this._cull(this._pv || { ...this.view, r: this.rot || 0 });
+    clearTimeout(this._cullT);
+    this._cullT = setTimeout(() =>
+      this._cull(this._pv || { ...this.view, r: this.rot || 0 }), 500);
     // the hovered node's badges grow and rise — and the
     // SELECTION's stay presented: the baked lift survives any
     // hover flutter (its owner, or the badge itself, selected)

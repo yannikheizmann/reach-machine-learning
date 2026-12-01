@@ -17,6 +17,7 @@
 
 import { kinds } from "../core/kinds.js";
 import { md, mdText } from "./md.js";
+import { Loading } from "./loading.js";
 
 export class EventBus {
   constructor() { this._subs = new Map(); }
@@ -81,11 +82,13 @@ export class App {
     // pair at the end)
     document.body.classList.add("booting");
     document.title = "research-visualization";
+    Loading.stage("Loading project…", 0);
     // 1. data
     const source = reg.resolve("DataSource");
     const data = await source.load();
     const { GraphModel } = await import("../core/model.js");
     this.state.model = new GraphModel(data);
+    Loading.stage("Arranging branches…", 1);
     // folders the project asks to start folded (calmer first view)
     this.state.collapsed = new Set(
       this.state.model.meta().startCollapsed || []);
@@ -131,6 +134,8 @@ export class App {
     const fonts = Promise.all([...document.fonts].map(f => f.load()))
       .catch(() => {});
     [this.state.order] = await Promise.all([order, fonts]);
+    Loading.stage("Preparing the view…", 2);
+    await Loading.paint();
     this.renderer = reg.resolve("Renderer");
     this.renderer.mount(this._els.canvas, this.ctx);
     // 4. detail panel — ends in the same soft edge, on its left
@@ -229,7 +234,8 @@ export class App {
     this.bus.on("node:toggle-collapse", ({ id }) =>
       this.toggleCollapse(id));
     this.bus.on("canvas:background-click", () => this.select(null));
-    this.state.ready = true;
+    Loading.stage("Drawing graph…", 3);
+    await Loading.paint();
     this._update("boot");
     // the deep link: #n=<id> boots the view open on that node —
     // and a hash pasted later turns it too, like a Go button.
@@ -237,9 +243,12 @@ export class App {
     // class flipped — and two frames in, the motion language
     // returns
     this._applyHash(true);
+    Loading.stage("Finishing…", 4);
     window.addEventListener("hashchange", () => this._applyHash());
     requestAnimationFrame(() => requestAnimationFrame(() =>
       document.body.classList.remove("booting")));
+    this.state.ready = true;
+    await Loading.ready();
     const params = new URLSearchParams(location.search);
     if (params.get("selftest")) this._selftest();
     if (params.get("debug")) this._debug();
@@ -996,7 +1005,7 @@ export class App {
             if (xe) { pid = xe.from; this.select(pid); }
           }
           const xp = [...this._els.canvas
-            .querySelectorAll("path[data-a]")];
+            .querySelectorAll("[data-a][data-b]")];
           const opOf = (p) => +getComputedStyle(p).opacity;
           const mine = xp.filter(p => p.dataset.a === pid ||
             p.dataset.b === pid);
@@ -1580,7 +1589,7 @@ export class App {
         const gs = [...this._els.canvas
           .querySelectorAll("g[data-id]")];
         const arcs = [...this._els.canvas
-          .querySelectorAll("path[data-a]")];
+          .querySelectorAll("[data-a][data-b]")];
         checks.push(t("the world paints only its own",
           gs.length > 1 &&
             gs.every(g => world.has(g.getAttribute("data-id"))) &&
@@ -2318,6 +2327,10 @@ export class App {
       : callback => setTimeout(() => callback({ timeRemaining: () => 4 }), 32);
     const tick = deadline => {
       if (app.state.model !== model) return;
+      // Idle callbacks/timer fallbacks can still land between trackpad
+      // events. Give camera input and its glide priority over indexing.
+      const busy = (app.renderer?._busyUntil || 0) - performance.now();
+      if (busy > 0) { setTimeout(() => schedule(tick), busy + 16); return; }
       const end = performance.now() + Math.min(6, deadline.timeRemaining());
       while (performance.now() < end) {
         const next = pending.next();
