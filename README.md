@@ -28,8 +28,7 @@ and classical models to neural networks, learning theory, foundation models,
 and practical deployment. Explanations aim to start with intuition and build
 toward formal detail, with literature and cross-topic relations alongside them.
 
-Created by **Yannik Heizmann using AI agents**, this is an independent content
-project and a substantial public example of
+This is an independent content project and a substantial public example of
 **[reach](https://github.com/yannikheizmann/reach)**. The encyclopedia supplies
 the knowledge; reach supplies the compiler and interactive reader. This
 repository uses reach — it is not a fork of the application.
