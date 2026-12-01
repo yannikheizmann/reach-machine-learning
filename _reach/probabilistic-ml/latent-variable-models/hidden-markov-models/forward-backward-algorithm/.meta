@@ -1,0 +1,68 @@
+---
+id: forward-backward-algorithm
+---
+# The Forward-Backward Algorithm
+
+## What it is
+
+The forward–backward algorithm computes, exactly and efficiently, all the probabilistic facts one can know about the hidden states of a hidden Markov model given an observed sequence: the probability of the whole sequence, the probability of being in each state at each time step, and the probability of each state-to-state transition. It is the E-step of HMM learning (Baum–Welch) and the engine of *soft* decoding. Its cost is linear in the length of the sequence, instead of exponential — the difference between summing over $N^T$ possible hidden paths cleverly and summing over them one by one.
+
+## The idea
+
+An HMM with $N$ states and a sequence of $T$ observations hides a state path among $N^T$ possibilities. Almost any question worth asking — "how likely is this observation sequence?", "which state was I probably in at time $t$?" — is a sum over those $N^T$ paths, far too many to enumerate. The insight is that the paths share almost all of their structure: two paths that agree about the state at time $t$ have identical futures, given that state. So instead of summing paths, one sums *states*, carrying two accumulators through the sequence:
+
+- The **forward pass** sweeps left to right, computing $\alpha_t(j)$: the probability of everything seen so far (observations $1$ through $t$) *and* of being in state $j$ at time $t$. Each step only needs the previous time's $\alpha$ values — one transition and one emission per state.
+- The **backward pass** sweeps right to left, computing $\beta_t(j)$: the probability of everything still to come (observations $t+1$ through $T$), given that the state at time $t$ is $j$.
+
+Glueing the two halves together at time $t$ yields the exact posterior marginals — the probability that the hidden state at time $t$ was $j$, given the *entire* observation sequence — which is precisely what EM's E-step needs. The same pattern of bookkeeping — local messages passed along a chain, multiplied and summed — is message passing on a factor graph; forward–backward is its simplest instance, and everything from Kalman smoothing to belief propagation is the same idea with different factors.
+
+## Formally
+
+Fix an HMM with $N$ states, initial distribution $\pi_j = p(z_1 = j)$, transition matrix $A = [a_{ij}]$ with $a_{ij} = p(z_{t+1} = j \mid z_t = i)$, and emission densities $b_j(x_t) = p(x_t \mid z_t = j)$. Let the hidden sequence be $z_{1:T} = (z_1, \dots, z_T)$ and the observation sequence $x_{1:T} = (x_1, \dots, x_T)$. The HMM factorization is
+
+$$
+p(x_{1:T}, z_{1:T}) \;=\; \pi_{z_1} \, b_{z_1}(x_1) \prod_{t=2}^{T} a_{z_{t-1} z_t} \, b_{z_t}(x_t).
+$$
+
+**Forward recursion.** Define $\alpha_t(j) = p(x_{1:t},\, z_t = j)$. Base case and recursion:
+
+$$
+\alpha_1(j) = \pi_j \, b_j(x_1), \qquad
+\alpha_t(j) = \Big[ \sum_{i=1}^{N} \alpha_{t-1}(i) \, a_{ij} \Big] b_j(x_t), \quad t = 2, \dots, T.
+$$
+
+The likelihood of the observation sequence — Rabiner's *evaluation problem* — is then $p(x_{1:T}) = \sum_{j=1}^N \alpha_T(j)$: one full sweep answers it.
+
+**Backward recursion.** Define $\beta_t(j) = p(x_{t+1:T} \mid z_t = j)$. Base case $\beta_T(j) = 1$ for all $j$, and
+
+$$
+\beta_t(j) = \sum_{i=1}^{N} a_{ji} \, b_i(x_{t+1}) \, \beta_{t+1}(i), \qquad t = T-1, \dots, 1.
+$$
+
+**Marginals.** The state posterior at time $t$ and the adjacent-pair (transition) posterior are
+
+$$
+\gamma_t(j) = p(z_t = j \mid x_{1:T}) = \frac{\alpha_t(j)\, \beta_t(j)}{p(x_{1:T})},
+\qquad
+\xi_t(i,j) = p(z_t = i, z_{t+1} = j \mid x_{1:T}) = \frac{\alpha_t(i)\, a_{ij}\, b_j(x_{t+1})\, \beta_{t+1}(j)}{p(x_{1:T})}.
+$$
+
+These are the expected counts that Baum–Welch feeds to its M-step: expected time in state $j$, expected transitions from $i$ to $j$, and (with Gaussian-mixture emissions) expected ownership of each observation by each component. That is exactly the EM structure of the parent branch — the E-step is this algorithm, the M-step is weighted counting — and it is why the algorithm's provenance (Baum, Petrie, Soules and Weiss, 1970, together with Baum's 1972 inequality that presages EM) predates the EM name.
+
+**Scaling.** For long sequences the raw $\alpha_t$ underflow any floating-point representation: as $t$ grows, $p(x_{1:t}, z_t = j)$ behaves like a product of $t$ probabilities, each typically less than one. The standard remedy normalizes at every step, multiplying the $\alpha_t$ vector (and the $\beta_t$ vector) by a scale factor $c_t = 1 / \sum_j \alpha_t(j)$; the scaled recursions are otherwise unchanged, and the likelihood is recovered robustly as
+
+$$
+\log p(x_{1:T}) \;=\; -\sum_{t=1}^{T} \log c_t,
+$$
+
+in exact arithmetic. Working in the log domain ($\log a_{ij}$ + $\log b_j$ with the log-sum-exp trick) is the equivalent remedy.
+
+**Cost.** Each sweep does $O(N^2)$ work per time step — the $N \times N$ transition matrix is applied $T$ times — so the total is $O(N^2 T)$ time and $O(NT)$ memory, versus the $O(N^T)$ cost of enumerating paths. Memory can be cut to $O(N)$ with smoothing-by- online variants when only filtered marginals are needed.
+
+## In context
+
+The algorithm is the sum-product half of a matched pair: its sibling Viterbi replaces sums with maxima and returns the single best path instead of averages over all paths — same-family algorithms distinguished by the semiring of the recursion. As the E-step of Baum–Welch it is the concrete bridge between this branch's models and the EM algorithm. Its generalization is message passing / the sum-product algorithm on general factor graphs, of which the chain case here is the prototype; Kalman filtering and RTS smoothing are the same two-sweep structure with Gaussian factors instead of discrete tables, which is exactly how the state-space node reads. In applications, the filtered marginals $\gamma_t$ drive soft tagging and alignment (in speech, bioinformatics, and the HMM era of NLP), and the algorithm's historical documentation for the speech community is Levinson, Rabiner and Sondhi's 1983 Bell System Technical Journal introduction alongside Rabiner's tutorial (filed in the family library).
+
+## Further reading
+
+The defining works live in `_literature/`; Baum and colleagues' 1970 paper is the origin, and Rabiner's tutorial and Cappé, Moulines and Rydén's book develop the recursions with scaling in full detail.

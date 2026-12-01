@@ -1,0 +1,60 @@
+---
+id: llm-quantization
+---
+# Quantization: GPTQ, AWQ, GGUF
+
+## What it is
+
+A trained language model is, at bottom, an enormous pile of numbers — its weights — stored as 16- or 32-bit floating point. **Quantization for LLMs** is the family of techniques that rewrite those numbers in as few as 4 bits each *after* training is over, shrinking the model's storage and its memory traffic by 4–8× while (at well-chosen bit counts) giving up almost nothing in quality. The arithmetic is blunt: at 4 bits, a billion parameters cost half a gigabyte, so a 7-billion-parameter model that needed 14 GB in fp16 fits in 3.5 GB — a laptop's memory budget. The node's title names the three artifacts a practitioner actually meets: **GPTQ** and **AWQ** are the two defining algorithms for one-shot 4-bit weight quantization, and **GGUF** is the single-file format of the llama.cpp ecosystem in which their outputs circulate among people who run models locally.
+
+## The idea
+
+Two facts frame everything. First, the memory arithmetic is linear in the bits: a $P$-parameter model at $k$ bits per weight occupies $Pk/8$ bytes, so every bit saved is a 1/16th of the fp16 model — and since deployed decoding is *memory-bandwidth*-bound (each generated token requires reading the whole model), fewer bits per weight is not just storage but also speed. Second, LLMs cannot be retrained after the fact, so the classic "quantization-aware training, then fine-tune" loop of the pre-LLM era is unavailable at frontier scale: the game is **post-training quantization (PTQ)** — one-shot algorithms that transform a trained checkpoint using a few hundred calibration inputs, in hours, on one GPU.
+
+Naive rounding destroys quality below 8 bits, and the reason is specific: large models develop **outlier features** — a few hidden dimensions whose activations run tens to hundreds of times larger than the rest (Dettmers et al.'s LLM.int8() finding). Those channels are load-bearing, and any rounding damage concentrated on them is fatal. The PTQ families each answer this differently: **LLM.int8()** isolates the outlier columns and keeps them in 16 bits while 99.9% of the arithmetic runs in 8-bit; **SmoothQuant** migrates the activation outliers' scale into the weights (weights are easy to quantize, activations hard) so *both* operands can be 8-bit; **GPTQ** rounds weights one column at a time and *compensates* each rounding error by adjusting the not-yet-quantized columns against the layer's measured input statistics; **AWQ** protects the ~1% of channels that activations say matter, by rescaling them before rounding so the effective grid is finer exactly where errors cost most. Weight-only 4-bit (GPTQ, AWQ, and the GGUF "quant recipes" descended from them) is the dominant deployed family: memory lives in the weights, and leaving activations in fp16 avoids the outlier problem at the cost of not using int8 matrix units.
+
+## Formally
+
+**Setup.** A linear layer computes $Y = XW^\top$, with $W \in \mathbb{R}^{d_{\text{out}} \times d_{\text{in}}}$ the weight matrix and $X \in \mathbb{R}^{n \times d_{\text{in}}}$ the layer's inputs collected over $n$ calibration tokens (a departure from the project convention that $n$ is a dataset size — here $n$ counts calibration tokens, matching the subfield). Uniform affine quantization to $k$ bits maps a weight $w$ to
+
+$$Q(w) \;=\; s\left(\mathrm{clip}\big(\mathrm{round}(w/s) + z,\; q_{\min},\; q_{\max}\big) - z\right),$$
+
+with scale $s$, integer zero-point $z$, and grid endpoints $q_{\min}, q_{\max}$ (an int4 grid runs $[-8, 7]$); the elementwise rounding error is bounded by $s/2$ — half a grid step. The scale is computed *per output channel* (or per small group of channels, "group size" 32–128, in deployed 4-bit formats), because a single global scale would force the grid to cover the outliers' range and starve every other weight of resolution.
+
+**The PTQ objective.** Quantize $W$ so that the *layer's output* changes as little as possible on real inputs, not so that the *weights* look similar:
+
+$$\min_{\hat W} \; \big\| XW^\top - X\hat W^\top \big\|_F^2 \quad \text{s.t.} \quad \hat W \text{ on the } k\text{-bit grid}.$$
+
+This calibration-set objective is what separates LLM quantization from naive round-to-nearest (RTN): errors are allowed anywhere, so long as they cancel where the inputs actually live.
+
+**GPTQ: greedy rounding with Hessian-based error compensation.** The loss's Hessian in $W$ is $H = 2X^\top X$ (the calibration Gram matrix), which does not depend on $W$ — so the effect of a rounding error on the reconstruction is computable exactly. GPTQ quantizes the columns of $W$ left to right; having quantized column $j$ to $\hat{w}_j$ with error $e_j = w_j - \hat{w}_j$, the remaining free columns absorb it with the second-order-optimal update
+
+$$\delta_j \;=\; -\, \frac{e_j}{[H^{-1}]_{jj}} \, \big(H^{-1}\big)_{:,j}^{\text{free}},$$
+
+applied only to the not-yet-quantized columns (this is the classical optimal-brain-surgeon update, made one-shot). The efficiency trick that scales it to 175 billion parameters is the **Cholesky-based computation of $H^{-1}$**: rather than inverting a possibly ill-conditioned $H$, GPTQ computes the Cholesky factor of $H$ once, reads the rows of $H^{-1}$ from it lazily, and processes weights in blocks of ~128 columns — each block's compensation costs a small rank-restricted update. This both stabilizes the numerics (the numerical-stability node's territory: never form $H^{-1}$ explicitly) and gives wall-clock hours instead of days: OPT-175B quantizes to 3–4 bits in about four GPU-hours, at negligible perplexity change relative to fp16.
+
+**LLM.int8(): outliers and the mixed-precision decomposition.** For 8-bit weights *and* activations (W8A8), the blocker is that activations in ≥2.7B-parameter models contain systematic outlier channels with magnitudes up to ~100× the typical value, occupying entire dimensions, consistent across inputs and layers. A single quantization scale cannot cover them without destroying the resolution of everything else. The fix is a decomposition by column: let $\mathcal{O}$ be the (few) outlier column indices,
+
+$$XW^\top \;=\; X_{:,\mathcal{O}}\, W_{\mathcal{O},:}^\top \;+\; X_{:,\bar{\mathcal{O}}}\, W_{\bar{\mathcal{O}},:}^\top,$$
+
+compute the outlier term in fp16 and the rest in int8 (with vector-wise scales, per row of $X$ and column of $W$). More than 99.9% of the multiplications stay in 8-bit; memory halves; quality at 175B parameters is indistinguishable from fp16, with no retraining.
+
+**SmoothQuant.** Weights are easy to quantize (their ranges are small and stable) while activations are hard (the outliers live there); SmoothQuant moves the difficulty across the equality
+
+$$XW^\top \;=\; \big(X\,\mathrm{diag}(s)^{-1}\big)\big(\mathrm{diag}(s)\,W^\top\big) \quad \text{for any positive channel-scales } s,$$
+
+choosing $s_j$ from the observed activation magnitudes (an interpolation $s_j \propto \max|X_{:,j}|^{\alpha}$ with strength $\alpha$): the activation channels shrink toward quantizable ranges, and the weights — which tolerate it — carry the corresponding growth. Every matrix multiply in the transformer then runs W8A8 int8, with 1.5–2× faster inference and no retraining.
+
+**AWQ: activation-aware weight-only quantization.** At 4 bits, deployed practice is weight-only: activations stay fp16, so only $W$ is quantized. AWQ's observation is that the *salient* ~1% of weight channels are identified by activation magnitude, not weight magnitude, and that protecting them with a finer effective grid removes most of the degradation. Direct mixed precision (fp16 for salient channels) is hardware-unfriendly, so AWQ uses the same equivalent-rescaling identity as SmoothQuant: quantize $\mathrm{diag}(s)W$ (with $s$ chosen from offline activation statistics), and fold $X\,\mathrm{diag}(s)^{-1}$ into the preceding operation. Because the rescaling is a mathematical identity, the network's function is unchanged before rounding; because the salient channels occupy a larger share of the post-scale range, their rounding error shrinks. No backpropagation, no reconstruction regression — AWQ searches a one-parameter family of scales, which is why it generalizes from calibration text to unseen domains, instruction-tuned models, and even multimodal models.
+
+**QAT vs. PTQ, and the honest quality cliff.** Quantization-aware training inserts the rounding $Q(w)$ into the forward pass with a straight-through gradient estimator, so weights learn to sit on-grid; it is the quality frontier at ≤4 bits but costs a retraining pass. PTQ is what scale buys: at 3–4 bits the cost is a fraction of a perplexity point on large models; below 4 bits the cliff is real — 2-bit and ternary PTQ degrades visibly even with GPTQ's compensation, and small models hit the cliff earlier than large ones (overparameterization absorbs rounding noise; the same experiment run at 175B is far more forgiving than at 7B). Four bits is the practical floor of "nearly free"; everything below is an active research frontier with real quality loss.
+
+**GGUF** is the deployment endgame of this family: llama.cpp's single-file container (weights, tokenizer, and metadata together), in which variants of the GPTQ/AWQ ideas — per-block scales, mixed group sizes, the "k-quant" layouts — are engineered into formats that CPU and consumer-GPU kernels can decode fast. GGUF is an engineering ecosystem rather than a method paper: it is how one-shot weight quantization reaches the laptop.
+
+## In context
+
+Within the branch, this node supplies the *static* term of the serving memory bill that the serving-systems sibling manages (4-bit weights shrink the model so more of the accelerator is free for the KV cache), and it competes-or-composes with the pruning sibling (SparseGPT and GPTQ share their reconstruction machinery and compose) and the distillation sibling (a distilled small model can then be quantized further). Across the graph, the node *reuses* two training-family neighbors: the numerical-stability node owns the range-and-accumulation hazards that dictate the Cholesky trick and the fp32 reductions around int8 arithmetic, and the mixed-precision-training node owns the training-side half of the precision ladder — the straight-through estimator, the fp16→bf16→fp8 story of which this node is the inference-side continuation (LLM.int8()'s outlier discovery is also part of that node's fp8 training rationale). The practice family's Model Compression node maps the four classic compression families and points here for the LLM-scale depth; the general quantization survey (gholami-2021-quantization-survey) is filed with the training family's precision-and-memory group.
+
+## Further reading
+
+The defining works live in `_literature/`: Frantar, Ashkboos, Hoefler and Alistarh's *GPTQ* (frantar-2023-gptq), the Hessian-compensation one-shot method; Dettmers, Lewis, Belkada and Zettlemoyer's *LLM.int8()* (dettmers-2022-llm-int8), the outlier-feature analysis and mixed-precision decomposition; Xiao, Lin, Seznec, Wu, Demouth and Han's *SmoothQuant* (xiao-2023-smoothquant), the activation-to-weight difficulty migration for full int8; and Lin, Tang, Tang and colleagues' *AWQ* (lin-2024-awq), the activation-aware weight-only method behind most deployed 4-bit models. The GGUF format belongs to the llama.cpp ecosystem and has no defining paper.

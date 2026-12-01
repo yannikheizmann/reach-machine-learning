@@ -1,0 +1,55 @@
+---
+id: induction-heads
+---
+# Induction Heads
+
+## What it is
+
+An **induction head** is an attention head, in a two-or-more-layer transformer, that implements a single, strikingly simple algorithm: *find an earlier occurrence of the present token, then attend to the token that came after it, and copy that token forward.* Given the sequence $\dots A\, B\, \dots\, A$, the induction head at the final $A$ looks for an earlier $A$, moves its attention to the position right after it, and boosts $B$ — in-context copying: "the pattern that just started is completed the way it was completed before." The circuit is the branch's canonical success story, and its documentation — Olsson et al., *In-context Learning and Induction Heads* (2022, filed at the multi-head-attention node of the neural-networks family, cited here in prose) — tied it to the single most important emergent capability of large language models: **in-context learning**.
+
+## The idea
+
+A single attention layer cannot implement the algorithm: at the position of the second $A$, the head needs information ("the token before the candidate next-token was $A$") that is only available *one position to the left of where it looks*. The circuit therefore composes two heads across layers:
+
+- a **previous-token head** in layer 1: at each position, attend to the token immediately before it and write that token's identity into the residual stream;
+- the **induction head** in layer 2: query with the *current* token, key-match against the previous-token head's writes ("the token that preceded me was $A$"), attend there, and copy the attended token's value into the output.
+
+The beauty is that the pattern-matching is done by weight composition alone — no extra machinery — and that the same two heads generalize from exact token matching to fuzzy, semantic matching (abstract pattern completion) as the model trains. Olsson et al.'s twin claims: (1) induction heads are ubiquitous — they appear in every trained transformer they examined, implemented by different heads but the same algorithm; and (2) their formation coincides with a visible bump ("phase change") in the in-context-learning ability curve of training — mechanistic evidence that ICL and induction are one story (declared as the *informs* edge to the in-context-learning node of the foundation-models family).
+
+## Formally
+
+Write the transformer's tokens as embeddings $e_t = W_E x_t \in \mathbb{R}^{d}$ and let the residual stream at position $p$ accumulate the contributions of every head. The two-head circuit in the linear approximation of the residual-stream framework (Elhage et al. 2021, filed at the transformer node, cited in prose):
+
+**Previous-token head (layer 1, head $h$).** It attends from position $p$ to $p-1$ and writes, through its output-value matrix, an encoding of the token at $p-1$ into the residual at $p$:
+
+$$
+a_p \;\leftarrow\; a_p + W^{(1)}_{OV,h}\, e_{p-1} .
+$$
+
+After this write, the residual at position $p$ *contains a linear record that "my previous token was $x_{p-1}$"*.
+
+**Induction head (layer 2, head $h'$).** Its query at the current position $i$ is built from the current token, and its key at position $p$ reads the record the previous-token head wrote. The attention logit for attending from $i$ to $p$ contains the composition term
+
+$$
+\mathrm{score}(i, p) \;\supseteq\; e_{x_i}^{\top} W_E^{\top}\, \big(W_{Q,h'}^{(2)}\big)^{\!\top}\, W_{K,h'}^{(2)}\, W^{(1)}_{OV,h}\, W_E\, e_{x_{p-1}} ,
+$$
+
+a bilinear form in the *current* token $x_i$ and the *predecessor* token $x_{p-1}$, coupled through the composed matrix $\big(W_{Q,h'}^{(2)}\big)^{\!\top} W_{K,h'}^{(2)} W^{(1)}_{OV,h}$ — this is the **K-composition** of the two heads. When $x_i = x_{p-1} = A$ (the present token equals the token preceding the candidate destination), the bilinear form is large, and attention at $i$ concentrates on $p$ — the position after the earlier $A$, i.e. the position holding $B$.
+
+**Copying.** The induction head's output-value matrix is aligned with the unembedding $W_U$: attending to position $p$ holding token $B$, its write
+
+$$
+a_i \;\leftarrow\; a_i + W^{(2)}_{OV,h'}\, W_E\, e_B \;\approx\; a_i + W_U\, e_B
+$$
+
+raises exactly the logits of $B$ (and, in fuzzy induction heads, of $B$'s semantic neighbors). Net effect: $P(x_{i+1} = B \mid \dots A\,B\,\dots\,A)$ is boosted — the model predicts by analogy to the in-context past, without a single gradient step.
+
+The cross-layer necessity is now a theorem of sorts: Sanford, Hsu and Telgarsky (filed below) show that one-layer transformers *cannot* solve the induction-heads task — the K-composition genuinely requires the second layer. Bietti et al. (filed below) study the circuit's *learning dynamics* — a two-layer model first memorizes global bigram statistics, then slowly grows the induction mechanism, framing the weights as associative memories; and Raventós et al. (filed below) tie the emergence of the behavior to a threshold in pretraining-task diversity, complementing the scale story.
+
+## In context
+
+The induction head is the branch's exhibit A that a *microscopic mechanism* (two heads, one composition) can carry a *macroscopic capability* (in-context learning) — the reason the **mechanistic-interpretability** branch claims in-context learning as its best-understood territory (the *informs* edge below points at the foundation-models family's in-context-learning node; the multi-head-attention node of the neural-networks family holds the defining paper). Methodologically, the result was established with the branch's full toolkit — ablations, attention-pattern measurement, synthetic tasks and training-run analysis — and it is the motivating example for the **Activation Patching** sibling's intervention style and the **Circuits Program**'s compositional vocabulary. Honest notes: the induction-head account of ICL is an *account*, not the whole story — later work found ICL behavior not fully explained by induction strength, the "phase change" correspondence is correlational across runs, and most of the evidence is for small models on synthetic or template data; the extrapolation to frontier-scale in-context learning remains a hypothesis with good, but partial, support.
+
+## Further reading
+
+The defining papers (Olsson et al. 2022; Elhage et al. 2021) are filed at the multi-head-attention and transformer nodes of the neural-networks family and cited in prose. This node's bundle holds the follow-up literature: the associative-memory learning dynamics (bietti-2023-birth), the task-diversity threshold for emergence (raventos-2023-diversity), and the formal one-layer impossibility result (sanford-2024-one-layer).

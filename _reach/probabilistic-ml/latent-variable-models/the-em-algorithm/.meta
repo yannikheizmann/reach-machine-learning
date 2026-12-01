@@ -1,0 +1,68 @@
+---
+id: the-em-algorithm
+---
+# The EM Algorithm
+
+## What it is
+
+The EM algorithm (expectation–maximization) is the classical method for fitting a statistical model when some of its variables are unobserved. Instead of maximizing the likelihood of the observed data directly — which is usually intractable because the hidden variables are tangled up inside a sum — EM repeatedly (i) fills the hidden variables in with their expected values under the current parameters (the E-step), and (ii) re-fits the parameters as if those expectations were the truth (the M-step). Each cycle is guaranteed not to decrease the likelihood. EM is the fitting engine of the entire latent-variable family: mixtures, hidden Markov models, topic models, and state-space models.
+
+## The idea
+
+Suppose a model has observed data $x$ and hidden data $z$. The likelihood you want to maximize is $p(x \mid \theta)$, but because $z$ is hidden, this is a sum over all possible values of $z$ — and sums inside logarithms have no closed-form maximum. Now imagine the opposite world, the *complete-data* world, where $z$ were actually observed: maximizing $\log p(x, z \mid \theta)$ is usually easy, often a matter of averaging.
+
+EM bridges the two worlds with an iterative guess-and-refit loop. Given the current parameters $\theta^{(t)}$, the E-step computes the posterior distribution $p(z \mid x, \theta^{(t)})$ over the hidden variables — a *belief* about what the hidden data probably is. The M-step then maximizes the expected complete-data log-likelihood under that belief, which yields a new, closed-form $\theta^{(t+1)}$. Intuition: you cannot maximize over what you cannot see, so you average over your current best guess of it, refit, and repeat. The remarkable fact — proven below from a lower-bound argument — is that this simple loop never makes the observed likelihood worse, and typically climbs it to a local maximum.
+
+## Formally
+
+Let $\ell(\theta) = \log p(x \mid \theta) = \log \sum_z p(x, z \mid \theta)$ be the observed-data log-likelihood (for a dataset, replace $x$ by the whole dataset; the derivation is per independent unit). The key identity decomposes it, for any distribution $q(z)$ over the hidden variables, as
+
+$$
+\ell(\theta) \;=\; \underbrace{\mathbb{E}_q\!\left[\log p(x, z \mid \theta)\right] + H(q)}_{\text{the ELBO } \; \mathcal{F}(q, \theta)} \;+\; \mathrm{KL}\!\left(q(z) \,\|\, p(z \mid x, \theta)\right),
+$$
+
+where $H(q) = -\mathbb{E}_q[\log q(z)]$ is the entropy of $q$ and $\mathrm{KL}$ is the Kullback–Leibler divergence. Since $\mathrm{KL} \ge 0$, the ELBO — the *evidence lower bound* — is a lower bound on the likelihood, and it is tight exactly when $q$ equals the true posterior $p(z \mid x, \theta)$. Both terms of the decomposition follow from writing $\ell(\theta) = \mathbb{E}_q[\log \frac{p(x,z\mid\theta)}{q(z)}] + \mathrm{KL}(q\,\|\,p(z\mid x,\theta))$ and expanding; nothing here is specific to EM, and the ELBO itself is developed in its own node one branch over.
+
+**EM as coordinate ascent.** The algorithm is coordinate ascent on the ELBO $\mathcal{F}(q, \theta)$:
+
+- **E-step** (optimize $q$): hold $\theta = \theta^{(t)}$ fixed and maximize $\mathcal{F}$ over $q$. Because $\ell(\theta^{(t)})$ does not depend on $q$, this means driving the KL term to zero: $q^{(t+1)}(z) = p(z \mid x, \theta^{(t)})$, the exact posterior. After this step the bound is *tight*: $\mathcal{F}(q^{(t+1)}, \theta^{(t)}) = \ell(\theta^{(t)})$.
+- **M-step** (optimize $\theta$): hold $q = q^{(t+1)}$ fixed and maximize $\mathcal{F}$ over $\theta$. Since $q$ no longer depends on $\theta$, $H(q)$ is constant, so this is just
+$$
+\theta^{(t+1)} = \arg\max_\theta \; \mathbb{E}_{q^{(t+1)}}\!\left[\log p(x, z \mid \theta)\right].
+$$
+
+**Monotonicity (proof sketch).** Combine the two facts above, both pointing the right way:
+
+$$
+\ell(\theta^{(t+1)}) \;\ge\; \mathcal{F}(q^{(t+1)}, \theta^{(t+1)}) \;\ge\; \mathcal{F}(q^{(t+1)}, \theta^{(t)}) \;=\; \ell(\theta^{(t)}).
+$$
+
+The first inequality holds because the ELBO is a lower bound on the likelihood; the second because the M-step maximizes the bound over $\theta$; the equality because the E-step made the bound tight. Hence every full EM iteration never decreases the likelihood — the objective $\ell(\theta)$ climbs monotonically. Under mild regularity conditions, EM converges to a stationary point of the likelihood (Wu, 1983; Boyles, 1983 relaxed Dempster, Laird and Rubin's original assumptions) — a local maximum or, occasionally, a saddle; it does *not* find the global maximum in general.
+
+**EM for the Gaussian mixture model.** For a GMM with $K$ components, the hidden variable of unit $i$ is its cluster label $z_i \in \{1,\dots,K\}$. The E-step computes the *responsibilities* — the posterior probability that point $i$ came from component $k$:
+
+$$
+r_{ik} \;=\; p(z_i = k \mid x_i, \theta^{(t)}) \;=\; \frac{\pi_k \, \mathcal{N}(x_i \mid \mu_k, \Sigma_k)}{\sum_{j=1}^{K} \pi_j \, \mathcal{N}(x_i \mid \mu_j, \Sigma_j)}.
+$$
+
+The M-step maximizes the expected complete-data log-likelihood, which now decouples into $K$ independent easy problems. With $N_k = \sum_{i=1}^n r_{ik}$ the effective number of points owned by component $k$:
+
+$$
+\pi_k = \frac{N_k}{n}, \qquad
+\mu_k = \frac{1}{N_k} \sum_{i=1}^n r_{ik} \, x_i, \qquad
+\Sigma_k = \frac{1}{N_k} \sum_{i=1}^n r_{ik} \, (x_i - \mu_k)(x_i - \mu_k)^\top.
+$$
+
+The M-step is just weighted versions of the standard Gaussian MLE: each point contributes fractionally, according to how much each component currently owns it. Exactly the same structure — E-step over a hidden sequence, closed-form weighted M-step — appears for hidden Markov models, where the E-step is the forward–backward algorithm and the whole procedure is Baum–Welch, and for linear-Gaussian state-space models via Shumway and Stoffer's EM.
+
+**Initialization and local optima.** Because EM is a hill-climber on a non-concave likelihood, where it ends up depends entirely on where it starts — and mixture likelihoods have many local optima, plus the degenerate spikes noted in the GMM node. Standard practice: multiple random restarts, initialization by k-means or hierarchical clustering, and keeping the run with the best final likelihood; small responsibilities and near-singular covariances are watched and rejected. The instability is inherent (the objective is non-convex), not an implementation accident.
+
+**Variants.** The coordinate-ascent view explains a whole family of descendants (Neal and Hinton, 1998, is the systematic treatment): incremental EM updates one data point at a time; sparse EM updates only responsibilities that changed much; when the M-step itself has no closed form, it can be replaced by a few Newton steps — Lange's EM gradient algorithm, locally equivalent to EM — or by conditional maximization coordinate by coordinate (the ECM algorithm of Meng and Rubin, 1993). Meng and van Dyk (1997) reorganized the family around choosing which part of the likelihood to treat as the "complete data". Most importantly, when the E-step itself is intractable — the exact posterior $p(z \mid x, \theta)$ unavailable — one maximizes the ELBO over a restricted family of $q$ instead: that is variational inference, one branch over, with the ELBO node carrying the same lower bound this derivation produced.
+
+## In context
+
+EM descends directly from maximum likelihood estimation: it is *the* answer to "how do I do MLE when the likelihood sums over hidden structure?". Dempster, Laird and Rubin (1977) unified scattered special cases (missing data, mixtures, Bailey's actuarial genotypes, Hartley's contingency tables) under one umbrella and proved the monotonicity; the algorithm's history inside speech (Baum–Welch for HMMs) actually predates the name. Within this branch, every model node uses it: GMMs as above, hidden Markov models via Baum–Welch, state-space models via smoothing-based EM, and — in its variational form — latent Dirichlet allocation, where the E-step is approximate from the start. Looking outward, EM is the zeroth member of the variational-inference lineage: exact posterior in the E-step, exact MLE in the M-step, with the ELBO machinery common to both; coordinate-ascent mean-field variational inference is literally the same algorithm with $q$ restricted to a tractable family. The label-switching and local-optima caveats of the family belong to the models, not the optimizer.
+
+## Further reading
+
+The defining works live in `_literature/`; the 1977 JRSS-B paper (filed in the family library) is the origin, and Neal and Hinton's view of EM is the bridge from this node to the ELBO.

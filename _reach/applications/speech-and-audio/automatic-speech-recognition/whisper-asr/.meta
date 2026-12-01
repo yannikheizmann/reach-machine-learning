@@ -1,0 +1,38 @@
+---
+id: whisper-asr
+---
+# Whisper and Weakly-Supervised ASR
+
+## What it is
+
+Whisper is OpenAI's speech recognition system, and the name of a strategy: instead of a few thousand hours of carefully human-transcribed speech (LibriSpeech: 1,000 h) or self-supervised pretraining on unlabeled audio (wav2vec 2.0, HuBERT), train one large encoder–decoder transformer on **680,000 hours of internet audio** with transcripts that were never verified — YouTube captions, podcast subtitles, scraped pairings. The transcripts are noisy and the model is simple; the bet is that scale of *weakly* supervised data beats pipeline sophistication, and on distribution shift it pays off: Whisper generalizes to accents, noise, and domains it never saw better than any narrowly-trained predecessor.
+
+## The idea
+
+Classical ASR wisdom says label quality is everything — one bad transcript is a wrong gradient. The self-supervised lineage answered by removing labels from pretraining entirely: learn from the audio alone (masked prediction of hidden units, contrastive quantized targets), then fine-tune on small clean sets. Whisper takes the opposite door from the same hallway: keep supervised training, accept that each label is only *probably* right, and rely on the law of large numbers — a model that minimizes average error over 680k hours of 90%-right data learns robust, general acoustic knowledge, and simple filtering heuristics (language-ID match, low perplexity under a text model, speech-detector agreement) keep the data from poisoning it.
+
+The second design decision is to make one model do everything. Whisper is trained on a multitask mixture: transcription in ~97 languages, speech *translation* to English, language identification, phrase-level timestamps, and voice-activity (no-speech) detection. All tasks are expressed in the same token stream — special tokens say which task, which language, and whether timestamps are wanted — so a single sequence-to-sequence objective covers them all, and the system deploys with zero per-domain tuning, zero language-specific components, zero fine-tuning: the "robustness frontier" result is that LibriSpeech-trained systems degrade by far more than Whisper when the audio drifts from clean read speech.
+
+## Formally
+
+**Input representation.** Each 30-second window of audio becomes a log-mel spectrogram $x \in \mathbb{R}^{80 \times 3000}$ ($80$ mel bins, $10$ ms hop padded/truncated to 30 s); inputs shorter than 30 s are padded, and time-mask augmentation corrupts the spectrogram during training.
+
+**Model.** A standard transformer encoder–decoder $f_\theta$ over spectrogram patches (encoder) and text tokens (decoder). The vocabulary embeds the task structure: it contains text tokens plus special tokens $\langle\,|\mathrm{startoftranscript}\,|\rangle$, a language token, a task token ($\mathrm{transcribe}$ or $\mathrm{translate}$), timestamp tokens, and $\langle\,|\mathrm{notimestamps}\,|\rangle$. A target is a token sequence
+$$y = \langle\,|\mathrm{startoftranscript}\,|\rangle \; \mathrm{lang} \; \mathrm{task} \; (\text{timestamp block}) \; (y_1, \dots, y_L) \; \langle\,|\mathrm{endoftranscript}\,|\rangle,$$
+so one autoregressive distribution
+$$p(y \mid x) = \prod_{i} p(y_i \mid y_{<i}, x)$$
+covers transcription, translation, language ID, and timestamping simultaneously. Training minimizes the summed token-level negative log-likelihood (cross-entropy) over the whole mixture:
+$$\mathcal{L}(\theta) = -\, \mathbb{E}_{(x, y) \,\sim\, D_{\mathrm{weak}}} \left[ \sum_i \log p(y_i \mid y_{<i}, x) \right],$$
+where $D_{\mathrm{weak}}$ is the filtered weakly-labeled corpus — no per-frame alignment, no pronunciation lexicon, no separate language model. Notably, Whisper does **not** marginalize or attend over frame-level alignments as CTC does: the decoder's attention over the encoder output *is* the alignment, learned from supervision that never says where words begin.
+
+**Decoding.** Greedy or beam search over token prefixes with temperature fallback: if the average log-probability degenerates (compression ratio too high or avg log-prob below a threshold) decoding restarts at a higher temperature, up to $T \to 1.0$ — a cheap guard against the repetition/hallucination pathology of autoregressive decoders.
+
+**Evaluation.** Zero-shot word error rate across many corpora — never fine-tuning per benchmark — reported jointly with the degradation rate between in-distribution (LibriSpeech) and shifted (accents, background noise, second languages) test sets.
+
+## In context
+
+Whisper is the foundation-models family's recipe — scale, one architecture, multitask prompting-shaped inputs, zero-shot transfer — applied to speech; the declared edges record that lineage and its plain transformer backbone (the transformers-beyond-text family's encoder–decoder worn on audio). It stands to the self-supervised lineage (wav2vec 2.0, HuBERT, filed with the masked-modeling family) as a complementary answer to the label-scarcity problem: exploit labels you almost trust versus invent labels from the signal itself; the hybrid of the two (self-supervised encoder + weakly supervised decoder training) is what the largest multilingual systems (Google's USM, 1,000+ languages) do. Within the tree, it completes the end-to-end story of the parent ASR node: CTC marginalized alignments, attention learned them, and Whisper showed both recipes survive labels that are only approximately true if the data is vast. Radford and colleagues' Whisper paper itself is filed with the applications family's shared library (radford-2023-whisper).
+
+## Further reading
+
+Three works in `_literature/` chart the surrounding territory: Mohamed and colleagues' review of self-supervised speech representation learning (mohamed-2022-ssl-review), the lineage Whisper is measured against; Chen and colleagues' WavLM (chen-2022-wavlm), the full-stack self-supervised representation of its era; and Zhang and colleagues' USM (zhang-2023-usm), which pushed weak-supervision-plus-self-supervision scaling to 1,000+ languages. Radford and colleagues' *Robust Speech Recognition via Large-Scale Weak Supervision* is filed with the applications family's shared library.

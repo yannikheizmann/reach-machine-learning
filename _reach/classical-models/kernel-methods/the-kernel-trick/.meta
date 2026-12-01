@@ -1,0 +1,71 @@
+---
+id: the-kernel-trick
+---
+# The Kernel Trick
+
+## What it is
+
+The kernel trick is the observation that **many learning algorithms touch the training data only through inner products** — the pairwise quantities $\langle x_i, x_j \rangle$ between inputs — and never through the coordinates of the inputs alone. Whenever that is true, every occurrence of the inner product can be *replaced* by the value of a **kernel function**,
+$$
+k(x, x') \;=\; \langle \phi(x),\, \phi(x') \rangle,
+$$
+where $\phi$ is some — possibly enormous, possibly infinite-dimensional — mapping of the inputs into a feature space. The algorithm then runs exactly as before, in the same time, with the same convexity, but it is now learning in the feature space: a linear pattern there is a nonlinear pattern in the original data. The algorithm never computes $\phi(x)$ at all; it only ever evaluates $k$, and that substitution *is* the trick.
+
+## The idea
+
+Linear algorithms — regression, the perceptron, margin classifiers, PCA — are built almost entirely out of three primitive operations: projections ($\langle w, x \rangle$), distances ($\lVert x - x' \rVert^2 = \langle x,x\rangle - 2\langle x,x'\rangle + \langle x',x'\rangle$), and angles. All of them are expressible through inner products between *pairs* of data points. So an algorithm whose every contact with the data is of the form $\langle x_i, x_j \rangle$ does not actually need to know what the points *are* — only how they *compare*. If someone hands you a table of all pairwise similarities, you can run the algorithm without ever seeing the coordinates; the table is the algorithm's entire view of the world.
+
+The trick exploits exactly this: define a new notion of similarity — a generous one, where two inputs are "similar" if they agree in rich, high-dimensional ways (all products of their coordinates, say, or all levels of a Taylor expansion) — and feed the algorithm that table instead. The algorithm, indifferent, performs linear learning in the space where those similarities *are* inner products, which corresponds to curved, flexible behavior back in the raw data space. You get nonlinearity for free because the expensive object ($\phi$, the feature map) is never constructed; only its inner products, which can often be computed by a cheap closed-form expression.
+
+The idea has a long history: Aizerman, Braverman and Rozonoer used it in 1964 (in their "potential function" method, this node's library) to control the convergence of pattern-recognition algorithms, and Boser, Guyon and Vapnik made it the design principle of the optimal-margin classifier in 1992 — the birth of the support vector machine.
+
+## Formally
+
+**The setting.** Let $D = \{(x_i, y_i)\}_{i=1}^n$ be a dataset with inputs $x_i \in \mathcal{X}$ and labels $y_i$, and let $\phi: \mathcal{X} \to \mathcal{F}$ be a fixed feature map into an inner product space $\mathcal{F}$. The **Gram matrix** of the mapped data is the $n \times n$ matrix
+$$
+K \in \mathbb{R}^{n \times n}, \qquad K_{ij} = k(x_i, x_j) = \langle \phi(x_i), \phi(x_j) \rangle .
+$$
+
+**Kernelizability.** An algorithm is *kernelizable* if it can be written so that the training inputs appear exclusively through entries of $K$ (new inputs only through $k(x, x_i)$). To kernelize such an algorithm: replace every $\langle x_i, x_j \rangle$ by $k(x_i, x_j)$, then delete $\phi$ from the implementation entirely.
+
+**Worked example: dual ridge regression.** Ordinary ridge regression in the feature space fits a weight vector $w \in \mathcal{F}$ by minimizing
+$$
+\mathcal{L}(w) \;=\; \sum_{i=1}^n \bigl( \langle w, \phi(x_i) \rangle - y_i \bigr)^2 \;+\; \lambda \lVert w \rVert^2 .
+$$
+Setting the gradient to zero, $\sum_{i=1}^n 2(\langle w, \phi(x_i)\rangle - y_i)\,\phi(x_i) + 2\lambda w = 0$, shows the optimum is a combination of the mapped data alone:
+$$
+w^* \;=\; \sum_{i=1}^n \alpha_i\, \phi(x_i),
+$$
+so the solution never leaves the span of the training features. Writing the objective in $\alpha$ (using $\langle \phi(x_i), \phi(x_j)\rangle = K_{ij}$ and $\langle w^*, \phi(x_j) \rangle = (K\alpha)_j$) and solving the stationarity condition gives the **dual problem**
+$$
+(K + \lambda I)\, \alpha \;=\; y,
+$$
+one $n \times n$ linear system. Predictions at a new input $x$ are
+$$
+\hat{y} = f(x) = \langle w^*, \phi(x) \rangle = \sum_{i=1}^n \alpha_i\, k(x_i, x) ,
+$$
+a weighted sum of kernel evaluations against the training set. Every quantity is computed from $k$ alone; $\phi$ and $\mathcal{F}$ have vanished. (This algorithm is developed fully in the Kernel Ridge Regression node.)
+
+**The savings: polynomial kernel.** The classical illustration is the *polynomial kernel of degree $p$*,
+$$
+k(x, x') \;=\; (\langle x, x' \rangle + c)^p, \qquad c \geq 0 .
+$$
+Expanding $(\langle x, x' \rangle + c)^p$ by the multinomial theorem produces a sum over all monomials of degree $\leq p$ in the coordinates of $x$ and $x'$: the implicit feature map is
+$$
+\phi(x) \;=\; \bigl( \sqrt{\tbinom{p}{\gamma}\, c^{\,p - |\gamma|}} \; x_1^{\gamma_1} \cdots x_d^{\gamma_d} \bigr)_{\gamma \in \mathbb{N}^d,\; |\gamma| \leq p},
+$$
+i.e., **every monomial feature of degree up to $p$**, with fixed coefficients. The dimension of $\mathcal{F}$ is $\tbinom{d+p}{p}$ — for $d = 100$ input dimensions and $p = 5$, about 96 million features — yet one kernel evaluation costs a single inner product ($O(d)$) plus one exponentiation. A model with $\tbinom{d+p}{p}$ effective parameters is thus trained in $O(n^2 d + n^3)$ time: the trick buys combinatorial feature counts for the price of a linear kernel.
+
+**The catch: legality.** The substitution is only valid if $k$ really is an inner product in *some* space — equivalently, if $k$ is symmetric and **positive semidefinite**: for every finite set $\{x_1, \dots, x_m\} \subset \mathcal{X}$ and every $c \in \mathbb{R}^m$,
+$$
+\sum_{i=1}^m \sum_{j=1}^m c_i c_j\, k(x_i, x_j) \;\geq\; 0 .
+$$
+This is exactly the condition that every Gram matrix $K$ is positive semidefinite; which functions qualify, and what each choice means, is the subject of the Kernel Functions node, and the precise sense in which a positive semidefinite kernel *always* possesses a feature space is the subject of the RKHS and the Representer Theorem node. Plug in an arbitrary similarity measure that fails this test and the convexity, the geometry, and often the solvability of the algorithm silently break.
+
+## In context
+
+The trick is the hinge between the Linear Models branch and everything nonlinear that keeps a linear algorithm's guarantees; it borrows a linear algorithm wholesale (hence the `reuses` edge to Linear Models) and redefines its inner product. Its two defining historical papers — Aizerman et al.'s potential-function method and Boser, Guyon and Vapnik's optimal-margin classifier — are in this node's library, together with Mercer's 1909 theorem, which supplies the classical feature-map correspondence for continuous kernels. The largest consumer of the trick is the Support Vector Machines family next door (maximum-margin classification, support vector regression); the cleanest complete instance is Kernel Ridge Regression in this branch; and the whole family scales beyond a few tens of thousands of examples only through the approximations of the Kernel Approximation node, which replace exact kernel evaluations with explicit finite features.
+
+## Further reading
+
+The defining works live in `_literature/`.

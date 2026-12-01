@@ -1,0 +1,141 @@
+---
+id: stochastic-gradient-descent
+---
+# Stochastic Gradient Descent
+
+## What it is
+
+Stochastic gradient descent (SGD) is the algorithm at the bottom of every
+deep-learning training loop. Instead of measuring the average training loss
+over the whole dataset before moving the parameters, it looks at one random
+example (or a small random minibatch), computes the slope of the loss there,
+and takes a small step downhill. Each slope estimate is noisy — an individual
+step can even point uphill — but on average the steps point the right way, so
+the parameters drift downhill like a ball buffeted by random kicks. Cheap,
+noisy, repeated a few million times: that combination is what makes training
+on millions of examples feasible at all, and every fancier optimizer is a
+modification of this one.
+
+## The idea
+
+A trained model minimizes the *average* loss over the dataset. Computing that
+average exactly costs one gradient evaluation per example, so a full-batch
+step over a million examples costs a million gradients — per step. The
+founding observation, due to Robbins and Monro (1951) in the stochastic
+approximation literature (filed under online learning in this encyclopedia),
+is that the exact direction is unnecessary: the gradient of the loss on a
+single randomly drawn example is an unbiased guess at the true average, and
+if the steps are small enough, the errors average out over many steps. You
+trade an $n$-fold cheaper step for a noisy one — and take many more steps.
+
+There is also a statistical blessing in disguise: the noise SGD never stops
+injecting appears to *help* the solutions it finds generalize, which is one
+reason the crude base method survives next to its smarter descendants.
+
+## Formally
+
+Dataset $D = \{(x_i, y_i)\}_{i=1}^n$, model $f_\theta$ with parameters
+$\theta$, prediction $\hat{y} = f_\theta(x)$, per-example loss
+$\ell(\hat{y}, y)$. Training minimizes the empirical risk
+
+$$\hat{\mathcal{R}}(\theta) = \frac{1}{n}\sum_{i=1}^n \ell(f_\theta(x_i), y_i).$$
+
+Full-batch gradient descent steps with
+$\theta_{t+1} = \theta_t - \eta \nabla \hat{\mathcal{R}}(\theta_t)$ at a cost
+of $n$ per-example gradients per step. SGD instead draws an index $i_t$
+uniformly at random from $\{1,\dots,n\}$ and uses
+
+$$g_t = \nabla_\theta \ell(f_{\theta_t}(x_{i_t}), y_{i_t}), \qquad
+\theta_{t+1} = \theta_t - \eta_t\, g_t,$$
+
+with learning rate (step size) $\eta_t > 0$. The single-example gradient is
+*unbiased*: $\mathbb{E}[g_t \mid \theta_t] = \nabla \hat{\mathcal{R}}(\theta_t)$,
+so SGD descends the full empirical risk *in expectation*, at the cost of one
+example per step.
+
+**The convex guarantee and the schedule it forces.** Robbins and Monro's
+conditions on the learning rate,
+
+$$\sum_{t=1}^{\infty} \eta_t = \infty, \qquad
+\sum_{t=1}^{\infty} \eta_t^2 < \infty,$$
+
+demand enough total step to travel any distance, yet small enough steps that
+the accumulated noise variance stays bounded — for instance
+$\eta_t \propto t^{-a}$ with $1/2 < a \le 1$. Quantitatively (the modern
+route runs through the regret analysis of online convex optimization;
+Nemirovski et al., 2009, filed under the neighboring-fields optimization
+survey): if $\hat{\mathcal{R}}$ is convex, gradients are bounded by $G$, and
+the start lies within distance $D$ of a minimizer $\theta^*$, then the
+averaged iterate $\bar\theta_T = \frac{1}{T}\sum_{t=1}^{T}\theta_t$ satisfies
+
+$$\mathbb{E}\big[\hat{\mathcal{R}}(\bar\theta_T)\big] -
+\hat{\mathcal{R}}(\theta^*) \;\le\;
+\frac{D^2}{2\eta T} + \frac{\eta G^2}{2}
+\;=\; O\!\left(\frac{1}{\sqrt{T}}\right)
+\quad\text{with the choice } \eta = \frac{D}{G\sqrt{T}}.$$
+
+This $O(1/\sqrt{T})$ rate is unimprovable: no method that only sees sampled
+gradients can beat it, matching the information-theoretic lower bound for
+stochastic convex optimization. The rate forces the learning-rate schedule.
+With any *constant* $\eta$, the update noise (variance $\sigma^2$ per
+coordinate, $\sigma^2$ the per-example gradient variance) settles the
+iterates into a random ball around the optimum whose radius is proportional
+to $\eta$ — a noise floor that does not shrink on its own. To converge, the
+step size must decay; but decaying too fast stalls progress before the
+minimum is reached, which is exactly the content of the two Robbins–Monro
+sums. The optimal constant schedule over a known horizon $T$ is
+$\eta \propto 1/\sqrt{T}$, and this is the origin of every decay schedule
+used in practice. With strong convexity, $\eta_t \propto 1/t$ improves the
+rate to $O(1/T)$, made robust to the unknown strong-convexity constant by
+Polyak–Ruppert iterate averaging (Moulines and Bach, 2011; Lacoste-Julien et
+al., 2012, the latter filed under online-learning-theory). For the
+non-convex objectives of deep learning, the guarantee weakens to reaching
+near-stationary points at the same $O(1/\sqrt{T})$ rate in squared gradient
+norm.
+
+**Minibatch variance.** In practice one averages a minibatch $B_t$ of $b$
+independently drawn examples:
+
+$$g_t^{(b)} = \frac{1}{b}\sum_{i \in B_t}
+\nabla_\theta \ell(f_{\theta_t}(x_i), y_i), \qquad
+\operatorname{Var}\big[g_t^{(b)}\big] = \frac{\sigma^2}{b}.$$
+
+Minibatching trades computation for variance: the stable step size grows
+with $b$, and up to a critical batch size the wall-clock speedup is roughly
+linear in $b$ — the "linear scaling" regime exploited by Goyal et al. (2017,
+*Accurate, Large Minibatch SGD*) to train ImageNet in an hour. The returns
+diminish: Dekel et al. (2012) show that past a batch size set by the
+gradient noise relative to the target accuracy, further examples per step no
+longer accelerate convergence — SGD's statistical progress is governed by
+the number of *steps*, not merely the number of examples seen. Gower et al.
+(2019) make the exact relationship between admissible step size and batch
+size explicit under arbitrary sampling schemes, including the optimal
+minibatch size as a function of the noise at the optimum.
+
+The early application landmarks — Zhang (2004) on linear prediction and
+Pegasos (Shalev-Shwartz et al., 2011) for SVMs — established SGD as the
+method of choice for large-scale learning, with iteration bounds of order
+$O(1/\epsilon)$.
+
+## In context
+
+SGD instantiates empirical risk minimization: the objective it descends is
+exactly the ERM objective, sampled rather than summed. Its theory is a
+special case of online convex optimization: the regret analysis supplies
+the guarantee above, the averaging trick, and the online-to-batch
+conversion. Within this group, SGD is the base method that the others
+refine — momentum methods accumulate its steps over time, adaptive
+optimizers rescale them per coordinate, Adam does both. Siblings in the
+training-and-optimization family supply its operating conditions:
+initialization gives it a starting point, learning-rate schedules implement
+the decay its theory demands, batch size sets its noise level (see
+large-batch training), and its residual noise is a recurring character in
+the generalization story of learning theory.
+
+## Further reading
+
+The stochastic-approximation and large-scale-learning canon (Robbins and
+Monro 1951; Bottou's trade-offs, COMPSTAT, and SIAM Review papers) is filed
+under other nodes of this encyclopedia; the works in `_literature/` — Zhang
+(2004), Pegasos, Moulines and Bach (2011), Dekel et al. (2012), and Gower et
+al. (2019) — form the SGD-specific theory and application library.

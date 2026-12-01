@@ -1,0 +1,82 @@
+---
+id: the-transformer
+---
+# The Transformer
+
+## What it is
+
+The Transformer is the neural-network architecture introduced by Vaswani et al. in the 2017 paper *Attention Is All You Need*, and it is the single most consequential design in modern machine learning. It is a stack of identical layers that processes an entire sequence — a sentence, a document, an image patchified into tokens, an audio clip — at once, using the **attention** operation as its only means of communication between positions, with no recurrence and no convolution. Every large language model in existence today (GPT, BERT, T5, Llama, Claude, Gemini) is built out of Transformer blocks; the "T" in "ChatGPT" is literally this architecture. Understanding this one node — the block, its wiring, its training objective, and its cost — is the entry ticket to everything else in the foundation-model world.
+
+## The idea
+
+Before 2017, sequence processing belonged to recurrent networks: an RNN read a sentence one token at a time, carrying a running summary in a hidden state. This had two structural problems. First, it was **sequential** — token 500 cannot be processed before token 499, so training cannot be parallelized across the sequence, and the information that token 1 matters to token 500 has to survive 499 intermediate steps of a noisy channel. Second, it had **long paths** — deciding what the word "it" refers to can require information from far away, and every step in between is an opportunity to lose it.
+
+The Transformer's answer is radical: throw out recurrence entirely, and let every position **look at every other position directly**, in a single step, through attention. Attention computes, for each position, a weighted average of the representations of all positions, where the weights are learned from the content — how relevant each other position is to this one. The path length between any two tokens becomes one step. And because all positions are processed by the same parallel computation, a whole sequence is handled in one shot on a GPU.
+
+Two consequences follow. Because attention treats the input as an unordered set — it only compares contents — the architecture has no native sense of order, so **positional information must be injected explicitly** (positional encodings added to the input embeddings; see the positional-encodings branch). And because a weighted average of existing vectors cannot invent new features, each position alternates between **communicating** (attention, mixing information across positions) and **computing** (a position-wise feed-forward network, transforming each position's vector independently). These two sublayers, each wrapped in a residual connection and a normalization, repeated $N$ times, are the whole machine.
+
+A useful mental model — due to Elhage et al.'s (2021) mathematical framework for transformer circuits — is the **residual stream**: a communication bus of fixed width $d$ per position. Each layer *reads* the stream (via attention and the FFN), *computes*, and *adds* its result back. Nothing is ever deleted; layers make incremental edits to a shared, growing representation.
+
+## Formally
+
+*Throughout, notation follows the Transformer literature: an input is a sequence of $n$ token vectors stacked as $X \in \mathbb{R}^{n \times d}$, where $d$ is the model (residual) dimension, and $Q, K, V$ denote query, key, and value matrices — a deliberate departure from the project's generic table, as this subfield's notation is established.*
+
+**Input.** Tokens are embedded and combined with positional encodings: $\tilde{X} = X + P$, where $P \in \mathbb{R}^{n \times d}$ may be the fixed sinusoidal table of the original paper (see @sinusoidal-positional-encodings) or a modern rotary scheme applied inside attention (see @rotary-embeddings). Without $P$, the whole stack is invariant to permutations of the input — attention only compares contents, so order information must be supplied.
+
+**Scaled dot-product attention.** Every attention computation produces three linear projections of the input — queries $Q = XW^{Q}$, keys $K = XW^{K}$, values $V = XW^{V}$, with $W^{Q}, W^{K} \in \mathbb{R}^{d \times d_k}$ and $W^{V} \in \mathbb{R}^{d \times d_v}$. The output is
+$$\mathrm{Attention}(Q, K, V) \;=\; \mathrm{softmax}\!\left(\frac{Q K^{\top}}{\sqrt{d_k}}\right) V,$$
+i.e. each query row forms inner products with all keys, these similarities are scaled by $\sqrt{d_k}$, normalized into convex weights by the softmax, and used to mix the values. The $\sqrt{d_k}$ factor prevents the softmax from saturating when $d_k$ is large: raw dot products of $d_k$-dimensional vectors have variance growing with $d_k$, which would drive the softmax toward a near one-hot maximum and starve its gradient (the mechanics are treated in @attention-mechanism).
+
+**Multi-head attention.** Instead of one attention with $d$-dimensional channels, the block runs $h$ heads in parallel, each with its own projections $W^{Q}_{i}, W^{K}_{i}, W^{V}_{i}$ and narrow dimension $d_k = d_v = d/h$ ($h = 8$ in the original paper):
+$$\mathrm{head}_i = \mathrm{Attention}(\tilde{X} W^{Q}_{i},\, \tilde{X} W^{K}_{i},\, \tilde{X} W^{V}_{i}), \qquad \mathrm{MHA}(\tilde{X}) = \big[\mathrm{head}_1; \dots; \mathrm{head}_h\big]\, W^{O},$$
+with the concatenation mixed back to width $d$ by $W^{O} \in \mathbb{R}^{d \times d}$. Each head can attend by a different pattern — one tracking syntactic dependencies, another local adjacency, another coreference — see @multi-head-attention for the full treatment.
+
+**The position-wise feed-forward network.** The second sublayer applies, identically and independently at each position, a two-layer MLP
+$$\mathrm{FFN}(x) \;=\; \max(0,\; x W_1 + b_1)\, W_2 + b_2, \qquad W_1 \in \mathbb{R}^{d \times d_{ff}},\; W_2 \in \mathbb{R}^{d_{ff} \times d},$$
+with hidden width $d_{ff} = 4d$ in the original. This sublayer holds the majority of the block's parameters (see the cost accounting below). The original used ReLU; later practice replaced it with GELU or gated linear-unit variants (Shazeer's 2020 GLU study — filed at the activation-functions branch — found gated variants reliably a small step better). Whatever the activation, the shape is constant: a per-position, temporary widening of the residual stream.
+
+**Add & norm.** Each sublayer writes its result back into the residual stream through a skip connection followed by layer normalization (see @layer-normalization, where $\mathrm{LN}(x) = \gamma \odot \frac{x - \mu}{\sigma} + \beta$ normalizes across the $d$ features of a single position). The placement of LN is the most consequential wiring decision in the block:
+
+- **Post-LN (original):** normalization *after* addition — $x_{l+1} = \mathrm{LN}\bigl(x_l + \mathrm{Sublayer}(x_l)\bigr)$.
+- **Pre-LN (modern default):** normalization *inside* the branch, before it is added — $x_{l+1} = x_l + \mathrm{Sublayer}\bigl(\mathrm{LN}(x_l)\bigr)$.
+
+**Why the placement matters.** In Post-LN, every layer's output passes through an LN whose scale is not part of the residual path, so the network depends *heavily* on each layer's residual branch; Liu et al. (2020) showed this creates an amplification effect — a small parameter perturbation changes the model output by an amount that grows like $O(N)$ in depth $N$ — whereas for Pre-LN the perturbation grows only like $O(\log N)$. The practical consequence: Post-LN Transformers are notoriously hard to train. Plain SGD fails on them; even Adam diverges unless the learning rate is **warmed up** over thousands of steps, and deep Post-LN stacks (18 layers, as in Liu et al.'s experiments) simply fail to converge without special initialization. Xiong et al. (2020) made the comparison systematic and showed why: in Pre-LN the gradients at the last layer are close in norm to the gradients at the first, training is stable without warmup, and the architecture tolerates much larger learning rates — while Post-LN, *if* successfully trained, can reach slightly better final accuracy at shallow depth. The optimization-theoretic reason warmup helps at all connects to the loss-landscape dynamics of the edge of stability (@edge-of-stability): during early training, gradient-descent dynamics on overparameterized networks progressively increase the largest-curvature direction until it hits the stability threshold of the learning rate; Post-LN amplifies exactly this fragility, so training must begin with small steps while the network "settles". Nearly every large modern model is Pre-LN (often with the cheaper RMSNorm, see @rmsnorm), trading a possible sliver of final accuracy for reliable trainability at scale.
+
+**The block and the stack.** One layer of the original decoder block is
+$$x' = x + \mathrm{MHA}\bigl(\mathrm{LN}(x)\bigr), \qquad x_{\text{out}} = x' + \mathrm{FFN}\bigl(\mathrm{LN}(x')\bigr) \qquad (\text{Pre-LN form}),$$
+and the model stacks $N$ identical such blocks (6 encoder and 6 decoder layers in the original; the dimension $d$ is constant throughout — the residual stream never changes width). On top of the final stream sits an output head: a linear map to the vocabulary and a softmax over tokens.
+
+![Data flow through a Pre-LN Transformer: embeddings, N blocks of LN-attention and LN-FFN branches added back to the residual stream, and the output head](diagram-transformer-data-flow.svg)
+
+*The residual stream runs straight through: each block reads it twice — attention mixes positions, the FFN transforms each position alone — and adds both results back at the $\oplus$ nodes, so $x \to x' \to x_{\text{out}}$ never changes width.*
+
+**The three attention types.** The original Transformer is a **sequence-to-sequence** model with two stacks — an **encoder** that reads the input and a **decoder** that produces the output — connected at every decoder layer by a third attention variant:
+
+1. *Encoder self-attention*: all positions see all positions ($n \times n$ full attention).
+2. *Decoder self-attention with causal masking*: position $i$ may only attend to positions $j \le i$. This is enforced by adding a mask $M$ with $M_{ij} = -\infty$ for $j > i$ to the attention logits before the softmax, which zeroes those weights:
+$$\mathrm{Attention}(Q,K,V) = \mathrm{softmax}\!\left(\frac{QK^{\top}}{\sqrt{d_k}} + M\right)V.$$
+The mask is what makes the decoder **autoregressive** — a prerequisite for generating left-to-right and for training on the next-token objective. Note the training-time subtlety: with the mask in place, all $n$ target positions are still computed in parallel (each position's output uses only its own past), so the decoder sees the whole training sequence in one forward pass yet never leaks the future.
+3. *Encoder-decoder cross-attention — the bridge*: queries come from the decoder's stream, keys and values from the encoder's final output. This is the only channel through which the input enters the decoder; every decoder layer re-consults the source representation through this sublayer.
+
+**Training objective.** The decoder is trained by **next-token prediction**: given a target sequence $y_1, \dots, y_n$ (shifted right by one position, with a start token), minimize the cross-entropy
+$$\mathcal{L}(\theta) \;=\; -\sum_{t=1}^{n} \log p_\theta\bigl(y_t \,\big|\, y_{<t},\, x\bigr),$$
+where $x$ is the source input (the original paper trained the whole model end-to-end for translation, with label smoothing on this objective). This objective — manufacture the next token from the past — is the engine of the entire modern LLM stack; its full treatment, including the decoder-only version, lives at @next-token-prediction in the foundation-models branch.
+
+**Honest cost accounting.** For a sequence of $n$ tokens and width $d$, one self-attention sublayer costs:
+
+- **Attention: quadratic in $n$.** Computing $QK^{\top}$ and the softmax-weighted sum costs $O(n^2 d)$ time and $O(n^2)$ memory for the score matrix, plus $O(n d^2)$ for the projections. The $n^2$ pairs of positions are the price of the constant path length — every token reads every token.
+- **FFN: linear in $n$, quadratic in $d$.** The FFN costs $O(n \cdot d \cdot d_{ff}) = O(n d^2)$ — linear in sequence length, and with $d_{ff} = 4d$ it dominates the parameter count: attention projections hold $\approx 4d^2$ parameters, the FFN $\approx 8d^2$.
+
+At the original 2017 scale ($n \approx 50$ translation sentences), the two terms are comparable; at today's long-context scales ($n$ in the tens of thousands), the quadratic attention term dominates completely — both training memory and, at inference, the **key-value cache**, which stores the past keys and values for each generated token and grows to $O(n)$ per layer. This quadratic wall is the defining limitation of the architecture; the entire efficient-attention family (@efficient-attention — FlashAttention's exact-memory reuse, sparse and sliding-window masks, linear/kernel attention) exists to push it, and the positional-encoding choices interact with it through length extrapolation.
+
+## In context
+
+The Transformer did not appear from nothing: it is the endpoint of the sequence-to-sequence program (@seq2seq-rnns) and of the attention mechanism itself. Sutskever et al.'s (2014) encoder-decoder RNNs had shown the seq2seq shape but funnelled everything through fixed-size vectors; Bahdanau et al.'s (2015) additive attention let the decoder look back at all source states — both works are filed at the family level — and Gehring et al.'s ConvS2S (2017, filed at the encoder-decoder-pattern node) showed a non-recurrent stack could compete. Vaswani et al.'s step was to remove the recurrence and let attention do *everything*; the Transformer thereby supersedes the recurrent architectures, which could neither parallelize training nor maintain long-range dependencies at scale.
+
+From this one block, three wirings grew, treated in the sibling grouping node @encoder-and-decoder-families: the encoder-only family (bidirectional, for understanding — BERT), the decoder-only family (causal, for generation — GPT; the lineage history is chronicled at @the-gpt-lineage in the foundation-models branch), and the original encoder-decoder topology for conditional generation (machine translation; later T5). A striking empirical footnote: Narang et al. (2021) re-tested dozens of proposed modifications of the block in a shared controlled setting and found that almost none transfer — evidence that the original recipe is close to a local optimum, and that reported gains often live in implementation details rather than the architecture.
+
+The block also travels: everything is a token sequence, so the same architecture ingests image patches (@vision-transformer and the wider @transformers-beyond-text branch), audio, protein sequences, and source code — with the positional encoding swapped to suit the geometry of each modality.
+
+## Further reading
+
+The defining works live in `_literature/`: Xiong et al. (2020) and Wang et al. (2019) — the two papers that established the Pre-LN rewrite and its training-stability consequence; Liu et al. (2020) on why the original Post-LN block is hard to train at depth; Ott et al. (2018), the study that first scaled the original model up with large-batch, low-precision training; Narang et al. (2021) on which Transformer modifications actually transfer; and Elhage et al. (2021), the mathematical framework for thinking about the residual stream. Vaswani et al.'s *Attention Is All You Need* (2017) itself is filed at the family level.

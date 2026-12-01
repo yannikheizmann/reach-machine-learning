@@ -1,0 +1,42 @@
+---
+id: deep-ensembles
+---
+# Deep Ensembles
+
+## What it is
+
+The most effective uncertainty quantification method in deep learning is also the most primitive: train several networks independently — different random seeds, nothing else changed — and average their predictions. The spread between the members' answers is the model's epistemic uncertainty; the mixture of their predictive distributions is a better-calibrated forecast than any single member. Lakshminarayanan, Pritzel and Blundell's 2017 paper (*Simple and Scalable Predictive Uncertainty Estimation using Deep Ensembles*) framed this precisely as a **non**-Bayesian baseline meant to embarrass the Bayesian-inference machinery of the time — and it did: on calibration, out-of-distribution detection, and shifted-data robustness, the ensemble of five independently trained networks beat the approximate posteriors it was meant to expose. A decade of benchmarks has kept it at or near the top of the uncertainty leaderboard, at the price of training $M$ models instead of one.
+
+## The idea
+
+Why should merely re-running the training pipeline with a different seed produce wisdom? Because deep loss surfaces are riddled with many *different* good solutions: two networks trained from two seeds land in two different basins and interpolate differently everywhere except on the training data itself. Where the training data is dense, the members are forced to agree (the data pins them down); where data is sparse or absent, nothing forces agreement — the members each extrapolate according to their basin's quirks, and the disagreement is exactly the epistemic uncertainty of the parent node's taxonomy. Averaging turns the collection into a mixture model: near data, a sharp distribution; far from data, a smear of disagreeing members. Two design choices make this work. Each member is trained with the negative log-likelihood rather than a point loss, so each one *must* output an honest noise model (aleatoric uncertainty) — ensembles of squared-loss networks do not work this way. And the diversity must be real: identical initialization would collapse the members into one; bootstrap resampling of the data is optional (Lakshminarayanan found random initialization alone sufficient), because random seeds already land in far-apart basins. The method's critics and defenders agree on the funny part: the thing that was supposed to lose to Bayesian model averaging *is* an approximate model average — over functions rather than weights — which is why the Bayesian deep-learning literature now benchmarks itself against it instead.
+
+## Formally
+
+Let $D = \{(x_i, y_i)\}_{i=1}^n$ and let $M$ be the ensemble size. For $m = 1, \dots, M$, train each network $f_{\theta_m}$ independently by minimizing the negative log-likelihood on $D$ (for regression, with a Gaussian head outputting mean $\mu_{\theta_m}(x)$ and variance $\sigma_{\theta_m}^2(x)$; for classification, with a softmax head). The **predictive distribution** is the uniform mixture
+$$
+\hat{p}(y \mid x) \;=\; \frac{1}{M} \sum_{m=1}^{M} p\bigl(y \mid x, \theta_m\bigr),
+$$
+and the ensemble's point prediction is its mean, $\bar{\mu}(x) = \frac{1}{M}\sum_m \mu_{\theta_m}(x)$ for regression.
+
+**The NLL decomposition.** The law of total variance splits the ensemble's predictive variance into the two kinds of uncertainty:
+$$
+\mathrm{Var}(y \mid x) \;=\; \underbrace{\frac{1}{M}\sum_{m=1}^{M} \sigma_{\theta_m}^2(x)}_{\text{aleatoric: mean learned noise}} \;+\; \underbrace{\frac{1}{M}\sum_{m=1}^{M}\bigl(\mu_{\theta_m}(x) - \bar{\mu}(x)\bigr)^2}_{\text{epistemic: member disagreement}},
+$$
+the ensemble edition of the Kendall–Gal decomposition (the sibling node derives the sample-based version). Both summands are read off directly at prediction time; no extra machinery is needed.
+
+**Why ensembles improve the NLL.** The mixture's log-likelihood obeys, by Jensen's inequality applied to the concave logarithm,
+$$
+\log \frac{1}{M}\sum_m p(y \mid x, \theta_m) \;\ge\; \frac{1}{M}\sum_m \log p(y \mid x, \theta_m),
+$$
+so the ensemble assigns to every observed outcome at least the *average* likelihood of its members — the mixture fits the data better than the average member, whenever the members disagree on anything. Since the NLL is a strictly proper scoring rule for the predictive density, a better NLL is a direct improvement in honest probabilistic forecasting, not just accuracy.
+
+**Why the members differ.** The random seeds are the entire randomization mechanism: independent initializations descend into genuinely different minima, and the loss-landscape literature explains both facts this node needs — that the minima are *far apart* (mode connectivity finds low-loss paths between them, but long ones), and that each basin generalizes differently. Fort, Hu and Lakshminarayanan's nested-landscape framework reads an ensemble as samples from different sub-level sets of the loss, which is why $M = 5$ independent networks already capture most of the achievable diversity while resampling the *data* adds little. For sequential decision problems where exploration must manufacture its own counterfactuals, Osband and colleagues add a random untrainable *prior function* to each member, $Q_m(x) = f_{\theta_m}(x) + p_m(x)$, restoring prior-driven diversity where zero-reward data cannot.
+
+## In context
+
+The classical lineage is the **Bagging** node of the classical-models family — variance reduction by averaging independently perturbed learners — and deep ensembles reuse exactly that logic with random initialization as the perturbation; the declared `reuses` edge records the debt. The loss-landscape explanation is imported from the training-and-optimization family's **Mode Connectivity** node (where Garipov and Draxler's papers are filed), and the NLL training objective is the strictly proper scoring rule of the **Losses as Negative Log-Likelihoods** node — both declared `reuses`. The relation to the probabilistic family's *Bayesian Deep Learning* is the field's most productive argument: that node holds the function-space reading of ensembles as approximate Bayesian model averages, the cold-posterior and reference-posterior studies (Wenzel, Izmailov) that both challenged and vindicated the ensemble, and Wilson and Izmailov's argument that averaging is *why* generalization works at all — the `informs` edge records that the ensemble result forced that entire debate into existence. Cheaper cousins appear in prose: snapshot ensembles (one training run, cyclic learning rates, snapshots as members) live with the cosine-decay node in training-and-optimization. The parent node's warning applies to this method with full force: ensembles are confidently wrong together on genuinely new regimes — member disagreement detects sparse data, not novel worlds, which is the whole point of the OOD-detection sibling.
+
+## Further reading
+
+The defining paper (Lakshminarayanan and colleagues, lakshminarayanan-2017-ensembles) is filed with the *Trustworthy Machine Learning* family-level library. In `_literature/` here: the nested-landscape analysis of what ensembles actually sample (fort-2019-nested) and the randomized-prior extension for sequential decisions (osband-2018-rpf).

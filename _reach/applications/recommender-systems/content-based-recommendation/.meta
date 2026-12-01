@@ -1,0 +1,161 @@
+---
+id: content-based-recommendation
+---
+# Content-Based and Hybrid
+
+## What it is
+
+Content-based recommendation is the other source of evidence:
+recommend an item because it *resembles* what the user already
+liked — same genre, same director, same keywords, same audio
+texture — using a *description of the items themselves* rather
+than the behavior of other users. Where collaborative filtering
+knows only "who touched what", a content-based system knows
+*what was touched*. In practice almost no production system is
+purely one or the other; they are **hybrids**, and the reason is
+structural: each method's weakness is exactly the other's
+strength.
+
+## The idea
+
+A content-based recommender is two components: an item
+**representation** — turn each item into a feature vector (TF-IDF
+over text, tags, image embeddings, audio features, metadata) —
+and a **profile model** that turns the user's history with such
+vectors into either a profile vector or a classifier. Everything
+here is classical supervised learning applied to a peculiar
+target: "would *this specific user* like *this specific item*".
+
+Why content alone is not enough: it can only recommend items
+similar to what you already consumed, so it systematically
+under-delivers *serendipity* — the surprising-but-wonderful pick
+that collaborative filtering finds through the tastes of
+strangers. It inherits every flaw of its features (two movies
+with identical synopses may be nothing alike), and it cannot
+distinguish "good" from "popular in your niche".
+
+Why collaborative filtering alone is not enough: it is blind to
+anything nobody has interacted with yet. A movie released one
+minute ago has no ratings, hence no similar users, hence no
+chance of being recommended — the **first-rater** problem, one
+face of the cold-start problem in this family. Content is
+available at birth: the item's text, image, and metadata exist
+before the first click.
+
+So the systems are combined, and Burke's taxonomy of hybrids is
+the standard vocabulary: **weighted** (blend both scores),
+**switching** (use content until enough interactions accumulate,
+then switch), **feature augmentation** (feed one model's output
+as features into the other — the classic example below),
+**cascade**, and others. Melville, Mooney and Nagarajan's
+content-boosted collaborative filtering is the cleanest worked
+example: run a content-based predictor over the whole catalog for
+every user, use its predictions to *fill in* the missing cells of
+the sparse rating matrix, then run collaborative filtering on the
+densified pseudo-matrix — CF now has an opinion about un-rated
+items, learned from their content.
+
+## Formally
+
+Let each item $i$ have a content vector $x_i \in \mathbb{R}^d$
+(following the encyclopedia's dataset notation, these are inputs
+— features — and the collaborative-filtering parent's $R$ and
+$K$ supply the labels).
+
+**Profile scoring.** The simplest content model is a linear
+profile over the user's positively rated items $L_u$:
+
+$$
+w_u \;=\; \frac{1}{|L_u|}\sum_{i \in L_u} r_{ui}\, x_i
+\in \mathbb{R}^d,
+\qquad
+\hat r_{ui} \;=\; w_u^{\!\top} x_i .
+$$
+
+With $x_i$ a TF-IDF vector, $w_u$ is literally the (rating-
+weighted) centroid of what the user liked, in keyword space —
+Rocchio relevance feedback, transplanted from information
+retrieval.
+
+**Classification view.** More generally, per-user content models
+are learned functions $f_\theta$ mapping item features to
+preference:
+
+$$
+\hat r_{ui} \;=\; f_\theta\bigl(x_i\bigr)
+\quad\text{trained on}\quad
+\{(x_j, r_{uj}) : (u,j) \in K\},
+$$
+
+one classifier per user, or — with user features concatenated to
+item features — a single model
+$\hat r_{ui} = f_\theta([x_u, x_i, x_c])$ that also reads
+context $x_c$ (time of day, device). Every supervised family in
+this encyclopedia has been tried here; Mooney and Roy's early
+book recommender used naive-Bayes text classification, and
+modern systems use gradient-boosted trees or deep encoders over
+multimodal item features.
+
+**Feature augmentation (content-boosted CF).** In Melville and
+colleagues' scheme the pseudo-rating replacing a missing cell is
+
+$$
+v_{ui} \;=\;
+\begin{cases}
+r_{ui} & \text{if } (u,i) \in K,\\
+c_{ui} & \text{otherwise},
+\end{cases}
+$$
+
+where $c_{ui}$ is the content-based model's prediction; the
+neighborhood or factorization method is then trained on the
+dense pseudo-matrix $V$ instead of the sparse $R$, with
+pseudo-predictions typically weighted down because they are
+noisier than real ratings.
+
+**Content-to-latent-factor regression.** The dominant *modern*
+hybrid is subtler and worth writing down because it is what
+makes the two-stage industrial architectures work: learn a map
+from content space to the collaborative latent space. With $q_i$
+the item's latent factor (from the matrix-factorization
+sibling), fit
+
+$$
+\min_{B}\; \sum_{i \in I_{\text{train}}}
+\|q_i - B x_i\|^2 + \lambda \|B\|_F^2 ,
+$$
+
+a ridge regression from content to taste-space. A brand-new item
+$i$ — zero interactions, hence no $q_i$ — immediately gets the
+plug-in estimate $\hat q_i = B x_i$ and is recommendable by the
+ordinary scoring rule, with cold-start error controlled by how
+predictable taste is from content. (The same trick serves new
+users: regress user factors on user-side features, or fall back
+to a demographic/popularity prior until interactions accrue.)
+
+## In context
+
+This node is the family's answer to the evidence question, and
+its downstream role is fixed by that: content-based machinery is
+the standard **fallback** when collaborative evidence is missing
+— new items, new users, sparse regions — which is why it keeps
+reappearing inside the cold-start node's remedies and inside the
+item towers of the two-stage architecture (whose item encoders
+are content-based models by construction). Within the wider
+encyclopedia, everything here is **feature engineering** applied
+to items — the declared edge — and the profile-scoring lineage is
+relevance feedback from **information retrieval**. Its
+competitor is the collaborative-filtering branch, and its
+combination with that branch is one of the few domains where
+hybridization is not a nicety but a structural necessity.
+
+## Further reading
+
+The defining works live in `_literature/`: Pazzani and Billsus's
+*Content-Based Recommendation Systems* (pazzani-2007-content), the
+standard survey of the approach and its user-modeling side;
+Burke's *Hybrid Recommender Systems* (burke-2002-hybrid), the
+taxonomy of combination strategies; and Melville, Mooney and
+Nagarajan's content-boosted collaborative filtering
+(melville-2002-contentboosted), the canonical feature-augmentation
+hybrid.

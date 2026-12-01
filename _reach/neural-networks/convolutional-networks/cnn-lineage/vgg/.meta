@@ -1,0 +1,49 @@
+---
+id: vgg
+---
+# VGG
+
+## What it is
+
+VGG is the family of convolutional networks from Oxford's Visual Geometry Group (Simonyan & Zisserman, 2014) that answered AlexNet with a single design decision pushed to its limit: use **only 3×3 convolutions**, stack them uniformly, and make depth the one dial you turn. With 11 to 19 layers of identical small convolutions — no 11×11 filters, no exotic parallel branches, no special cases — VGG was runner-up in the 2014 ImageNet challenge (7.3% top-5 for the ensemble, behind GoogLeNet's 6.7%, while winning the localization task) and then became, for several years, the standard substrate on which the rest of vision was built: its trunk was the feature extractor of choice for segmentation, detection, and style transfer. The idea it contributed is **uniform depth-stacking**: small filters, many layers, nothing else.
+
+## The idea
+
+AlexNet proved scale mattered, but its design mixed filter sizes (11×11, 5×5, 3×3), response normalization, and other special moves, so the result left a question open: was it the ingredients or the depth? VGG's bet was that almost nothing mattered except depth — and the cleanest way to test that is to delete everything and only vary depth.
+
+Why 3×3 specifically? Receptive-field arithmetic. A stack of small convolutions sees as far as one big one — two 3×3 layers have a 5×5 receptive field, three have a 7×7 one — but with three advantages: fewer parameters (a stack's parameter count grows linearly with depth, a big kernel's quadratically with its size); more nonlinearities between the seeing and the deciding (each extra layer inserts a ReLU, making the composed filter more expressive); and more of the input inside effective receptive fields rather than at the boundary. Meanwhile a 1×1 convolution — borrowed from Network in Network (Lin, Chen & Yan, 2014) — mixes channels without touching space, letting width grow as a separate axis. So the grammar became: within a block, channel count fixed, 3×3 convs repeated; between blocks, max-pool and double the channels.
+
+The cost of the demonstration was enormous by the standards of the day — most of VGG-16's 138 million parameters sit in the three fully connected layers at the top, a design leftover from LeNet that the very next networks deleted — and training required a bootstrapping trick (train the 11-layer version first, use it to initialize the deeper ones). But the point was made: a fixed, uniform, small-filter grammar scaled to 19 layers and matched or beat every hand-crafted alternative. The grammar survived: ResNet kept the 3×3 uniform stack and only changed how blocks are wired.
+
+## Formally
+
+**Receptive-field arithmetic.** A convolution with kernel $k$ and stride 1 grows the receptive field by $k-1$ per layer. Starting from the input, a stack of $m$ layers with kernel 3 (stride 1, padding 1) has receptive field
+$$r(m) \;=\; 2m + 1,$$
+by induction: $r(0) = 1$, and each layer adds $3-1 = 2$. So $m$ stacked 3×3 convolutions see exactly as far as one convolution with kernel $r(m)$ — e.g. three 3×3 layers cover a 7×7 window.
+
+**The parameter comparison.** A single convolution implementing that window on $C_{\mathrm{in}} \to C_{\mathrm{out}}$ channels has $r^2\, C_{\mathrm{in}} C_{\mathrm{out}}$ weights; the stack has $9m\, C_{\mathrm{in}} C_{\mathrm{out}}$. The ratio is
+$$\frac{9m}{(2m+1)^2} \;<\; 1 \qquad \text{for } m \ge 3$$
+($27/49 \approx 0.55$ at $m=3$), while inserting $m$ rather than 1 rectifier nonlinearities. A 1×1 convolution with $C_{\mathrm{in}} C_{\mathrm{out}}$ weights is the degenerate case: pure per-position channel mixing, no spatial extent.
+
+**The architecture.** All convolutions are 3×3, stride 1, pad 1; all pooling is 2×2 max-pool, stride 2. Five blocks with channel counts 64, 128, 256, 512, 512, followed by fully connected layers 4096–4096–1000 and softmax; input 224×224. The configurations differ only in depth:
+
+| config | conv layers | notable detail | params |
+|---|---|---|---|
+| A (VGG-11) | 8 | — | 133M |
+| B (VGG-13) | 10 | adds 1×1 layers | 133M |
+| D (VGG-16) | 13 | adds 1×1 layers | 138M |
+| E (VGG-19) | 16 | adds 1×1 layers | 144M |
+
+(Depth is counted as weighted conv + fully connected layers.) About 90% of the parameters — e.g. 123M of VGG-16's 138M — live in the three fully connected layers, and roughly 15.5 billion multiply–accumulates are spent per 224×224 image in VGG-16.
+
+**Training.** Multibatch momentum SGD (momentum 0.9), weight decay $5\times10^{-4}$, learning rate $10^{-2}$ decayed by $10$ on validation-error plateau; initialization was bootstrapped by pretraining the shallower configuration first and using it to initialize the deeper one (the extra layers randomly initialized). To fight scale overfitting, training images were rescaled to a target $S$ sampled per epoch from a range (256–512) rather than fixed — **scale jittering** — which trains the same filters to fire at many object scales.
+
+**The fully-convolutional trick.** Every fully connected layer is equivalent to a 1×1 convolution over its spatial input; converting a trained VGG this way lets the whole network slide over images of arbitrary size — the observation on which fully convolutional segmentation networks (and VGG's second life as a feature extractor) were built.
+
+## In context
+
+VGG follows AlexNet and is the same-family contemporary of GoogLeNet: two opposite answers to the same question, published within months of each other — VGG bet everything on uniform depth with tiny filters, GoogLeNet on multi-scale parallel modules with big-but-bottlenecked ones. Depth won over width, but VGG's own depth ceiling — plain 19-layer stacks were at the edge of trainability — was the problem ResNet solved, keeping VGG's 3×3 grammar inside each residual block. VGG's trunk then became the first great reusable backbone: fully convolutional networks segmented images on it, U-Net's contracting path follows its block structure, and the early transfer-learning measurements (DeCAF, R-CNN era) ran on it. The receptive-field arithmetic it popularized is a standard design tool, treated at the receptive-fields node; its heavy fully connected head is the design mistake later lineage members deleted in favor of global pooling.
+
+## Further reading
+
+The defining paper, Simonyan & Zisserman's *Very Deep Convolutional Networks for Large-Scale Image Recognition* (ICLR 2015), is filed at the neural-networks family level. This node's `_literature/` holds the contemporary evaluations of VGG as a feature extractor — Chatfield et al. (2014), which established the superiority of deep VGG features over shallow ones for transfer — and Springenberg et al. (2015), which pushed the minimalism further by removing pooling and max-pooling entirely.

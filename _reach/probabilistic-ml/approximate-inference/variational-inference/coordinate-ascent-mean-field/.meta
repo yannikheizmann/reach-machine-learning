@@ -1,0 +1,65 @@
+---
+id: coordinate-ascent-mean-field
+---
+# Mean-Field and Coordinate Ascent
+
+## What it is
+
+**Mean-field variational inference** is the classical algorithm of the variational line: assume the posterior can be approximated by a distribution in which *every* latent quantity is independent of every other, then find the best such approximation by *coordinate ascent* — optimizing one factor at a time, holding all others fixed, in a cycle until nothing improves. Each coordinate update has a closed form: the new factor for one variable is the *exponential of the average log-joint* over all the other variables. It is fast, it needs no gradient machinery, and its updates are exactly the EM algorithm with its point estimates softened into averages — which is why it became the workhorse of the topic-model era, fitting latent Dirichlet allocation to millions of documents.
+
+## The idea
+
+The one approximation doing all the work is the **mean-field factorization**: replace the true posterior — in which everything is typically correlated through the shared evidence of the data — by
+
+$$q(z) \;=\; \prod_{j=1}^{m} q_j(z_j),$$
+
+where $z = (z_1, \dots, z_m)$ are the latent quantities. The name comes from statistical physics, where the same move ("mean field theory") replaces a system of interacting particles by independent particles, each feeling the *average effect* of all the others — the interaction is not deleted, it is averaged. Machine learning inherited it from there: Peterson & Anderson's 1987 learning algorithm for neural networks is the usual landmark, and the Jordan school developed it into a general toolbox for graphical models in the 1990s.
+
+Once the family is fixed, maximizing the ELBO over this factorized family is a clean optimization problem, and the surprise is *how* clean: hold every factor but one fixed, and the optimal replacement for factor $j$ has a universal formula — exponentiate the expectation of the log of the joint distribution, averaging over all the *other* factors. No gradients, no line search: each coordinate update is exact. Cycle through the coordinates and the ELBO rises monotonically until a fixed point. This is the algorithm that fits Bayesian mixture models, LDA, and most conjugate-exponential models; and in the limit where the priors go flat, it literally *is* EM, with the E-step's responsibilities and M-step's parameter updates surviving as averaged versions of themselves.
+
+## Formally
+
+**The factorization and its variants.** Let the model be $p(x, z)$ with $z = (z_1, \dots, z_m)$ partitioned into blocks, and the mean-field family be $q(z) = \prod_j q_j(z_j)$ (any partitioning of the variables into blocks is allowed — "block mean field" keeps within-block correlations; the full factorization into scalar blocks is the classical choice, and the one whose family name is *the* mean-field approximation). The optimization problem is $\max_q \mathrm{ELBO}(q)$ over this family.
+
+**The coordinate-update equation.** Fix all factors but $q_j$, and collect everything in the ELBO that depends on $q_j$. Writing the ELBO of *The ELBO* node, $\mathrm{ELBO}(q) = \mathbb{E}_q[\log p(x, z)] + H(q)$, and using the factorization to split the entropy into a sum $H(q) = \sum_j H(q_j)$, the terms containing $q_j$ are
+
+$$
+\mathbb{E}_q[\log p(x, z)] + H(q_j)
+\;=\; \mathbb{E}_{q_j}\big[\, \mathbb{E}_{q_{-j}}[\log p(x, z)] \,\big] + H(q_j),
+$$
+
+where $q_{-j} = \prod_{k \neq j} q_k$. Define
+
+$$\log q_j^{*}(z_j) \;=\; \mathbb{E}_{q_{-j}}[\log p(x, z)] \;+\; \text{const}, \qquad \text{i.e.,} \qquad \boxed{\;q_j^{*}(z_j) \;\propto\; \exp\Big( \mathbb{E}_{q_{-j}}\big[\log p(x, z)\big] \Big)\;}$$
+
+with the constant fixed by normalization, $\log Z_j = \log \int \exp(\mathbb{E}_{q_{-j}}[\log p(x, z)])\, dz_j$. Substituting back, the ELBO decomposes over the coordinate as
+
+$$\mathrm{ELBO}(q) \;=\; -\, \mathrm{KL}\big(q_j \,\|\, q_j^{*}\big) \;+\; \text{const},$$
+
+where the constant absorbs everything not depending on $q_j$. So the update $q_j \leftarrow q_j^{*}$ is the *exact* maximizer over coordinate $j$ — coordinate ascent on the ELBO is coordinate descent on a sum of KL divergences, one per coordinate, and every step is closed-form. **Algorithm (CAVI):** initialize all factors (e.g., from the prior); repeat: for $j = 1, \dots, m$, set $q_j \leftarrow q_j^*$ (recomputing the expectations under the current values of the other factors); until the ELBO, which can be monitored exactly, stops increasing. The ELBO is guaranteed to rise monotonically and the iteration converges to a local optimum — *local* is the operative word.
+
+**The conjugate-exponential shortcut.** The formula above gives $q_j^*$ in the same exponential family as the model's conditionals whenever the model is in the conjugate-exponential class (Beal, 2003): the expectation $\mathbb{E}_{q_{-j}}[\log p(x,z)]$ is an inner product of the expected sufficient statistics with the natural parameters, so the optimal factor is the conditional's family with natural parameters equal to the averaged ones. This is what makes CAVI "just EM softened": each update reads off expected sufficient statistics instead of plug-in point estimates, and implementations can be automated family-by-family — variational message passing (Winn & Bishop, 2005) is exactly this observation turned into a message-passing protocol.
+
+**Worked example: the Bayesian Gaussian mixture.** Take a one-dimensional mixture with $K$ components (Bishop, 2006, §10.2, is the canonical treatment). Data: $x_{1:n}$; latent assignments $c_n \in \{1,\dots,K\}$ with $p(c_n = k \mid \pi) = \pi_k$; likelihood $p(x_n \mid c_n = k, \mu) = \mathcal{N}(x_n \mid \mu_k, \sigma^2)$ with known noise variance $\sigma^2$; priors $\pi \sim \mathrm{Dirichlet}(\alpha_0 \mathbf{1})$, $\mu_k \sim \mathcal{N}(m_0, \beta_0^{-1})$ independently. Mean-field factorization:
+
+$$q(c, \pi, \mu) \;=\; \Big(\prod_{n} q(c_n)\Big)\, q(\pi)\, \Big(\prod_{k=1}^K q(\mu_k)\Big).$$
+
+The three kinds of coordinate update follow directly from $q^* \propto \exp(\mathbb{E}_{q_{-\cdot}}[\log p])$:
+
+- **Assignments.** With $r_{nk} \triangleq q(c_n = k)$,
+$$\log r_{nk} \;=\; \mathbb{E}[\log \pi_k] \;-\; \frac{1}{2\sigma^2}\Big( (x_n - \mathbb{E}[\mu_k])^2 + \mathrm{Var}[\mu_k] \Big) + \text{const},$$
+where $\mathbb{E}[\log \pi_k] = \psi(\alpha_k) - \psi(\sum_k \alpha_k)$ is a digamma function. These are *responsibilities*, exactly the E-step's quantities — but computed against a distribution over $\mu$ (hence the added variance term) rather than a point estimate.
+- **Mixture weights.** $q^*(\pi) = \mathrm{Dirichlet}(\alpha_1, \dots, \alpha_K)$ with $\alpha_k = \alpha_0 + \sum_n r_{nk}$ — the prior plus *soft* counts.
+- **Component means.** $q^*(\mu_k) = \mathcal{N}(m_k, \beta_k^{-1})$ with precision $\beta_k = \beta_0 + \sum_n r_{nk}/\sigma^2$ and mean $m_k = \big(\beta_0 m_0 + \sum_n r_{nk} x_n / \sigma^2\big)/\beta_k$ — a precision-weighted average of prior and soft-assigned data.
+
+Cycling these updates is the CAVI algorithm for the mixture; as the prior concentrates ($\beta_0, \alpha_0 \to 0$), the updates collapse onto EM's responsibilities and M-step. The same pattern — conjugate update, expected statistics replacing point estimates — reproduces LDA's original variational fitting algorithm (Blei, Ng & Jordan, 2003) and the variational HMM.
+
+**Honest consequences.** Three failures are structural, not incidental. (1) *Variance underestimation:* the factorization severs the correlations the true posterior carries (here: $\mu_k$ and the $c_n$ are mutually informative), and the mode-seeking KL direction of the ELBO compounds this — the fitted $q$ is typically *over-confident*, often dramatically so. (2) *Local optima:* the ELBO is non-convex in the factors; mixtures can converge to assignments splitting or merging true components, and results depend on initialization. (3) *No diagnostics from the objective alone:* the ELBO's fixed-point value is a lower bound, but a high value does not certify that the approximation is close — unlike MCMC's asymptotic guarantees, only comparison against alternatives (or held-out bounds) gives evidence of quality. Structural remedies: *structured* (block) factorizations that keep chosen correlations, richer coordinate blocks, or the hybrid route — improved families plus the stochastic machinery of the next node.
+
+## In context
+
+This node is the classical heart of the variational line: it maximizes *The ELBO* under the strongest factorization assumption, and its closed-form updates are what the conjugate-exponential shortcut systematizes (Beal's thesis, in the ELBO node's library) and what variational message passing turns into a protocol (Winn & Bishop, 2005). Its updates generalize EM — the *The EM Algorithm* node's coordinate ascent becomes a special case — and its two flagship applications are declared elsewhere in the family: the *Gaussian Mixture Models* node (whose Bayesian fitting is the worked example above) and *Latent Dirichlet Allocation* (fitted at scale by exactly these updates). The mean-field idea itself descends from statistical physics (Peterson & Anderson, 1987; Parisi's *Statistical Field Theory* is the physics source), and its variance-blindness is what motivates both richer families (normalizing flows, in the family library) and the reverse-direction fit of *Expectation Propagation*; the scaling of this algorithm to streaming data is the subject of the sibling *Stochastic and Black-Box VI*.
+
+## Further reading
+
+The mean-field lineage — Peterson & Anderson's original learning algorithm, Waterhouse, MacKay & Robinson's mixtures-of-experts treatment, Saul, Jaakkola & Jordan's sigmoid-network theory, and Opper & Winther's expectation-consistent refinement — plus Winn & Bishop's message-passing implementation live in `_literature/`; Bishop's textbook treatment of the mixture example and the Blei et al. review are in the family library one level up.

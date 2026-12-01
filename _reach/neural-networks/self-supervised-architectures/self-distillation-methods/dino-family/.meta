@@ -1,0 +1,57 @@
+---
+id: dino-family
+---
+# DINO Family
+
+## What it is
+
+DINO ("self-**DI**stillation with **NO** labels", Caron, Touvron, Misra, Jégou, Bojanowski, and Joulin, ICCV 2021) is the architecture that made a network teach itself with no labels and no negative pairs: a student Vision Transformer learns to match the output distribution of a teacher network that is an exponential-moving average of the student, each looking at different crops of the same image. Its headline result was not a benchmark number but an *emergent property*: the teacher's self-attention maps, computed on the class token, segment foreground objects with no supervision of any kind — the network learned objectness merely from agreeing with its own averaged past. The line culminates in DINOv2 (Oquab et al., 2023; TMLR 2024), the recipe scaled to a curated 142-million-image dataset, which produces *frozen* visual features that rival supervised and language-supervised models across classification, segmentation, and depth estimation.
+
+## The idea
+
+DINO's chassis is BYOL's, rearranged. Two networks with identical architecture: a **student**, updated by gradient descent, and a **teacher**, updated as an exponential moving average (EMA) of the student's weights — the teacher never receives gradients. The teacher's weights lag the student's, so the targets it produces drift slowly, and this lag is itself an anti-collapse device inherited from the mean-teacher line (Tarvainen and Valpola, 2017, filed with the *Consistency Regularization* library in Learning Paradigms). Where BYOL asked the two branches to agree on an *embedding*, DINO asks the student to predict the teacher's *output distribution* — the softmax over features of the class token — and deletes BYOL's predictor entirely. The agreement target is stabilized by two teacher-side operations: **centering** (subtract a running mean of teacher outputs, so that no single output direction can dominate — a constant-output collapse is no longer optimal) and **sharpening** (divide by a low temperature before the softmax, so targets stay peaked — preventing the complementary collapse into a uniform distribution). The two operations are jointly necessary: sharpening alone pushes toward one-hot collapse, centering alone toward uniform collapse; together they leave only the real task — match the teacher on *content*.
+
+The asymmetry that replaces negatives has a second prong: **asymmetric cropping**. The teacher sees only two large *global* crops; the student sees those plus several small *local* crops. Matching a global view from local glimpses forces the student to discover that a local patch *belongs to* the same object as the global scene — an object-level correspondence signal that crops supply for free. The lineage leading here runs through clustering: DeepCluster (filed with the parent grouping) turned k-means assignments into pseudo-labels; SwAV (Caron et al., 2020) made clustering *online* through learned prototypes and introduced the multi-crop trick; DINO dissolved the prototypes, letting the teacher's output distribution play the role of the cluster assignment. What is left is pure self-distillation — the "NO labels" of the acronym.
+
+The emergent property deserves its own paragraph. Train a ViT with DINO and look at where the class token attends: the attention maps outline exactly the salient objects, as segmentation masks, without DINO ever being told what a mask is. ConvNets of the era showed no comparable phenomenon, and DINO's authors argued the property is tied to the transformer's lack of built-in image biases plus the self-supervision: the model is free to learn objectness because nothing in the architecture forces translation-invariant features. This, plus strong k-nearest-neighbor classification, made DINO the demonstration that self-supervised ViTs learn semantically organized features. DINOv2 then showed the recipe survives industrial scale: it combines DINO's class-token distillation with iBOT's masked-token prediction (iBOT is filed with *Masked Autoencoders*, its graft point to the masked-modeling family), trains on a curated web dataset (LVD-142M), and produces features good enough that downstream users *freeze* the encoder rather than fine-tune it.
+
+## Formally
+
+Both networks share the same architecture: a Vision Transformer backbone followed by a 3-layer MLP head with $\ell_2$-normalized output and a final softmax. Write $g_\theta$ for the student head output and $g_{\bar\theta}$ for the teacher's, where the student parameters $\theta$ are learned and the teacher parameters $\bar\theta$ follow
+$$
+\bar\theta \;\leftarrow\; \lambda\,\bar\theta + (1-\lambda)\,\theta,
+\qquad \lambda \in [0.996, 1] \text{ (cosine schedule)},
+$$
+and no gradient ever flows into the teacher.
+
+**Multi-crop.** Each image $x$ (unlabeled) yields a set of crops: two global views $v_1, v_2$ covering more than half the image each, and $N$ local views $w_1, \dots, w_N$ covering small regions. The teacher sees only the global views; the student sees all of them.
+
+**Teacher targets: centering and sharpening.** With a running mean vector $c$ (the **center**), the teacher's target distribution for global view $v$ is
+$$
+P_t(v) \;=\; \operatorname{softmax}\!\Big( \frac{g_{\bar\theta}(x^v) - c}{\tau_t} \Big),
+\qquad
+c \;\leftarrow\; m\,c + (1 - m)\cdot \tfrac{1}{B} \textstyle\sum_{b=1}^{B} g_{\bar\theta}(x_b),
+$$
+where $\tau_t$ is a *low* teacher temperature (sharpening), $m$ is a centering momentum, and $B$ is the batch size; the student uses a higher temperature $\tau_s$. Centering removes the mean component of teacher outputs (anti-one-hot), sharpening keeps the distribution peaked (anti-uniform): the pair blocks both constant-output collapses.
+
+**Objective.** The student's predicted distribution $P_s(u) = \operatorname{softmax}(g_\theta(x^u)/\tau_s)$ is trained by cross-entropy against the teacher's targets:
+$$
+\mathcal{L}(\theta)
+\;=\;
+-\sum_{v \in \{v_1, v_2\}}
+\;\sum_{u \in \{v_1, v_2, w_1, \dots, w_N\} \setminus \{v\}}
+P_t(v)^{\top} \log P_s(u).
+$$
+Every term pairs a teacher global view with a different student crop: global-to-global agreement plus local-to-global matching. The teacher's parameters then update by EMA, and the cycle repeats — the network bootstraps itself, with no labels, negatives, or reconstruction.
+
+**Emergent segmentation.** After training, the segmentation masks are read out for free: for a query location $q$, the mask on the input is $\operatorname{map}(q) = \sum\nolimits_{h \in \text{heads}} w_h \, A_{h}(q)$, where $A_h(q)$ is the self-attention from the class token to the patches in head $h$ and $w_h$ a learned scalar — trained *after* pretraining with a handful of labeled points, while the backbone stays frozen.
+
+**DINOv2 at scale.** DINOv2 keeps the chassis (EMA teacher, centering–sharpening, multi-crop) and adds iBOT's objective: the teacher's *patch-token* embeddings become targets for the student's masked patch positions, so class-level distillation and masked latent prediction run in the same run. Scaling comes from data curation — an automated pipeline deduplicates and selects 142 million web images (LVD-142M) — and from model scale up to ViT-g, yielding encoders whose frozen features transfer across classification, segmentation, and depth with no per-task fine-tuning.
+
+## In context
+
+DINO is where the self-distillation family's chassis meets the transformer era: the EMA teacher comes from BYOL (the SimSiam analysis of why such bootstrap works is filed with its library; the mean-teacher origin with the *Consistency Regularization* library in Learning Paradigms), and the multi-crop and output-distribution machinery comes from SwAV's clustering line (DeepCluster, filed with the parent grouping). The graft into masked modeling is iBOT — filed with *Masked Autoencoders* because it is masked *prediction*, but its teacher-side targets are pure DINO — and DINOv2 is the synthesis of the two. Within this branch, the sibling *I-JEPA* keeps DINO's teacher-student loop but replaces the crop-matching agreement with prediction of the teacher's latents at masked positions, and drops most augmentation invariance altogether. For downstream use, DINO's impact was twofold: the emergent segmentation made self-supervised ViTs the object of interpretability study, and DINOv2's frozen features made self-supervised pretraining a drop-in replacement for supervised feature extractors — the "pretrain once, freeze forever" operating mode that the I-JEPA/V-JEPA line pushes further into prediction territory.
+
+## Further reading
+
+`_literature/` carries the defining paper (Caron et al., 2021), the SwAV precursor it dissolved (Caron et al., 2020), and the scale-up DINOv2 (Oquab et al., TMLR 2024). The BYOL chassis and its analysis are filed with the *BYOL* library in the contrastive subtree, iBOT with the *Masked Autoencoders* library, and the clustering root DeepCluster with the parent grouping's library.

@@ -1,0 +1,59 @@
+---
+id: universal-approximation
+---
+# Universal Approximation
+
+## What it is
+
+The universal approximation theorem says that a neural network with just one hidden layer and enough hidden units can approximate any continuous function over a bounded region of input space, to any accuracy you demand. Stated for sigmoids by Cybenko, Hornik and co-workers and Funahashi in 1989 — the theoretical answer to the year-old backpropagation revival — and extended since to essentially every non-polynomial activation including ReLU, it is the field's existence guarantee: the hypothesis space of the multi-layer perceptron is not some narrow family of curves; it is (dense in) *everything* reasonable. The theorem is also the most misquoted result in machine learning, because it guarantees only that a good network *exists*. It says nothing about whether that network can be *found from data* (learnability, a statistical question) or *found by gradient descent* (trainability, an optimization question), and nothing about how many units the approximation needs. The width-versus-depth results sharpen the picture from the other side: for many functions, a shallow-but-wide network needs exponentially more units than a deep one — so "one hidden layer suffices" is true, and simultaneously beside the point.
+
+## The idea
+
+Why should stacked ridges and sigmoids be able to build anything? Intuition first for the rectifier: a single ReLU unit is a *hinge* — flat, then a ramp. Lay a few hinges side by side with different thresholds and add them: you get a piecewise-linear staircase that can trace any continuous curve on an interval, the way slats approximate a curved ceiling. Sigmoid units do the same with soft steps. In higher dimensions, each unit is a *ridge* — a soft or hard crease along a hyperplane — and a sum of ridges carves the input space into cells that can be shaped to follow any continuous surface. Cybenko's 1989 proof of the sigmoid case made this rigorous with a different, elegant instrument: if ridge combinations could *not* approximate everything, a separating-hyperplane-style duality argument (Hahn–Banach) would produce a nonzero signed measure that the sigmoids annihilate — and sigmoidal functions are too rich to be annihilated by anything nonzero.
+
+Two refinements give the theorem its modern meaning. First, *what width?* — the fine print everyone skips: the theorem holds in the limit of unbounded width, and the number of units a shallow network needs can be astronomical; Barron's 1993 analysis was the first to quantify when a *single hidden layer* is genuinely efficient (and when it is not). Second, *what about depth?* — the 2010s results (Telgarsky; Eldan–Shamir; Montúfar; Lu et al.) exhibit functions that shallow networks can only approximate with exponentially many units while modestly deep networks represent them compactly: the honest mathematical case for depth.
+
+## Formally
+
+**The statement (one hidden layer suffices).** Let $K \subset \mathbb{R}^d$ be compact, $C(K)$ the continuous functions on $K$ with the sup norm, and $\phi$ a continuous *non-polynomial* (the sharp condition of Leshno, Lin, Pinkus & Schocken, 1993; the original papers assumed sigmoidal $\phi$, e.g. $\phi(z) \to \{0,1\}$ as $z \to \mp\infty$). Then the ridge-combination sums
+
+$$g(x) \;=\; \sum_{j=1}^{N} v_j\, \phi\big(w_j^\top x + b_j\big) + v_0$$
+
+are dense in $C(K)$: for every $f \in C(K)$ and every $\varepsilon > 0$ there exist $N$ and parameters $\{v_j, w_j, b_j\}$ with
+
+$$\sup_{x \in K}\, \big| f(x) - g(x) \big| \;<\; \varepsilon.$$
+
+In network language: a one-hidden-layer network of the multi-layer perceptron's exact form ($z = W a + b$, then elementwise $\phi$) approximates any continuous function on a bounded set to any accuracy. This is precisely the density of the MLP's hypothesis space $\mathcal{H}$ — the formal statement of what "expressive enough" means, and the property on which its model-capacity discussion is anchored.
+
+*Proof sketch, sigmoid case (Cybenko 1989).* Suppose the sums are not dense in $C(K)$. Their closure is then a proper closed subspace, and by the Riesz representation + Hahn–Banach duality there exists a nonzero signed measure $\mu$ with $\int \phi(w^\top x + b) \, d\mu(x) = 0$ for every ridge direction and offset $(w, b)$. The lemma at the heart of the proof shows this is impossible for sigmoidal $\phi$: the family $\{x \mapsto \phi(w^\top x + b)\}$ is a *discriminatory* set — too rich to lie in the kernel of any nonzero measure (intuitively, its span contains approximate steps in every direction, and a measure annihilating all approximate steps in all directions must be zero). Contradiction; density follows. $\blacksquare$
+
+*The ReLU case.* Leshno et al.'s non-polynomial condition covers $\phi = \max(0, \cdot)$ at once; constructively, in one dimension a ReLU sum is piecewise linear with breakpoints at the units' thresholds $-b_j / w_j$, and piecewise-linear interpolation of a uniformly continuous $f$ on a fine enough mesh achieves any $\varepsilon$. In $d$ dimensions a ReLU network is a piecewise-affine map whose *linear regions* are the cells of a hyperplane arrangement: with enough hinges in enough directions, the cells tile $K$ arbitrarily finely, and the network can follow $f$'s variation within each cell. The geometry of these regions — how their count grows with width and depth — is the combinatorial backbone of the depth results below.
+
+**Width alone: the price of shallowness.** Barron (1993) quantified when one hidden layer is actually *cheap*. Call $C_f = \int \|\omega\| \, |\hat f(\omega)| \, d\omega$ the first Fourier moment of $f$ (finite for many smooth high-dimensional functions). Then some one-hidden-layer network with $N$ units achieves mean-squared error
+
+$$\mathcal{E}(N) \;\le\; \frac{C_f^2}{N},$$
+
+with *no dependence on the dimension $d$* in the rate — whereas every linear approximation method (fixed basis: polynomials, splines, wavelets, kernels of the classical kind) suffers a curse-of-dimensionality bound of order $N^{-2/d}$ on the same classes. The nonlinear ridge parameters $(w_j, b_j)$ let the network place its basis functions *where $f$ lives* instead of everywhere: that is the structural reason neural networks survive high dimensions that kill classical bases. But the constants still hide $C_f$, which can grow with dimension: the curse is softened, not repealed. And lower bounds (Barron's, and the approximation-theoretic account of Pinkus, 1999) confirm no one-hidden-layer scheme can beat rates of this order in general.
+
+**Depth alone: the exponential gap.** The complementary results exhibit functions for which shallowness is catastrophically expensive.
+
+- *Telgarsky (2016):* for every $k$ there is a ReLU network with $\Theta(k^3)$ layers and constant width — built by composing and squaring a simple oscillatory "triangle-wave" piece — that no network with $O(k)$ layers can approximate within a constant unless it has $2^{\Omega(k)}$ nodes. Depth composes cheap oscillations; shallowness must buy every wiggle with a separate unit.
+- *Eldan & Shamir (2015):* an analogous exponential separation for more general activations, via a radial "correlated Gaussians" construction — even a small depth deficit costs exponential width.
+- *Montúfar et al. (2014):* a ReLU network with $L$ layers of $n$ units can induce $\Omega\big((n/d)^{L-1}\big)$ linear regions — a count exponential in depth — while a shallow network with the same total number of units has far fewer; deep networks carve input space combinatorially more finely.
+- *Lu et al. (2017):* the converse for width: any ReLU network (any width, any depth) can be approximated arbitrarily well by a network whose width never exceeds $n_{\text{in}} + n_{\text{out}}$ — with, granted, possibly enormous depth. Unbounded width is never *necessary*; unbounded depth is the variable that carries the expressive load.
+
+**The honest reading: existence ≠ learnability ≠ trainability.** Universal approximation is an *existence* statement about the hypothesis space, and it is the weakest of the three properties a learner needs.
+
+1. *Existence (approximation):* some parameter setting $\theta^\star$ realizes a good approximation. The theorem gives no construction of $\theta^\star$, no bound on $N$ in terms of *findable* quantities, and for Barron-type rates the required width can still be huge in practice.
+2. *Learnability (statistics):* even granted the approximation error $\to 0$ with width, a learner sees only $n$ samples and must pay an estimation error that *grows* with the class's complexity (its capacity, VC-type or Rademacher-type quantities — the learning-theory branch). A dense class can approximate everything and still be unlearnable at any realistic sample size; the generalization question is entirely orthogonal to density.
+3. *Trainability (optimization):* the loss surface over $\theta$ is non-convex, and the theorem's $\theta^\star$ may be unreachable by gradient descent from any practical initialization — the field's modern theory of why deep nets *nevertheless* train (overparameterization regimes, the neural tangent kernel, implicit bias) is precisely the study of the gap the theorem leaves open.
+
+Reading the theorem as "neural networks can learn anything" concatenates all three errors. What it legitimately licenses is weaker and still foundational: *the architecture is not the bottleneck* — there is no continuous function that a big-enough network *cannot represent*. The remaining chapters of the field — generalization theory and optimization dynamics — are about finding, from data, the approximant this theorem knows exists.
+
+## In context
+
+This node is the expressivity counterpart of the multi-layer perceptron's capacity discussion: the MLP entry introduces $\mathcal{H}$, this one states its density and its price. It anchors the model-capacity entry (approximation error is one term of the error decomposition, and the Fourier-moment analysis is the cleanest dimension-aware capacity statement), and it informs the inductive-bias discussion — the width-versus-depth gap is the mathematical core of why architecture choice is a bias, not just a size. The findability gap is owned elsewhere: generalization by the learning-theory family (and its modern overparameterization puzzle), training dynamics by the training-and-optimization family, with the neural-tangent-kernel entry describing the regime where trainability becomes provable. In reinforcement learning, the theorem is the license for neural function approximation over states (the function-approximation-in-rl entry), where it transfers with the same caveat: representability of the value function was never the obstacle. The founding papers — Cybenko, Funahashi, Barron, Leshno et al., Telgarsky, Lu et al., Montúfar et al., and Pinkus's survey — live in this node's library; Hornik, Stinchcombe & White (1989), the parallel founding statement, is filed in the training family's library.
+
+## Further reading
+
+One line: Cybenko (1989) and Barron (1993) are the founding and the quantitative papers, Telgarsky (2016) the depth-separation standard — the full library is in `_literature/`.

@@ -1,0 +1,55 @@
+---
+id: online-learning
+---
+# Online Learning
+
+## What it is
+
+Most of this encyclopedia's settings assume a dataset, gathered in advance, drawn independently from a fixed world. **Online learning** drops all three assumptions. The data arrive *one at a time*, in a fixed order that cannot be revisited: the learner sees an example, commits to a prediction, is told the truth (or is graded), moves on to the next example, and never gets to batch anything. There may be no underlying distribution at all — the sequence can be arbitrary, even chosen by an adversary watching the learner's previous answers. The learner's performance is measured not by accuracy on a final exam but by **regret**: how much worse the learner did, over the whole sequence, than the best single strategy would have done with hindsight. The goal is to have provably *no regret* — to end up nearly as good as the best fixed competitor, whatever data the world throws.
+
+This is not a corner case; it is the mathematics underneath everyday practice. Every pass of stochastic gradient descent over training data is an online algorithm run in reverse service of a batch goal (the online-to-batch bridge below). Every recommendation system, spam filter, and market trader that must decide *today*, using what it knows so far, is an online learner. And the guarantees are honest in a way batch guarantees are not: no distributional assumption means no assumption to violate when the world drifts.
+
+## The idea
+
+Suppose you must predict the weather every morning, and each evening you learn how wrong you were. You cannot wait for a year of data before forming an opinion — you must act daily, from day one. Whom should you compare yourself against? Not against perfection (unknowable), and not against a model of a stochastic climate (maybe there is no stable climate). The fair and achievable target: the best *fixed forecasting rule* in your chosen repertoire, chosen with the benefit of hindsight after seeing the whole year. If your average daily error converges to that rule's average error, you have lost nothing by having to decide online — whatever the actual weather was. That gap is **regret**, and the design of algorithms whose average regret vanishes is the field's core business.
+
+The genre has three classic lineages. The **stochastic lineage** begins with Robbins and Monro's stochastic approximation (1951): estimate a quantity from a stream of noisy observations, updating after each one — the ancestor of every incremental algorithm since. The **mistake-bound lineage** comes from machine learning's early days: the perceptron (1958) and Littlestone's Winnow (1988) learn linear thresholds one example at a time, with bounds on the *number of mistakes ever made*, no distributional assumptions needed. The **aggregation lineage** asks how to combine the predictions of a pool of *experts* who each claim to know the answer: Vovk (1990) and Littlestone and Warmuth (1994) discovered that keeping a weighted average, multiplicatively down-weighting experts when they err, tracks the best expert with regret growing only like $\sqrt{T \log N}$ — logarithmic in the number of experts $N$ — a guarantee so strong it later produced AdaBoost and the whole boosting family.
+
+The unifying modern abstraction is **online convex optimization** (Zinkevich 2003; Hazan 2016): at each round the learner picks a point $\theta_t$, the adversary reveals a convex loss function $\ell_t$, the learner pays $\ell_t(\theta_t)$, and updates. Almost everything above is an instance, and one tiny algorithm — follow the (projected) gradient — solves the general problem with $\sqrt{T}$ regret. Its mini-batch cousin is exactly stochastic gradient descent, which is why the theory of online learning and the practice of training deep networks share a spine.
+
+Two remarks give the setting its character. First, **no-regret is robust**: the adversary may adapt to the learner's past plays, so the guarantee covers drifting, non-stationary, even hostile data sources — this is what makes online learning the natural paradigm for a changing world. Second, the learner's actions may or may not influence future data. If they do, the setting becomes sequential decision-making — the reinforcement learning paradigm; if the learner only receives partial feedback (it sees only the payoff of its chosen action, not of the alternatives), it is the bandit problem, which is why bandits sit between online learning and RL as the bridge case.
+
+## Formally
+
+The protocol fixes everything except the data. At each round $t = 1, \dots, T$:
+
+1. the learner observes $x_t \in \mathcal{X}$ (or nothing at all),
+2. the learner produces a prediction or a parameter $\theta_t \in \Theta$ — a member of the hypothesis space $\mathcal{H} = \{f_\theta : \theta \in \Theta\}$,
+3. the adversary reveals a loss $\ell_t : \Theta \to \mathbb{R}$ (typically $\ell_t(\theta) = \ell(f_\theta(x_t), y_t)$ for the revealed label $y_t$),
+4. the learner suffers $\ell_t(\theta_t)$ and updates.
+
+The sequence $(x_t, y_t)_{t=1}^T$ is arbitrary: no i.i.d. assumption, no fixed distribution $\mathcal{D}$ — the essential contrast with the batch setting, where $D = \{(x_i, y_i)\}_{i=1}^n$ is sampled once from $\mathcal{D}$ and the question is generalization from $D$ to $\mathcal{D}$. Online, there is no $D$ to generalize to; performance *is* the sequence.
+
+**Regret** is the cumulative price of not having known the best fixed competitor in advance:
+$$ \mathrm{Regret}_T \;=\; \sum_{t=1}^{T} \ell_t(\theta_t) \;-\; \min_{\theta \in \Theta}\, \sum_{t=1}^{T} \ell_t(\theta). $$
+A learner is **no-regret** if $\mathrm{Regret}_T / T \to 0$; the classical benchmark results are $\mathrm{Regret}_T = O(\sqrt{T})$ for general convex losses (order-optimal), $O(\log T)$ for strongly convex losses, and $O(\sqrt{T \log N})$ for predicting as well as the best of $N$ experts.
+
+The workhorse algorithm is **online gradient descent**: after each reveal, step along the (negative) loss gradient, projected onto $\Theta$,
+$$ \theta_{t+1} \;=\; \Pi_\Theta\!\bigl(\theta_t - \eta_t\, \nabla \ell_t(\theta_t)\bigr), $$
+with learning rate $\eta_t$. For convex losses, the choice $\eta \asymp 1/\sqrt{T}$ gives $\mathrm{Regret}_T \leq G R \sqrt{T}$ where $R$ is the radius of $\Theta$ and $G$ bounds the gradients — a guarantee that holds for *every* sequence, however adversarial. Specialized to squared losses this is stochastic gradient descent; with the loss coming from sampled labeled examples, it is precisely how deep networks are trained, one mini-batch at a time.
+
+**Online-to-batch.** The bridge back to statistics: suppose the examples *are* i.i.d. after all, drawn from some $\mathcal{D}$, and the online learner's average regret is $r_T = \mathrm{Regret}_T / T$. Averaging the iterates $\bar{\theta} = \tfrac{1}{T}\sum_t \theta_t$ produces a batch model whose risk is within $O(r_T)$ of the best hypothesis in $\mathcal{H}$, with high probability:
+$$ R(\bar\theta) \;\leq\; \min_{\theta \in \Theta} R(\theta) \;+\; O\!\left(\tfrac{\mathrm{Regret}_T}{T}\right). $$
+Since regret rates are typically $\sqrt{T}$-type, online methods inherit the statistical optimality of the best batch procedures — one theorem explaining why an inherently sequential algorithm (SGD) is also a statistically sound learner. The careful statement — uniform averages, high-probability versions, and the role of the loss's convexity — is the business of the online-to-batch node in the learning-theory family.
+
+**Partial feedback and drift.** Two extensions mark the boundary of the paradigm. If after choosing an action the learner observes only that action's payoff (never the counterfactual), the problem is a bandit; the same regret target survives, with weaker feedback, and the bandit algorithms build directly on no-regret methods. If the world changes over time — concept drift — the fixed-competitor regret target can be relaxed to the best *sequence* of a bounded number of competitors, which is how the theory formalizes "keep up with a changing world" without ever assuming a model of the change.
+
+## In context
+
+Inside the *Learning Paradigms* family this node is the paradigm of **sequential experience under no distributional promises**: data comes in an order, decisions are forced, regret replaces risk. Its mathematical depth, however, lives in a dedicated group of the learning-theory branch — *Online Learning Theory* — whose children develop the machinery this node only states: *Regret* (the performance measure itself), *Online Convex Optimization* (the unifying abstraction and its algorithms), *The Mistake-Bound Model* (the classic combinatorial guarantee), *Learning with Expert Advice* (the aggregation lineage), and *Online-to-Batch Conversion* (the bridge to statistics). The survey of Shalev-Shwartz (2012, filed in the family library) is the standard reference tying these strands together.
+
+The neighbors matter as much as the node. **Reinforcement learning** is the sibling paradigm in which the learner's actions influence the data it will see; online learning with neutral data is the limiting case, and the bandit setting — partial feedback, self-influenced data, no state — is the exact bridge, claimed by both branches. **Continual learning** is online learning where the *forgetting* of old tasks is the explicit enemy — the order-sensitivity that pure regret analysis ignores becomes the whole problem. **Stochastic gradient descent** (training-and-optimization branch) is the practical child: mini-batch training is an online algorithm run inside a batch objective, and its modern variants — AdaGrad and its successors — are per-coordinate online learners. In deployment, the paradigm's guarantee is the one that matters when inputs drift: the concept-drift node in the practice branch covers the applied side, with the survey by Gama et al. (2014, filed there) cataloguing how real systems detect and adapt to a moving world.
+
+## Further reading
+
+The defining and survey works live in `_literature/`: Robbins and Monro's stochastic approximation (the origin of the sequential-update idea), Littlestone's Winnow (mistake bounds), Vovk's aggregation strategies and Zinkevich's online convex programming (the two founding moves of no-regret theory), Hazan's monograph on online convex optimization, and Hoi et al.'s comprehensive survey of the modern field.

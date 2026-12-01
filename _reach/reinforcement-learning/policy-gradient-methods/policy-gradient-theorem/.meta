@@ -1,0 +1,245 @@
+---
+id: policy-gradient-theorem
+---
+# The Policy Gradient Theorem
+
+## What it is
+
+The foundational result of direct policy search: the gradient of the
+expected return with respect to the policy's parameters can be written
+as an expectation, over the policy's own trajectories, of a product of
+two things the agent can actually compute or sample — the derivative
+of the *log-probability of the action taken*,
+$\nabla_\theta \log \pi_\theta(a \mid s)$, and a *weight* scoring the
+action's consequence, $Q^\pi(s, a)$. No derivative of the
+environment's dynamics appears anywhere in the expression. The theorem
+(Sutton, McAllester, Singh and Mansour, 1999; contemporaneously and
+independently in the actor-critic analysis of Konda and Tsitsiklis,
+1999) is the mathematical warrant for the whole policy-gradient family:
+it says that optimizing behavior by interacting, sampling, and
+ascending is not a heuristic but an exact gradient method — the
+environment may stay a black box.
+
+## The idea
+
+The objective $J(\theta) = \mathbb{E}[G_t]$ depends on $\theta$ in two
+places. Obviously $\theta$ shapes *what the policy does in each state*.
+Less obviously, $\theta$ also shapes *which states the agent visits*:
+change the policy and the whole trajectory of the episode changes. A
+naive attempt to differentiate $J$ therefore seems to require knowing
+how the world responds to every action — the transition probabilities
+that model-free RL explicitly refuses to learn. This looks fatal. It
+is not, because of one identity: the **likelihood-ratio** (or
+**score-function**) trick. The probability of a whole trajectory is a
+product — the policy's action probabilities times the environment's
+transition probabilities — and the environment's factors do not
+involve $\theta$ at all. In logarithms, the environment simply
+cancels, and the derivative of the trajectory probability reduces to a
+sum of derivatives of the policy's own log-probabilities, each one
+computable by backpropagation through the agent's own network.
+
+What remains is to decide *what multiplies* those derivatives. The
+theorem's answer: the action's value, $Q^\pi(s,a)$ — how good the
+consequences of that action are, on average, under the current policy.
+Crucially, the weight enters *linearly* and is never itself
+differentiated. That single structural fact is the source of the
+family's flexibility: any sample-based stand-in for $Q^\pi$ whose
+conditional expectation is right (a Monte-Carlo return, a bootstrapped
+value estimate) keeps the estimator unbiased, and any
+action-independent quantity (a baseline) can be subtracted from the
+weight for free. The score $\nabla_\theta \log \pi_\theta$ is the same
+object that maximum likelihood estimation climbs — the theorem is,
+at bottom, the observation that RL can be run as maximum likelihood on
+"good" trajectories.
+
+## Formally
+
+**Setting.** An episodic MDP in the branch's notation: states $s$,
+actions $a$ ($a$ denotes an action — the RL family's established
+departure from this project's network-activation use of the letter),
+transition and reward kernel $p(s', r \mid s, a)$, discount
+$\gamma \in [0,1)$, and the return
+$G_t = \sum_{k \ge 0} \gamma^k r_{t+1+k}$ of the rewards-returns node.
+The policy $\pi_\theta(a \mid s)$ is differentiable in $\theta$
+wherever $\pi_\theta(a \mid s) > 0$, and the family of policies has
+$\theta$-invariant support (which actions have positive probability
+does not change with $\theta$). Let $s_0$ be drawn from a fixed start
+distribution and define
+$$J(\theta) \;=\; \mathbb{E}_{s_0}\big[v_\pi(s_0)\big],$$
+with $v_\pi(s) = \mathbb{E}_\pi[G_t \mid s_t = s]$ and
+$q_\pi(s,a) = \mathbb{E}_\pi[G_t \mid s_t = s, a_t = a]$ the value
+functions of the value-functions node.
+
+**The score-function identity.** For any distribution $p_\theta(x)$
+with $\theta$-invariant support and any integrable $f$,
+
+$$\nabla_\theta\, \mathbb{E}_{x \sim p_\theta}[f(x)]
+\;=\; \mathbb{E}_{x \sim p_\theta}\big[f(x)\,\nabla_\theta \log p_\theta(x)\big],$$
+
+because
+$\nabla_\theta \int p_\theta f = \int (\nabla_\theta p_\theta) f
+= \int p_\theta (\nabla_\theta \log p_\theta) f$, differentiating under
+the integral. The quantity $\nabla_\theta \log p_\theta$ is the
+**score** — the very object maximum likelihood estimation sets to
+zero; here it is reused, with $f$ a *consequence* rather than a
+likelihood, as a gradient estimator through randomness that cannot be
+differentiated through. The identity is the founding tool of
+simulation-based sensitivity analysis (Glynn, 1990, in this node's
+`_literature/`), and the two standard uses of it in machine learning
+are exactly the two branches of this encyclopedia that meet here: this
+one, and the pathwise/reparameterization estimator of the
+probabilistic-ML family (their comparison below).
+
+**Trajectories as samples.** A whole episode
+$\tau = (s_0, a_0, s_1, a_1, \dots)$ is a single sample from a
+distribution whose density factorizes:
+$$P_\theta(\tau) \;=\; d_0(s_0) \prod_{t} \pi_\theta(a_t \mid s_t)\,
+p(s_{t+1} \mid s_t, a_t),$$
+where $d_0$ is the start distribution and the environment's
+transition densities are $\theta$-free. Hence
+$$\nabla_\theta \log P_\theta(\tau) \;=\; \sum_t
+\nabla_\theta \log \pi_\theta(a_t \mid s_t):$$
+the environment drops out of the log-derivative entirely. Applying the
+score-function identity with $f(\tau) = \sum_t \gamma^t r_{t+1}$ gives
+an *unbiased, trajectory-level* gradient estimator — REINFORCE in its
+crudest form. The theorem's contribution is the sharper, per-step form.
+
+**The theorem, derived.** Differentiate the state value. Using
+$v_\pi(s) = \sum_a \pi_\theta(a \mid s)\, q_\pi(s,a)$, the product rule
+splits the derivative into a *direct* part (the policy's probabilities
+in state $s$ move) and an *indirect* part (the values behind those
+probabilities move, because the policy is different everywhere
+downstream):
+
+$$\nabla_\theta v_\pi(s) \;=\; \underbrace{\sum_a
+\nabla_\theta \pi_\theta(a \mid s)\, q_\pi(s,a)}_{\text{direct}}
+\;+\; \sum_a \pi_\theta(a \mid s) \sum_{s'} p(s' \mid s,a)\,
+\nabla_\theta v_\pi(s').$$
+
+The indirect term looks like exactly the trouble promised: a
+differentiated value, propagating through the environment's
+transitions. Now unroll it. Since the one-step reward is $\theta$-free
+and the dynamics density $p(s' \mid s, a)$ is $\theta$-free,
+$\nabla_\theta q_\pi(s,a) = \mathbb{E}_{s'}[\nabla_\theta v_\pi(s')
+\mid s, a]$, so the indirect term is
+$\mathbb{E}_{s_1}[\nabla_\theta v_\pi(s_1)]$ — the same object one
+step later. Taking the expectation over the start state and recursing
+$t$ times,
+
+$$\nabla_\theta J \;=\; \sum_{t \ge 0}
+\mathbb{E}_{s_t \sim \pi}\!\left[\,\sum_a
+\nabla_\theta \pi_\theta(a \mid s_t)\, q_\pi(s_t, a)\,\right].$$
+
+The indirect terms have not vanished — they have *telescoped into the
+expected number of visits to each state*. Collecting
+$d_\pi(s) = \sum_{t \ge 0} \Pr(s_t = s)$, the **(undiscounted)
+visitation measure** of the policy,
+
+$$\nabla_\theta J \;\propto\; \sum_s d_\pi(s) \sum_a
+\nabla_\theta \pi_\theta(a \mid s)\, Q^\pi(s,a),$$
+
+and, rewriting $\nabla_\theta \pi_\theta = \pi_\theta\,
+\nabla_\theta \log \pi_\theta$ and folding the action sum into an
+expectation over the policy's own sampling,
+
+$$\nabla_\theta J \;=\; \mathbb{E}_{\pi}\!\left[\sum_t
+\nabla_\theta \log \pi_\theta(a_t \mid s_t)\; Q^\pi(s_t, a_t)\right].$$
+
+This is the **policy gradient theorem**. Every symbol on the right is
+either differentiated through the agent's own differentiable policy or
+sampled from experience: nothing requires knowing $p$, and nothing
+requires differentiating through it.
+
+**The discounted-visitation subtlety.** In the derivation above the
+discount was silently carried inside $q_\pi$ and the episodic sum
+$\sum_t \Pr(s_t = s)$ left undiscounted — the exact form of the
+theorem for the *undiscounted episodic* objective, which is how
+Sutton, McAllester, Singh and Mansour state it. For the *discounted*
+objective $J_\gamma$, the same unrolling produces the
+$\gamma$-discounted visitation
+$d_\gamma(s) = \sum_t \gamma^t \Pr(s_t = s)$ and per-step weights
+$\gamma^t$, and the exact discounted estimator is
+$\mathbb{E}[\sum_t \gamma^t\, \nabla_\theta \log \pi_\theta(a_t
+\mid s_t)\, q_\gamma(s_t, a_t)]$. Practical algorithms almost always
+drop the $\gamma^t$ prefactor, treating the discount purely as a
+property of the return inside the weight — a deliberate, small bias
+that is exactly harmless in the undiscounted episodic case and
+genuinely delicate beyond it: Baxter and Bartlett (2001, in this
+node's `_literature/`) show that for infinite-horizon discounted
+problems the uncorrected estimator can persistently mislead unless the
+start state is fixed, and give the corrected analysis (the average-
+reward formulation of the same period avoids the issue by changing the
+objective instead). The honest summary: the theorem is exact as
+stated; which objective a practical estimator is exact *for* is where
+care is owed.
+
+**Why the weight need not be differentiated.** The estimator's
+unbiasedness survives replacing $Q^\pi$ by any random $\hat{h}_t$ with
+$\mathbb{E}[\hat{h}_t \mid s_t, a_t] = Q^\pi(s_t, a_t)$ — for instance
+the sampled return $G_t$ of the Monte-Carlo branch (its conditional
+expectation is $q_\pi$ by definition) — because the weight enters
+linearly and its own dependence on $\theta$ is never exercised. The
+same linearity gives the **baseline property**: since
+$\sum_a \nabla_\theta \pi_\theta(a \mid s) =
+\nabla_\theta \sum_a \pi_\theta(a \mid s) = \nabla_\theta\, 1 = 0$,
+any action-independent quantity $b(s)$ may be subtracted from the
+weight without changing the expectation — the wedge that opens
+REINFORCE's variance reduction and, one step further, the actor-critic
+architecture. Two further conditions matter and are often left
+unspoken: the support-invariance requirement (if changing $\theta$
+gives positive probability to an action that had none,
+$\nabla_\theta \log \pi_\theta$ blows up at the boundary and the
+identity fails — one reason practitioners keep policies stochastic),
+and finite-variance requirements on the weight, without which the
+Monte-Carlo estimator converges only in principle.
+
+**Convergence.** With unbiased or controllably-biased estimators and
+Robbins–Monro step sizes, stochastic ascent converges to stationary
+points of $J$ — to *locally* optimal policies. $J(\theta)$ is not
+concave, and the theorem guarantees a direction, not a destination;
+that limitation is what the trust-region children (TRPO, PPO) address
+practically and what Kakade's natural-policy-gradient line (which
+rescales the gradient by the inverse Fisher information of the
+policy — the natural-gradient node of the optimization family)
+addresses geometrically.
+
+## In context
+
+The premise this theorem realizes is declared from the policies node:
+once the policy is the object being searched, the theorem says which
+direction improves it — the two `reuses` edges record the imports
+(the expected-discounted-return objective of the rewards-returns node,
+and the score function of maximum likelihood estimation, reused in a
+new role), and the `same-family` edge records the sharpest kinship
+outside RL: the score-function estimator and the reparameterization
+trick's pathwise estimator are the two canonical Monte-Carlo gradient
+estimators, and RL must take the score-function one, because the
+"function" standing between the parameters and the reward — the
+environment — is precisely the thing one cannot differentiate through.
+Within the family, the node's two children instantiate the estimator
+with the two canonical weights: REINFORCE with the sampled return
+$G_t$, actor-critic with a learned value function's bootstrapped
+advantage. The deterministic policy gradient (Silver and colleagues,
+2014, filed at the policies node) later showed that even a
+*deterministic* $\pi_\theta$ admits a usable gradient — but only by
+switching to the action-value route and importing exploration from an
+off-policy behavior policy, which is the off-policy actor-critic
+group's story. The estimator theory continues to be unified outside:
+the stochastic-computation-graph formalism (filed with this family's
+library) subsumes the theorem as "backpropagation plus score-function
+terms," and the Monte-Carlo gradient-estimation survey (filed with the
+reparameterization-trick node) treats the RL and variational-inference
+uses as one theory.
+
+## Further reading
+
+The theorem's own paper — Sutton, McAllester, Singh and Mansour's
+*Policy Gradient Methods for Reinforcement Learning with Function
+Approximation* (NIPS 1999) — is filed with the policies node, whose
+"policy as search space" it completes; Konda and Tsitsiklis's parallel
+treatment lives with the actor-critic child. This node's
+`_literature/` holds the two works that surround the theorem: Glynn's
+1990 survey of likelihood-ratio gradient estimation for stochastic
+systems (the estimator's origin in simulation, before RL adopted it)
+and Baxter and Bartlett's 2001 infinite-horizon analysis, which is
+where the discounting subtlety above is made precise.

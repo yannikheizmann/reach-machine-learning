@@ -1,0 +1,154 @@
+---
+id: learning-with-expert-advice
+---
+# Learning with Expert Advice
+
+## What it is
+
+Learning with expert advice is the purest form of online learning: $N$
+"experts" — arbitrary prediction strategies, possibly terrible, possibly
+adversarial themselves — announce a prediction each round; the learner merges
+them into one prediction; the losses are revealed; repeat. The promise, first
+proven for the weighted-majority algorithm, is that after $T$ rounds the
+learner's cumulative loss exceeds the *best single expert's* cumulative loss
+by at most $O(\sqrt{T \log N})$, on every sequence, with no assumptions
+whatsoever. The learner needs no idea which expert is good, no statistics,
+and no goodwill from the environment — multiplicative weight updates discover
+the winners automatically.
+
+## The idea
+
+Pooling opinions is an ancient practice; the question is how to weight the
+pool. Voting evenly is naive (bad experts drown good ones); trusting the
+current best expert is unstable (yesterday's winner can be a flash in the
+pan). The insight of Littlestone & Warmuth (1994) is a soft middle path:
+start with equal weights and let each expert's *own mistakes erode its own
+weight multiplicatively*. Experts that err get downweighted by a fixed factor;
+experts that err rarely keep nearly all their weight, and since weights only
+ever shrink, the learner's blend concentrates on the empirically reliable.
+The guarantee has a beautiful shape: the learner's losses are essentially the
+best expert's losses, plus a fixed $\log N$ "search cost" amplified by the
+update's step size. Tune that step size and the total overhead is
+$O(\sqrt{T \log N})$ — and this is unimprovable: no algorithm can guarantee
+less against an adversarial environment. Exponential-weights aggregation
+(Hedge, Vovk's aggregating strategies) is today the workhorse primitive: the
+same update, run on convex functions over a simplex, *is* boosting's row
+update, portfolio rebalancing, and the sampling rule of bandit algorithms.
+
+## Formally
+
+**The protocol.** Rounds $t = 1, \dots, T$. Each round, every expert
+$i \in \{1, \dots, N\}$ produces a prediction; the learner commits to a
+prediction (or a distribution over actions); then the loss vector
+$\ell_t \in [0,1]^N$ is revealed, where $\ell_t(i)$ is expert $i$'s loss for
+the round, and the learner's loss is a convex function of the vector it
+played. In the canonical *linear* case the learner plays the probability
+vector $p_t \in \Delta_N$ itself (a probability distribution over experts,
+interpreting $p_t(i)$ as the fraction of mass delegated to expert $i$) and
+suffers the weighted average
+
+$$
+L_t \;=\; \sum_{i=1}^{N} p_t(i)\, \ell_t(i),
+\qquad
+L_T \;=\; \sum_{t=1}^{T} L_t,
+\qquad
+L_T(i) \;=\; \sum_{t=1}^{T} \ell_t(i),
+$$
+
+with regret $R_T = L_T - \min_i L_T(i)$. As in the whole group, losses are
+indexed by time, not drawn from a dataset $D$.
+
+**Weighted majority (the 0–1 special case).** Deterministic weighted
+majority (Littlestone & Warmuth) predicts with the weighted majority vote and
+halves the weight of every wrong expert. If the best expert makes $m$
+mistakes, the learner makes at most
+
+$$
+2\,(m + \log_2 N)
+$$
+
+mistakes: each learner mistake cuts the total weight by a factor $\ge 1/2$
+while the best expert's weight falls by at most $2^{-m}$. The factor-2 slack
+is the price of determinism; randomizing the vote (predict $\hat y = +1$ with
+probability $p_t(+1)$) removes it.
+
+**Exponential weights (Hedge).** Fix a learning rate $\eta > 0$. Initialize
+$w_1(i) = 1$; each round play the normalized weights $p_t(i) = w_t(i)/W_t$
+with $W_t = \sum_j w_t(j)$, then update
+
+$$
+w_{t+1}(i) \;=\; w_t(i)\, e^{-\eta\, \ell_t(i)}.
+$$
+
+**The analysis.** Let $\Phi_t = \sum_i w_t(i)$. By Hoeffding's lemma applied
+to the $p_t$-average of the random variables $-\eta\,\ell_t(i) \in [-\eta, 0]$,
+
+$$
+\ln \frac{\Phi_{t+1}}{\Phi_t}
+\;=\; \ln \sum_i p_t(i)\, e^{-\eta \ell_t(i)}
+\;\le\; -\eta\, L_t + \frac{\eta^2}{8}.
+$$
+
+Summing over $t$ and comparing $\Phi_{T+1}$ against the best expert's surviving
+weight $w_{T+1}(i^\star) = e^{-\eta L_T(i^\star)} \le \Phi_{T+1}$, with
+$\Phi_1 = N$:
+
+$$
+-\eta \min_i L_T(i) \;\le\; -\eta L_T + \frac{\eta^2 T}{8} + \ln N,
+\qquad\text{i.e.}\qquad
+R_T \;\le\; \frac{\ln N}{\eta} + \frac{\eta T}{8}.
+$$
+
+Choosing $\eta = \sqrt{8 \ln N / T}$ (via the doubling trick when $T$ is
+unknown) gives the minimax bound
+
+$$
+R_T \;\le\; \sqrt{\tfrac{1}{2}\, T \ln N}.
+$$
+
+**The lower bound.** No algorithm can beat $\Omega(\sqrt{T \ln N})$ against
+an adversarial environment: for $N = 2$, an adversary flipping coins at
+random makes every learner track a biased coin it cannot estimate faster than
+at rate $\sqrt{T}$, and the general case follows by embedding independent
+binary problems. Thus Hedge is minimax-optimal up to constants; Cesa-Bianchi,
+Freund, Haussler, Helmbold, Schapire & Warmuth (1997) pinned down the exact
+minimax constants, showing the game is equivalent to a biased-coin
+estimation problem.
+
+**Beyond linear losses.** Vovk's aggregating strategy extends the merging to
+general loss functions: with a suitable substitution function, aggregating
+predictions achieves a constant-factor approximation of the best expert for
+any mixable loss (log loss, squared loss). Fixed-share regularization
+(Herbster & Warmuth, 1998) re-inflates weights periodically, letting the
+aggregate *switch* between experts and track the best sequence of experts
+with $s$ shifts at a cost of $O(\sqrt{T \ln N} + s \ln N)$ — the experts
+answer to non-stationarity. When the full loss vector $\ell_t$ is *not*
+revealed — only the loss of the chosen action — one enters the adversarial
+multi-armed bandit (EXP3, Auer et al., 2002), where the same program succeeds
+with importance-weighted feedback at a $\sqrt{N}$-fattened regret.
+
+## In context
+
+This node is the finite-strategy heart of the online-learning-theory group: it
+is the mistake-bound model's aggregation idea generalized to arbitrary
+losses, and simultaneously the experts problem is the special case of online
+convex optimization with linear losses on the simplex — where exponentiated
+gradient, the mirror descent instantiation with entropy regularizer, *is*
+exponential weights. Its influence reaches far beyond this subtree, and the
+declared edges record the main lines: Hedge's update is the boost-by-majority
+engine that became AdaBoost (the `informs` edge to the ensembles family —
+the boosting connection runs through Freund & Schapire's decision-theoretic
+paper, filed there), and multiplicative-weights aggregation is the analysis
+workhorse for portfolio selection, bandits (`informs` to the bandit branch
+under Reinforcement Learning), and the convergence of no-regret dynamics in
+repeated games and GAN training. The tracking variants tie it to the
+distribution-free handling of concept drift in the applied stream under
+Learning Paradigms.
+
+## Further reading
+
+The defining works live in `_literature/` — Littlestone & Warmuth's weighted
+majority paper and Vovk's aggregating strategies are filed at this family's
+and the paradigms level; Cesa-Bianchi & Lugosi's monograph (also filed) is the
+definitive treatment. This node's bundle adds the tight-constant analysis of
+expert aggregation and the tracking-experts paper.

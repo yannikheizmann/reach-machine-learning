@@ -1,0 +1,91 @@
+---
+id: spectral-filters-and-chebyshev-expansions
+---
+# Spectral Filters and Chebyshev Expansions
+
+## What it is
+
+This is where "filtering" — a word from audio and image processing — becomes meaningful on a graph. A graph signal is just a number per vertex (a temperature per sensor, a feature per user), and filtering it means amplifying some of its variation patterns and damping others. The recipe: diagonalize the graph Laplacian, treat its eigenvectors as the graph's Fourier basis, scale each frequency component by a response function, and transform back. The catch is that the eigendecomposition costs $\Theta(n^3)$ and yields a basis that changes from graph to graph — and the fix is the second half of the title: expand the filter as a polynomial, in the Chebyshev basis, which computes the *same* spectral filtering using only sparse matrix–vector products while provably never reaching beyond a $K$-hop neighborhood. That construction is the exact machinery of ChebNet (Defferrard et al., 2016), the model that made spectral graph convolutions practical — and truncated to $K = 1$ it becomes the GCN that popularized graph neural networks.
+
+## The idea
+
+Classical signal processing rests on one idea: decompose a signal into frequencies, modify the components, recompose. On a graph there is no obvious frequency axis — no time, no space — but the Laplacian node supplies one. A vector $x$ on the vertices varies *smoothly over the graph* when neighbors' values agree; the Laplacian's eigenvectors, ordered by eigenvalue, run from maximally smooth (constant, eigenvalue $0$) to maximally jagged. Declare those eigenvectors the graph's sines and cosines — the **graph Fourier basis** — and eigenvalues become frequencies: a *low-pass* graph filter keeps slow, global trends (roughly: averages over connected patches), a *high-pass* one keeps local contrast. The whole frequency-domain toolkit of signal processing — filtering, translation, downsampling — was re-founded on this basis, a program surveyed under the name **graph signal processing**.
+
+Direct spectral filtering has two fatal practical problems. The eigendecomposition of an $n$-vertex graph costs $\Theta(n^3)$ and produces a *dense* eigenbasis — unusable at web scale. Worse, the basis belongs to *one particular graph*: a filter learned as a response function over one graph's frequencies cannot even be evaluated on a different graph, and it destroys spatial locality (every eigenvector mixes every vertex). Polynomials solve both at once. A degree-$K$ polynomial in $L$ is still a spectral filter — a response function over eigenvalues — but it can be applied *without diagonalizing anything*, by repeated sparse multiplication; and because $L$'s nonzero pattern is the adjacency pattern, $L$'s $K$-th power reaches exactly $K$ hops: the filter is **$K$-localized**, its value at a vertex depending only on that vertex's $K$-hop neighborhood. The Chebyshev basis is the numerically right way to write such polynomials — the standard recurrence computes the filter in $O(K m)$ time, and Defferrard and colleagues turned its coefficients into the trainable weights of ChebNet, the bridge from this primer into the convolutional-GNN branch of the family.
+
+## Formally
+
+Fix a graph $g = (v, e)$ with combinatorial Laplacian $L = D - A$ ($D$ the degree matrix, per the family's stated notation), $n = |v|$, $m = |e|$, and a **graph signal** $x \in \mathbb{R}^n$ (one value per vertex).
+
+**The graph Fourier transform.** Since $L$ is real symmetric (positive semidefinite), it diagonalizes orthonormally:
+$$
+L \;=\; U \Lambda U^{\top}, \qquad
+\Lambda = \operatorname{diag}(\lambda_1, \dots, \lambda_n), \quad
+0 = \lambda_1 \leq \dots \leq \lambda_n \leq 2\, d_{\max},
+$$
+with $U = [u_1, \dots, u_n]$ the orthonormal eigenvectors (the connectivity facts about the $\lambda_i$ are the Laplacian node's). The **graph Fourier transform** of $x$ and its inverse are
+$$
+\hat{x} \;=\; U^{\top} x \quad (\text{coefficients } \hat{x}_i = u_i^{\top} x \text{ at frequency } \lambda_i),
+\qquad
+x \;=\; U \hat{x}.
+$$
+The energy bookkeeping is exact: $\|x\|^2 = \|\hat{x}\|^2$ (Parseval, since $U$ is orthogonal), and the Dirichlet energy of the Laplacian node resolves by frequency,
+$$
+x^{\top} L x \;=\; \sum_{i=1}^{n} \lambda_i\, \hat{x}_i^{\,2},
+$$
+so smoothness of $x$ over the graph is smallness of its high-frequency content — the formal statement of "low eigenvalue = slow mode."
+
+**Spectral filtering.** A spectral filter is a response function $g : [0, \lambda_n] \to \mathbb{R}$. It acts on components:
+$$
+y \;=\; U\, g(\Lambda)\, U^{\top} x,
+\qquad
+g(\Lambda) = \operatorname{diag}\bigl(g(\lambda_1), \dots, g(\lambda_n)\bigr),
+$$
+i.e. $\hat{y}_i = g(\lambda_i)\, \hat{x}_i$. Familiar responses transfer intact: $g(\lambda) = e^{-t\lambda}$ is the heat kernel (one step of heat diffusion — smoothing with closed-form spatial weights), $g(\lambda) = (1 + \epsilon\lambda)^{-1}$ the regularized inverse, and hard band-passes $g = \mathbf{1}\{\lambda \leq \lambda_c\}$ the ideal low-pass. This definition is the founding paper of the spectral GNN lineage in one line — Bruna and colleagues (2014, filed in the family-level library) learned a free-form $g$ per graph — and it inherits the two obstructions: $U$ costs $\Theta(n^3)$ to compute and is dense and graph-specific, so the filter is neither scalable, nor local, nor transferable across graphs.
+
+**Polynomial filters and spatial localization.** Let $g$ be a polynomial, $g(\lambda) = \sum_{k=0}^{K} \theta_k \lambda^k$. Then the spectral filter is a *matrix polynomial*, needing no eigenvectors at all:
+$$
+y \;=\; g(L)\, x \;=\; \sum_{k=0}^{K} \theta_k\, L^{k} x .
+$$
+The **localization property**: $(L)_{ij} \neq 0$ only for $i = j$ or adjacent $i, j$, hence by induction
+$$
+\bigl(L^{k}\bigr)_{ij} \;=\; 0 \qquad \text{whenever the graph distance } \operatorname{dist}(i, j) > k,
+$$
+so $y_i$ depends only on $x$ restricted to the $K$-hop neighborhood of vertex $i$: **a degree-$K$ polynomial filter is $K$-localized**. One notion of cost: $K$ sparse matrix–vector products, $O(K m)$ total. The polynomial's response is also *graph-independent* (a function of eigenvalues, transferable across graphs of any size) — everything the free-form spectral filter is not. The price is expressivity: $g$ must be a degree-$K$ polynomial, which is exactly the price worth paying, since locality is what convolution was supposed to buy in the first place (the contrast is drawn against the *Convolution Operation* node).
+
+**Chebyshev expansions.** Eigenvalues of $L$ live in $[0, \lambda_n]$; rescale to the interval $[-1, 1]$ where Chebyshev polynomials are well behaved:
+$$
+\tilde{\lambda} \;=\; \frac{2\lambda}{\lambda_n} - 1,
+\qquad
+\tilde{L} \;=\; \frac{2L}{\lambda_n} - I
+\qquad (\tilde{L} \text{ has the same eigenvectors, eigenvalues } \tilde{\lambda}_i).
+$$
+The Chebyshev polynomials $T_k$ obey the three-term recurrence
+$$
+T_0(z) = 1, \qquad T_1(z) = z, \qquad
+T_k(z) = 2z\, T_{k-1}(z) - T_{k-2}(z),
+$$
+and they are the answer to a minimax problem — among degree-$k$ polynomials with leading coefficient $2^{k-1}$, $T_k$ oscillates least on $[-1,1]$ — which is what makes expansions in this basis numerically stable where raw powers of $L$ blow up or vanish catastrophically across the spectrum. A degree-$K$ response is written
+$$
+g_{\theta}(\tilde{\lambda}) \;=\; \sum_{k=0}^{K} \theta_k\, T_k(\tilde{\lambda}),
+\qquad
+y \;=\; g_{\theta}(\tilde{L})\, x \;=\; \sum_{k=0}^{K} \theta_k\, T_k(\tilde{L})\, x,
+$$
+and evaluated by the same recurrence *in the operator*, never touching an eigenvalue:
+$$
+X_0 = x, \qquad X_1 = \tilde{L}\, x, \qquad
+X_k = 2\, \tilde{L}\, X_{k-1} - X_{k-2} \ \ (k \geq 2),
+\qquad
+y = \sum_{k=0}^{K} \theta_k\, X_k .
+$$
+Cost: $K$ sparse products with $\tilde{L}$, $O(K m)$; localization: exactly the $K$-hop guarantee above, since $T_k(\tilde{L})$ is a degree-$k$ polynomial in $L$. This construction is due to Hammond, Vandergheynst and Gribonval (2011), who built **spectral graph wavelets** on it; Defferrard, Bresson and Vandergheynst (2016 — the ChebNet paper, filed in the family-level library) made the $\theta_k$ trainable and proved the $K$-localization guarantee, which is the bridge this node declares toward the *ChebNet* node of the convolutional branch. The final step of the lineage: truncate to $K = 1$ and renormalize (add self-loops, $\tilde{A} = A + I$, assume $\lambda_n \approx 2$) and the filter collapses to a single normalized-adjacency propagation — the GCN rule of Kipf and Welling (2017, family-level library), i.e. the most-used graph neural network is a first-order Chebyshev filter with fixed coefficients.
+
+**One caution.** The Laplacian is not the only possible Fourier operator. The graph-signal-processing literature split early: the Shuman et al. line uses the Laplacian's eigenbasis as here, while Sandryhaila and Moura (2013) define a discrete signal processing whose Fourier operator is the *adjacency matrix* itself (any diagonalizable shift operator qualifies, at the cost of possibly complex, unordered "frequencies"). The GNN lineage is Laplacian-based; the adjacency-based school matters as the algebraically general view, and the two coincide on regular graphs.
+
+## In context
+
+This node completes the primer: the Laplacian sibling defines the operator, this node defines its calculus. Its downstream reach is the **spectral lineage of convolutional GNNs** — Bruna's free-form filters, Defferrard's Chebyshev filters (ChebNet, the declared `informs` edge), and Kipf and Welling's first-order truncation — after which the spatial message-passing school took over, keeping the localization while abandoning the spectral derivation. Upstream, it is applied graph signal processing: the GFT, the shift-operator view, sampling and the wavelet constructions are surveyed in this node's library, with Hammond et al. the direct ancestor of the Chebyshev machinery. The tension the node embodies — spectral expressivity versus spatial locality and scalability — is the exact axis along which the whole convolutional-GNN branch is organized.
+
+## Further reading
+
+The defining works live in `_literature/`: the spectral graph wavelets paper that introduced the Chebyshev expansion on graphs (Hammond et al.), the two founding surveys of graph signal processing (Shuman et al.; Sandryhaila and Moura), and the modern overview (Ortega et al.). The GNN papers that made this machinery learnable — Bruna 2014, Defferrard 2016, Kipf and Welling 2017 — are filed in the graph-learning family-level library, with Defferrard's model developed at the *ChebNet* node.

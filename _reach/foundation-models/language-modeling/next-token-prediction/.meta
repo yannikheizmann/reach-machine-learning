@@ -1,0 +1,59 @@
+---
+id: next-token-prediction
+---
+# Next-Token Prediction
+
+## What it is
+
+Next-token prediction is the training objective of every model in this family: given the tokens so far, predict a probability distribution over the next one, be penalized for putting probability mass anywhere other than the token that actually came next, repeat across the entire corpus and the entire internet. There is nothing else in the loss — no grammar, no labels, no tasks, no rewards. The claim of the foundation-model era is that this one objective, at sufficient scale, produces a system that can translate, answer questions, write code, and reason; this node gives the objective its exact formal statement and explains why something so simple can be so productive.
+
+## The idea
+
+The objective is **self-supervised**: the supervision comes from the data itself. A text corpus supplies both the question — "what follows this prefix?" — and the answer — the very next token — with no human annotation anywhere. That trick turns all the world's text into training data, which is what makes the corpus unbounded and the pretraining run (see *Pretraining*) worth tens of millions of dollars.
+
+Why would pure prediction produce competence? Because prediction is only easy if you already know things. To assign sensible probability to the next token after "The capital of France is", you must have absorbed the fact; after "She said she", English syntax; after "def fibonacci(", Python style; after a murder-mystery's penultimate page, something like a theory of the plot. The objective is a thousand overlapping exams — spelling, grammar, facts, discourse, code conventions — administered by the corpus itself. Prediction is also, exactly, **compression**: the average negative log-likelihood the model minimizes is the number of bits an optimal code built on the model would need to transmit the corpus, and every bit saved is structure learned (this correspondence, and its modern experimental exploitation, is documented in the MDL-and-compression node of learning theory).
+
+Training runs under **teacher forcing**: the model is always fed the *true* prefix from the corpus, never its own output, so a transformer can evaluate all $T$ positions of a sequence in one parallel forward pass and be penalized at every position at once — the practical reason a corpus can be consumed in weeks rather than years. Generation, by contrast, is sequential and feeds the model its own output; that inversion and its rules are the *Decoding Strategies* subtree.
+
+## Formally
+
+Fix a tokenizer with vocabulary $V$ mapping raw text to token sequences $x = (x_1, \ldots, x_T)$ (the tokenization machinery itself is the *Tokenization* node in the NLP family — everything below is defined over tokens, not characters). The model $f_\theta$ has parameters $\theta$ and outputs, for a prefix $x_{<t}$, a pre-activation vector $z_t \in \mathbb{R}^{|V|}$ over the vocabulary, converted to a distribution by the softmax:
+
+$$
+f_\theta(x_t \mid x_{<t}) \;=\; \frac{\exp(z_{t,x_t})}{\sum_{w \in V} \exp(z_{t,w})}.
+$$
+
+**The chain rule fixes the target.** Language modeling asks for the probability of a whole sequence, and the chain rule of probability factors it exactly into next-token conditionals:
+
+$$
+p_\theta(x) \;=\; \prod_{t=1}^{T} p_\theta(x_t \mid x_{<t}),
+$$
+
+so modeling the sequence is *identical* to modeling every next token in it — this is the autoregressive factorization (see *Autoregressive Models* in the generative-modeling family), and next-token prediction is its neural instantiation on text.
+
+**The objective is corpus cross-entropy.** For a pretraining corpus $\mathcal{D}$, the objective is the expectation, over sequences drawn from the corpus distribution, of the per-token negative log-likelihood:
+
+$$
+\mathcal{L}(\theta) \;=\; \mathbb{E}_{x \sim \mathcal{D}}
+\left[ -\frac{1}{T} \sum_{t=1}^{T} \log f_\theta(x_t \mid x_{<t}) \right],
+$$
+
+and training minimizes its empirical counterpart — the average over the corpus. Three readings of the same expression matter. It is **cross-entropy** between the corpus's next-token distribution and the model's, per token (the formal machinery is the *Cross-Entropy Loss* node). It is **maximum likelihood**: minimizing it is exactly maximizing the likelihood the model assigns the corpus, with no bound, adversary, or approximation — what the autoregressive node calls "exact density estimation." And it is **compression**: $\mathcal{L}(\theta)$ in natural-log units is the model's expected code length per token, so gradient descent on it is literally squeezing the bits needed to describe language.
+
+**Teacher forcing makes training parallel.** Because the conditioning prefix at every position is a known corpus token sequence, all $T$ predictions for a sequence are computed in a single forward pass, and all $T$ terms of the sum contribute gradient simultaneously:
+
+$$
+\nabla_\theta \mathcal{L} \;=\; \mathbb{E}_{x \sim \mathcal{D}} \left[ -\frac{1}{T} \sum_{t=1}^{T} \nabla_\theta \log f_\theta(x_t \mid x_{<t}) \right].
+$$
+
+Training never samples; generation always does. The mismatch is deliberate and well-understood: training against true prefixes teaches the model the conditional law of language, while generation must apply that law to its own text — the gap between the two is the source of both in-context learning's robustness and text degeneration's pathologies (see *Decoding Strategies*).
+
+**What the objective is not.** It contains no term for truth, helpfulness, or task performance. Those arrive later in the pipeline, as adaptation stages on top of the pretrained weights — instruction tuning and preference learning (see the alignment nodes of this family) — which is why the objective can be as simple as it is: everything easy to specify is in the loss; everything hard to specify is postponed.
+
+## In context
+
+The objective **reuses** the autoregressive chain-rule factorization from the *Autoregressive Models* node of the generative-modeling family — text is the habitat where that factorization was first industrialized, and next-token prediction is the factorization with the conditional learned by a network instead of counted. It equally **reuses** *Cross-Entropy Loss* as its entire training signal, and is defined over the output of *Tokenization*, the preprocessing that fixes what a "token" is and therefore what is being predicted at all. Its relation to the statistical tradition is declared in the other direction: the *N-gram Language Models* sibling **shaped** this objective — the conditional $P(x_t \mid \text{context})$ is exactly what the n-gram model counted, so the neural era inherited both the objective's form and the evaluation metric whole. The historical bridge is Bengio's neural probabilistic language model (bengio-2003-nplm, this node's `_literature/`), which first learned the conditional with a network; recurrent instantiations followed (mikolov-2010-rnnlm and graves-2013-generating, both filed with the recurrent-network nodes of the neural-networks family), and the transformer made the objective scale-radical — the GPT line, whose full genealogy is told in the *Pretraining* branch, is this objective at internet scale. Downstream, the objective's average value on held-out text is *Perplexity*, the subtree's measure; its blind spots are the *Hallucination* subtree's subject; and the finding that capability grows with its smooth decrease is the *Scaling* subtree's law.
+
+## Further reading
+
+This node's own `_literature/` holds the objective's neural origin (bengio-2003-nplm) and the first demonstration that the objective scales into hard generation (sutskever-2011-generating, whose recurrent model generated credible text an order of magnitude beyond n-grams). The recurrent-language-model history is filed with the RNN nodes, the compression reading with the MDL node, and the era-defining results — GPT-2's "unsupervised multitask learners" (radford-2019-gpt2), GPT-3's few-shot learning (brown-2020-gpt3), and the scaling laws (kaplan-2020-scaling) — in the family `_literature/`.

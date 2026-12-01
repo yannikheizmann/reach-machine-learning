@@ -1,0 +1,66 @@
+---
+id: wgan
+---
+# Wasserstein GAN
+
+## What it is
+
+The Wasserstein GAN (WGAN) is a repair of the original GAN's training objective. The contest between forger and judge is kept, but the statistical distance the game secretly minimizes is replaced: instead of the Jensen–Shannon divergence — which saturates and stops providing gradient exactly when the two distributions are far apart — WGAN trains against the **Wasserstein distance**, the "earth-mover's" distance that measures how much distributional mass must travel how far to turn one distribution into the other. The immediate practical consequence is famous: WGAN's training loss is a *meaningful number* — it estimates the actual distance between the data distribution and the model distribution, so it falls as samples improve and can be used to pick checkpoints, monitor training, and detect divergence, none of which the original GAN's loss allowed.
+
+## The idea
+
+The trouble with the original game is geometric. When the generator is bad — precisely when training begins — its outputs live on a region of space essentially disjoint from the data, and the Jensen–Shannon divergence between two non-overlapping distributions is a constant: it says "maximally different" and nothing more. A judge at near-perfect confidence hands the forger a vanishing or meaningless gradient; nothing in the objective points from the forger's current distribution toward the data. Arjovsky, Chintala and Bottou's diagnosis (2017) is that the *choice of distance* is at fault, and their cure is to pick a distance that measures *effort* rather than *overlap*: if the two distributions are piles of dirt, the earth-mover's distance is the minimal amount of work — mass times distance — needed to reshape one pile into the other. Two piles that merely sit side by side are then *close* in work terms, and moving one pile toward the other reduces the distance smoothly, every step of the way. A gradient always exists.
+
+The second insight is computational. The definition of the earth-mover's distance is an optimization over *transport plans* (which unit of mass goes where) — intractable over the huge spaces of images. But a classical result of optimal transport, the Kantorovich–Rubinstein duality, converts it into an optimization over *functions*: the distance equals the largest gap between the two distributions' average values attained by any function whose slopes never exceed $1$. Such functions are exactly judges of bounded sharpness — **1-Lipschitz critics**. So the same two-player game as before — a critic scoring real against fake — computes the new distance, provided the critic is kept from becoming infinitely steep. WGAN's training tricks (weight clipping, then the gradient penalty, then spectral normalization) are all ways of holding the judge Lipschitz.
+
+## Formally
+
+*Notation departure:* the GAN literature reserves $D$ for the discriminator — kept here, where it plays the *critic* and returns an unconstrained score, not a probability; the dataset symbol $D$ of the project's table does not appear in this node. As throughout this family, $z$ is the generator's random seed, not a pre-activation. The generator $G$ has parameters $\theta$; the data distribution is $p_d$; the generator's output distribution — the push-forward of the seed distribution $p_z$ through $G$ — is $p_g$.
+
+**The Wasserstein-1 distance.** For distributions $p, q$ on $\mathbb{R}^d$,
+
+$$
+W_1(p, q) \;=\; \inf_{\gamma \,\in\, \Pi(p, q)}\;\; \mathbb{E}_{(x, y) \sim \gamma}\bigl[\lVert x - y \rVert_1\bigr],
+$$
+
+where $\Pi(p, q)$ is the set of all *couplings* — joint distributions $\gamma(x, y)$ whose marginals are $p$ and $q$. Each $\gamma$ is a transport plan: it says how much mass travels from $x$ to $y$; the expectation is the total work. $W_1$ is also called the earth-mover's distance for exactly this reading.
+
+**Why the Jensen–Shannon divergence fails.** Arjovsky and Bottou's companion analysis gives the canonical example: let the true distribution be a point mass at $0$ and the model's a point mass at $\theta$ (one real number as the whole "image"). Then $W_1(p_d, p_g) = |\theta|$: smooth in $\theta$, gradient $\pm 1$ everywhere, gradient descent works from any starting point. The Jensen–Shannon divergence, meanwhile, is $\log 2$ for *every* $\theta \neq 0$ and drops to $0$ only exactly at $\theta = 0$: a perfectly flat plateau with a cliff at the optimum — no gradient information anywhere it is needed. In high dimensions this is the generic situation, not a curiosity: when both distributions are supported on low-dimensional manifolds, they are disjoint until training has nearly converged, so the original GAN's implicit objective provides no useful gradient through most of training.
+
+**Kantorovich–Rubinstein duality.** The intractable infimum over couplings equals a supremum over functions:
+
+$$
+W_1(p_d, p_g) \;=\; \sup_{\lVert f \rVert_L \,\leq\, 1}\; \mathbb{E}_{x \sim p_d}\bigl[f(x)\bigr] \;-\; \mathbb{E}_{x \sim p_g}\bigl[f(x)\bigr],
+$$
+
+where the Lipschitz constant $\lVert f \rVert_L = \sup_{x \neq x'} |f(x) - f(x')| / \lVert x - x'\rVert$ bounds every directional slope. The maximizing $f$ — the **critic**, the Kantorovich potential — assigns high scores where real data concentrates and low scores where the forgeries fall; its gradients point from fake mass toward real mass, which is exactly the signal the generator needs. And the theory guarantees this signal behaves: under a Lipschitz critic, $W_1$ is continuous *everywhere* and differentiable almost everywhere — the loss landscape quality the original divergence lacked.
+
+**The WGAN objective.** Parametrize the critic as a network $f_w$ and play
+
+$$
+\min_{\theta}\;\; \underbrace{\max_{w \,\in\, \mathcal{W}}\;\; \mathbb{E}_{x \sim p_d}\bigl[f_w(x)\bigr] \;-\; \mathbb{E}_{z \sim p_z}\bigl[f_w(G_\theta(z))\bigr]}_{\text{estimate of } W_1(p_d,\, p_g)},
+\qquad
+\mathcal{L}_W(\theta) \;=\; \max_{w \in \mathcal{W}}\;\mathbb{E}_{p_d}[f_w] - \mathbb{E}_{p_g}[f_w],
+$$
+
+where $\mathcal{W}$ is the set of admissible (Lipschitz-constrained) parameters. Training alternates: $k$ steps of gradient *ascent* on $w$ (the critic is re-optimized to near-optimality against the current generator — the estimate of the distance must be refreshed before every generator step), then one step of gradient descent on $\theta$ through the critic's gradients $\nabla_\theta f_w(G_\theta(z))$, exactly as in the original GAN but with an unbounded score in place of the saturating $\log$ probability. The meaning of the loss is the point: since the critic's optimum estimates $W_1$, the generator's loss value *is* (an approximation of) the model's distance to the data — the meaningful-loss property that made WGAN's training curves legible for the first time.
+
+**Enforcing the Lipschitz constraint.** The duality is exact only over genuinely 1-Lipschitz critics; the constraint must be imposed, and the family's history is the sequence of mechanisms:
+
+1. **Weight clipping** (Arjovsky et al., 2017). After each critic update, clamp every parameter to $[-c, c]$. Simple, but blunt: a clipped network either cannot express sharp-enough critics (underfitting, slow training) or compensates by learning extreme internal rescalings that push gradients toward zero or explosion; the critic's capacity, not a principled bound, sets the effective Lipschitz constant.
+2. **Gradient penalty** (Gulrajani, Ahmed, Arjovsky, Dumoulin and Courville, 2017). Penalize deviation from unit slope *where the two distributions actually face each other*: sample $\hat{x} = \epsilon\, x + (1 - \epsilon)\, G_\theta(z)$ on the straight lines joining real points $x$ to fake points, and add
+   $$
+   \lambda \,\bigl(\lVert \nabla_{\hat{x}} f_w(\hat{x}) \rVert_2 - 1\bigr)^2
+   $$
+   to the critic's objective. Enforcing the constraint at 1 (rather than $\le 1$) works because the optimal critic's gradient norm is $1$ almost everywhere along the transport path. This "WGAN-GP" removes clipping's pathologies and became the workhorse of the branch — ProGAN and StyleGAN v1 trained on it.
+3. **Spectral normalization** (Miyato, Kataoka, Koyama and Yoshida, 2018). Make every weight matrix $W_j$ of the critic Lipschitz by construction: divide it by its largest singular value, $\bar{W}_j = W_j / \sigma(W_j)$, so each layer's slope is at most $1$ by design. Petzka, Fischer and Lukovnicov (2018) refine the penalty side with a *one-sided* variant that punishes only slopes above $1$ and relaxes the requirement below it, matching the constraint the duality actually needs.
+
+**A caveat from the geometry.** Bellemare, Danihelka, Dabney and colleagues (2017) observe that the gradient of the *empirical* Wasserstein distance is biased away from zero where mass must be destroyed — the earth mover pays for moving but not for deleting or creating mass, so unregularized $W_1$ gradients push every fake sample to some real point even when a better global solution would concentrate the distribution. Their fix, the Cramér distance (an energy distance based on squared distances), removes the bias; the observation sharpens what WGAN fixed and what it silently left broken.
+
+## In context
+
+WGAN follows the original adversarial game directly (declared edge to @generative-adversarial-networks): same two-player alternation, different geometry underneath. The distance it uses is a classical object of optimal transport — Kantorovich's 1942 formulation, Villani's modern monograph filed below — and the duality that makes it trainable is precisely the constrained-optimization duality machinery of the mathematical-background branch (declared edge to @constrained-optimization-and-duality): the critic is a Lagrange-style adversary, and the min-max value is a saddle-point form of the same family the SVM dual and von Neumann's minimax belong to. The distribution-matching idea extends beyond GANs: Wasserstein auto-encoders carry it to the latent-space side of the variational-autoencoder family, and the same optimal-transport view reappears wherever two distributions must be matched by a critic — including the domain-adaptation branch's alignment games, though that branch built its own divergences. What WGAN did not fix: the game is still a game — existence of equilibria, convergence of alternating gradient play, and mode coverage remain unsolved in general, which is why the branch's later stability came from architecture and regularization (the StyleGAN lineage) rather than from a final theory. The Lipschitz-enforcement toolbox outlived the specific loss: spectral normalization became a standard component of conditional image-to-image generators well beyond WGAN training.
+
+## Further reading
+
+The defining works live in `_literature/`: Arjovsky, Chintala and Bottou's *Wasserstein GAN* (2017) and the companion *Towards Principled Methods for Training Generative Adversarial Networks* (2017) that diagnoses the original objective; Gulrajani et al.'s gradient-penalty paper (2017); Miyato et al.'s spectral normalization (2018); Petzka et al.'s one-sided penalty analysis (2018); Bellemare et al.'s Cramér-distance critique (2017); and Villani's *Optimal Transport: Old and New* (2009) for the mathematics the loss is named after.

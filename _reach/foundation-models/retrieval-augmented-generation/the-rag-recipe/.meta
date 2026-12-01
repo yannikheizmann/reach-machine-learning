@@ -1,0 +1,66 @@
+---
+id: the-rag-recipe
+---
+# The RAG Recipe
+
+## What it is
+
+The RAG recipe is the standard five-stage pipeline that turns a pile of documents into a question-answering system: **chunk** the documents into small passages, **embed** each chunk as a vector, **index** the vectors for fast similarity search, **retrieve** the chunks nearest to a query, and **condition generation** by prepending them to the language model's input. It is the single most deployed architecture pattern of the foundation-model era — the shape behind most "chat with your documents" products.
+
+## The idea
+
+The pipeline exists because two systems must be joined that operate at incompatible scales and speeds. A language model answers in fractions of a second but knows only what is baked into its weights; a document collection may contain the answer but has no mechanism for *using* it. Retrieval bridges the two, and each stage solves one mismatch:
+
+- **Chunking** reconciles document length with the model's finite context window and with the fact that embedding models compress meaning poorly over long texts: a 40-page contract embedded whole yields one vector too diluted to match any specific question about clause 7.
+- **Embedding** reconciles *vocabulary* mismatch: the user asks "can I cancel early?" while the document says "termination prior to the committed term incurs a fee" — no shared word, but similar meaning, and a trained bi-encoder maps both near each other in vector space.
+- **Indexing** reconciles scale with latency: comparing a query against a billion vectors one by one is impossible at interactive speed, so approximate nearest-neighbor indexes trade a little recall for orders of magnitude in speed.
+- **Retrieval** reconciles budget with coverage: take the top-$k$ chunks under some ranking — dense vector similarity, sparse lexical matching, or a fusion of both.
+- **Conditioning** reconciles the model with the evidence: the retrieved text is literally prepended to the prompt, so the model that was trained to continue text continues it *using the documents as its working memory*. No weight is updated; the conditioning is pure prompt construction.
+
+The final stage deserves emphasis because it is where the name is earned: the generator's distribution is exactly $P(y \mid x, \text{docs})$ — the answer given the question *and the documents*. Whether the model copies, summarizes, or ignores the documents is a matter of instruction and training, not architecture.
+
+## Formally
+
+Let $\mathcal{C} = \{d_1, \dots, d_M\}$ be the corpus and let a *chunker* split each document into passages; write the resulting set of chunks as $\mathcal{P} = \{p_1, \dots, p_N\}$. A *query encoder* $E_q$ and *passage encoder* $E_p$ (in the dense, bi-encoder style of DPR — Karpukhin and colleagues, filed with the **information-retrieval** node) map text to unit vectors, and retrieval scores each chunk by cosine similarity:
+
+$$
+s(q, p) = \frac{\langle E_q(q),\, E_p(p) \rangle}{\lVert E_q(q) \rVert \, \lVert E_p(p) \rVert}, \qquad
+\mathcal{P}_k = \operatorname*{arg\,top\text{-}k}_{p \in \mathcal{P}} s(q, p).
+$$
+
+Because the $E_p(p)$ are query-independent, all chunk embeddings are precomputed once, and a query costs one forward pass plus $N$ dot products (or, at scale, an approximate search — the **vector-databases** node covers the index). The sparse alternative is BM25 (Robertson and Zaragoza, filed with **information-retrieval**), which scores term-frequency overlaps with length and saturation corrections; production systems often run both and fuse ranked lists (reciprocal-rank fusion, covered with the reranking stage in **chunking-and-reranking**).
+
+**Generation.** The retrieved chunks are concatenated into the prompt, so with generator $f_\theta$ the system computes
+
+$$
+P(y \mid x, \mathcal{P}_k) \;=\; P_{f_\theta}\!\left(y \;\middle|\; p_{\pi_1} \, \Vert \, \cdots \, \Vert \, p_{\pi_k} \, \Vert \, x \right),
+$$
+
+where $\pi$ is the retrieval order and $\Vert$ denotes token-level concatenation. This is the recipe in its modern, "in-context" form: Ram and colleagues' In-Context RALM (ram-2023-ralm) showed that even with an *off-the-shelf* retriever and *zero* training of the reader, prepending the top retrieved document measurably improves both perplexity and factual accuracy of generation. The original formulation of Lewis and colleagues (lewis-2020-rag, filed with this branch's shared literature) was more explicitly probabilistic: treat the retrieved document as a latent variable $z$ and marginalize,
+
+$$
+P(y \mid x) = \sum_{z \in \mathcal{P}_k} P_\eta(z \mid x)\, P_{f_\theta}(y \mid x, z),
+$$
+
+with the retriever $P_\eta$ trained end-to-end with the generator. Guu and colleagues' REALM (guu-2020-realm) pushed this earliest and furthest: retrieval was embedded *inside pretraining* as a differentiable, sampled inner loop — masked-language-modeling loss backpropagates through the retrieval step itself, so the model learns what knowledge to fetch. Izacard and colleagues' Atlas (izacard-2022-atlas) is the modern refinement of that line: retriever and reader fine-tuned *jointly* on few-shot examples, showing a 3B-parameter retrieval-augmented model beating a 540B-parameter model with 64 training examples. Shi and colleagues' REPLUG (shi-2023-replug) marks the opposite boundary: when the reader is a frozen black box, only the retriever can be tuned, and the language model's own perplexity can supervise the retriever.
+
+**When to tune what.** The boundary is a decision among three operating points. Tune nothing when the domain is general and the reader is strong (In-Context RALM). Tune the retriever when the reader is fixed, expensive, or proprietary (REPLUG; also HyDE-style query rewriting, gao-2023-hyde, covered under **chunking-and-reranking**). Tune both, jointly, when the domain is specialized and labeled data exists (Atlas; the DPR recipe of fine-tuning the bi-encoder on in-domain question–passage pairs). Retraining the reader on corpus text instead (the continued-pretraining lever) competes with all three — the **adaptation-workflows** node maps this decision.
+
+**Measuring the pipeline.** Retrieval quality is measured against a set $\mathcal{G}$ of gold (human-labeled) relevant chunks:
+
+$$
+\text{recall@}k = \frac{1}{|\mathcal{G}|}\,\bigl|\mathcal{G} \cap \mathcal{P}_k\bigr|, \qquad
+\text{MRR@}k = \frac{1}{|\mathcal{G}|} \sum_{i:\, g_i \in \mathcal{P}_k} \frac{1}{\text{rank}(g_i)}.
+$$
+
+Recall@$k$ is the pipeline's most diagnostic number because generation can only use what retrieval found: a reader cannot answer from a chunk that was never fetched. But recall is not sufficient — retrieved documents must be *used*, and the placement of evidence inside the context matters: models reliably attend best to documents at the beginning and end of the prompt (the "lost in the middle" effect of Liu and colleagues, liu-2024-lost, filed with this branch's shared literature; see the **long-context** family). End-to-end quality needs generation-side, reference-free metrics: Es and colleagues' Ragas (es-2023-ragas) scores *faithfulness* (is every claim in the answer supported by the retrieved chunks?), *answer relevance* (does it address the question?), and *context precision* (were the retrieved chunks the right ones?) using an LLM as judge.
+
+**The honest ledger on hallucination.** RAG's headline claim is that grounding reduces hallucination. The evidence supports a weaker, conditional statement: prepending relevant documents reliably reduces factual errors *when retrieval succeeds*, provides citability and provenance either way, and *propagates retrieval failure* when it does not — a fluently confident model will extract an answer from the wrong chunk rather than abstain, and a poisoned or stale corpus becomes a poisoned answer. Grounding shifts where the failure lives — from the model's weights to the retrieval and corpus — which is why validation is only feasible during operation, as deployed-system studies consistently report.
+
+## In context
+
+This node is the trunk from which the siblings grow: the corpus-side decisions (how big a chunk, which ordering, whether to rerank) are **chunking-and-reranking**; the index that makes top-$k$ search over millions of embeddings fast is **vector-databases**; and the pipeline's newest form — retrieval as a *decision* made repeatedly inside a reasoning loop — is **agentic-search**. The retrieval machinery itself (bi-encoders, BM25, ranking metrics, benchmark suites like BEIR) belongs to classical and neural **information-retrieval** in the applications family; the recipe reuses it rather than reinvents it. The conditioning stage is an application of **in-context learning** and inherits the context window's economics and pathologies (the **long-context** family); the motivating failure mode — and the evidence about what grounding does and does not fix — is **hallucination**. Against the recipe stand two alternatives: long-context models that skip retrieval entirely, and continued pretraining that bakes the corpus into the weights; the practitioner's map of these levers is **adaptation-workflows**.
+
+## Further reading
+
+The defining works live in `_literature/`: REALM (guu-2020-realm) for retrieval inside pretraining; Atlas (izacard-2022-atlas) for joint retriever–reader fine-tuning; REPLUG (shi-2023-replug) for the black-box boundary; HyDE (gao-2023-hyde) for label-free query-side improvement; and Ragas (es-2023-ragas) for reference-free evaluation. Lewis and colleagues' naming paper (lewis-2020-rag), Karpukhin and colleagues' DPR, Robertson and Zaragoza's BM25, and Liu and colleagues' "lost in the middle" are filed with this branch's and the applications family's shared literature and are cited in prose above.

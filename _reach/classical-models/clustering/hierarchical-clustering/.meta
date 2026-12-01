@@ -1,0 +1,90 @@
+---
+id: hierarchical-clustering
+---
+# Hierarchical Clustering
+
+The clustering family that refuses to pick a number of clusters in advance: instead of one partition it builds the full merge tree — every possible grouping nested inside every other — by repeatedly fusing the two closest groups under a *linkage* rule (nearest pair, farthest pair, average distance, or Ward's variance penalty), with the Lance–Williams recurrence computing each fusion in constant time and single linkage's equivalence to minimum spanning trees explaining both its power and its chaining pathology.
+
+## What it is
+
+**Hierarchical clustering** does not answer "how many groups are in this data?" with a number chosen upfront. It answers with a tree. Starting from each point alone in its own group, the algorithm repeatedly merges the two *closest* groups — closest by some declared rule — until one group contains everything. The record of these mergers, drawn as a **dendrogram**, is the output: a rooted tree whose leaves are the data points, whose branch points record which groups fused and at what distance, and whose every horizontal cut is one complete partition of the data. Cut low and you have many fine groups; cut high and you have a few coarse ones; the entire scale-structure of the dataset is in the one picture. The dual procedure also exists — start from one group and recursively split — but merging is easy to make greedy while splitting is exponentially expensive, so agglomerative methods dominate practice.
+
+The design freedom of the whole family is the rule for "distance between two groups", the **linkage**: single linkage uses the distance between the groups' closest pair of points, complete linkage their farthest pair, average linkage the mean of all cross-pairs, and Ward's linkage asks instead how much the k-means within-cluster variance would increase if the two groups fused. These are not minor variants: they produce visibly different trees, reward different cluster shapes, and encode different definitions of what a cluster is — single linkage reaches along chains, complete linkage demands that everything be close to everything, Ward's method wants round, balanced, k-means-like blobs.
+
+The family is old — it is the founding technology of numerical taxonomy, where biologists needed to organize organisms into nested groups (species inside genera inside families) long before "machine learning" existed — and it remains the standard whenever the desired output is a hierarchy: phylogenetics, taxonomy, document organization, gene-expression heatmaps with their dendrograms framing two sides. Its cost is structural: the methods eat an $n \times n$ distance matrix, so they live at the scale of tens of thousands of points, not billions — a scale barrier that modern algorithms (and BIRCH's compression tree) attack but do not remove.
+
+## The idea
+
+Why want a tree when a partition would do? Because "how many clusters?" is usually not a question with an answer — it is a question about the *scale* at which one is looking, and a dendrogram is all scales at once. Peaks of a mountain range group into hills at one level and ranges at another; customers group into households, then neighborhoods, then segments. The agglomerative loop builds this multiscale object from the bottom up with a logic so simple it feels inevitable: at every moment, merge whatever pair of existing groups is closest. What remains to design is only what "closest" means *between groups*, and that single choice is where all the character of the method lives.
+
+Single linkage takes the optimistic reading — two groups are as close as their friendliest pair — which means a single lucky bridge fuses them. That makes single linkage the *connectivity* method par excellence: it will happily grow a long, curved, snake-shaped cluster along a chain of neighbors, finding the two-moon and ring shapes that defeat k-means completely. But the same optimism creates the **chaining pathology**: a thin chain of outliers can weld two dense, clearly separated blobs together, because somewhere along it each step is small. Complete linkage takes the pessimistic reading — a group is only as close as its most distant members — producing compact, tight clusters and refusing to fuse anything ragged. Both readings are principled: they are two ways of making "connected" or "compact" precise, and the cluster-validation sibling node's warning applies in full force — they do not merely *find* different clusters, they *define* different clusters.
+
+Between the extremes, average linkage averages all cross-distances, and Ward's method — the family's bridge to the k-means sibling — merges the pair whose fusion adds least to the total within-cluster sum of squares. Greedy Ward fusion is thus k-means's objective climbed from the other direction: the tree it builds, cut at $K$ clusters, is a partition the Lloyd iterations could refine, and for roundish data the two methods essentially agree.
+
+One mathematical fact gives the dendrogram its dignity: the merge heights make it an **ultrametric** — a distance $u(i,j)$ (the height at which points $i$ and $j$ first join) that satisfies the stronger triangle inequality $u(i,j) \le \max(u(i,k), u(k,j))$. In an ultrametric, every triangle is isosceles with a short base: any two points inside a cluster are, metrically, "equally distant" in a way that erases internal structure below the cluster's height. Hierarchical clustering is therefore not a bookkeeping device but a *geometry* — the tree is a genuine distance function that can be fed to any other method — and this is why the dendrogram can be read so directly: the heights are meaningful numbers, not just drawing coordinates.
+
+## Formally
+
+Data: $D = \{x_i\}_{i=1}^n$ (no labels — the clustering departure from the encyclopedia's notation table) in a metric space with distance $d(\cdot,\cdot)$, or directly an $n \times n$ dissimilarity matrix $\Delta$. The family needs *only* $\Delta$: vector representations are optional, which is why the methods accept any dissimilarity whatsoever — correlations between gene profiles, edit distances between strings, domain-specific scores.
+
+**Agglomerative skeleton.** Maintain a current set $\mathcal{S}$ of groups (initially singletons $\{x_1\}, \dots, \{x_n\}$). At each of the $n-1$ steps, pick the pair $C_a, C_b \in \mathcal{S}$ minimizing the linkage $\delta(C_a, C_b)$, replace them by $C_a \cup C_b$, and record the pair and the height $\delta(C_a, C_b)$. Output: the merge sequence, i.e. the dendrogram.
+
+**Linkages.** With $d_{ij} = d(x_i, x_j)$ and $|C|$ the size of group $C$ with centroid $\mu_C$:
+
+$$
+\text{single: } \min_{i \in C_a, j \in C_b} d_{ij} \qquad
+\text{complete: } \max_{i \in C_a, j \in C_b} d_{ij} \qquad
+\text{average (UPGMA): } \frac{1}{|C_a||C_b|} \sum_{i \in C_a} \sum_{j \in C_b} d_{ij}
+$$
+
+$$
+\text{centroid: } d(\mu_{C_a}, \mu_{C_b}) \qquad\qquad
+\text{Ward: } \; \Delta W(C_a, C_b) \;=\; \frac{|C_a|\,|C_b|}{|C_a| + |C_b|} \, \lVert \mu_{C_a} - \mu_{C_b} \rVert^2
+$$
+
+Ward's $\Delta W$ is exactly the increase of the k-means within-cluster sum of squares $W = \sum_k \sum_{i \in C_k} \lVert x_i - \mu_k \rVert^2$ (the sibling node's objective) caused by the fusion — the variance bookkeeping follows from the same scatter identity $T = W + B$ — so Ward's method is greedy agglomeration of the k-means objective and its flat $K$-cluster cuts are k-means-style partitions obtained without ever choosing $K$ in advance.
+
+**Lance–Williams updates.** After merging $C_a, C_b$ into $C_{ab}$, every remaining group $C_c$ needs its linkage to the new group. Naively each is recomputed over all cross-pairs; the **Lance–Williams recurrence** (Lance & Williams 1967) does it in $O(1)$ from the three old values, for the whole family at once:
+
+$$
+\delta(C_{ab}, C_c) \;=\; \alpha_a\, \delta(C_a, C_c) \;+\; \alpha_b\, \delta(C_b, C_c) \;+\; \beta\, \delta(C_a, C_b) \;+\; \gamma\, \big| \delta(C_a, C_c) - \delta(C_b, C_c) \big| ,
+$$
+
+with the coefficients per linkage:
+
+| linkage | $\alpha_a$ | $\alpha_b$ | $\beta$ | $\gamma$ |
+|---|---|---|---|---|
+| single | $1/2$ | $1/2$ | $0$ | $-1/2$ |
+| complete | $1/2$ | $1/2$ | $0$ | $+1/2$ |
+| average | $\frac{|C_a|}{|C_a|+|C_b|}$ | $\frac{|C_b|}{|C_a|+|C_b|}$ | $0$ | $0$ |
+| centroid | $\frac{|C_a|}{|C_a|+|C_b|}$ | $\frac{|C_b|}{|C_a|+|C_b|}$ | $-\frac{|C_a||C_b|}{(|C_a|+|C_b|)^2}$ | $0$ |
+| median | $1/2$ | $1/2$ | $-1/4$ | $0$ |
+| Ward | $\frac{|C_a|+|C_c|}{|C_a|+|C_b|+|C_c|}$ | $\frac{|C_b|+|C_c|}{|C_a|+|C_b|+|C_c|}$ | $-\frac{|C_c|}{|C_a|+|C_b|+|C_c|}$ | $0$ |
+
+The recurrence is why the family is computable at all: with a priority queue over candidate merges, the whole tree costs $O(n^2)$ space and $O(n^2 \log n)$ time (naïvely $O(n^3)$); Müllner (2011) surveys the modern algorithms, corrects two long-unproven classics of Rohlf and Murtagh, and maps which method admits which speedup.
+
+**Monotonicity.** A dendrogram should not lie: merge heights should increase up the tree, else a later (bigger) fusion appearing *below* an earlier one makes the heights uninterpretable. The **reducibility condition**
+
+$$
+\delta(C_{ab}, C_c) \;\ge\; \min\big(\delta(C_a, C_c),\, \delta(C_b, C_c)\big)
+$$
+
+is exactly what prevents this, and it holds for single, complete, average, and Ward — but *fails* for centroid and median linkage, which can produce **inversions** (crossing branches). This single technicality is why the two geometrically appealing centroid-based linkages are rarely used.
+
+**Ultrametric duality.** Define $u(i,j)$ = the height of the node where the dendrogram first puts $i$ and $j$ together (the *cophenetic distance*). Then $u$ is an **ultrametric**: $u(i,j) \le \max(u(i,k), u(k,j))$ for all triples, and the map dendrogram $\leftrightarrow$ ultrametric is a bijection (Johnson 1967 gives the classical schemes). Every ultrametric embeds its points into a rooted tree with constant-height leaves; conversely every hierarchical clustering is a way of *approximating* the given dissimilarity $d$ by an ultrametric $u$ — single linkage in fact produces the *maximal* ultrametric below $d$ (the *subdominant* ultrametric), a canonical object independent of any algorithm.
+
+**Single linkage = minimum spanning tree.** For single linkage, $\delta$ between two groups is the lightest edge across the cut between them, so the merge sequence fuses exactly the components Kruskal's MST algorithm builds: cutting the $(K-1)$ heaviest MST edges yields precisely the single-linkage partition with $K$ clusters. Consequences cascade: single-linkage clusters are the connected components of the graph with edges $d_{ij} \le t$ — i.e. of the level sets $\{x : \hat p(x) \ge \lambda\}$ of the empirical density — which gives the method a *statistical* meaning the other linkages lack (Hartigan's high-density-cluster consistency, the notion the density-based sibling builds on); the algorithm is optimal at $O(n^2)$ time via Sibson's SLINK, which processes points incrementally with no distance matrix recomputation; and the chaining pathology becomes visible as the flip side — the MST contains any bridging chain. Defays' CLINK gives the complete-linkage analogue in $O(n^2)$, though with documented imperfections.
+
+**Divisive methods** run top-down: split one group into two, recursively. Every bipartition of a group of size $m$ is one of $2^{m-1} - 1$ options, so exhaustive splitting is exponential; practical divisive methods (DIANA in Kaufman & Rousseeuw's *Finding Groups in Data*) use the splinter heuristic — peel off the point farthest from the group's profile, then everyone closer to the splinter than to the remainder. Bisecting k-means (the k-means sibling node) is the divisive method built from 2-means splits.
+
+**Scaling: BIRCH.** For data too large for an $n \times n$ matrix, BIRCH (Zhang, Ramakrishnan & Livny 1996) compresses first: one pass builds a **clustering feature tree** whose leaves store compact sufficient statistics — count, linear sum, square sum — for the points they absorbed. Because $W$, means, and all the Ward-relevant distances are computable from these triples alone, the CF-tree is a lossy but sufficient summary, and the hierarchy is then built over leaf entries: roughly linear time overall, at the price of a resolution parameter (the leaf radius threshold) that quietly becomes a scale choice.
+
+**Reading the output.** The dendrogram is cut either at a fixed height (a distance scale one can defend), at $K$ clusters, or with the cluster-validation sibling node's machinery (average silhouette over the whole cut ladder; the gap statistic's adaptation). Two honest cautions complete the family portrait: heights are only comparable within one linkage (they measure different things — a Ward height is a variance increment, a single-linkage height is a distance), and no dendrogram should be trusted without the validation sibling's stability checks — a tree is always produced, on any input whatsoever, whether or not anything resembling structure exists.
+
+## In context
+
+Within the clustering branch, hierarchical methods are the *connectivity-at-all-scales* pole: where the k-means sibling commits to one $K$ and one flat partition, the tree defers the commitment — and its Ward linkage quietly *is* greedy k-means, so the two siblings meet in the middle of the family. The density-based sibling takes single linkage's level-set idea and repairs its chaining pathology with density thresholds and mutual-reachability distances (HDBSCAN is single-linkage on a robustified metric); the spectral sibling generalizes the same graph connectivity through eigenvectors instead of MSTs; and the validation sibling inherits this family's two most-cited tools — Kaufman & Rousseeuw's AGNES/DIANA framework and the silhouette they introduced there (their book is filed with this node's library). Outside the branch, the MST connection ties the oldest member of the family to classical graph algorithms, and the ultrametric view ties the output format to the geometry of metric embeddings. Historically the field descends from numerical taxonomy — Sneath & Sokal's monograph systematized it for biology — while Johnson supplied the schemes, Lance & Williams the computation, Sibson and Defays the optimal algorithms, Murtagh the survey of its classical era, and Müllner its modern correctness and performance account. When the deliverable is a taxonomy — nested, browsable, cut-anywhere — no flat method competes.
+
+## Further reading
+
+The defining works live in `_literature/`: the Lance & Williams recurrence, Johnson's schemes, Sibson's SLINK and Defays' CLINK, Ward's variance objective, Murtagh's classical survey, Müllner's modern algorithms survey, Sneath & Sokal's numerical-taxonomy monograph, Kaufman & Rousseeuw's *Finding Groups in Data* (AGNES, DIANA, and the silhouette's original home), and BIRCH for scale. Ester et al.'s DBSCAN and Campello et al.'s HDBSCAN — the density-based sibling's foundations — are filed at the classical-models family level; Hartigan's clustering monograph, which supplies the level-set reading of single linkage, is filed with the density-based sibling.

@@ -1,0 +1,143 @@
+---
+id: adam-and-adamw
+---
+# Adam and AdamW
+
+## What it is
+
+Adam is the default optimizer of modern deep learning, and AdamW its
+weight-decay-corrected version. Adam combines the two main upgrades of plain
+stochastic gradient descent — momentum (a running average of gradients) and
+adaptive scaling (a running average of squared gradients, as in RMSProp) —
+and adds a bias correction so both averages are usable from the very first
+step. The result is an optimizer that works robustly across architectures
+and datasets with a single learning rate. AdamW fixes how Adam interacts
+with weight decay: instead of folding the decay into the gradient (where the
+adaptive scaling mangles it), it applies decay directly to the weights.
+
+## The idea
+
+Three ideas stack here. First, momentum: averaging gradients over time
+suppresses noise and accelerates persistent downhill directions. Second,
+per-coordinate scaling: dividing each parameter's gradient by its own
+average magnitude removes scale sensitivity — one learning rate serves all
+coordinates. Third, the subtle one: both averages start at zero, so early in
+training they are biased toward small values; a simple correction factor
+restores them. Kingma and Ba (2015, filed in the training-and-optimization
+family library) sold Adam with a convergence proof suggesting it was as fast
+as SGD; the proof was later shown flawed (though the algorithm still works),
+and a parallel line of work argued that even when Adam optimizes well, the
+solutions it finds can generalize worse than SGD's. AdamW resolved a quieter
+confusion: "Adam plus L2 regularization" is *not* the same as "Adam plus
+weight decay", and only the latter behaves the way practitioners expect.
+
+## Formally
+
+Let $g_t \in \mathbb{R}^d$ be the stochastic (minibatch) gradient of the
+empirical risk at step $t$. *Notation departure:* $v$ here denotes the
+second-moment estimate, not a vertex set as in the graph-learning entries.
+Adam maintains two exponential moving averages with coefficients
+$\beta_1, \beta_2 \in [0,1)$:
+
+$$m_t = \beta_1 m_{t-1} + (1 - \beta_1)\, g_t, \qquad
+v_t = \beta_2 v_{t-1} + (1 - \beta_2)\, g_t^2,$$
+
+(elementwise for $v_t$), and their bias-corrected versions
+
+$$\hat m_t = \frac{m_t}{1 - \beta_1^{\,t}}, \qquad
+\hat v_t = \frac{v_t}{1 - \beta_2^{\,t}}.$$
+
+The update is
+
+$$\theta_{t+1} = \theta_t - \eta\, \frac{\hat m_t}{\sqrt{\hat v_t} + \epsilon},$$
+
+with defaults $\beta_1 = 0.9$, $\beta_2 = 0.999$, $\epsilon = 10^{-8}$,
+$\eta = 0.001$. The bias correction exists because $m_0 = v_0 = 0$: the raw
+average after $t$ steps satisfies
+$\mathbb{E}[m_t] = (1 - \beta_1^{\,t})\,\mathbb{E}[g]$, so dividing by
+$(1 - \beta_1^{\,t})$ restores the unbiased estimate — without it, the first
+steps would be scaled down by up to $\beta_1 = 0.9$ (momentum) and, far more
+badly, by up to $\beta_2 = 0.999$ in the second-moment denominator, making
+early training unstable or frozen. In short: Adam is RMSProp's
+second-moment normalization plus momentum plus bias correction; its update
+factors as a sign direction times a variance-adaptive magnitude, which is
+the decomposition of Balles and Hennig (2018).
+
+**The convergence claim and its correction.** Kingma and Ba prove a regret
+bound of order $O(\sqrt{T})$ for Adam on convex objectives, seemingly
+matching SGD's guarantee. Reddi, Kale, and Kumar (2018) found the flaw: the
+proof requires that the effective step size implied by
+$\hat m_t/\sqrt{\hat v_t}$ decay like $1/\sqrt{t}$, which fails whenever
+$v_t$ *decreases* from one step to the next — and they construct a simple
+one-dimensional convex problem on which Adam provably diverges. Their fix,
+**AMSGrad**, restores monotonicity with
+$\hat v_t = \max(v_t, \hat v_{t-1})$. In practice Adam still trains well on
+the non-convex objectives where it is used, so the counterexample mattered
+more to theory than to practice.
+
+**The generalization critique.** Wilson, Roelofs, Stern, Srebro, and Recht
+(2017) showed that on several vision benchmarks, carefully tuned SGD with
+momentum generalizes better than the adaptive methods: adaptive solutions
+converge to sharper minima and lose their advantage under evaluation off the
+training distribution; the effects can be mitigated by switching to SGD late
+in training. Balles and Hennig's decomposition attributes the problematic
+part to the *sign* aspect of the update, not the variance adaptation — and
+indeed transferring the variance adaptation onto plain momentum SGD yields
+an optimizer without the pathology. The critique remains contested at the
+scale of modern benchmarks (no optimizer consistently dominates; Adam with
+defaults stays near the top — see the benchmark of Schmidt et al., 2021,
+filed at the head node of this group).
+
+**AdamW: decoupled weight decay.** The conventional way to regularize Adam
+is to add an L2 penalty $\tfrac{\lambda}{2}\|\theta\|^2$ to the loss, so the
+decay term $\lambda \theta$ enters $g_t$ — whereupon it is divided by
+$\sqrt{\hat v_t}$ like everything else. The effective decay strength thus
+varies across coordinates and shrinks as $\hat v_t$ grows: the decay is
+*coupled* to the adaptive scaling and decays over training. Loshchilov and
+Hutter (2019, filed in the family library) *decouple* it, applying the
+decay multiplicatively outside the adaptive update:
+
+$$\theta_{t+1} = \theta_t - \eta\left(\frac{\hat m_t}{\sqrt{\hat v_t} + \epsilon} + \lambda\, \theta_t\right),$$
+
+i.e. the Adam step followed by
+$\theta \leftarrow (1 - \eta\lambda)\,\theta$. This reproduces true weight
+decay with strength independent of the gradient statistics, improved
+generalization, and hyperparameters that transfer across problems. The full
+analysis of why this differs from L2 regularization lives at the sibling
+node on weight decay versus L2.
+
+**The LAMB / large-batch era.** Adaptive updates also became the substrate
+for extreme batch scaling. LARS (You et al., 2017 — the paper is filed under
+the SimCLR literature in this encyclopedia) introduced *layerwise trust
+ratios*, and LAMB (You et al., 2020) applies the idea to Adam: for each
+layer $\ell$ with weight matrix $W^{(\ell)}$ and Adam-computed update
+$u^{(\ell)}$, rescale the step by
+
+$$\eta^{(\ell)} = \frac{\|W^{(\ell)}\|}{\|u^{(\ell)}\|},$$
+
+clipped to a range such as $[0, 1]$, so every layer moves a fixed fraction of
+its own norm per step. This makes training stable at enormous batch sizes —
+LAMB trained BERT with batch size 32,768 without degradation, cutting
+pretraining from three days to 76 minutes on a TPUv3 pod — and it is the
+optimizer that defined the large-batch scaling era; the surrounding batch
+size story lives at the large-batch-training node.
+
+## In context
+
+Adam reuses the momentum velocity (as its first moment) and RMSProp's
+second-moment estimator — it is the combination node of this group, and the
+baseline the 2020s optimizers try to beat (Lion, discovered symbolically, is
+filed in the family library; see the recent-optimizers node). Its weight
+decay is the decoupled variant formalized at weight-decay-vs-L2, and its
+layerwise-trust-ratio extension (LAMB) is what made the large-batch regime
+of large-batch training practical. For all its robustness, the
+generalization critique keeps the old question alive: for a given problem,
+AdamW or tuned SGD with momentum — the answer remains task-dependent.
+
+## Further reading
+
+Kingma and Ba (2015) and Loshchilov and Hutter (2019) are filed in the
+training-and-optimization family library; the convergence critique (Reddi et
+al., 2018), the generalization critique (Wilson et al., 2017), the sign
+decomposition (Balles and Hennig, 2018), and LAMB (You et al., 2020) live in
+`_literature/`.

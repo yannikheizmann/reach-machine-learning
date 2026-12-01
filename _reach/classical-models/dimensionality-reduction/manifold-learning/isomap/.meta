@@ -1,0 +1,143 @@
+---
+id: isomap
+---
+# Isomap
+
+## What it is
+
+Isomap (Tenenbaum, de Silva & Langford, 2000) is the founding method of
+the *global* school of manifold learning: it embeds high-dimensional
+data by exactly the machinery of classical multidimensional scaling —
+find coordinates whose pairwise distances match a given table — after
+making one decisive repair to the table. Straight-line distances through
+the ambient space are replaced by **geodesic distances**: the lengths of
+the shortest paths *along the data manifold itself*, estimated by
+shortest paths through a neighborhood graph. Unroll the data first,
+measure second: Isomap's whole contribution is that measurement through
+the folded ambient space is the error, and measurement along the surface
+is the cure. On the Swiss roll, where every linear method measures
+across the spiral's gaps and every projection mangles it, Isomap
+recovers the flat rectangle the roll was made from.
+
+## The idea
+
+The manifold assumption grants one permission: *at very small scale, a
+curved surface is flat*. Between two nearby points, the straight line
+through the ambient space and the shortest path along the manifold
+differ only by a curvature correction that shrinks with the chord
+length — this is what the tangent plane means. So local Euclidean
+distances are trustworthy, and only distant pairs are lied to. Isomap's
+recipe is a direct exploitation of that asymmetry:
+
+1. **Build the neighborhood graph.** Connect each point to its $k$
+   nearest neighbors (or everything within radius $\varepsilon$), and
+   weight each edge by the ambient Euclidean distance between its
+   endpoints — legal, because these edges are short.
+2. **Measure along the graph.** Define the distance between *any* two
+   points as the length of the shortest path through the graph
+   (Dijkstra's algorithm). A path of many short, honest edges hops
+   along the surface, and its total length approximates the manifold's
+   geodesic distance — the farther apart two points are, the more the
+   graph route pays for following the manifold's curvature instead of
+   cutting through it.
+3. **Embed by classical MDS.** Feed the resulting geodesic-distance
+   table into classical scaling: double-center the squared distances,
+   eigendecompose, keep the top eigenvectors. The output reproduces
+   geodesic, not ambient, distances — the data as seen *from within the
+   surface*.
+
+If the underlying manifold is isometric to a convex region of
+$\mathbb{R}^m$ — no holes, no folds — the procedure recovers its
+coordinates exactly, up to rotation: geodesic distances determine a
+convex Euclidean region rigidly, and the sample's graph distances
+converge to the true geodesics as data thicken. The theorem's fine print
+carries the method's failure modes. The graph is only as honest as its
+edges: a few "short-circuit" edges — accidental links across a fold, a
+gap, or a sparse bridge — carve shortcuts through the surface and drag
+the embedding into a cheaper, wrong geometry. Balasubramanian and
+Schwartz's critique showed Isomap's output can be dominated by a
+vanishingly small number of such edges, and that the number of samples
+needed for a topologically faithful graph grows badly in favorable
+cases; the fix is conservative graph-building (small $k$, robust
+neighbor tests), at the price of disconnected graphs on thin data.
+
+## Formally
+
+**Graph and geodesic estimates.** With the branch's data $D =
+\{x_i\}_{i=1}^n \subset \mathbb{R}^d$, form the neighbor graph
+$g = (v, e)$ with $v = \{1, \dots, n\}$ and
+$$
+(i, j) \in e \iff x_j \in N_k(x_i) \ \text{or}\ \|x_i - x_j\| <
+\varepsilon, \qquad \text{edge weight } \|x_i - x_j\| ,
+$$
+symmetrized. The **graph distance** $d_g(i, j)$ is the weight of the
+minimum-weight path from $i$ to $j$ (Dijkstra from each vertex, or
+Floyd–Warshall for all pairs). For points $\delta$-dense on a smooth
+manifold $\mathcal{M}$, ambient distance approximates intrinsic
+distance at order $O(r^3)$ for chords of length $r$ (tangent-plane
+approximation), and chaining gives $d_g(i,j) \to d_{\mathcal{M}}(x_i,
+x_j)$ as density increases and $\varepsilon \to 0$ appropriately — the
+convergence analysis worked out in Bernstein's companion technical
+report to the Science paper.
+
+**Embedding.** With the geodesic table $\Delta_g = (d_g(i,j))$, run
+classical scaling:
+$$
+B_g \;=\; -\tfrac{1}{2} J \Delta_g^{(2)} J
+\;=\; Q \Lambda Q^\top,
+\qquad Z = Q_m \Lambda_m^{1/2} \;\in\; \mathbb{R}^{n \times m},
+$$
+where $J$ is the centering matrix and only the largest positive
+eigenvalues are kept. If $\mathcal{M}$ is isometric to a *convex* open
+region of $\mathbb{R}^m$, then asymptotically $\Lambda_m$ separates
+sharply from the rest of the spectrum and $Z$ matches the true
+intrinsic coordinates up to an orthogonal transformation — the paper's
+recovery guarantee. **Choosing $m$**: Isomap introduced the *residual
+variance* diagnostic, $1 - R^2\bigl(d_g,\, d_Z\bigr)$ between graph
+distances and embedding distances, plotted against $m$; the true
+intrinsic dimension appears as an elbow. Nonconvexity is the theorem's
+blind spot: with holes or folds, $B_g$ still decomposes, but its
+spectrum carries no clean rank-$m$ signal, and the embedding is a
+distortion without a warning light.
+
+**Computation.** The all-pairs shortest-path step costs $O(n^2 \log n)$
+time and the MDS step $O(n^2)$ memory, which prices exact Isomap out of
+large datasets. **Landmark Isomap** (de Silva & Tenenbaum, 2002) keeps a
+random subset of $\ell \ll n$ landmarks, runs classical scaling on the
+$\ell \times \ell$ landmark geodesic table alone, then places the
+remaining points by their distances to the landmarks — an $O(n \ell)$
+triangulation that inherits the global guarantee at a fraction of the
+cost. New points map in through their geodesic distances to the same
+landmarks.
+
+## In context
+
+Isomap is classical MDS's direct descendant — the Multidimensional
+Scaling node derives the machinery it inherits — and its standing
+promise (metric fidelity, globally) is exactly what the local school
+(Locally Linear Embedding, Laplacian Eigenmaps) traded away for
+robustness, and what t-SNE and UMAP traded away for readability. The
+global-versus-local trade was named and priced by de Silva and
+Tenenbaum's landmark paper, which reconciled the schools by keeping
+Isomap's global geometry with local methods' sparse computation. There
+is a second reading of the method: the geodesic distance table defines a
+kernel (a conditionally negative definite function of pairs), and from
+that side Isomap is kernel PCA in disguise — the equivalence, worked out
+by Ham and colleagues, is filed in the Kernel PCA library. The Science
+debut was framed by the perception-science question of Tenenbaum's era —
+how the visual system recovers 3-D structure — and its experiments on
+faces and hand images made "perceptual manifolds" a working
+application; the perception manifesto that motivated the whole program
+is filed at the group level. Its lasting role in the family is the
+cautionary theorem: global metric recovery is possible in principle and
+brittle in practice, which is the fact the rest of the branch designs
+around.
+
+## Further reading
+
+The defining works live in `_literature/`: the Science paper that
+introduced Isomap, the topological-stability critique of
+Balasubramanian and Schwartz, and the landmark variant of de Silva and
+Tenenbaum. Bernstein's technical report on geodesic estimation and the
+out-of-sample/Nyström extensions (Bengio and colleagues, filed in the
+Locally Linear Embedding library) complete the story.

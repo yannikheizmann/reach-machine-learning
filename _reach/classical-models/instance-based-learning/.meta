@@ -1,0 +1,35 @@
+---
+id: instance-based-learning
+---
+# Instance-Based Learning
+
+Learning by remembering examples: nearest-neighbor methods and the search structures that make them fast.
+
+## What it is
+
+Most of this encyclopedia's model families *abstract* their training data away. A linear model stores a few coefficients, a decision tree stores a sequence of questions, a neural network stores weight matrices — once training is over, the examples themselves can be thrown out. **Instance-based learning** is the family that refuses this step. It keeps the training examples in memory, verbatim, and answers a new question by comparing the new case to the stored ones: find the closest stored examples and let them decide. The memory **is** the model.
+
+This one commitment defines the whole family. There is no training phase that produces an explicit model — such methods are called **lazy learners**, in contrast to the **eager** learners that generalize eagerly at fit time. All the computation happens at prediction time, where a stored case is retrieved and its label (or value) is lent to the new input. The generalization behavior lives entirely in two design choices: *what counts as "close"* — a distance or similarity function, the family's real engine — and *how the retrieved neighbors are combined* — a vote, an average, a weighted blend. Everything else the family has ever invented is a refinement of storage: which examples to keep (instance selection and editing), which features matter (feature weighting), and how to find neighbors fast at scale (nearest-neighbor search).
+
+## The idea
+
+The family's wager is the smoothness assumption of machine learning in its most literal form: *inputs that are close together tend to share labels*. Every learner relies on some version of that assumption, but the others bury it inside fitted parameters. An instance-based method states it nakedly — "nearby things are alike" — and needs nothing else. If the assumption holds, a stored neighbor is direct evidence about the new case, unmediated by any model that might distort it; and when a prediction is wrong, one can point at exactly which stored examples misled it. This transparency is why the paradigm has always been popular in AI applications under names like **memory-based reasoning** (Stanfill & Waltz, 1986) and **case-based reasoning**, where the retrieved precedent is often as important as the verdict it supports.
+
+What belongs in this group, and why:
+
+- **k-nearest neighbors** — the statistical heart of the family: retrieve the $k$ closest stored examples and let them vote (classification) or average (regression). Its child node develops the full theory: the plug-in interpretation, the Cover–Hart guarantee that even the single-neighbor rule stays within twice the best achievable error, the bias–variance behavior of $k$, distance weighting, and the curse of dimensionality.
+- **Nearest-neighbor search** — the family's engineering wing. Since every prediction costs a search, the family's practicality depends on data structures that find neighbors in less than linear time: partition trees, locality-sensitive hashing, proximity graphs, and compressed codes. The child node treats exact and approximate search as a topic in its own right.
+- **Instance reduction** — the memory is a liability as well as an asset: it is big, slow to scan, and sensitive to mislabeled or noisy examples. The reduction wing (Hart's condensed nearest neighbor, Wilson's editing, the DROP family of Wilson & Martinez) studies which stored examples can be deleted without hurting — often improving — accuracy.
+- **Feature and distance weighting** — since the distance carries all generalization, weighting features (Wettschereck, Aha & Mohri's review maps this landscape) or learning the whole metric reshapes the method itself; the learned-metric upgrade is developed in the metric-learning branch of learning paradigms.
+
+The family's trade-off is symmetrical and honest. Training is essentially free — storing data — while prediction costs a search over the whole memory, so instance-based methods pay exactly when eager learners have already paid. The strengths mirror the costs: nothing to overfit with a wrong functional form, seamless multi-class behavior, natural online learning (new examples are just appended), and an excellent baseline that on many tabular problems remains competitive with far more sophisticated machinery.
+
+## In context
+
+The family sits among the classical model families as the purest representative of *nonparametric* learning: its hypothesis space grows with the data — every training set is its own model — where linear models, trees, and ensembles constrain the fit with structure. Its history anchors the whole field: Fix & Hodges (1951) introduced the nearest-neighbor rule as the first nonparametric classifier, and Cover & Hart (1967, filed at the family level) proved the famous bound that gives the rule its dignity — at most twice the Bayes error, asymptotically, from a single neighbor. The distance functions the family runs on are developed in the foundations branch (Euclidean, Manhattan, cosine, Mahalanobis); the single most effective upgrade — learning the metric from supervision — is the metric-learning branch, whose classical era (LMNN) was designed explicitly to make nearest-neighbor neighborhoods pure. Kernel methods are the closest cousin: both are local and nonparametric, but a support vector machine condenses its memory to a support set chosen by optimization, where an instance-based method keeps everything until instance reduction decides otherwise.
+
+The children develop the two halves every serious application needs: the statistics of the vote (k-nearest neighbors) and the machinery of the search (nearest-neighbor search). The modern retrieval stack — learned embeddings, vector databases, semantic search — is this family re-emerged at billion-vector scale: the embedding supplies the metric, the index supplies the memory, and the prediction is still, at heart, "the closest cases say so."
+
+## Further reading
+
+The defining works live in `_literature/`: the memory-based-reasoning manifesto of Stanfill & Waltz, the instance-based learning framework of Aha, Kibler & Albert, the reduction-techniques survey of Wilson & Martinez, and the feature-weighting review of Wettschereck, Aha & Mohri. Cover & Hart's founding analysis is filed at the classical-models family level.

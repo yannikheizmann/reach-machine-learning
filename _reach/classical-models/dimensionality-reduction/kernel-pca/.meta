@@ -1,0 +1,151 @@
+---
+id: kernel-pca
+---
+# Kernel PCA
+
+## What it is
+
+Kernel PCA is Principal Component Analysis performed, invisibly, in an
+enormously high-dimensional — possibly infinite-dimensional — feature space.
+Ordinary PCA finds the straight directions of maximum variance in the raw
+data; Kernel PCA finds the *nonlinear* directions of maximum variance: the
+principal "curves" of the dataset, of the kind a polynomial or Gaussian
+similarity would recognize. The kernel trick makes this possible without ever
+constructing the curved features: the method only ever manipulates the
+$n \times n$ matrix of pairwise kernel evaluations and its eigenvalues. The
+output, as in PCA, is a set of orthogonal components and low-dimensional
+coordinates $z_i \in \mathbb{R}^m$ for each point — but the components can now
+bend, fold and localize, so Kernel PCA can unroll manifolds and separate
+classes that no linear projection can.
+
+## The idea
+
+PCA is a linear algorithm expressed entirely through inner products
+$\langle x_i, x_j \rangle$ (the covariance is just a normalized table of
+them). The kernel trick says: whenever that is true, replace every inner
+product with a kernel evaluation $k(x_i, x_j)$, and the algorithm silently
+performs PCA in the feature space of the kernel — where linear directions
+correspond to rich nonlinear structures back in the raw data space. The data
+are first bent into a huge feature space by the kernel's implicit map
+$\phi$; PCA is done there; and because variance-maximizing directions in that
+space are nonlinear functions of the raw coordinates, the extracted
+components detect curved structure. A polynomial kernel's principal
+components are the strongest polynomial features of the data; a Gaussian
+(RBF) kernel's components carve out local, shape-adapted features — with
+enough of them, Kernel PCA can flatten the Swiss roll that defeats linear
+PCA, and it is from exactly this observation that the manifold-learning
+branch grew.
+
+The price is the usual kernel-method price: everything is an $n \times n$
+matrix, so memory and time scale quadratically and cubically in the number
+of points, and the coordinates produced live in feature space — mapping them
+back to an actual input-space point (a *pre-image*, needed for denoising)
+requires an approximation.
+
+## Formally
+
+**The eigenproblem in the feature space.** Let $\phi: \mathcal{X} \to
+\mathcal{F}$ be the kernel's feature map with $k(x, x') = \langle \phi(x),
+\phi(x')\rangle$, and let the $n \times n$ Gram matrix collect
+$K_{ij} = k(x_i, x_j)$. The feature-space covariance operator is
+$$
+C_\phi \;=\; \frac{1}{n} \sum_{i=1}^n \phi(x_i)\, \phi(x_i)^\top ,
+$$
+and PCA there asks for $C_\phi v = \lambda v$ with $\|v\|_{\mathcal{F}} = 1$.
+The space $\mathcal{F}$ may be infinite-dimensional, but the representer
+argument rescues computation: any eigenvector with $\lambda > 0$ must lie in
+the span of the mapped data,
+$$
+v \;=\; \sum_{i=1}^n \alpha_i\, \phi(x_i),
+$$
+since outside that span the operator does nothing. Substituting
+$v = \sum_i \alpha_i \phi(x_i)$ into $C_\phi v = \lambda v$ and taking inner
+products against each $\phi(x_j)$ reduces the eigenproblem to a finite one:
+$$
+\frac{1}{n}\, K \alpha \;=\; \lambda \alpha ,
+$$
+— the Gram matrix replaces the covariance matrix, and the *data-side*
+eigenvector $\alpha$ encodes the feature-space principal direction.
+
+**Centering.** PCA assumes centered data, so the mapped data must be centered
+in $\mathcal{F}$ — without an explicit $\phi$, this is done by a matrix
+operation on $K$. With $1_n := \tfrac{1}{n} \mathbf{1}\mathbf{1}^\top$, the
+centered Gram matrix is
+$$
+\tilde{K} \;=\; K - 1_n K - K 1_n + 1_n K 1_n ,
+$$
+and it is $\tilde{K}$ whose eigenpairs are used. This is exactly the double
+centering that classical MDS applies to a matrix of squared distances — the
+first hint of a deeper equivalence below.
+
+**Coordinates and normalization.** Let $\tilde{K} \alpha^{(j)} = n \lambda_j
+\alpha^{(j)}$ for the top $m$ eigenvalues. The norm constraint
+$\|v_j\|^2 = \langle v_j, v_j\rangle = \alpha^{(j)\top} K \alpha^{(j)} = 1$
+forces the normalization $\|\alpha^{(j)}\| = 1/\sqrt{n\lambda_j}$, i.e.
+$\lambda_j\, \alpha^{(j)\top}\alpha^{(j)} = 1/n$. The $j$-th principal
+coordinate of any point $x$ (training point or new input) is the projection
+$$
+z_j(x) \;=\; \langle v_j, \phi(x) \rangle \;=\; \sum_{i=1}^n
+\alpha^{(j)}_i\, k(x_i, x),
+$$
+a weighted sum of kernel evaluations against the training set — the same
+"expansion in kernel evaluations" shape shared by every kernel method.
+
+**Equivalence with classical MDS.** Williams (2002, this node's library)
+showed that Kernel PCA and classical (metric) multidimensional scaling are
+one algorithm in two languages. Given a kernel, define the induced
+dissimilarities
+$$
+\delta_{ij}^2 \;=\; k(x_i, x_i) - 2\,k(x_i, x_j) + k(x_j, x_j) ;
+$$
+then classical MDS applied to the matrix $(\delta_{ij})$ produces exactly
+the coordinates Kernel PCA computes from $\tilde{K}$, because the double
+centering of MDS *is* the centering of the feature space. Inverting the
+view: MDS on *transformed* Euclidean distances ($\|x_i - x_j\|^{2c}$)
+equals Kernel PCA with the corresponding power-series kernel — and Isomap,
+which is classical MDS on graph geodesic distances, is thus Kernel PCA
+with a data-dependent kernel. Ham, Lee, Mika & Schölkopf (2004, this node's
+library) developed this view into a systematic "kernel" reading of the
+manifold-learning methods.
+
+**Pre-images and applications.** The coordinates $z_j(x)$ live in
+$\mathcal{F}$; denoising wants a point $\hat{x}$ *in input space* whose
+image has those coordinates. No exact pre-image generally exists, and the
+approximate pre-image problem (Mika et al. 1998, this node's library) is
+solved by nearest-neighbor or least-squares searches in input space — this
+is how Kernel PCA denoises images. Beyond denoising and nonlinear
+preprocessing for classifiers, the most cited application is **novelty
+detection** (Hoffmann 2007, this node's library): project onto the first $m$
+feature-space components, reconstruct, and score a point by its
+feature-space reconstruction error — the kernel cousin of PCA anomaly
+detection, able to flag anomalies whose abnormality is nonlinear.
+
+**Cost.** Forming $K$ costs $O(n^2)$ memory and evaluations; the
+eigendecomposition costs $O(n^3)$. For large $n$, the Nyström method and
+random features (the Kernel Approximation node) approximate the top
+eigenpairs from a subsample of the data, trading exactness for scalability.
+
+## In context
+
+Kernel PCA is simultaneously a child of PCA and a member of the kernel
+family: it borrows the PCA eigenproblem unchanged (`follows` to the parent
+node) and executes it with the kernel trick and the RKHS machinery
+(`reuses`). Within this branch it is the hinge between the linear methods
+and the manifold methods: its feature-space components can already unroll
+manifolds, and its exact equivalence with classical MDS is the theorem that
+makes Isomap — MDS on geodesic distances — interpretable as a spectral
+kernel method. Against its linear parent it wins on nonlinear data; against
+the explicit manifold methods (Isomap, LLE) it needs no neighborhood graph,
+but its $O(n^3)$ cost and its kernel hyperparameters (bandwidth, in
+particular) make it the harder tool to tune, and the Kernel Approximation
+branch exists largely to make it scale.
+
+## Further reading
+
+The defining works live in `_literature/`: Schölkopf, Smola & Müller's
+founding paper (1998), the denoising/pre-image follow-up by Mika et al.,
+Williams' note on the MDS equivalence, Ham et al.'s kernel view of manifold
+learning, and Hoffmann's novelty-detection study. The kernel-side
+foundations (positive semidefiniteness, the RKHS, approximation) are
+developed in the Kernel Methods family; the defining monograph
+*Learning with Kernels* is filed at the family level.

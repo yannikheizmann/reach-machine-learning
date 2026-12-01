@@ -1,0 +1,38 @@
+---
+id: visual-question-answering
+---
+# Visual Question Answering
+
+## What it is
+
+Answering a natural-language question about an image: show the model a photo and ask "what color is the fire hydrant?" — or "how many people are waiting for the bus?" — and it answers in a word or phrase. It is the multimodal family's *reasoning* task: unlike captioning (describe everything) or retrieval (match globally), the question selects what matters in the picture and demands a compositional act — parse the question, find the referents, apply the relation, answer. It is also the field's cautionary tale about dataset bias, because the first benchmarks could be passed without looking at the image at all.
+
+## The idea
+
+The founding trick was to make the task tractable: **answer as classification**. Collect the answers people actually gave, keep the ~3,000 most frequent as a fixed answer vocabulary, and train the model to place each (image, question) pair into one answer class. With that, VQA becomes measurable and benchmarkable, at the price of a ceiling: the model can only answer with a word it has seen as an answer.
+
+The architectural question is fusion — *how* to combine a question embedding with visual features so the answer depends on both, genuinely. Simple concatenation is too weak a coupling; the winning family was **bilinear fusion**: multiplicative interactions between question and image features (multimodal compact bilinear pooling and successors), which is the fusion-strategies node's tensor mathematics instantiated for answers. Bottom-up, top-down attention added the grounding refinement: features are detector regions ("objects"), and the question conditions attention over them — look for the sink, then read the color.
+
+The discipline's enduring lesson is the **language-prior pathology**. In the original VQA dataset, answers are heavily skewed by the question alone ("What color is the grass?" → "green"; "Is there a clock?" → "yes") — so a question-only model, blind to the image, scored near the level of full models, and a model asked about a purple fire hydrant confidently answered "red." The diagnosis (Goyal and colleagues) was made constructive: VQA v2.0 *balanced* the dataset by pairing each question with two visually similar images having different answers, so exploiting the prior fails by construction. Every VQA model dropped sharply when tested on the balanced set — the cleanest demonstration in the deep-learning literature that a multimodal benchmark can be aced while the modalities barely meet.
+
+## Formally
+
+**Task and model.** Inputs: image $v$, question $q = (q_1, \dots, q_m)$; output: an answer $a$ from a fixed vocabulary $\mathcal{A}$ (the ~3,127 most frequent answers). Embeddings: question $z_q = \mathrm{LSTM}(q) \in \mathbb{R}^{d_q}$; image as regions $z_{v,1}, \dots, z_{v,K} \in \mathbb{R}^{d_v}$ (CNN grid or detector boxes). The model is a classifier over $\mathcal{A}$:
+$$p(a \mid q, v) = \mathrm{softmax}\big( U\, \phi(z_q, z_v) + b \big)_a,$$
+where $\phi$ is the fusion map and $z_v$ an attended pooling of the regions — bottom-up, top-down attention: weights $\alpha_k = \mathrm{softmax}_k(w^\top \tanh(W_z z_{v,k} + W_q z_q))$, pooled $z_v = \sum_k \alpha_k z_{v,k}$.
+
+**Bilinear fusion.** The fully general interaction between question and image is a bilinear score per answer, $a$'s logit involving $z_q^\top W_a z_v$ with $W_a \in \mathbb{R}^{d_q \times d_v}$ — a *tensor* of parameters per answer, $|\mathcal{A}| \, d_q d_v$ weights in all. Compact factorizations tame it: low-rank scores
+$$s_a = \big( U_a z_q \big)^{\!\top} \big( V_a z_v \big)$$
+with rank-$r$ projections $U_a \in \mathbb{R}^{r \times d_q}$, $V_a \in \mathbb{R}^{r \times d_v}$; multimodal compact bilinear pooling approximates the *full* outer product $z_q \otimes z_v$ (the tensor-fusion object) efficiently by projecting both embeddings through random matrices and pooling element-wise products. The point is representational: multiplicative terms $z_{q,i} z_{v,j}$ are exactly the conjunctions a question like "red *and* left of the sink" needs, and additive (concatenation) fusion reaches them only indirectly.
+
+**Training and metric.** Cross-entropy over the answer distribution; the benchmark metric is soft accuracy against 10 human answers, $\mathrm{acc}(a) = \min\big( \tfrac{\#\text{humans answering } a}{3},\, 1 \big)$ — three agreeing annotators suffice for full credit, encoding the fact that reasonable people answer the same question differently.
+
+**The language prior, quantitatively.** On VQA v1.0, a *question-only* LSTM (no image at all) scored ~48% while full models scored ~54–60%; a purely statistical "most common answer per question type" rule scored ~27%. On the balanced v2.0, models trained on v1.0 drop by 6–7 points overall and 11–12 points on yes/no questions — the signature of a model that had been answering the question, not looking at the picture.
+
+## In context
+
+VQA is where this family's fusion question (the `same-family` edge) and evaluation culture meet the trustworthy-ML family's bias story: the language prior is a dataset-bias chapter with unusually clean numbers, and the balanced-dataset fix is the constructive template for "make the shortcut fail." Its declared `reuses` edges place it downstream of vision-language pretraining (modern systems stand on pretrained backbones, and the answer-classification formulation gives way to free-form generation) and of the cross-entropy objective. The siblings share its machinery in both directions: captioning's region features and attention are VQA's perception; text-to-image inherits nothing directly but the bias lesson — a model graded against priors can look competent while ignoring the conditioning.
+
+## Further reading
+
+The defining works live in `_literature/`: Antol and colleagues' VQA dataset and task (antol-2015-vqa), the founding benchmark; Fukui and colleagues' multimodal compact bilinear pooling (fukui-2016-mcb), the fusion workhorse; Anderson and colleagues' bottom-up, top-down attention (anderson-2018-bottomup), region-grounded perception; and Goyal and colleagues' VQA v2.0 (goyal-2017-vqamatter), the language-prior diagnosis and cure.

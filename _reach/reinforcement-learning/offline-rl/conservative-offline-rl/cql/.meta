@@ -1,0 +1,163 @@
+---
+id: cql
+---
+# CQL
+
+## What it is
+
+**Conservative Q-Learning** (CQL; Kumar, Zhou, Tucker and Levine,
+NeurIPS 2020) is the flagship value-pessimism algorithm of offline
+reinforcement learning. It trains a Q-function on the fixed dataset
+with an added regularizer whose single purpose is to make the learned
+values a **conservative lower bound** wherever the data is silent: the
+estimated value of actions *outside* the dataset is pushed down, while
+the value of the dataset's own actions is pushed up. A greedy policy
+computed from such a pessimistic Q-function has nothing fictitious to
+exploit — every overestimated fantasy has been preemptively deflated —
+so the policy can improve over the data while provably staying
+anchored to it.
+
+## The idea
+
+The failure being repaired is a loop. Offline Q-learning bootstraps
+targets that contain a max over all actions; the max finds the most
+*overestimated* out-of-distribution action; the policy chases it; the
+inflated value then enters the targets of real states; bootstrapping
+spreads the error; and it compounds, because the error is in the
+targets themselves. CQL's move is to fight the max with a min: add a
+penalty term that, evaluated at every state in the dataset, subtracts
+the value of the actions the *policy would choose* (which drift
+out-of-distribution) and adds back the value of the actions the
+*dataset actually contains*. If the policy picks an action the data
+never tried, its value is pushed down before the max ever sees it. In
+effect the penalty *subtracts from every action's value the amount by
+which it is out-of-distribution*.
+
+The beautiful formal device is the **log-sum-exp**. The paper's
+strongest variant penalizes $\log\sum_a \exp(Q(s,a))$ — a soft maximum
+over *all* actions, dominated by the very overestimations we fear —
+and rewards the empirical average of $Q$ over the dataset's actions in
+the same state. Their difference is a soft upper bound on the
+value-gap between "any action whatsoever" and "actions like the data",
+so minimizing it squeezes the fictitious headroom out of the
+Q-function. Push down everything, push up the data: what survives is
+a value landscape whose peaks are on-dataset.
+
+## Formally
+
+Notation (RL conventions, a stated departure from the project table:
+$a$ denotes an *action*, not an activation; the dataset is written
+$\mathcal{D}$). A discounted MDP $(\mathcal{S}, \mathcal{A}, p, r,
+\gamma)$ with unknown transition kernel $p$ and bounded reward $r$.
+The dataset $\mathcal{D} = \{(s_i, a_i, r_i, s_i')\}_{i=1}^n$ holds
+transitions collected by an unknown behavior policy $\pi_\beta(a \mid
+s)$; no further data may be collected. $Q_\theta : \mathcal{S} \times
+\mathcal{A} \to \mathbb{R}$ is the learned action-value function,
+$\bar\theta$ the parameters of a target network, and $\pi_\phi(a\mid
+s)$ the actor. The Bellman operators are
+$\mathcal{T}^\pi Q(s,a) = r(s,a) + \gamma\,\mathbb{E}_{s'\sim
+p}[Q^\pi(s', \pi)]$ and $\mathcal{T}^* Q(s,a) = r(s,a) +
+\gamma\,\mathbb{E}_{s'}[\max_{a'} Q(s',a')]$.
+
+**The offline problem, precisely.** Define the empirical MDP
+$\widehat{\mathcal{M}}$ induced by $\mathcal{D}$: its support is the
+state–action pairs in the data, its dynamics the empirical next-state
+distribution. Learning must proceed on $\widehat{\mathcal{M}}$, but
+performance is measured on the true $\mathcal{M}$. Let
+$\widehat{\mathcal{T}}^\pi$ be the Bellman operator of
+$\widehat{\mathcal{M}}$ and let the *extrapolation error* at a
+state–action pair be the mismatch
+$e(s,a) = (\widehat{\mathcal{T}}^\pi Q - \mathcal{T}^\pi Q)(s,a)$,
+which is unboundedly large at pairs with no data — the network is
+free to assert anything there. Fujimoto et al.'s compounding analysis:
+bootstrapped $n$-step values accumulate $\max$-selected errors, so
+with $\varepsilon = \sup_{(s,a)\notin\mathrm{supp}(\mathcal{D})}|e(s,a)|$
+the value estimate can drift on the order of
+$\frac{1-\gamma^n}{1-\gamma}\,\varepsilon$ — an exponential-in-horizon
+inflation with no online data to check it. All of this is the deadly
+triad operating at full strength.
+
+**The CQL objective.** Standard off-policy value learning minimizes the
+TD residual $\frac{1}{2}\,\mathbb{E}_{(s,a,r,s')\sim\mathcal{D}}
+\big[(Q_\theta(s,a) - \widehat{\mathcal{T}}^{\bar\theta} Q_{\bar\theta}(s,a))^2\big]$.
+CQL augments it with the conservative penalty. The strongest
+(log-sum-exp) form, CQL$(\mathcal{R})$, minimizes
+
+$$\mathcal{L}(\theta) \;=\; \alpha\,\mathbb{E}_{s\sim\mathcal{D}}\Big[\;\underbrace{\log\textstyle\sum_{a\in\mathcal{A}}\exp\big(Q_\theta(s,a)\big)}_{\text{soft max over all actions: pushed down}}\;-\;\underbrace{\mathbb{E}_{a\sim\pi_\beta(\cdot\mid s)}\big[Q_\theta(s,a)\big]}_{\text{average over data actions: pushed up}}\;\Big]\;+\;\tfrac{1}{2}\,\mathbb{E}_{(s,a)\sim\mathcal{D}}\big[(Q_\theta(s,a) - \widehat{\mathcal{T}}^{\bar\theta}Q_{\bar\theta}(s,a))^2\big],$$
+
+with penalty weight $\alpha > 0$; the inner dataset expectation is
+taken over the empirical action distribution at $s$. The practical
+variant replaces the exact log-sum-exp (expensive in continuous
+action spaces) by an expectation over actions sampled from the *current
+actor* $\pi_\phi$ — the very distribution that threatens to wander
+off-support — often combined with the log-sum-exp so both the policy's
+choices and uniformly random ones are penalized. Because
+$\log\sum_a \exp(Q(s,a)) \ge \mathbb{E}_{a\sim\nu}[Q(s,a)]$ for *any*
+distribution $\nu$ (Jensen), the bracket is an upper bound on the
+value-gap between arbitrary actions and dataset actions; minimizing it
+drives $\mathbb{E}_{a\sim\nu}[Q] - \mathbb{E}_{a\sim\mathcal{D}}[Q]$ to
+be non-positive on average for every $\nu$, i.e. no distribution of
+actions can claim higher value than the data.
+
+**Why the result is a lower bound.** The paper's key theorem: for
+$\alpha$ large enough relative to the sampling error of the TD term,
+the CQL fixed point $\hat{Q}^{\text{CQL}}$ satisfies the *pessimistic
+Bellman inequality*
+$\widehat{\mathcal{T}}^* \hat{Q}^{\text{CQL}}(s,a) \;\le\;
+\hat{Q}^{\text{CQL}}(s,a)$ on the support of $\mathcal{D}$ — the
+operator is no longer expansive on the data's support, so
+$\hat{Q}^{\text{CQL}}$ upper-bounds nothing outside it and
+underestimates the true $Q^*$ at out-of-distribution actions:
+$\hat{Q}^{\text{CQL}}(s,a) \le Q^*(s,a)$ for pairs visited by the
+policy, with the gap controlled by $\alpha$. Consequently the greedy
+policy with respect to $\hat{Q}^{\text{CQL}}$ can only be lured to
+actions the data vouches for, and its *true* value can be lower-bounded
+by $\hat{Q}^{\text{CQL}}$-based quantities computed purely on
+$\mathcal{D}$ — a safe policy improvement guarantee.
+
+**Implementation on top of SAC.** CQL is not a new algorithm from
+scratch; it is **SAC plus the penalty**. The critic update is SAC's
+(twin Q-networks $Q_{\theta_1}, Q_{\theta_2}$, Polyak-averaged targets
+$\bar\theta$, minimum of the two critics in the target to avoid
+optimistic bias, entropy-regularized target values with temperature
+$\alpha_{\text{ent}}$) with the CQL penalty added to both critics'
+losses; the actor update is SAC's reparameterized objective maximizing
+$Q^{\text{CQL}}(s, f_\phi(s,\varepsilon)) - \alpha_{\text{ent}}
+\log\pi_\phi(f_\phi(s,\varepsilon)\mid s)$ over the same frozen
+dataset. The penalty weight $\alpha$ is the single crucial
+hyperparameter: too small and extrapolation error returns, too large
+and the Q-function collapses to the data's worst case (pessimism
+becomes paralysis). CQL$(\mathcal{H})$, the Lagrangian variant,
+treats $\alpha$ as a dual variable enforcing a constraint on the
+policy–behavior divergence, adapting it automatically; the price is
+roughly an order of magnitude more gradient updates per environment
+step than the underlying SAC, which CQL spends on making values safe.
+
+## In context
+
+CQL directly extends the BEAR line of Kumar et al. (2019) — moving the
+conservative intervention from the policy (BEAR's support-constrained
+actor) to the values themselves — and it is implemented by reusing the
+soft actor-critic machinery wholesale, a relation the declared edge
+records. Its within-branch rival is IQL, which follows it in the same
+pessimism program but reaches the same guarantee *implicitly*, without
+either a penalty or out-of-distribution queries; its across-branch
+rivals are the return-conditioned methods, which sidestep value
+learning altogether. The minimalist baseline TD3+BC (Fujimoto and Gu,
+2021) is its standing empirical critique: on several benchmark
+families a behavior-cloning term rivals CQL at a fraction of the cost.
+Extensions carry the conservative principle elsewhere: Ma, Jayaraman
+and Bastani (2021) marry it to distributional critics (pessimism over
+whole return distributions, not just means), and Extreme Q-Learning
+(Garg, Hejna, Geist and Ermon, 2023) rederives the soft
+maximum-and-penalty view from extreme value theory, connecting CQL's
+log-sum-exp operator, SAC's entropy-softened max, and IQL's expectile
+as three estimates of one object. CQL remains the default strong
+baseline of offline RL and the reference point every new algorithm
+must beat on D4RL. The defining paper (Kumar et al., 2020) is filed in
+the reinforcement-learning family library; this node's own
+`_literature/` holds the specific follow-ups.
+
+## Further reading
+
+The defining works live in `_literature/`.

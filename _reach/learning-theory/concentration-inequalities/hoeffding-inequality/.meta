@@ -1,0 +1,85 @@
+---
+id: hoeffding-inequality
+---
+# Hoeffding's Inequality
+
+## What it is
+
+Hoeffding's inequality is the single most used probability bound in machine learning. It says: take the average of $n$ independent random variables, each confined to a known range (for instance each in $[0,1]$); then the probability that this average deviates from its expectation by more than $\epsilon$ is at most $2\exp(-2n\epsilon^2)$. Published by Wassily Hoeffding in 1963 in a paper tellingly titled *Probability Inequalities for Sums of Bounded Random Variables*, it is the statement that makes "we measured it on a sample, therefore we know it" a mathematically defensible move: the error of a sample average shrinks like $1/\sqrt{n}$, and the confidence that you are within that window grows **exponentially** with the sample size.
+
+## The idea
+
+Three ideas stack here, and each is a rung on a ladder.
+
+**Rung one: rare events have small probability, and a mean bounds how small.** Markov's inequality says a nonnegative random variable exceeds level $t$ with probability at most $\mathbb{E}[X]/t$ — the bigger the excess, the rarer the event, because the average must still come out right.
+
+**Rung two: apply that to the squared deviation.** Chebyshev's inequality plugs $X = (\bar{Z} - \mu)^2$ into Markov and gets $P(|\bar{Z} - \mu| \ge \epsilon) \le \sigma^2/(n\epsilon^2)$ for an average of i.i.d. variables with variance $\sigma^2$. Honest — but the decay is only *polynomial* in $n$. For learning theory this is too weak: a bound of order $1/n$ on the probability of failure means you need enormous samples for real confidence. Reality is far better: actual tails of sums are exponential. The ladder's weakness is that it uses only second-moment information, throwing away everything else.
+
+**Rung three: measure deviations through the moment-generating function.** For any $\lambda > 0$, the event $S \ge t$ implies $e^{\lambda S} \ge e^{\lambda t}$, so Markov gives $P(S \ge t) \le e^{-\lambda t}\,\mathbb{E}[e^{\lambda S}]$ — then optimize over $\lambda$. This is the **Chernoff trick** (Chernoff, 1952). It works only if you can control $\mathbb{E}[e^{\lambda S}]$, and Hoeffding's contribution is exactly that control: **Hoeffding's lemma** states that a random variable confined to an interval of width $b - a$ and centered at expectation zero satisfies
+
+$$\mathbb{E}\big[e^{\lambda X}\big] \le \exp\!\left( \frac{\lambda^2 (b-a)^2}{8} \right) \quad \text{for all } \lambda \in \mathbb{R}.$$
+
+A bounded variable is thus *subgaussian*: its moment-generating function is dominated by that of a Gaussian with variance proxy $(b-a)^2/4$, no matter what its actual distribution looks like. Note the range-sensitivity: the bound depends **only on the width of the interval**, never on the variance. That is simultaneously the lemma's strength — you need no distributional knowledge beyond the range — and its weakness: a variable that sits on $[0,1]$ but never leaves $\{0.499, 0.501\}$ is treated as badly as a full-range coin flip. The variance-aware refinements of Bernstein and Bennett (below) exist precisely to fix this.
+
+## Formally
+
+Let $Z_1, \dots, Z_n$ be independent random variables (uppercase for random variables throughout this encyclopedia) with $Z_i \in [a_i, b_i]$ almost surely, and let $\bar{Z} = \frac{1}{n}\sum_{i=1}^n Z_i$. **Hoeffding's inequality** states that for every $\epsilon > 0$,
+
+$$P\big( \bar{Z} - \mathbb{E}[\bar{Z}] \ge \epsilon \big) \le \exp\!\left( -\,\frac{2n^2\epsilon^2}{\sum_{i=1}^n (b_i - a_i)^2} \right),$$
+
+and the two-sided version holds with an extra factor of $2$:
+
+$$P\big( \big| \bar{Z} - \mathbb{E}[\bar{Z}] \big| \ge \epsilon \big) \le 2\exp\!\left( -\,\frac{2n^2\epsilon^2}{\sum_{i=1}^n (b_i - a_i)^2} \right).$$
+
+**Proof skeleton.** Independence factors the MGF: $\mathbb{E}[e^{\lambda S}] = \prod_i \mathbb{E}[e^{\lambda Z_i}]$ for $S = \sum_i Z_i$. Hoeffding's lemma (proof: by convexity, $e^{\lambda X}$ lies below the chord through the endpoints of the graph over $[a,b]$, so $\mathbb{E}[e^{\lambda X}] \le \frac{b\,e^{\lambda a} - a\,e^{\lambda b}}{b-a} e^{-\lambda\mathbb{E}X}$; a two-line AM–GM computation turns this into the Gaussian-shaped bound) bounds each factor. The Chernoff trick then gives $P(S - \mathbb{E}S \ge t) \le \inf_{\lambda > 0} \exp(-\lambda t + \lambda^2 \sum_i (b_i - a_i)^2/8)$; minimizing the quadratic in $\lambda$ yields the exponent $-2t^2/\sum_i(b_i-a_i)^2$, which is the displayed bound after rescaling from $S$ to $\bar{Z}$.
+
+**Uniform ranges, the workhorse form.** If every $Z_i \in [0,1]$ — the standing assumption for 0–1 losses and indicator events in this encyclopedia — then $\sum_i (b_i - a_i)^2 = n$ and
+
+$$P\big( \big| \bar{Z} - \mathbb{E}[\bar{Z}] \big| \ge \epsilon \big) \le 2\exp(-2n\epsilon^2).$$
+
+**Exact Bernoulli statement.** For i.i.d. $X_1, \dots, X_n \sim \mathrm{Bernoulli}(p)$ (a coin with heads-probability $p$; the model of every binary event in learning, from label noise to click rates), the bound is exact in form:
+
+$$P\big( \bar{X} \ge p + \epsilon \big) \le \exp(-2n\epsilon^2), \qquad P\big( \bar{X} \le p - \epsilon \big) \le \exp(-2n\epsilon^2).$$
+
+The sharp version, via the Chernoff trick with the exact Bernoulli MGF, replaces $2\epsilon^2$ by the binary relative entropy (KL divergence) $D(q \,\|\, p) = q \ln \frac{q}{p} + (1-q)\ln\frac{1-q}{1-p}$:
+
+$$P\big( \bar{X} \ge p + \epsilon \big) \le \exp\big( -n\, D(p+\epsilon \,\|\, p) \big),$$
+
+and Hoeffding's $\exp(-2n\epsilon^2)$ is what you get from the inequality $D(p+\epsilon \,\|\, p) \ge 2\epsilon^2$ (a Pinsker-type bound). The same KL form holds for averages of *any* $[0,1]$-valued variables: among all such variables with a given mean, the Bernoulli has the heaviest upper tail, so the coin is genuinely the worst case.
+
+**Confidence form.** Inverting the tail bound (set the right-hand side to a desired failure probability $\delta$ and solve for $\epsilon$) gives the form machine learning actually quotes: with probability at least $1 - \delta$,
+
+$$\big| \bar{Z} - \mathbb{E}[\bar{Z}] \big| \le \sqrt{ \frac{\ln(2/\delta)}{2n} }.$$
+
+**Chernoff bounds, the multiplicative refinement.** The additive form charges a *fixed* $\epsilon$ regardless of how small the mean is. When the sum itself is small — rare events, low error rates — the sharper **multiplicative** bounds are far better. For independent Bernoulli (or Poisson-trial) variables with total expectation $\mu = \mathbb{E}[S]$:
+
+$$P\big( S \ge (1+\delta)\,\mu \big) \le \left( \frac{e^{\delta}}{(1+\delta)^{1+\delta}} \right)^{\mu} \quad (\delta > 0), \qquad P\big( S \le (1-\delta)\,\mu \big) \le \left( \frac{e^{-\delta}}{(1-\delta)^{1-\delta}} \right)^{\mu} \quad (0 < \delta < 1),$$
+
+with the convenient loosenings $P(S \ge (1+\delta)\mu) \le e^{-\mu\delta^2/3}$ for $\delta \in (0,1)$ and $P(S \le (1-\delta)\mu) \le e^{-\mu\delta^2/2}$. Here the deviation is *relative to $\mu$*, and the exponent scales with $\mu$ itself rather than with $n\mu^2$ — an enormous gain when $\mu \ll n$. A spam filter wrong on 0.1% of traffic concentrates far more sharply than the additive bound reports.
+
+**How each form feeds a learning bound.** With a dataset $D = \{(x_i, y_i)\}_{i=1}^n$, a model $f_\theta$, and a loss $\ell(\hat{y}, y) \in [0,1]$ (following the risk notation of Probability Essentials: true risk $\mathcal{R}(\theta)$, empirical risk $\hat{\mathcal{R}}(\theta)$):
+
+1. **Test-set error bars.** The test accuracy is an average of 0–1 indicators, so with probability $\ge 1-\delta$ it is within $\sqrt{\ln(2/\delta)/(2n)}$ of the true accuracy — the justification for every "93% ± x" claim and the statistical floor under **cross-validation**.
+2. **A single fixed hypothesis.** For a *fixed* $\theta$, Hoeffding gives $|\hat{\mathcal{R}}(\theta) - \mathcal{R}(\theta)| \le \sqrt{\ln(2/\delta)/(2n)}$ — but a learner picks $\theta$ *after* seeing $D$, so this applies only to hypotheses fixed in advance (e.g. a benchmark baseline).
+3. **Finite class + union bound → uniform convergence.** For any finite hypothesis space $\mathcal{H}$, the union bound $P(\exists h \in \mathcal{H} : |\hat{\mathcal{R}}(h) - \mathcal{R}(h)| \ge \epsilon) \le |\mathcal{H}| \cdot 2e^{-2n\epsilon^2}$ inverts to: with probability $\ge 1-\delta$, **simultaneously for every** $h \in \mathcal{H}$,
+
+$$\big| \hat{\mathcal{R}}(h) - \mathcal{R}(h) \big| \le \sqrt{ \frac{\ln 2|\mathcal{H}| + \ln(2/\delta)}{2n} }.$$
+
+   This is the embryo of **uniform convergence**: the capacity of the class enters only logarithmically, and exponential-in-$n$ concentration absorbs any polynomial counting. Infinite classes need real measure-complexity tools — VC dimension, Rademacher complexity — and that is exactly where that node takes over.
+4. **Bandit confidence widths.** The optimism bonus of a UCB bandit algorithm is a Hoeffding/Chernoff radius around each arm's empirical mean — the algorithm acts directly on the confidence form of the inequality.
+
+**Sampling without replacement.** Hoeffding's 1963 paper already covered the surprising fact that drawing *without* replacement (a finite population, each item drawn at most once — the setting of cross-validation splits) is at least as concentrated as drawing with replacement; Serfling (1974) sharpened it with a finite-population correction of the form $1 - n/N$, where $N$ is the population size. Practical consequence: Hoeffding bounds remain valid on split data.
+
+**Variance-aware refinements, positioned honestly.** The range-only dependence makes Hoeffding blind to variance. Bennett (1962) recovered it: for independent zero-mean variables with $|X_i| \le M$ and total variance $\sigma^2 = \sum_i \mathbb{E}X_i^2$,
+
+$$P\big( S \ge t \big) \le \exp\!\left( -\frac{\sigma^2}{M^2}\, h\!\left( \frac{Mt}{\sigma^2} \right) \right), \qquad h(u) = (1+u)\ln(1+u) - u,$$
+
+whose tractable corollary, **Bernstein's inequality**, reads $P(S \ge t) \le \exp\!\big( -t^2 / (2(\sigma^2 + Mt/3)) \big)$: a Gaussian core $\sim e^{-t^2/2\sigma^2}$ for small deviations, an exponential envelope $\sim e^{-3t/M}$ for large ones — a **sub-exponential** tail rather than a subgaussian one. When variances are much smaller than the range permits, these bounds beat Hoeffding by orders of magnitude, at the cost of requiring the variance. The **empirical Bernstein** bounds of Maurer & Pontil (2009) make the trick operational: replace the unknown variance with the observable sample variance, pay a $O(1/n)$ surcharge, and hypotheses of low loss-variance become certifiable from data — sometimes at $1/n$ risk rates instead of Hoeffding's $1/\sqrt{n}$. The unified modern view — subgaussian and sub-exponential variables as the two fundamental tail classes, with Hoeffding as the bounded-variable subgaussian bound — is developed in Vershynin (2018) and Wainwright (2019).
+
+## In context
+
+Hoeffding's inequality builds on **Probability Essentials** (the Markov→Chebyshev ladder and the expectation/variance notation) and is the averaging special case of its sibling **McDiarmid's Inequality**, which handles functions of the data far more general than averages; Chernoff, Bennett, and Bernstein live here as refinements of the same sum-of-independents setting. Its learning-theory consumers are named in the declared relations: it *informs* **Uniform Convergence** (union bound over a hypothesis class), **Cross-Validation** (hold-out error bars, valid by the without-replacement extension), and **Stochastic Bandits and UCB** (confidence widths). The canonical treatments are Hoeffding's original paper, the Boucheron–Lugosi–Massart monograph (filed at Probability Essentials), and the capacity chapters of Mohri et al.'s *Foundations of Machine Learning* and Shalev-Shwartz & Ben-David (both filed at the family level).
+
+## Further reading
+
+One line: Hoeffding (1963) is the source and still the best first read; Chernoff (1952) is the multiplicative technique; Bennett (1962) and the empirical-Bernstein bounds of Maurer & Pontil (2009) carry the variance-aware story; Serfling (1974) handles sampling without replacement — all in `_literature/`.

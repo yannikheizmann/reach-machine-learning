@@ -1,0 +1,36 @@
+---
+id: vision-language-pretraining
+---
+# Vision-Language Pretraining: CLIP
+
+## What it is
+
+Pretraining a *shared* representation space for images and text, and the system that made it a commodity: CLIP (Contrastive Language-Image Pretraining). Two neural encoders — one for images, one for text — are trained so that an image and its own description land close together in one embedding space while every other pairing in the batch is pushed apart. After training on ~400 million web image–text pairs, that single geometry does an improbable range of jobs: zero-shot image classification (prompt the text encoder with class names and compare embeddings), open-vocabulary perception (recognize classes that were never labeled), cross-modal retrieval, and — through its scores — the guidance signal and the evaluator of text-to-image generation.
+
+## The idea
+
+The field reached CLIP by two roads. The **region-feature era** first applied BERT-style pretraining to vision-language: detect objects, encode their features, and co-attend with text (ViLBERT's co-attention streams; OSCAR's object tags as anchor points), pretrained with masked-token and image-text matching objectives on caption data. The recipes worked, but the perception was frozen inside a detector's vocabulary. The **contrastive era** made the bet that the caption text — noisy, abundant, written by web users for their own purposes — could supervise perception *directly*, with no detector, no classes, no human labeling: at web scale (CLIP: 400M pairs; Google's ALIGN: 1.8B), the noise averages out and only the image–language correspondence survives. The training signal is purely contrastive — a symmetric InfoNCE objective over in-batch pairs, the masked-modeling machinery of self-supervision swapped for paired cross-modal supervision.
+
+The consequences: classification without training (write "a photo of a dog" and "a photo of a cat," embed, compare — a pretrained system with zero task-specific learning); robustness far beyond ImageNet-trained models (the same zero-shot model matches or beats supervised ResNets while degrading gracefully on natural distribution shift); and a known blind spot — compositional reasoning. The dual-encoder similarity is essentially a bag-of-visual-concepts match; "the mug on top of the dog" and "the dog on top of the mug" embed nearly identically. FILIP attacks this with fine-grained token-to-region similarity; CoCa folds captioning back in (contrastive *plus* generative objectives) to recover compositionality; and the whole space became the substrate that text-to-image models and multimodal LLMs stand on.
+
+## Formally
+
+**Encoders.** An image encoder $g_v$ (ResNet or ViT — the vision-transformer node's model, which is what made CLIP's final scale practical) and a text encoder $g_l$ (a transformer over BPE tokens), each with a learnable projection to a shared dimension and a temperature $\tau$.
+
+**Contrastive objective.** For a batch of $N$ paired examples $\{(v_i, u_i)\}$, embeddings $z_i = g_v(v_i)$, $t_i = g_l(u_i)$, normalized, with cosine similarity $s(z, t) = z^\top t / (\|z\| \,\|t\|)$. CLIP minimizes the symmetric InfoNCE loss:
+$$\mathcal{L}(\theta) = -\frac{1}{2N} \sum_{i=1}^{N} \left[ \log \frac{\exp\big(s(z_i, t_i)/\tau\big)}{\sum_{j=1}^{N} \exp\big(s(z_i, t_j)/\tau\big)} \;+\; \log \frac{\exp\big(s(z_i, t_i)/\tau\big)}{\sum_{j=1}^{N} \exp\big(s(z_j, t_i)/\tau\big)} \right],$$
+where the first bracket term classifies each image among $N$ texts (softmax over its row) and the second each text among $N$ images (its column): image-to-text and text-to-image retrieval trained jointly. The denominator runs over the *in-batch negatives* only, so large batches — thousands — are part of the method, not an optimization detail; $\tau$ (a log-scale parameter) controls the softmax's sharpness and turns out to matter greatly.
+
+**Zero-shot classification.** For classes $\{c\}$, embed prompt templates $u_c$ = "a photo of a {c}" (ensemble over templates for a small gain) and classify by nearest text embedding:
+$$\hat{y}(v) = \arg\max_{c} \; s\big(g_v(v),\, g_l(u_c)\big)$$
+— a classifier whose weights are *language*, needing no task data at all.
+
+**Fine-grained variant (FILIP).** Similarity is computed token-by-region: for text tokens $t^{(k)}$ and image patch embeddings $z^{(j)}$, take per-token maximum similarity $\max_j s(t^{(k)}, z^{(j)})$ and average over $k$, aligning words to regions explicitly and sharpening composition.
+
+## In context
+
+This node is the alignment hub of the multimodal family: the declared `reuses` edges name its two engines — the contrastive-self-supervision family's InfoNCE recipe and the vision-transformer encoder. Downstream, everything in the family either stands on the shared space or is measured by it: image captioning feeds it data and inherits its retrieval uses; text-to-image tasks condition on it (and grade themselves with CLIPScore — Hessel and colleagues' metric is filed with the practice family's generative-model-metrics node); visual question answering and the multimodal LLMs borrow its image encoder wholesale. Against the region-feature era it *superseded*, the honest ledger: vastly broader vocabulary and robustness, at the cost of weak explicit grounding (no box ever needs to be right) and the bag-of-words ceiling. The CLIP paper itself (Radford and colleagues) is filed with the applications family's shared library (radford-2021-clip), where it serves the whole family; the works here carry the era's other pillars.
+
+## Further reading
+
+The defining works live in `_literature/`: Lu and colleagues' ViLBERT (lu-2019-vilbert) and Li and colleagues' OSCAR (li-2020-oscar), the region-feature era's pretraining recipes; Jia and colleagues' ALIGN (jia-2021-align), the noisy-web-scale confirmation of contrastive alignment; Yao and colleagues' FILIP (yao-2022-filip), fine-grained token–region contrast; and Yu and colleagues' CoCa (yu-2022-coca), the contrastive-plus-generative reunification.

@@ -1,0 +1,39 @@
+---
+id: distances-and-similarities
+---
+# Distances and Similarities
+
+## What it is
+
+A surprising share of machine learning never needs anything fancier than an answer to one question: given two data points, how far apart are they? Nearest-neighbor classification looks up the closest training examples and copies their labels. Clustering puts points that are near each other into the same group. Anomaly detection asks whether a point is unusually far from everything else. Retrieval returns the stored items closest to a query. Every one of these methods has a slot in it — the distance function — and this branch is the toolbox that fills the slot: Euclidean distance (straight-line), Manhattan and the Minkowski family (axis-following), cosine similarity (angle between vectors), Mahalanobis distance (corrected for how the data spreads), and edit and set distances (for objects that are not vectors at all, like strings and sets). These are the connective tissue of kNN, clustering, and anomaly detection.
+
+## The idea
+
+"How far apart are two data points?" sounds like a question with an obvious answer — until your data point is a person described by age, income, and blood pressure. Far apart *in what*? Every distance function is a design decision about which differences matter and how much. Each one combines the per-coordinate differences of the two points according to its own rule, and the rule encodes an assumption about the data.
+
+Mathematics gives the family its shared skeleton: the definition of a *metric* — an honest distance — which the four axioms below spell out. They are not pedantry. The triangle inequality is what lets an algorithm *bound* distances it has not computed: if $x$ is close to $x'$ and $x'$ is close to $x''$, then $x$ is at most moderately far from $x''$ — index structures for fast nearest-neighbor search prune their search exactly with such bounds. Identity-of-zero is what makes "distance zero" mean "same point" rather than "merely indistinguishable to this particular measure."
+
+Similarities run the other way: a similarity is *larger* when two points are closer (cosine similarity of a point with itself is $1$, not $0$), and most similarities are **not** metrics — for instance $1 - \cos\theta$ can violate the triangle inequality. That is usually fine for ranking nearest items, but not every theorem survives the conversion, so each child node below checks the axioms explicitly.
+
+Two further facts about this family are worth carrying through everything downstream. First, **scale leaks in**: whichever function you pick, the raw units of the features dominate it — measure a feature in centimeters instead of meters and it suddenly counts $100\times$ more. The choice of distance silently includes the choice of feature scaling, which is why data is usually standardized first. Second, and this is the punchline of the whole family: *the result is a function of the metric*. The same $k$-nearest-neighbor run with Euclidean, Manhattan, cosine, or Mahalanobis distance produces different neighborhoods, and therefore different predictions. Making that choice explicit — and learning it from data instead of guessing it — is the field of **metric learning**, which grew directly out of this toolbox.
+
+The family also shares one hazard: in very high dimension, *all* distances tend to concentrate — the nearest and farthest neighbor of a point become almost equally far, and contrast evaporates. This is one face of the *curse of dimensionality*, and it hits every member of this branch; the individual nodes say precisely when each distance keeps or loses meaning.
+
+## Formally
+
+A **metric** on a set $\mathcal{X}$ is a function $d : \mathcal{X} \times \mathcal{X} \to \mathbb{R}$ satisfying, for all $x, x', x'' \in \mathcal{X}$:
+
+1. **non-negativity:** $d(x, x') \ge 0$;
+2. **identity of indiscernibles:** $d(x, x') = 0$ exactly when $x = x'$ (zero means identical);
+3. **symmetry:** $d(x, x') = d(x', x)$ (the distance from A to B is the distance from B to A);
+4. the **triangle inequality:** $d(x, x'') \le d(x, x') + d(x', x'')$ (a detour is never shorter than the direct route).
+
+The pair $(\mathcal{X}, d)$ is the object every downstream method (nearest-neighbor search, clustering, anomaly detection) consumes; similarities, being sign-flipped and axiom-free, are handled per member in the children.
+
+## In context
+
+The children of this node are the standard fixed choices — the distances a practitioner reaches for before learning is involved. Euclidean is the default for low-dimensional continuous data; Manhattan and its Minkowski relatives trade robustness and dimensionality behavior against Euclidean's clean geometry; cosine ignores length and compares direction, which made it the workhorse of text retrieval and of embedding-based search; Mahalanobis corrects for correlations and units in one stroke and powers multivariate outlier detection; edit and set distances extend the whole enterprise beyond vectors to strings, sequences, and sets. Everything here feeds the distance-based consumers of the field: nearest-neighbor methods, clustering, anomaly detection, and the classical distance-based dimensionality-reduction methods (multidimensional scaling and its descendants) all take a member of this family as an input. The family builds on linear algebra (inner products and norms) and on probability (covariance, in the Mahalanobis case), and it is what metric learning later replaces with learned, task-adapted distances.
+
+## Further reading
+
+The defining works live in `_literature/`: Deza & Deza's *Encyclopedia of Distances* catalogs the whole family; Hastie, Tibshirani & Friedman's *The Elements of Statistical Learning* shows where each choice matters in practice; Xing et al. (2002) is the paper that turned "the choice of distance" into "a learning problem"; Bellman (1961) named the curse of dimensionality that limits every member of this family.

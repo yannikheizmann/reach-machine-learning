@@ -1,0 +1,66 @@
+---
+id: the-graph-laplacian
+---
+# The Graph Laplacian
+
+## What it is
+
+The graph Laplacian is the matrix $L = D - A$ — the degree matrix minus the adjacency matrix — and it is the single most load-bearing object in graph learning. Where the adjacency matrix says *who is connected*, the Laplacian says *how values fail to be constant*: feed it any vector $x$ of numbers sitting on the vertices, and the quadratic form $x^{\top} L x$ adds up the squared differences of $x$ across every edge. That one measurement makes $L$ the graph's **difference operator**, the discrete cousin of the second derivative from calculus — and everything spectral in this family flows from it: its eigenvalues count the graph's connected components, rank smoothness (the graph's "frequencies"), measure how hard the graph is to cut in two, and provide the Fourier basis on which graph convolutions are defined.
+
+## The idea
+
+Why subtract? Consider a path of vertices with values $x_i$ along it. The calculus Laplacian of a smooth function is (up to sign) its second derivative — large where the function bends, zero on a straight line. On a graph, the "second derivative" at vertex $i$ is natural: take the sum of differences to its neighbors,
+$$
+(Lx)_i \;=\; \sum_{j \,:\, (i,j) \in e} w_{ij}\,(x_i - x_j),
+$$
+and this compact formula is exactly what $D - A$ computes: the degree $d_i$ times $x_i$ (from $D$) minus the weighted sum of neighbors' values (from $A$). Flat inputs — the same value everywhere — are annihilated; jumpy inputs are amplified. Squaring and summing this over the whole graph gives the **Dirichlet energy**: $x^{\top} L x$ is literally one half of $\sum_{\text{edges}} (\text{difference across the edge})^2$, so $L$ measures *smoothness over the graph* the way a spring network's energy measures how far its nodes are stretched from their neighbors.
+
+Three consequences make $L$ indispensable. **Harmonics:** functions minimizing the energy while some vertices' values are held fixed satisfy $L x = 0$ on the free vertices — each free vertex's value is the weighted average of its neighbors', the graph version of a soap film (a *harmonic function*), which is the shape heat diffuses toward and labels propagate to. **Connectivity:** a function has zero energy exactly when it is constant on each connected component — so the eigenvalue $0$ appears once per component: the Laplacian's spectrum *counts the graph's pieces*, and its second-smallest eigenvalue (the **Fiedler value**, or *algebraic connectivity*) measures how narrowly the graph hangs together — small when a single cut severs it, which is why spectral clustering reads a partition straight off the second eigenvector. **Frequencies:** normalized and diagonalized, $L$'s eigenvectors order themselves from globally-smooth to locally-oscillating, a basis in which "low-pass filtering a graph signal" makes literal sense — the subject of this group's sibling node.
+
+## Formally
+
+Fix a weighted, undirected graph $g = (v, e, w)$ with adjacency $A = (w_{ij})$, degrees $d_i = \sum_j w_{ij}$, degree matrix $D = \operatorname{diag}(d_1, \dots, d_n)$ (the stated departure from the dataset symbol $D$: here and throughout the spectral chapters, $D$ is the degree matrix), and $n = |v|$.
+
+**Definition and quadratic form.** The (combinatorial) graph Laplacian is
+$$
+L \;=\; D - A.
+$$
+For any $x \in \mathbb{R}^n$,
+$$
+x^{\top} L x \;=\; \tfrac{1}{2} \sum_{(i,j) \in e} w_{ij}\, \bigl( x_i - x_j \bigr)^{2},
+$$
+each undirected edge counted once — expand $x^{\top}(D - A)x = \sum_i d_i x_i^2 - \sum_{i,j} w_{ij} x_i x_j$ and pair the cross terms. Three facts follow on sight: $L$ is **symmetric**; it is **positive semidefinite** (the right-hand side is a sum of squares); and $L \mathbf{1} = 0$ (differences of a constant vanish), so $0$ is an eigenvalue with eigenvector $\mathbf{1}$. Equivalently, through the incidence matrix $B$ of the representation node (any orientation), $L = B B^{\top}$ — the Laplacian is a Gram matrix of edge-difference vectors, which is the factorization that makes all three facts one-line observations and keeps $L$ sparse: $\Theta(n + m)$ nonzeros.
+
+**Spectrum and connectivity.** Write the eigenvalues $0 = \lambda_1 \leq \lambda_2 \leq \dots \leq \lambda_n$.
+- *Multiplicity of zero:* $x^{\top} L x = 0$ forces $x$ constant on each connected component, so the null space of $L$ is spanned by the component indicators. Hence **the number of zero eigenvalues equals the number of connected components** — the cleanest example of an eigenvalue *meaning something structural*. On a connected graph, $\lambda_1 = 0$ is simple.
+- *Algebraic connectivity:* $\lambda_2$ (Fiedler 1973) is positive iff the graph is connected, and small $\lambda_2$ certifies a bottleneck: the cut interpretation $\lambda_2 = \min_{x \perp \mathbf{1}} \frac{x^{\top} L x}{\|x\|^2}$ is minimized by a vector that is nearly constant except for one sign change across a sparse cut, and thresholding the Fiedler eigenvector is the classic spectral bipartition. (Fiedler's original paper and von Luxburg's tutorial are filed with the *Spectral Clustering* node in the classical-models family, which develops the clustering use.)
+- *Upper bound:* $\lambda_n \leq \max_{(i,j) \in e} (d_i + d_j) \leq 2\, d_{\max}$, by Gershgorin-type arguments on the diagonally dominant $D - A$.
+- *Counting spanning trees:* Kirchhoff's matrix-tree theorem (1847, the first appearance of $L$ in print, in the analysis of electrical circuits) states that a connected graph's number of spanning trees is
+  $$
+  \tau(g) \;=\; \frac{1}{n} \prod_{i = 2}^{n} \lambda_i :
+  $$
+  the nonzero spectrum multiplies out to a combinatorial count — eigenvalues of $L$ carry exact structural information, not just approximations.
+
+**The harmonic / Dirichlet interpretation.** Split the vertices into a boundary set $\partial$ with fixed values and an interior set $\mathcal{I}$. The function minimizing the Dirichlet energy $\tfrac{1}{2}\sum w_{ij}(x_i - x_j)^2$ over the free values satisfies, by setting partial derivatives to zero,
+$$
+(L x)\big|_{\mathcal{I}} \;=\; 0,
+\qquad \text{i.e.} \qquad
+x_i \;=\; \frac{1}{d_i} \sum_{j \,:\, (i,j)\in e} w_{ij}\, x_j \quad \text{for } i \in \mathcal{I},
+$$
+the **graph harmonic extension**: interior values are degree-weighted averages of neighbors, the discrete soap-film/Laplace equation. The same operator drives diffusion: the heat flow $\dot{x} = -L\, x$ decays the energy monotonically and converges to constancy on each component; random walks and label propagation are discrete versions of it. This is precisely the sense in which "low energy" = "smooth over the graph," the foundation of the frequency interpretation in the spectral-filters sibling.
+
+**Normalized Laplacians.** Raw $L$ is skewed by degree: a hub's differences dominate the energy. Two normalizations repair this:
+$$
+L_{\mathrm{sym}} \;=\; D^{-1/2}\, L\, D^{-1/2} \;=\; I - D^{-1/2} A D^{-1/2},
+\qquad
+L_{\mathrm{rw}} \;=\; D^{-1} L \;=\; I - P^{\top},
+$$
+where $P = D^{-1} A$ is the random-walk transition matrix, so $L_{\mathrm{rw}}$'s eigenvalues are the walk's decay rates. Both are PSD with spectrum in $[0, 2]$; $L_{\mathrm{sym}}$ is symmetric (eigen-solvable), $L_{\mathrm{rw}}$ is similar to it ($L_{\mathrm{rw}} = D^{-1/2} L_{\mathrm{sym}} D^{1/2}$, same eigenvalues) and has the cleaner interpretation. The spectrum reaches $2$ exactly when the graph has a bipartite connected component — degree normalization turns the top of the spectrum into another structural certificate. Which normalization to use is not cosmetic: Hein, Audibert and von Luxburg (2007) showed that when a neighborhood graph approximates sampled data, only the random-walk normalization converges to the density-weighted Laplace–Beltrami operator on the underlying manifold when the data density is non-uniform — the theoretical contract beneath the manifold-learning and semi-supervised uses (Laplacian Eigenmaps in the classical-models family; label propagation in the learning-paradigms family), and a warning that the plain combinatorial $L$ is biased toward high-density regions.
+
+## In context
+
+The Laplacian is the common ancestor of an entire family tree of methods. In the classical-models family, **spectral clustering** embeds vertices by the small eigenvectors of $L$ (or of the normalized variants) and clusters there, and **Laplacian eigenmaps** embeds by the smoothest modes; both build directly on this node's spectrum facts — the two declared `informs` edges. Within this family, the sibling *Spectral Filters and Chebyshev Expansions* diagonalizes $L$ into the graph Fourier basis and defines convolutions on it; the convolutional-GNN branch then trains such filters, with the GCN's propagation rule being a renormalized first-order polynomial in $L$ (Kipf and Welling 2017, filed in the family-level library). The heat-flow reading reappears as graph diffusion mechanisms and as the random-walk view of PageRank from the statistics node ($L_{\mathrm{rw}} = I - P^{\top}$ ties the two chapters together). Beyond learning proper, $L$ is the standard discretization of the Laplace operator across numerical mathematics — the graph is simply its most general domain.
+
+## Further reading
+
+The defining works live in `_literature/`: Mohar's chapter (the standard reference on Laplace eigenvalues and their uses), the Kirchhoff origin of the matrix-tree theorem, and the convergence analysis of the normalized Laplacians. The cluster of classical papers that *use* the Laplacian — Fiedler's algebraic connectivity, von Luxburg's spectral-clustering tutorial, Shi and Malik's normalized cuts, Belkin and Niyogi's eigenmaps — is filed with the corresponding nodes of the classical-models family, and Chung's textbook with this group's parent.

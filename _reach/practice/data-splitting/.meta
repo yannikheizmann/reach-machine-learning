@@ -1,0 +1,29 @@
+---
+id: data-splitting
+---
+# Data Splitting and Resampling
+
+Getting an honest estimate: what data you may look at, and when.
+
+## What it is
+
+A model trained on a dataset can always *recite* that dataset — the interesting question is what it will do on data it has never seen. Data splitting is the honesty contract that makes the question answerable: a set of rules for partitioning $D = \{(x_i, y_i)\}_{i=1}^n$ into portions that play different roles — some data the model may learn from, some data you may consult while tuning, and some data whose role is to sit untouched until the single final measurement. The family gathered here is every disciplined way of drawing those boundaries: the classic **train/validation/test split**, the rotation schemes of **cross-validation** (with its nested and structure-aware refinements), the **bootstrap's** resampling with replacement, and the failure theory of **data leakage** — what happens when the contract is broken. All of it exists for one reason: the number a practitioner reports is only worth as much as the split discipline behind it.
+
+## The idea
+
+The unifying theme is *role separation*. Every honest estimate needs at least two data portions with different jobs: the training portion, which the fitting procedure may consume, and an evaluation portion which the procedure must never touch until measurement time. Between those poles the family's methods differ in how they spend the data budget:
+
+- **A single split** (train, validation, test) is the simplest contract: fast, and the only affordable option when each fit costs days — but every score it produces is a function of one arbitrary partition, so the estimate inherits that partition's luck.
+- **Cross-validation** recycles: rotate every point through both roles, and average, so the estimate uses everyone's evidence instead of one split's. Its child nodes refine the idea in opposite directions — *nested* schemes separate selection from measurement when many models are compared, and *group- and time-aware* schemes repair the rotation when rows are not independent or time flows one way.
+- **The bootstrap** takes the opposite tack: rather than splitting, it *resamples* the whole dataset with replacement and asks how much the answer wobbles across the alternative datasets chance could have produced — which turns resampling into a machine for uncertainty intervals as well as error estimates.
+- **Data leakage** is the contract's failure mode, catalogued: information that belongs to one role (test rows, the labels themselves, statistics fitted on all data) silently crossing into another, and turning the estimate into a report about data the model has already seen.
+
+The whole family runs on a single principle stated once and applied everywhere: *anything that learned from the data — a scaler's mean, an imputer's model, a feature's encoding, a model's weights — must be fitted on the training portion alone and applied unchanged elsewhere.* Every child node states and uses this rule; the leakage node catalogs its violations.
+
+## In context
+
+This group is the honesty engine of the *Practice, Evaluation, and Data* family: the evaluation-metrics group defines *what number* to compute, this group defines *which data it may be computed on*, and the statistical-methodology group decides *what the number means* compared against another. Its nearest upstream neighbor is *Dataset Construction* (which declares an `informs` edge here: a dishonest or duplicated dataset poisons any split's meaning before a split is ever drawn), and its closest working partner is *Hyperparameter Optimization*, whose entire search runs on the validation portions this group defines. The classic anchors are filed at the parent family's library: Kohavi's IJCAI study of cross-validation versus the bootstrap (kohavi-1995-study), Cawley and Talbot on overfitting in model selection (cawley-2010-overfitting), and Kapoor and Narayanan's audit of leakage across ML-based science (kapoor-2023-leakage); the group's own library adds the spanning surveys and comparisons listed below.
+
+## Further reading
+
+Three spanning works live in `_literature/` here: Molinaro, Simon and Pfeiffer's *Prediction Error Estimation: A Comparison of Resampling Methods* (molinaro-2005-prediction), the systematic comparison of holdout, $k$-fold, leave-one-out, repeated-split and bootstrap estimation on the same problems; Varma and Simon's *Bias in Error Estimation When Using Cross-Validation for Model Selection* (varma-2006-bias), the empirical anatomy of the selection bias this group's nested schemes exist to prevent; and Efron's *Resampling Plans and the Estimation of Prediction Error* (efron-2021-resampling), the concise modern synthesis of the cross-validation-versus-bootstrap estimation question by the bootstrap's inventor. Raschka's practitioner-facing survey of this whole group's territory is filed with the *Evaluation Metrics* group's library; Kohavi's empirical study lives at the parent family's library.

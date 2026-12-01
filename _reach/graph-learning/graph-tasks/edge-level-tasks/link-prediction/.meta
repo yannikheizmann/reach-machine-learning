@@ -1,0 +1,46 @@
+---
+id: link-prediction
+---
+# Link Prediction
+
+## What it is
+
+Link prediction is the task of guessing **which edges are missing or yet to come** in a graph: which two users should be connected, which proteins interact, which paper will cite which, which product a shopper will co-buy. Some edges are missing because the graph is an incomplete snapshot of the world; others because they have not happened yet. Either way the task is the same: score pairs of vertices so that true-but-unobserved edges outrank the rest.
+
+## The idea
+
+The founding observation of the field is that *edges are predictable from edges*: people with many mutual friends become friends; proteins with many shared partners interact; pages that are cited together get cited together. Liben-Nowell and Kleinberg's study of social networks (liben-nowell-2007-link-prediction) turned this into a benchmark — hide some observed edges, rank the unobserved pairs by simple neighborhood statistics, and see how many hidden edges land near the top. Those statistics — common neighbors, Adamic–Adar, preferential attachment — are strong baselines that every learned method must beat; they have their own node (`link-prediction-heuristics`).
+
+The learned successors come in two generations. The **shallow-embedding** generation (DeepWalk, node2vec — treated at `random-walk-embeddings`, filed in the family `_literature/`) learns a vector per vertex such that vertices that co-occur in random walks land close together; an inner product between vectors scores a pair. The **message-passing generation** encodes the whole graph into vertex representations with a GNN and decodes pairs from them — the graph autoencoder line — or, in its strongest form, classifies the *subgraph that surrounds a candidate pair*, letting the model see the very statistics the heuristics measure, but learned.
+
+## Formally
+
+**Setup.** Let $g_{\mathrm{obs}} = (v, E_{\mathrm{obs}})$ be the observed graph over $n = |v|$ vertices; the task is a scoring function $s : v \times v \to \mathbb{R}$ such that pairs in the (larger, unknown) true edge set score high. A model is trained to separate **positives** from **negatives**:
+
+- *positives*: a held-out subset $E_{\mathrm{pos}} \subset E_{\mathrm{obs}}$ (plus, in temporal settings, future edges);
+- *negatives*: pairs $(u, w) \notin E_{\mathrm{obs}}$, **sampled** — uniformly at random by default, from $(v \times v) \setminus E_{\mathrm{obs}}$.
+
+Training minimizes a pairwise loss over the sampled pool, classically binary cross-entropy
+$$
+\mathcal{L}(\theta) = -\sum_{(u,w) \in E_{\mathrm{pos}} \cup E_{\mathrm{neg}}} \bigl[\, \mathbb{1}[(u,w) \in E_{\mathrm{pos}}] \log \sigma(s_\theta(u,w)) + \mathbb{1}[(u,w) \in E_{\mathrm{neg}}] \log (1 - \sigma(s_\theta(u,w))) \,\bigr],
+$$
+with $\sigma$ the logistic function, or a ranking loss that pushes positives above negatives by a margin.
+
+**Evaluation and its subtleties.** Because the candidate set is quadratic, the protocol never asks for labels on all pairs; it asks whether the model *ranks* positives highly. Two standard measures (definitions at `ranking-metrics`):
+
+- **AUC**: pool positives with sampled negatives and compute the probability that a random positive outranks a random negative;
+- **hits@k** (recall@k): for each positive test edge, sample $N$ negative pairs, rank the $N{+}1$ candidates, and count the positive among the top $k$; average over positives.
+
+Both inherit a well-documented distortion: **the hard-negatives problem**. Uniformly sampled pairs are overwhelmingly "obviously" non-edges — pairs of vertices with nothing in common, frequently including at least one very-unpopular vertex — so a model that merely learns *popularity* scores remarkably well on them. Shchur and colleagues' *Pitfalls of Graph Neural Network Evaluation* (shchur-2018-pitfalls) showed that the relative ranking of link-prediction models depends strongly on the evaluation regime — negative-sampling scheme, ratio of negatives to positives, split protocol — and can invert under a different one; Yang and colleagues (yang-2020-negative-sampling) analyzed negative sampling itself, proving the optimal negative distribution should be positively but *sub-linearly* correlated with the positive one — random negatives are not it. The general moral, shared with hard-negative mining in contrastive learning, is that **easy negatives inflate weak metrics**: AUC against uniform negatives rewards degree-chasing, and differences between sophisticated models melt away once the protocol changes. Modern benchmarks (Open Graph Benchmark's `ogbl-*`, hu-2020-ogb in the family `_literature/`) therefore specify the negative-sampling distribution — e.g., *scale-uniform* sampling by vertex degree — precisely to make the metric harder and more meaningful.
+
+**Learned variants, in prose.** The *graph autoencoder* (GAE) of Kipf and Welling (kipf-2016-vgae) encodes the graph with a graph convolutional network to obtain vertex representations $z_u$, and decodes a pair by the inner product, $s(u,w) = z_u^{\top} z_w$, trained with the cross-entropy above; its variational version (VGAE) places a Gaussian prior over the vertex embeddings. The *SEAL* framework of Zhang and Chen (zhang-2018-seal) is the decisive structure-aware step: instead of scoring an abstract pair of vectors, it extracts the **enclosing subgraph** around $(u, w)$ — a small induced neighborhood with the two vertices specially marked — and applies a GNN to that subgraph to classify edge existence. This one change makes the model *inductive* (it never memorizes per-vertex parameters), restores the heuristics' information (the subgraph *contains* the common-neighbor structure), and removes the need to manufacture a pair decoder at all. The trade: subgraph extraction and per-edge classification cost more per candidate than an inner product.
+
+**What link prediction is not.** Absence of an edge is not evidence of its falsehood (the open-world assumption); that is why the task is scored by ranking and why negative sampling is a *protocol choice*, not a fact about the world.
+
+## In context
+
+Link prediction reuses three declared neighbors: the `link-prediction-heuristics` that define its baselines and its founding benchmark, the `ranking-metrics` (AUC, hits@k) that score it, and the `random-walk-embeddings` whose inner products were its first learned scorers — with `gcn` reused through the GAE/VGAE encoder. It is the same mathematical task as item recommendation on a user–item bipartite graph, and the negative-sampling lessons here mirror the hard-negative analysis of contrastive learning in the self-supervised world (robinson-2021-hardnegatives, filed at the `contrastive-ssl-methods` node). Downstream, it is the training signal of a whole branch of graph self-supervision: reconstructing held-out edges is the canonical pretext task before any labels exist.
+
+## Further reading
+
+The defining works live in `_literature/`: the Liben-Nowell–Kleinberg benchmark paper that named the task (liben-nowell-2007-link-prediction), the graph-autoencoder pair of Kipf and Welling (kipf-2016-vgae), the subgraph-classification breakthrough of SEAL (zhang-2018-seal), the evaluation-pitfalls study (shchur-2018-pitfalls), and the theory of negative sampling (yang-2020-negative-sampling).

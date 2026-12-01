@@ -1,0 +1,191 @@
+---
+id: flow-matching
+---
+# Flow Matching and Rectified Flow
+
+## What it is
+
+Flow matching (Lipman et al., ICLR 2023) is the reformulation of
+diffusion generation that is now the standard way to train the big
+image and video models. It keeps the central idea of the family —
+turn pure noise into data by following a learned time-dependent
+vector field — and drops everything accidental: the noise ladder,
+the ELBO, the stochastic sampler. What remains is a single, clean
+object: a field $v_\theta(x, t)$ that says, for every point $x$ and
+every time $t \in [0, 1]$, which direction to move so that the
+*probability mass* flows from the noise distribution at $t = 0$ to
+the data distribution at $t = 1$. A particle started anywhere at
+noise and steered by this field rides an ordinary differential
+equation into the data distribution. Training is the surprise: one
+can regress this field without ever solving the ODE, without knowing
+the data distribution's density, and without any simulation — each
+training example supplies a straight-line path from a noise sample to
+a data sample, and matching the direction of that line is provably
+the same as matching the true field. The companion formulation,
+rectified flow (Liu, Gong, and Liu, ICLR 2023), makes the paths
+straight by construction — and straight paths are what let modern
+samplers take handfuls of steps, or even one, to make an image. The
+two names are one recipe: simulation-free training of generative
+ODEs.
+
+## The idea
+
+Every continuous-time generative model of this family is a *flow*:
+an ODE whose solution carries a simple distribution (Gaussian
+noise) into the complex one (data) over the unit time interval. The
+probability-flow ODE of the score view (@score-based-generative-models)
+is exactly this — it was known that if you knew the velocity field
+of that flow, you could generate by integration. What was missing
+was a way to *learn* the field. The classical route, continuous
+normalizing flows (@normalizing-flows), requires simulating the ODE
+during training to get the change-of-variables Jacobian trace that
+the likelihood objective demands — expensive, unstable, and the
+reason CNFs stayed niche.
+
+Flow matching's move is to make the *pairing* do the work. Consider
+the simplest possible transport: couple a noise sample $x_0 \sim
+\mathcal{N}(0, I)$ to a data sample $x_1 \sim D$ — arbitrary pair,
+no correspondence needed — and travel between them along a straight
+line $x_t = (1 - t)\, x_0 + t\, x_1$. Each such *conditional* path
+has a constant velocity, $x_1 - x_0$. Now train the network to
+match, at a random point $x_t$ and time $t$ on a random path, the
+velocity of that path. Averaged over all pairs, these straight
+conditional velocities average into the velocity field of the true
+noise-to-data flow — the marginal velocity — exactly the field the
+ODE needs. The proof of this exchange (marginal regression = average
+conditional regression) is the paper's theorem; the training loss is
+plain MSE on quantities you just made up, so no simulation, no
+density, no Jacobian: *simulation-free* training.
+
+Why prefer straight paths to the curved, noisy trajectories of
+score-SDE diffusion? Because sampler cost is curvature. A numerical
+ODE solver must cut corners; on a straight path it needs no corners
+at all. Rectified flow pushes the same idea further: train on
+straight noise-data lines, then "reflow" — regenerate with the
+current model, couple the resulting noise-image pairs, retrain —
+each pass straightens the learned marginal paths further, until
+one-step generation becomes viable. Since the paths are also
+*deterministic* (an ODE, not a stochastic walk), the interpolation
+and inversion properties of @ddim come along for free. Modern
+practice converged here fast: Stable Diffusion 3 (Esser et al.,
+2024) and most current large image/video systems train rectified-
+flow-style objectives inside a @latent-diffusion first stage and a
+@diffusion-transformers backbone.
+
+## Formally
+
+Notation: $x_0 \sim p_0 = \mathcal{N}(0, I)$ is a noise sample,
+$x_1 \sim p_1 = D$ a data sample (distributions over
+$\mathbb{R}^d$); $t \in [0, 1]$ is a continuous time (noise at
+$t = 0$, data at $t = 1$); $v_\theta: \mathbb{R}^d \times
+[0, 1] \to \mathbb{R}^d$ is the learned velocity field with
+parameters $\theta$.
+
+**The generative flow.** The model defines the ODE
+
+$$
+\frac{d x}{d t} = v_\theta(x, t), \qquad x(0) \sim
+\mathcal{N}(0, I),
+$$
+
+and generation is its solution at $t = 1$ — sampling by numerical
+integration (Euler steps, or any ODE solver) backward along the
+schedule. If $v_\theta$ equals the *marginal* velocity field
+$u_t$ that transports $p_0$ to $p_1$, then by the continuity
+equation the push-forward of $p_0$ along the flow is exactly
+$p_1$: the ODE is the generative model, and its invertibility makes
+likelihood computation and data-to-noise encoding available
+(inherited from the flow view of @normalizing-flows).
+
+**Conditional paths and the matching objective.** Define the
+conditional path — the linear interpolant, "straight path":
+
+$$
+x_t = (1 - t)\, x_0 + t\, x_1,
+\qquad
+u_t(x_t \mid x_0, x_1) = x_1 - x_0,
+$$
+
+where the pair $(x_0, x_1)$ is drawn independently: $x_0 \sim
+\mathcal{N}(0, I)$, $x_1 \sim D$. Its conditional velocity is
+constant along the line. *Conditional flow matching* regresses the
+network against it:
+
+$$
+\mathcal{L}_{\text{CFM}}(\theta)
+  = \mathbb{E}_{t \sim \mathcal{U}[0,1],\;
+      x_0 \sim \mathcal{N}(0,I),\; x_1 \sim D}
+    \Bigl\| v_\theta\bigl(x_t,\, t\bigr)
+      - \bigl(x_1 - x_0\bigr) \Bigr\|^2 .
+$$
+
+**The theorem.** Minimizing $\mathcal{L}_{\text{CFM}}$ over the
+regression family yields the marginal velocity $u_t(x) =
+\mathbb{E}[u_t(x \mid x_0, x_1) \mid x_t = x]$: matching the average
+of the conditional fields at each point *is* matching the field of
+the marginal flow. The Gaussian interpolation can be generalized —
+any coupling and any path family whose endpoints match the two
+distributions works, and different choices recover score-SDE-style
+curved (VP) flows, optimal-transport-like couplings, or the linear
+paths above; this is the unifying *stochastic interpolant* framework
+(Albergo, Boffi, and Vanden-Eijnden, 2023), of which diffusion,
+CNFs, and flow matching are special cases. **Simulation-free**
+means exactly this: the objective never evaluates
+$\frac{dx}{dt}$'s learned flow — only the known conditional targets
+— so training cost is one network evaluation per example, like
+DDPM's, with no ODE in the loop.
+
+**Guidance and samplers.** Everything downstream transfers
+unchanged: classifier-free guidance (@classifier-free-guidance)
+extrapolates between conditional and unconditional *velocities*
+exactly as it does for noise predictions; samplers are ODE
+solvers — Euler at 10–50 steps being the workhorse, with the
+straightness of learned paths (after reflow, or by
+rectified-flow training) determining how few steps suffice, since
+global error of a solver is a function of path curvature.
+
+**Rectified flow.** Liu, Gong, and Liu's formulation is the same
+loss with the straight-path coupling made the *identity*: train
+$v_\theta$ on $\|v_\theta(x_t, t) - (x_1 - x_0)\|^2$ as above
+(called the *rectified flow* between the two distributions), then
+iterate: sample pairs $(x_0', x_1')$ by solving the learned ODE
+from fresh noise, retrain on those (now *coupled*) pairs. Each
+*reflow* round reduces the marginal paths' curvature —
+transport-coupling is repeatedly re-estimated — and the paper
+shows empirically that one round suffices for nearly-straight
+trajectories: 1–2 step generation at useful quality, plus exact
+distribution-level transfer (image-to-image, unpaired domains) as
+a side effect of the same formalism.
+
+## In context
+
+Flow matching is the score-based framework's ODE half promoted from
+corollary to definition: the probability-flow ODE of
+@score-based-generative-models *is* the flow whose velocity field
+flow matching trains, so the two training schemes are
+interchangeable up to parameterization and path shape (edge to
+@score-based-generative-models: same-family). To
+@normalizing-flows it is the long-missing simulation-free trainer:
+CNFs were always generative ODEs, but trained by ODE-augmented
+likelihoods; flow matching gives them (and their discretizations)
+a regression objective — the connection that made the flows idea
+practical is recorded as an edge to @normalizing-flows. Its
+diffusion heritage stays visible: with a curved (VP-style)
+interpolant the objective reduces to DDPM's $\epsilon$-prediction:
+$\epsilon$-prediction, velocity prediction, and $x_0$-prediction
+are affine reparameterizations of one another on Gaussian paths, so
+@ddpm's trained models sit one change of variables away. The
+convergence was fast and
+total: latent (@latent-diffusion) + transformer
+(@diffusion-transformers) + rectified-flow objectives is the
+recipe of Stable Diffusion 3 (Esser et al., 2024, filed with the
+transformer node) and of the current video-generation frontier.
+The founding papers — Lipman et al., Liu et al., and the
+stochastic-interpolant unification — live in `_literature/`.
+
+## Further reading
+
+The defining works live in `_literature/`: the flow-matching paper
+with its simulation-free theorem, the rectified-flow paper with
+reflow and straight paths, and the stochastic-interpolant
+framework that unifies flows and diffusions.

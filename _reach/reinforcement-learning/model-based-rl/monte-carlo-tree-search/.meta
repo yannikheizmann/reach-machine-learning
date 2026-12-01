@@ -1,0 +1,163 @@
+---
+id: monte-carlo-tree-search
+---
+# Monte Carlo Tree Search
+
+## What it is
+
+Monte-Carlo tree search (MCTS) is the planning algorithm that decides what
+to do next by simulating the future: play the game (or run the task)
+forward many times with a simple, mostly random policy, record which
+actions led to good outcomes, and concentrate ever more of the simulation
+budget on the most promising lines. It is *selective* — it grows an
+explicit tree of visited future states, asymmetrically, toward whatever
+keeps looking good — and *any-time*: interrupted at any moment, its
+current best answer is available. MCTS made computers competitive at Go
+in the late 2000s, and, with neural networks supplying its judgments, it
+is the search engine of the AlphaGo family. The single idea that makes it
+work is statistical: **treat every tree node as a multi-armed bandit** —
+which action to try next is an explore-vs-exploit question, answered with
+the optimism principle.
+
+## The idea
+
+Two older ideas each failed alone for huge state spaces. Exhaustive
+minimax search needs an evaluation function to cut off, and writing one
+for Go was the field's famous blind spot: no one knew how to say, in
+hand-crafted features, which Go position was better — except by playing
+the game out. Pure Monte-Carlo evaluation — play each legal move out with
+random playouts and average the wins — needs no evaluation function (the
+game's own ending is the evaluator), but a uniform random rollout is so
+noisy that the averages converge too slowly, and it evaluates every option
+equally, wasting simulations on hopeless moves. Coulom's 2006/2007
+formulation (the paper that named the method) and Kocsis and
+Szepesvári's 2006 **UCT** — upper confidence bounds applied to trees —
+fused the two: keep a small explicit tree rooted at the current state;
+evaluate a path through the tree by *selecting* actions with a bandit rule
+rather than uniformly, and evaluate whatever lies beyond the tree's edge
+with a cheap random rollout. The bandit rule guarantees the selection
+within the tree converges: each node's action choice is exactly the
+stochastic bandit problem, with each child action an arm and the
+simulation outcome the reward, and UCT solves it with the UCB1 index. The
+result is a search that is worst-case everywhere (nothing is pruned
+outright) yet spends its compute where the evidence points — the
+trade-off minimax cannot make when the branching factor runs to
+hundreds.
+
+## Formally
+
+The search maintains, for the current root state $s_0$, a tree of states
+with, on each state–action edge $(s, a)$: a visit count $N(s)$ for the
+parent, a count $n(s,a)$, and a mean outcome $Q(s, a)$ — the average of
+all simulation results that passed through that edge. One iteration of
+the loop has four phases.
+
+**1. Selection.** From the root, descend while both children are fully
+expanded, at each node choosing
+$$a^*(s) \;=\; \arg\max_{a} \Bigl[\, \underbrace{Q(s,a)}_{\text{exploit}} \;+\; \underbrace{c \sqrt{\frac{\ln N(s)}{n(s,a)}}}_{\text{explore}} \Bigr],$$
+with $c$ an exploration constant. This is UCB1 applied per node. The
+index comes from a concentration argument on the *random variables of the
+tree*: at a node visited $N$ times, each child $a$ has been sampled
+$n(s,a)$ times with empirical mean $Q(s,a)$ of outcomes in $[0,1]$; if
+its true expected outcome is $\mu(s,a)$, Hoeffding's inequality gives
+$$\Pr\Bigl[\, \mu(s,a) > Q(s,a) + \sqrt{\tfrac{2 \ln N}{n(s,a)}} \Bigr] \;\le\; N^{-4},$$
+so the bonus $\sqrt{2\ln N / n}$ is, with high probability, the largest
+gap by which the child's *true* value could exceed what has been
+observed. Choosing the argmax of estimate-plus-bonus therefore plays the
+optimistically best child: either its observed value is genuinely good
+(exploit), or the estimate is loose (the gap term is large — explore).
+Unvisited children get $n = 0$, an infinite bonus, so every action is
+tried before any is doubled. The regret analysis of UCB1 then transfers:
+with $c = \sqrt{2}$ (rewards in $[0,1]$; games use the win/loss outcomes
+$z \in \{0, 1\}$ or centered variants), suboptimal children are sampled
+$O(\log N)$ times while optimal ones take the rest — per node, the
+exploration–exploitation conflict is solved, and solved *again at every
+level* on the way down, which is what distinguishes UCT from flat
+estimation of the root actions.
+
+**2. Expansion.** The descent stops at a node that is not fully
+expanded; one new child (the next untried action) is added to the tree
+with zeroed statistics.
+
+**3. Simulation (rollout).** From the newly added node, play out the
+episode to termination with a fixed **default policy** — classically
+uniform-random moves, sometimes cheap domain heuristics — obtaining a
+terminal outcome $z$ (win $1$, loss $0$, draws $\frac12$). The rollout is
+the Monte-Carlo evaluator: it needs no value function, only the rules.
+Its randomness is also its vulnerability — uniform rollouts are why
+classical MCTS plateaued below professional level in Go, and why the
+refinements below and, ultimately, the neural evaluation of the AlphaGo
+family exist: replacing the rollout with a learned value estimate is the
+single largest upgrade the method ever received.
+
+**4. Backup.** The outcome $z$ is propagated up the entire path taken —
+root to new leaf — incrementing $N(s)$ and each $n(s,a)$ by one and
+updating
+$$Q(s,a) \;\leftarrow\; Q(s,a) + \frac{z - Q(s,a)}{n(s,a)},$$
+the incremental mean of all outcomes backed up through that edge. This
+backup is a Monte-Carlo control backup: the TD-literate reader will
+recognize a sampled, undiscounted, whole-episode evaluation of actions —
+the Monte-Carlo branch's machinery, imported into search, the declared
+`follows` edge.
+
+After the compute budget is spent, the root action is chosen by visit
+count, $\pi(s_0) = \arg\max_a n(s_0, a)$ — the most-sampled action, not
+the highest mean, because visit counts encode the search's confidence.
+
+**Convergence to minimax.** With infinite simulations, the tower of
+per-node bandit solutions composes into a limit statement: Kocsis and
+Szepesvári's 2006 analysis argues that for finite-horizon, two-player,
+zero-sum games, the move UCT recommends converges in probability to the
+minimax-optimal move — random rollouts, given enough of them, evaluate
+positions exactly, and the optimistic selection concentrates the tree so
+that the refinement happens along the lines that matter. The argument's
+fine print matters: later work identified pathological cases where the
+plain UCT index can lock onto a wrong branch, so the limit claim is best
+read as the method's design rationale rather than an unconditional
+theorem. Tesauro and Galperin had shown a decade earlier (their 1996
+on-line Monte-Carlo search study, filed with the Monte-Carlo RL branch)
+that simulation-based search could rival alpha–beta at backgammon
+without search-tree cleverness; UCT added the selection mechanism that
+made the simulation budget adaptive.
+
+**Refinements in prose.** The classical era's upgrades all target the
+same two weaknesses — noisy rollouts and uniform priors. *Progressive
+bias* (Gelly and Silver, 2007) adds a prior term $\beta P(s,a)$ to the
+selection index, where $P$ encodes expert or offline knowledge, annealed
+out as $n(s,a)$ grows: prior knowledge steers the first few samples,
+experience takes over. *RAVE* — rapid action value estimation (Gelly
+and Silver, 2011) — exploits Go's move-order indifference: the value of
+playing a move *anywhere soon* in a game can be estimated from all
+rollouts in which it appeared at all, not just at this node, so the
+per-node statistics borrow strength from the whole tree; in the bandit
+language, RAVE is a form of arm-independence assumption that slashes the
+exploration cost in low-visit nodes. The same two slots — prior into
+selection, better evaluation into the leaves — are exactly where
+AlphaGo installs its two networks, which is why that family reads as
+MCTS's deep-learning upgrade rather than a new algorithm.
+
+## In context
+
+The bandit-per-node view is what places this node in the encyclopedia's
+web: the `reuses` edges declare that MCTS runs Auer's UCB1 (filed in the
+reinforcement-learning family library) recursively down a tree — the
+multi-armed-bandit branch's optimal exploration principle turned into a
+search policy — and that it is optimism in the face of uncertainty, the
+RL-theory principle, doing the steering. Its ancestry is the
+Monte-Carlo control of the Monte-Carlo RL branch (rollout evaluation
+*is* MC policy evaluation); its descendants are the AlphaGo family,
+whose four systems each replaced one MCTS component with a network. Beyond
+games it has spread wherever sequential decisions meet simulation:
+scheduling, planning, constraint satisfaction, and protein design, the
+recent modifications-and-applications survey collecting the landscape.
+Browne and colleagues' 2012 survey remains the standard map of the
+classical method space.
+
+## Further reading
+
+The founding papers — Kocsis and Szepesvári's UCT, Coulom's
+selectivity-and-backup study — the standard surveys (Browne et al.;
+Świechowski et al.), and the two prior-knowledge papers (Gelly and
+Silver) live in `_literature/`; Auer et al.'s UCB1 and the AlphaGo family's
+defining papers are filed elsewhere in the project (the RL family library
+and the AlphaGo family node, respectively) and cited from here.

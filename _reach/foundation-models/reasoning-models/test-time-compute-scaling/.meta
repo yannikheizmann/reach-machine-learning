@@ -1,0 +1,51 @@
+---
+id: test-time-compute-scaling
+---
+# Test-Time Compute Scaling
+
+## What it is
+
+Test-time compute scaling is the practice of buying accuracy at *inference* time: instead of (or in addition to) making a model larger, you let it spend more compute producing one answer — sampling many candidate solutions, searching over reasoning paths, or simply letting it generate a longer chain of thought. The node's core claim, established empirically in 2024, is that this spending obeys laws like pretraining does: accuracy improves predictably with the test-time compute budget, and for many problem types a fixed budget of extra inference compute on a smaller model beats the same FLOPs spent on a bigger model answering in one shot.
+
+## The idea
+
+For a decade, "scaling" meant training: more parameters, more data, more FLOPs, following the neural scaling laws. Inference was fixed — one question, one pass, one answer. The test-time-compute paradigm inverts that. A model sampling just a few attempts at a math problem already covers far more problems than its single-shot accuracy suggests: any *one* of the samples being right is enough, provided you can tell which one. That observation splits the problem in two halves, and every method in this area is some mix of them:
+
+1. **Generate more** — draw $N$ candidate chains (longer chains, parallel samples, or a tree of partial solutions).
+2. **Select well** — pick the right candidate: by checking final answers against each other (majority vote), by a learned verifier that scores solutions, or by a program that checks correctness outright (math answers, unit tests).
+
+The compute-optimal view (Snell, Lee, Xu, and Kumar, 2024) adds the key refinement: the *marginal value* of test-time compute depends on the difficulty of the specific prompt. Easy prompts are solved on the first try — extra samples are wasted. Hard-but-tractable prompts benefit enormously. Impossible prompts never pay off. So the efficient policy allocates budget per prompt, exactly as compute-optimal training scaling allocates a FLOP budget across parameters and data. And under a FLOPs-matched comparison, a small model with a smart inference budget can outperform a 14× larger model answering directly.
+
+## Formally
+
+Let $f_\theta$ be a language model, $x$ a prompt, and $y \sim p_\theta(\cdot \mid x)$ a sampled response. A **test-time strategy** is a map
+
+$$s_C : x \mapsto \hat{y},$$
+
+where the budget $C$ counts the FLOPs, generated tokens, or samples the strategy spends, and the strategy may call the model many times. Accuracy under the strategy is $A(C) = \mathbb{E}_{x}\,\mathbb{P}(\,s_C(x) \text{ correct}\mid x)$ — and test-time scaling is the study of $A$ as a function of $C$.
+
+**Repeated sampling and coverage.** Draw $N$ i.i.d. samples $y^{(1)}, \dots, y^{(N)} \sim p_\theta(\cdot \mid x)$ (at a nonzero temperature — see *Decoding Strategies*). The **coverage** of the prompt is
+
+$$\mathrm{cov}_x(N) = \mathbb{P}\big(\exists\, i \le N:\; y^{(i)} \text{ correct} \mid x\big).$$
+
+If the per-sample success probability is $q_x$, then $\mathrm{cov}_x(N) = 1 - (1 - q_x)^N$. Empirically (Brown and colleagues, 2024), coverage grows log-linearly in $N$ over four orders of magnitude across tasks and models — an *inference-time scaling law* — so the marginal sample buys accuracy at a power-law rate. Coverage, however, is an *upper bound* on accuracy: someone must still identify the correct sample.
+
+**Selection.** With a verifier $v : y \mapsto [0,1]$ (a reward model or a programmatic checker), best-of-$N$ returns
+
+$$\hat{y} = \arg\max_{i \le N} v\big(y^{(i)}\big),$$
+
+while self-consistency (majority vote over final answers) needs no verifier at all. Brown and colleagues' finding is sharp: in domains *with* automatic verification (code, formal proofs, answer-matching math), coverage gains translate directly into solved problems — a model solving 15.9% of SWE-bench Lite issues in one attempt reaches 56% with 250 attempts. Without a verifier, majority voting and reward models plateau after a few hundred samples: selection, not generation, becomes the bottleneck.
+
+**The compute-optimal allocation.** Snell and colleagues formalize the budget question per prompt. Let difficulty $d(x)$ index the prompt's success rate, and let $A_{\text{method}}(C \mid d)$ be the accuracy-vs-compute curve of a given strategy on prompts of difficulty $d$. The compute-optimal test-time policy allocates
+
+$$C^{*}(x) \in \arg\max_{C \le C_{\text{tot}}} \; \mathbb{E}\big[\text{gain}(C, d(x)) / C\big]$$
+
+— spend where the slope of $A$ is steepest, skip where it is flat. Concretely: parallel samples for medium-difficulty prompts, sequential revision (the model critiquing and re-drafting its own chain) where it helps, and nothing for prompts already solved. Applied naively, best-of-$N$ wastes its budget on easy and hopeless prompts; applied compute-optimally, the same budget achieves what best-of-$N$ needs more than 4× the compute for. In FLOPs-matched comparisons, on prompts where a small base model has nontrivial success, the test-time budget lets it beat a 14× larger model run without one. Wu and colleagues (2024) reach the same trade-off independently across search and voting strategies: smaller models with advanced inference sit on the Pareto frontier, with optimal model size growing (roughly as a power law) with the inference budget.
+
+## In context
+
+This node *reuses* the **scaling-laws** family's compute-optimal accounting — Chinchilla's question ("given a FLOP budget, split it optimally over parameters and data") is asked again here with the budget going to serial and parallel inference; the *compute-optimal scaling* node there is the training-time twin of this one. It *reuses* **decoding strategies**: sampling at temperature, best-of-$N$, and verifier-ranked search are exactly the decoding decisions of the *temperature and sampling* node, scaled into a budget discipline. It is the economics half of this subtree's story; the *Long Chain-of-Thought* sibling is the behavioral half (sequential thinking), and *RL with Verifiable Rewards* is how models are trained to use the budget well. The repeated-sampling results also *inform* **evaluating LLMs**: pass@$k$ and consensus scoring change what "the model's score on a benchmark" even means.
+
+## Further reading
+
+The defining works live in `_literature/`: Snell and colleagues' *Scaling LLM Test-Time Compute Optimally can be More Effective than Scaling Model Parameters* (snell-2024-testtime), the compute-optimal account; Brown and colleagues' *Large Language Monkeys* (brown-2024-monkeys), the coverage scaling study; and Wu and colleagues' *Inference Scaling Laws* (wu-2024-inferencescaling), the independent Pareto-frontier analysis.

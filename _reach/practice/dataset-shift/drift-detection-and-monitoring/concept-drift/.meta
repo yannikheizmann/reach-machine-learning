@@ -1,0 +1,184 @@
+---
+id: concept-drift
+---
+# Concept Drift
+
+## What it is
+
+Concept drift is the harshest form of dataset shift: the *relationship*
+between inputs and labels itself changes over time. It is not that new
+kinds of inputs arrive (that is covariate shift) or that class proportions
+move (that is label shift) — it is that the same input now means something
+different than it did last quarter. A spam filter's target concept drifts
+because adversaries adapt; a fraud model's concept drifts because fraud
+patterns change; an epidemiological model's concept drifts because
+behavior, testing, and the pathogen itself change. A model hit by concept
+drift is not being asked new questions — it is giving wrong answers to
+old ones. This node is about the statistical machinery that *detects* the
+drift on a live stream and turns detection into a retraining decision.
+
+## The idea
+
+The data arrives as a stream $(x_t, y_t)$, indexed by time $t$, drawn from
+a distribution $P_t$ that is allowed to change. The drift literature first
+classifies the *pattern* of change:
+
+- **Sudden (abrupt) drift** — the concept switches in one step: a rule
+  change, a platform update, a fraud technique released into the wild.
+- **Gradual drift** — two concepts coexist and mix over a transition
+  window, each appearing with growing/shrinking probability; detection is
+  harder because the average statistic moves slowly.
+- **Recurrent drift** — an old concept returns: seasonal patterns, day/night
+  cycles, holiday commerce. The fix is not just retraining but *remembering*
+  (storing per-regime models).
+- **Incremental drift** — the boundary rotates slowly and continuously
+  rather than jumping.
+
+Detection, not correction, is the hard half of the problem — you cannot
+retrain on data you have not noticed you need. The detectors all follow one
+recipe: pick a *monitored statistic* (the error rate of the live model when
+labels are available; a prediction or input statistic when they are not),
+model how that statistic should behave under "no change," and fire an alarm
+when it wanders further than plausible. Three detectors define the field —
+Page–Hinkley from industrial quality control, DDM from data-stream mining,
+and ADWIN's adaptive windowing — and each embodies a different answer to
+the central trade-off: *detect fast but cry wolf, or detect surely but
+late.*
+
+## Formally
+
+Let the deployed classifier $f_\theta$ process the stream
+$(x_1, y_1), (x_2, y_2), \ldots$. Say the concept drifts at time $t_c$ if
+$P_t(y \mid x) \neq P_{t'}(y \mid x)$ for $t \neq t'$ straddling $t_c$
+(*real* drift); a change in $P_t(x)$ alone is *virtual* drift — harmful
+or harmless depending on whether the new inputs fall where the model is
+wrong. Denote by $\ell_t = \mathbb{1}[f_\theta(x_t) \neq y_t]$ the
+0/1 loss on the $t$-th point when the label is observed.
+
+**The Page–Hinkley test.** The oldest change detector (Page, 1954, built
+for industrial inspection): monitor any real-valued signal $x_1, x_2,
+\ldots$ whose mean should be stable, and detect a change in that mean.
+With $\bar{x}_t$ the running mean of the first $t$ observations, define
+the cumulative drift statistic
+
+$$m_T \;=\; \sum_{t=1}^{T} \big(x_t - \bar{x}_t + \delta\big), \qquad
+M_T \;=\; \min_{1 \le t \le T} m_t,$$
+
+where $\delta \ge 0$ is a small magnitude allowance that makes the test
+insensitive to tiny improvements (when monitoring the error rate, $\delta$
+lets the error *decrease* freely — a learning model legitimately improves
+— while accumulations signaling an *increase* are not discounted). The
+alarm fires at the first $T$ with
+
+$$m_T - M_T \;>\; \lambda,$$
+
+where $\lambda > 0$ is the sensitivity threshold: the running sum has
+risen $\lambda$ above its historical minimum. Large $\lambda$ means few
+false alarms and late detection; small $\lambda$ the reverse. Applied to
+$x_t = \ell_t$ (with $\delta$ subtracted the other way for a one-sided
+decrease test), this watches the live error stream. The statistic is $O(1)$
+in memory: nothing but the running mean, the running sum, and its minimum.
+
+**DDM (Drift Detection Method).** Gama and colleagues' method exploits a
+fact specific to *learning* systems: while a model is improving, its error
+rate decreases, so a rising error is already suspicious. Model the
+sequence of errors as Bernoulli trials: after $t$ labeled points the
+observed error rate is $p_t$ with standard deviation
+
+$$s_t = \sqrt{\frac{p_t (1 - p_t)}{t}}.$$
+
+During the improving phase, record the minimum error rate and its standard
+deviation, $p_{\min}$ and $s_{\min}$. DDM fires a *warning* when the
+current rate leaves the 2-sigma band and a *drift alarm* when it leaves
+the 3-sigma band:
+
+$$p_t + s_t \;\ge\; p_{\min} + 2 s_{\min} \quad\text{(warning)}, \qquad
+p_t + s_t \;\ge\; p_{\min} + 3 s_{\min} \quad\text{(drift)}.$$
+
+The binomial reasoning: if the true error rate had not changed, an
+excursion of $3 s_{\min}$ above $p_{\min}$ is a $\sim$3-sigma event, so the
+alarm is a hypothesis test that the Bernoulli parameter moved. The
+*warning zone* is the practical invention between the two bounds: once in
+the warning zone, start buffering the incoming data (and, in ensemble
+systems, start training a challenger model), so that when the drift alarm
+confirms, the retraining data is already collected. DDM is tuned for
+abrupt drift; its successors (EDDM and relatives) trade the error *rate*
+for the *distance between errors* to catch slow gradual drift earlier.
+
+**ADWIN (ADaptive WINdowing).** The problem with fixed-window statistics
+is that the window size *is* the trade-off: a short window reacts fast but
+noisily, a long window is stable but slow. ADWIN keeps a variable-length
+window $W$ of the monitored statistic and, at every step, checks *every*
+split $W = W_0 \cdot W_1$ (old data versus new data): compute the
+sub-window means $\hat{\mu}_0$, $\hat{\mu}_1$, and declare a cut — the old
+sub-window is dropped — whenever
+
+$$|\hat{\mu}_0 - \hat{\mu}_1| \;\ge\; \epsilon_{\text{cut}}, \qquad
+\epsilon_{\text{cut}} = \sqrt{\frac{1}{2m}\,\ln\frac{4\,|W|}{\delta}},
+\qquad m = \left(\frac{1}{|W_0|} + \frac{1}{|W_1|}\right)^{-1},$$
+
+with $\delta$ the (per-split, Bonferroni-style adjusted) confidence level
+and $m$ the effective harmonic sample size of the split. The guarantee:
+with probability $1 - \delta$ the window never contains a significant cut,
+so the *retained* window is, with that confidence, provably stationary —
+false positives are bounded by construction. The window then manages the
+trade-off by itself: it grows while the stream is stable (averaging more,
+setting tighter $\epsilon_{\text{cut}}$) and shrinks to the recent data
+right after a change (reacting fast exactly when it must). Efficient
+implementations keep the split search logarithmic by compressing the
+window into exponentially growing buckets.
+
+**From alarm to retraining.** Detection ends in a decision with costs on
+both sides. A false alarm wastes a retraining cycle and risks regression
+(the "new" data was a blip); a missed alarm lets a stale model quietly
+bleed accuracy until someone notices the business metric. The standard
+policy is staged: *warning zone* → buffer data, train a challenger in the
+shadow; *drift alarm* → retrain on the post-change-point window (or
+reweight an ensemble toward the challenger), validate prequentially —
+each point is first tested on, then trained on — and promote only if the
+challenger beats the incumbent on the recent stream. Under recurrent
+drift the extra wrinkle is memory: keep per-regime models and *re-select*
+rather than retrain, since the returning concept may already be in the
+attic. When labels are missing or arrive with extreme delay, the
+label-based detectors above are unusable as stated, and the stream moves
+to the monitoring side of this family: watch input and prediction
+statistics instead, or watch model *uncertainty* as a proxy for error —
+at the cost of the guarantees, which is precisely the deferred-feedback
+problem the model-monitoring node describes.
+
+## In context
+
+Concept drift is the time-indexed face of the taxonomy's concept shift
+(this family's root node): the same factor of the joint distribution
+moved, now with a timestamp on the move, which is what makes sequential
+statistics the right tools. The framing is borrowed wholesale from
+**online-learning-theory** — the stream, the prequential evaluation, the
+regret-style anytime guarantees — and the ensemble response (weighted
+windows of experts, dynamic weighted majority, adaptive bagging with
+ADWIN inside) is the streaming branch of ensemble methods, surveyed in
+Krawczyk and colleagues' review filed in this group's bundle. The
+detection statistics themselves predate machine learning: Page–Hinkley is
+industrial quality control (CUSUM's ancestor). What this node does not
+own: monitoring without labels (the sibling node model-monitoring), and
+the drift-*resistant* training objective (distributionally robust and
+domain-generalization methods, owned by trustworthy-ml). A final honest
+note from the modern literature: the classical detectors were validated
+on low-dimensional streams, and their behavior on high-dimensional deep
+models is an active empirical question — Rabanser and colleagues' *Failing
+Loudly* study (also in this group's bundle) found that on modern data the
+choice of *what* to monitor matters more than the choice of detector.
+
+## Further reading
+
+The defining works live in `_literature/`: Gama, Medas, Castillo and
+Rodrigues' *Learning with Drift Detection* (gama-2004-ldd), the original
+DDM; Page's *Continuous Inspection Schemes* (page-1954-continuous), the
+1954 origin of the cumulative-drift statistic; Bifet and Gavaldà's
+*Learning from Time-Changing Data with Adaptive Windowing*
+(bifet-2007-adwin), the adaptive-window detector with guarantees; and
+Bifet and colleagues' *MOA: Massive Online Analysis* (bifet-2010-moa),
+the framework in which all of the above are standard issue. The drift
+surveys (Gama et al.'s *A Survey on Concept Drift Adaptation*, Lu et
+al.'s *Learning under Concept Drift*, Krawczyk et al.'s ensemble survey,
+Ditzler et al.'s nonstationary-learning survey) live one level up, in this
+group's own bundle.

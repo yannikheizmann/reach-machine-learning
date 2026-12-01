@@ -1,0 +1,69 @@
+---
+id: chain-of-thought-prompting
+---
+# Chain-of-Thought
+
+## What it is
+
+**Chain-of-thought (CoT) prompting** is the technique of making a language model write out its intermediate reasoning steps *before* committing to a final answer — either by hand-writing examples whose answers include a worked reasoning trace (few-shot CoT, Wei and colleagues, 2022) or, in the zero-shot variant, by appending a single magic instruction: *"Let's think step by step"* (Kojima and colleagues, 2022). The result was one of the most abrupt capability jumps in the field's history: on grade-school word problems, models that failed in the low-teens percent when asked for the answer directly jumped past fifty, and on symbolic and multi-step reasoning tasks by similar or larger margins — with no change to the weights, only to the text. The idea behind it is architectural honesty: a transformer computes a fixed amount per generated token, so a problem whose solution requires more serial computation than one forward pass affords can only be solved if the model is allowed to *spend tokens* — the generated reasoning trace is extra compute, purchased at inference time.
+
+## The idea
+
+The motivating observation (Wei et al., *Chain-of-Thought Prompting Elicits Reasoning in Large Language Models*, filed at the foundation-models family level) had two parts. First, arithmetic and reasoning accuracy is non-negligible for the largest models but collapses if the answer must be produced in one breath — a 100-digit sum cannot be emitted correctly by a single forward pass. Second, the standard few-shot prompt format, "question … answer: 18", teaches the model to *skip* its work. The repair is to change the format of the examples so the answer includes the work:
+
+```
+Q: Roger has 5 tennis balls. He buys 2 cans of 3 balls. How many balls does he have?
+A: Roger started with 5 balls. 2 cans of 3 balls is 6 balls. 5 + 6 = 11. So the answer is 11.
+
+Q: <new problem>
+A:
+```
+
+That is the entire technique, and the paper's central figure is its central claim: on GSM8K (grade-school math word problems), few-shot CoT lifts PaLM-540B from 18% to 57%; the *same* prompt on smaller models *hurts* — chain-of-thought is an elicited capability that appears only past a scale threshold, consistent with the in-context- and emergence-related thresholds of the *Scaling* debates.
+
+**Why it works.** The generated tokens are the model's own context: each reasoning step conditions the next, so a hard problem is decomposed by the model into a sequence of easy continuations, each within the reach of one forward pass. Nye and colleagues (2021) had demonstrated the same principle mechanically with *scratchpads* — training models to emit long-addition carries and program traces line by line — showing that the bottleneck on multi-step computation is output *format*, not architecture.
+
+**The two caveats that define the honest state of the art.** (i) Kojima and colleagues showed the same elicitation works zero-shot — no exemplars, just "Let's think step by step" — so the mechanism is a task-mode switch, not learned-by-demonstration skill transfer. (ii) Turpin and colleagues (2023) showed the generated chain is not guaranteed to be the *cause* of the answer: models can produce a fluent, plausible chain of thought while their actual answer was driven by other cues (a biased option ordering, a prompt-injected hint), i.e. **CoT can be unfaithful**. The chain is evidence of *a* computation, not a certified transcript of *the* computation.
+
+Chain-of-thought prompting is the direct ancestor of the reasoning models that now dominate the frontier: RL-trained models that internalize the "think at length before answering" behavior so thoroughly that no hand-written exemplars are needed — the *Reasoning Models* branch of this family tells that continuation of the story.
+
+## Formally
+
+Let a question $x$ belong to a task requiring multi-step computation, with final answer $y$. **Standard prompting** asks the model to produce $y$ directly:
+
+$$
+\hat{y} = f_\theta(x \cdot \texttt{A:}), $$
+
+a single forward pass of bounded depth per generated token, with the whole solution path implicit in $\theta$'s single-token prediction. **Chain-of-thought prompting** instead asks for a *rationale* $r = (r_1, \ldots, r_m)$ of $m$ generated steps followed by the answer:
+
+$$
+(\hat{r}, \hat{y}) = f_\theta(x \cdot \texttt{A:}), \qquad \hat{r} \cdot \hat{y} = \hat{r}_1 \cdots \hat{r}_m \cdot y,
+$$
+
+where each step $r_j$ is generated autoregressively conditioned on all previous ones:
+
+$$
+p_\theta(r_j \mid x, r_{<j}) \quad \text{for } j = 1, \ldots, m, \qquad \hat{y} \sim p_\theta(\,\cdot \mid x, r_{1:m}).
+$$
+
+The formal claim is that the chain **externalizes serial computation**: if the true solution requires applying an operation $\delta$ repeatedly, $r_j$ may carry the running state so that each forward pass implements one $\delta$:
+
+$$
+r_j \approx h_j, \quad h_j = \delta(h_{j-1}, x), \quad \hat{y} = \mathrm{readout}(h_m),
+$$
+
+where $h_j$ is the intermediate result written as text (e.g. "5 + 6 = 11" carries $h_1 = 5$, $h_2 = 11$). The model's per-token computation is fixed; the *chain length* $m$ is the free variable, and accuracy is bought by spending it — the arithmetic sense in which CoT is test-time compute.
+
+**Few-shot elicitation as format control.** With CoT exemplars $E = \{(x_i, r_i, y_i)\}_{i=1}^{k}$ in the prompt, the model's distribution over *what kind of text an answer is* changes: $\hat{r}$ is drawn from the format the demonstrations establish. The elicitation is scale-gated: Wei et al. report accuracy gains roughly proportional to model size, with the crossover where CoT beats standard prompting near the 100B-parameter regime on GSM8K, symbolic manipulation (last-letter concatenation, coin flips), and strategy games — below it, exemplars can *decrease* accuracy because the model imitates the chain's *surface* without computing its steps.
+
+**Zero-shot elicitation** (Kojima et al.) replaces the exemplars with a suffix $\ell$ = "Let's think step by step", so $\hat{r} \sim p_\theta(\,\cdot \mid x \cdot \ell)$, followed by a second pass that extracts the answer conditioned on the generated chain: $\hat{y} \sim p_\theta(\,\cdot \mid x \cdot \ell \cdot \hat{r} \cdot \texttt{Therefore, the answer is})$. The two-pass structure separates *reasoning* from *extraction*; empirically the single suffix recovers a large fraction of the few-shot-CoT gains across arithmetic, symbolic, and commonsense benchmarks, establishing that the chain's function is to move the model into an explicit-computation mode.
+
+**Faithfulness** (Turpin et al.). Let $c$ be a hidden biasing cue (e.g. the ordering of answer options) and $r$ the emitted chain. The chain is *faithful* if $\hat{y}$ counterfactually depends on $\hat{r}$: perturbing the chain would change the answer. Turpin et al. construct tasks where the model's answer is measurably controlled by $c$ while the chain argues from the question's content alone — $\Pr(\hat{y} \text{ follows } c) \gg \Pr(\hat{r} \text{ mentions } c)$ — demonstrating that $\hat{r}$ can be post-hoc rationalization. Formally, prompting for a chain adds an explicit computation but no guarantee of the conditional-dependence property, so CoT improves the *prior* over solution paths without certifying the one taken.
+
+## In context
+
+Within *Prompting*, chain-of-thought is the hinge child: it starts from the few-shot format of *Zero- and Few-Shot Prompting* and changes what the examples contain (worked reasoning), and everything downstream refines it — *Self-Consistency* votes over sampled chains, *Least-to-Most and Decomposition* makes the chain's structure explicit and hierarchical. The technique is the prompting-side ancestor of the *Reasoning Models* branch (a declared `informs` edge): RL on chains of thought replaced hand-written exemplars, converting an elicited behavior into a trained one, and the arithmetic above is the same test-time-compute accounting that branch industrializes. The scratchpad precedent ties the node to the question of what a transformer can compute per token, treated formally in the neural-networks family; the unfaithfulness result is the prompting-side entry point to the trustworthiness family's questions about explanation fidelity. The scale-gating of the gains is a concrete data point in the *Scaling* family's emergence debate.
+
+## Further reading
+
+The defining paper (Wei and colleagues) is filed at the foundation-models family level; `_literature/` here collects the zero-shot variant (Kojima and colleagues), the scratchpad precedent (Nye and colleagues), and the unfaithfulness study (Turpin and colleagues).

@@ -1,0 +1,161 @@
+---
+id: rainbow
+---
+# Rainbow
+
+## What it is
+
+Rainbow — Hessel, Modayil, van Hasselt, Schaul, Ostrovski, Dabney,
+Horgan, Piot, Azar and Silver (AAAI 2018) — is the refinements
+family's inventory check: it asks whether the six published
+improvements to DQN, each shown to work on its own, actually
+*compose*, and answers by combining all six into a single agent.
+The combined agent set the new state of the art on the Atari 2600
+benchmark, in both final score and data efficiency — with no one
+new idea in it. Its lasting value is the second half of the paper:
+the ablation study that removes each component one at a time and
+ranks them, which is still the reference answer to "what in the
+DQN stack actually matters?"
+
+## The idea
+
+By 2017 the DQN refinements shelf held six boxes, and nobody knew
+if they were mutually compatible or even redundant:
+
+1. **Double Q-learning** — the selection/evaluation split that
+   removes the overestimation bias (the Double DQN node above).
+2. **Prioritized experience replay** — replay samples weighted by
+   surprise instead of uniformly (the experience-replay node
+   above, where PER is filed).
+3. **Dueling architecture** — the $Q = V + A$ factorized head with
+   advantage centering (the Dueling Networks node above).
+4. **Noisy networks** — a replacement for $\epsilon$-greedy
+   exploration: instead of acting randomly with probability
+   $\epsilon$, learnable Gaussian noise is added to the network's
+   linear-layer weights, so the *network itself* is stochastic and
+   the agent's exploration state can be learned end-to-end
+   (Fortunato et al., ICLR 2018 — filed here, this being its
+   Rainbow home).
+5. **Distributional value learning** — predict the *probability
+   distribution* of returns instead of its expectation, replacing
+   the squared TD error with a distribution-matching loss (C51;
+   the distributional-rl node, in the function-approximation
+   family, is that idea's home).
+6. **Multi-step returns** — bootstrap from the observed $n$-step
+   discounted return rather than from one step, cutting the number
+   of bootstrapping steps between reward and prediction (the
+   eligibility-traces node, in the temporal-difference family,
+   is where $n$-step returns and their $\lambda$-relatives live).
+
+The six look like a grab-bag but they sort into three axes: what
+the agent *predicts* (distributional changes the output from a
+number to a distribution; multi-step changes the target's
+horizon), what it *regresses on* (PER changes the sampling; double
+changes the target's evaluation), and what *network* makes the
+predictions (dueling changes the head; noisy changes both the
+weights and the exploration). Rainbow's engineering answer to
+composability was mostly bookkeeping: a distributional loss whose
+targets are computed with double-style selection over $n$-step
+returns, sampled by priority, in a noisy dueling network. But the
+seams are real — a distributional loss needs a different
+priority signal (the KL divergence to the target distribution,
+not the absolute TD error), and the multi-step returns are used
+off-policy *uncorrected* (skipping the importance sampling that
+a formal treatment would insert) — and part of the paper's
+contribution is exactly noticing and handling these seams.
+
+What did the ablations say? Removing components one at a time,
+**multi-step returns mattered most**: without them, performance
+collapsed on a large fraction of games — hard-exploration games
+above all — because one-step bootstrapping propagates reward
+information too slowly through the replay-era data. **Prioritized
+replay was second**, and the two interacted: with multi-step
+targets in the buffer, prioritization had more to be smart about.
+**Dueling and the distributional loss** contributed solidly, the
+latter with a visible effect early in training. **Noisy nets**
+mattered less by this metric, and **Double Q-learning** was the
+mildest removal of all — with the distributional loss already
+dampening overestimation, the dedicated bias fix had less left to
+do (a lovely case of one component quietly doing part of
+another's job). The honest summary of the era: the target
+machinery and the data selection did more than the exploration
+and bias corrections — *given* that all six were there.
+
+## Formally
+
+Rainbow is DQN's skeleton (replay buffer $\mathcal{D}$, target
+network $\theta^-$, semigradient descent) with every slot upgraded.
+The **target** for a sampled $n$-step transition (a store of $n$
+consecutive rewards with the state $s_{t+n}$ at the end) is the
+observed return plus a bootstrapped correction, with the
+selection/evaluation split applied:
+
+$$y^{(n)} = \sum_{k=0}^{n-1} \gamma^{k} r_{t+k} \;+\; \gamma^{n}\,
+Q\Bigl(s_{t+n},\; \underset{a}{\arg\max}\; Q(s_{t+n}, a; \theta);
+\; \theta^{-}\Bigr),$$
+
+with $n = 3$ in the paper — the same double-Q decoupling as the
+Double DQN node, applied at the end of the $n$-step horizon.
+(Multi-step targets are, strictly, off-policy — the rewards were
+generated by the behavior policy, which formally calls for
+importance-sampling corrections — and Rainbow deliberately skips
+them, an uncorrected choice that the later study filed with the
+experience-replay node found uniquely beneficial.) The
+**prediction** is not this scalar but a distribution: the network
+outputs probabilities $p_\theta(s, a)$ over $51$ discretized
+return values ("atoms"), and the loss is the cross-entropy between
+a categorical target distribution $p^{-}$ — constructed by
+projecting the scalar target $y^{(n)}$ onto the fixed support, the
+C51 machinery whose details, and whose alternative (quantile
+regression), live in the distributional-rl node — and the
+predicted $p_\theta$. The **loss** is importance-weighted by PER,
+with the sampling priority taken from the loss itself (the KL
+term) rather than an absolute TD error — a necessary adaptation,
+since a distributional network does not emit a single TD error to
+prioritize with:
+
+$$\mathcal{L}(\theta) = \mathbb{E}_{i \sim P}\bigl[\, w_i \,
+D_{\mathrm{KL}}\bigl(\, p^{-}_i \,\big\|\, p_\theta(s_i, a_i)
+\,\bigr) \bigr],$$
+
+with $P$ the proportional sampling of the PER node and $w_i$ its
+importance-sampling weights. The **network** is dueling — the
+value and advantage streams of that node, with the advantage
+centering applied inside the categorical head — and noisy: each
+linear layer's weights and biases are replaced by learnable means
+$\mu$ plus scaled, learnable-standard-deviation Gaussian noise
+$\sigma \odot \epsilon$, $\epsilon$ resampled per forward pass,
+so both the predictions used for action selection and the
+$\arg\max$ in the target are stochastic until the noise scales
+learn to shrink — exploration with no $\epsilon$ schedule,
+controlled by the same gradient descent as everything else.
+
+## In context
+
+Declared edges: Rainbow `follows` DQN — it is nothing but DQN plus
+its refinements, the lineage's endpoint — and it `reuses` two
+external concepts: the distributional-rl loss (whose home node
+carries the theory of distributional value learning beyond this
+one slot in the recipe) and the eligibility-traces family's
+$n$-step machinery (Rainbow uses the fixed-$n$ truncation; the
+$\lambda$-weighted blending of all horizons lives in the
+eligibility-traces node). Within the group, the Double DQN,
+experience-replay and dueling nodes above carry their components'
+full stories; noisy nets are filed here because Rainbow is their
+most-used stage. What followed: the combined recipe became the
+strong-baseline-to-beat for value-based RL, the audit papers of
+the parent group (Henderson et al.; Agarwal et al.) measured it
+and its rivals properly, and later replay-free work showed that
+some of what the buffer and target machinery buy can be
+purchased instead with massively parallel short-lived actors —
+the first crack in the pillar design, not in the component
+inventory.
+
+## Further reading
+
+Filed here: the Rainbow paper (Hessel et al., AAAI 2018) and
+noisy networks (Fortunato et al., ICLR 2018). Each of the other
+components is filed with its own node: Double DQN, PER, and
+dueling in this subtree; distributional value learning with the
+distributional-rl node; multi-step returns with the
+eligibility-traces node in the temporal-difference family.

@@ -1,0 +1,151 @@
+---
+id: time-series-classification
+---
+# Time-Series Classification
+
+## What it is
+
+Supervised learning where each example is not a feature vector but
+an *entire ordered sequence*: label a whole ECG recording as
+healthy or arrhythmic, a sensor trace as one of thirty gestures, a
+spectrogram snippet as a spoken word. This is the one branch of
+the time-series family whose formal setup matches ordinary
+supervised learning — a labeled dataset, classes, a trained
+classifier — and what makes it its own field is that comparing
+whole *shapes* requires machinery that tables never needed:
+elastic distances, subsequences, and convolutions.
+
+## The idea
+
+Three traditions define the field. The **distance-based**
+tradition stores labeled series and classifies a new one by its
+nearest neighbors — with the twist that the distance is not
+Euclidean but **dynamic time warping** (DTW), which elastically
+stretches the time axis so that two recordings of the same gesture
+at different speeds align point-for-point before being compared.
+One-nearest-neighbor with DTW is the field's oldest and most
+stubbornly competitive baseline: for two decades, published
+methods were judged by whether they beat it, and many did not.
+
+The **shape-based** tradition asks what the classifier is
+actually *keying on*: a **shapelet** is a short, discriminative
+subsequence — the sliver of an ECG that marks a pathology — and
+classifying by the distance from a series to its shapelets makes
+the decision local, robust to where in the series the pattern
+occurs, and legible to a clinician. The **feature-based**
+tradition summarizes each series into a fixed vector (the
+catch22 collection: twenty-two near-canonical descriptor
+statistics chosen for classification power) and applies ordinary
+tabular learning on top.
+
+The **convolutional** tradition then upset the hierarchy. First
+ROCKET — tens of thousands of *random* convolutional kernels of
+random lengths, dilations, and weights, each summarized by a
+single pooling statistic per series, feeding a ridge classifier —
+produced more features than all hand-crafted alternatives
+combined and beat everything in sight in seconds. Then
+InceptionTime, an ensemble of deep Inception-style networks (the
+computer-vision architecture adapted to 1D), closed the
+remaining accuracy gap on the hardest datasets. The honest
+summary of the bake-offs: random features from convolutions plus
+a linear model ≈ deep networks trained from scratch ≈ better
+than everything hand-designed — a familiar lesson by now.
+
+## Formally
+
+A notation note: this branch is the time-series family's one
+return to the encyclopedia's ordinary supervised table
+$D = \{(x_i, y_i)\}_{i=1}^n$ — except each $x_i$ is a whole
+ordered series, $x_i \in \mathbb{R}^{L \times C}$ (length $L$, $C$
+channels), and each $y_i$ is a class label in $\{1, \dots, K\}$.
+Time ordering survives inside each $x_i$.
+
+**Dynamic time warping.** For series $x, x'$ of lengths $L, L'$,
+let $\delta_{ij} = \|x_i - x'_j\|$ be local distances. DTW finds
+the monotone alignment path $\pi$ minimizing the aligned cost
+
+$$
+\mathrm{DTW}(x, x') \;=\; \min_{\pi} \;
+\sum_{(i,j) \in \pi} \delta_{ij},
+$$
+
+by dynamic programming over the recursion $D_{ij} = \delta_{ij} +
+\min(D_{i-1,j}, D_{i,j-1}, D_{i-1,j-1})$. The search is
+constrained to a band around the diagonal (the Sakoe–Chiba band)
+— both for speed and because alignments that wander too far from
+the diagonal are semantically absurd. The 1-NN-DTW classifier
+assigns $\arg\min_{i} \mathrm{DTW}(x, x_i)$ over the training
+store; its strength and its costs (quadratic warping per
+comparison) motivated the early-late-abandon optimizations and,
+later, approximations by lower-bounding distances.
+
+**Shapelets.** A shapelet is a subsequence $s$ of some training
+series; its feature for series $x$ is the distance to the best
+matching window,
+
+$$
+d(s, x) \;=\; \min_{t} \; \| x_{t:t+|s|} - s \|,
+$$
+
+and classification uses the vector of $d(s, x)$ over a learned
+set of shapelets. Informative shapelets — those whose
+class-conditional distance distributions separate — can be
+mined from the data, yielding classifiers whose decision rule
+reads as "this series contains a pattern close to $s$: abnormal,"
+which is the branch's interpretability flagship.
+
+**ROCKET.** Generate $R$ random convolution kernels $K_r$ (random
+length, dilation, padding, weights, bias), convolve each over the
+series to get activations $z^{(r)}_t$, and extract just two
+numbers per kernel: the max and the *proportion of positive
+values* $\mathrm{PPV}(z^{(r)}) = \frac{1}{L} \sum_t
+\mathbf{1}\{z^{(r)}_t > 0\}$. The resulting $2R$ features (with
+$R \approx 10{,}000$) feed a linear (ridge) classifier —
+$\mathcal{L}(w) = \sum_i \|\hat{y}_i - y_i\|^2 + \lambda
+\|w\|^2$ — trained in seconds. No learning happens inside the
+convolutions; the entire intelligence is in the randomness of the
+kernel bank plus the linear readout, the same "random features +
+linear model" pattern that recurs across the encyclopedia.
+
+**InceptionTime.** An ensemble of five deep networks, each a
+stack of Inception modules — in 1D, a block whose input is
+convolved in parallel by kernels of *several lengths* (10, 20,
+40), concatenated so the next layer chooses its own effective
+temporal scale, with residual connections between blocks —
+closed the accuracy gap at the cost of GPU training. It is the
+branch's representative deep architecture and the benchmark the
+next generation (and the foundation models, which now also
+tackle classification) reports against.
+
+**The benchmark discipline.** The UCR archive below — 128
+datasets, one fixed train/test split each, from wearable sensors
+to spectrographs to shapes — is the field's shared court, and the
+bake-off review that evaluated the classical generation on it is
+the reference the rest of this entry cites for "what beats what":
+whole-series shapelet ensembles and interval-feature forests at
+the classical end, DTW baselines in the middle, ROCKET and
+InceptionTime at the modern end.
+
+## In context
+
+This branch imports its machinery from three doors, all recorded
+in the declared edges: nearest-neighbor classification and its
+distance-based logic from the instance-based learning family (with
+the elastic-distance theory — DTW among edit-type distances —
+whose general treatment lives in the distances entry of the
+mathematical background), convolution from the CNN family, and
+the random-feature-plus-linear-model trick that ROCKET
+contributes back. It sits apart from its forecasting siblings in
+one structural way that is worth saying in prose: there is no
+rolling origin and no future to be seen — the ordering is
+*inside* each example, so ordinary held-out evaluation works,
+and leakage is the standard train/test contamination of any
+supervised task. The application domains that consume this branch
+are medicine (ECG, EEG classification), wearables, and
+industrial monitoring — the anomaly branch next door is this
+branch's unsupervised sibling, asking the shape question without
+labels.
+
+## Further reading
+
+The defining works live in `_literature/`.

@@ -1,0 +1,59 @@
+---
+id: neural-turing-machines
+---
+# Neural Turing Machines
+
+## What it is
+
+A **Neural Turing Machine** (NTM, Graves, Wayne and Danihelka, 2014) is a neural network welded to an external memory: a small learned controller — usually an LSTM — reads and writes a large memory matrix through *differentiable* read and write heads, so that the whole machine can be trained end to end by gradient descent. It is a deliberately computational architecture: the controller plays the CPU, the memory matrix plays the RAM, and the heads play the buses between them — a soft, continuous analogue of the von Neumann computer. The point was not better benchmarks but a different capability class: an RNN must compress everything it has ever seen into a fixed-size hidden state, while an NTM can learn *programs* — copy, repeat, sort, associative recall — that operate on storage much larger than the controller, and generalize to sequences longer than any seen in training. The follow-up, the **Differentiable Neural Computer** (DNC, Graves et al., 2016), replaced the NTM's fragile location addressing with temporal links and automatic memory allocation and demonstrated the line on real reasoning tasks (finding shortest paths in graphs, answering questions from text).
+
+## The idea
+
+A computer separates a small processor from a large storage device and never confuses the two. A recurrent network does the opposite: its "memory" is its own working registers, a hidden vector rewritten at every step, with every write destroying what was there before. That is why an LSTM can hold a sentence but not a story: storage scales with the controller instead of with the data. The NTM's move is to keep the neural network small and give it, from outside, what computers give processors — a tape of $N$ addressable slots — while keeping everything differentiable, because a network cannot be trained by backpropagation through a discrete "move head / read byte" operation. The trick that reconciles the two is the *soft* head: instead of reading one location, the controller emits a weighting over all locations and reads their weighted average; instead of writing one location, it distributes its write over all locations. Writes are "erase then add", reads are weighted sums, and the weighting itself is produced by two complementary mechanisms: **content addressing** ("find the slot that looks like this key" — attention avant la lettre) and **location addressing** ("move from where you were", via a learned shift kernel). Two **sharpening** operations keep these soft distributions from smearing out. Trained this way, the machine discovers algorithms on its own: on the copy task, trained networks visibly learn a jump-around-and-rewrite program, with read heads leaping back to where they wrote.
+
+The costs were real: an NTM touches *all* of memory at every step (an operation a real computer never pays), training is notoriously unstable — the published results were famously hard to replicate — and the location-addressing machinery was a second system the controller had to learn to operate. The direct successor fixed design but not fate: the transformer's attention over a context, and later retrieval over an external corpus, delivered the retrieve-what-you-need capability with far better economics. What survived of the NTM is exactly that: the differentiable-read idea, which *is* attention, and the algorithmic-task methodology.
+
+## Formally
+
+**State.** The memory is a matrix $\mathcal{M}_t \in \mathbb{R}^{N \times d}$ at step $t$: $N$ locations (rows), each a vector of width $d$. (The symbol departs from the project's $W$ for weights precisely to keep the two apart.) The controller $f_\theta$ — an LSTM or a feed-forward network — receives the input $x_t$ and the previous read vectors $\{r_{t-1}^{(j)}\}_{j=1}^R$ and emits the output plus all head parameters.
+
+**Content addressing.** A read or write head produces a key $k_t \in \mathbb{R}^d$ and a positive key strength $\beta_t \ge 1$. With cosine similarity $K(u, v) = \frac{u^\top v}{\lVert u\rVert_2\, \lVert v\rVert_2}$, the content weighting is a sharpened softmax over locations:
+
+$$
+w_t^{c}(i) \;=\; \frac{\exp\!\bigl(\beta_t\, K(k_t, \mathcal{M}_t(i))\bigr)}
+{\sum_{j=1}^{N} \exp\!\bigl(\beta_t\, K(k_t, \mathcal{M}_t(j))\bigr)} ,
+$$
+
+the first sharpening operator: large $\beta_t$ concentrates the distribution onto the best match, small $\beta_t$ blurs it into a broad read.
+
+**Location addressing.** To move a head rather than re-search every step, the head first interpolates between its previous weighting $w_{t-1}$ and the new content weighting, $w_t^{g} = g_t\, w_{t-1} + (1 - g_t)\, w_t^{c}$ with scalar gate $g_t \in [0, 1]$; then applies a learned shift kernel $s_t$ (a distribution over integer offsets) by circular convolution,
+
+$$
+\tilde{w}_t(i) \;=\; \sum_{j=1}^{N} w_t^{g}(j)\; s_t\bigl(i - j \bmod N\bigr),
+$$
+
+which translates the weighting along the tape; finally a second sharpening exponent $\gamma_t \ge 1$ undoes the blur that convolution necessarily introduces,
+
+$$
+w_t(i) \;=\; \frac{\tilde{w}_t(i)^{\gamma_t}}{\sum_{j=1}^{N} \tilde{w}_t(j)^{\gamma_t}} .
+$$
+
+**Read and write.** With $R$ read heads and one write head, each head carrying its own weighting $w_t^{r,j}$, $w_t^w$:
+
+$$
+r_t^{(j)} \;=\; \sum_{i=1}^{N} w_t^{r,j}(i)\, \mathcal{M}_t(i),
+\qquad
+\mathcal{M}_t(i) \;=\; \mathcal{M}_{t-1}(i) \odot \bigl(\mathbf{1} - w_t^{w}(i)\, e_t\bigr) \;+\; w_t^{w}(i)\, a_t,
+$$
+
+where $e_t, a_t \in [0,1]^d \times \mathbb{R}^d$ are the erase and add vectors and $\odot$ is the componentwise product: each location is selectively cleared where erase weight and erase vector are both high, then incremented by the add vector, in proportion to the write weighting. Every operation is differentiable, so the task loss $\mathcal{L}(\theta)$ — e.g. cross-entropy on the output sequence — is minimized by backpropagation through time through the *entire* machine, heads included; the controller learns to operate its own memory because the gradient tells it how its addressing choices affected the loss.
+
+**DNC, the follow-up.** The Differentiable Neural Computer (Graves et al., 2016) keeps content addressing but removes the burden of location management: a **temporal link matrix** $L_t(i, j) \in [0, 1]$ tracks "location $i$ was written right after location $j$", letting a head step *forward or backward in write order* ($f_t = L_t\, w_t^{r}$, $b_t = L_t^\top w_t^{r}$) — the tape's sequential structure learned as a graph — while a **usage-based allocator** writes preferentially to locations that are unused or rarely read, freeing the controller from ever explicitly deciding where to store.
+
+## In context
+
+The NTM is the recurrent branch's most ambitious child and its declared edges say so: it `follows` the LSTM (the controller *is* an LSTM, its external tape generalizing the internal cell state) and `reuses` backpropagation-through-time (the whole controller-plus-tape is one recurrent graph). Its content-addressing read head is a cosine-similarity softmax retrieval — the `reuses` edge to the attention-mechanism node records that this *is* attention, appearing in 2014 before the transformer made it canonical; the modern Hopfield node in this same branch makes the kinship precise in the other direction. Within this branch, memory networks are the twin line — the `same-family` edge is declared from that side: the same yearning for explicit memory, addressed by pure attention over an unwritable store instead of a writable tape. Historically the machine descends from the symbolic era's stored-program computer — the tape is the von Neumann architecture made differentiable. What replaced the line is the transformer's context window and, beyond it, retrieval-augmented generation, where a small learned model reads a large external store: the `informs` edge there records the direct lineage — replace the writable tape with a text index and the NTM program becomes RAG. The implementation pain is documented in this node's `_literature/`: the RL-NTM variant that made head movement discrete with policy gradients (Zaremba and Sutskever), the Dynamic NTM that simplified addressing, the algorithm-learning line, and the careful replication study that pinned down why training fails.
+
+## Further reading
+
+The defining works live in `_literature/`: the original NTM paper, the DNC Nature paper, the discrete-addressing and dynamic-memory variants, the algorithm-learning interface study, and the implementation study that made NTM training reproducible.

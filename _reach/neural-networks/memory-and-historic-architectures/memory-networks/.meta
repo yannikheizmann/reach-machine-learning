@@ -1,0 +1,51 @@
+---
+id: memory-networks
+---
+# Memory Networks
+
+## What it is
+
+**Memory networks** (Weston, Chopra and Bordes, 2014; end-to-end version by Sukhbaatar and Fergus, 2015) are neural networks that answer questions by *reading a store of facts with attention* instead of holding the whole story in a hidden state. Facts — sentences, key–value pairs, document passages — are embedded into slots of a memory array; a question embeds into a query; and the model retrieves by softmax similarity, optionally in several **hops** that refine the query with what was found, until a response module produces the answer. Where a Neural Turing Machine is a *writable* computer-like tape for learning algorithms, a memory network is a *read-mostly* episodic memory for question answering — and its read operation, especially in the **key–value form** (Miller et al., 2016), is structurally identical to the attention mechanism that later took over machine learning: address slots by matching a query against keys, return the associated values. Built for Facebook's bAbI reasoning tasks and large-scale QA, memory networks were the standard architecture for machine reading and question answering for roughly 2014–2017, and their retrieve-then-read shape survives everywhere — most directly in retrieval-augmented generation, where the memory array is a whole corpus and retrieval is hard rather than soft.
+
+## The idea
+
+Ask a model "Where was the ball at the end?" after a paragraph-long story, and a sequence model faces an impossible compression task: everything must survive inside a fixed-length vector, and nothing tells the vector which sentence will matter for the coming question. A person does something else — they keep the text available and *look back*. The memory-network program is to build the looking-back in: store each fact separately (memory slot per sentence), embed the question, compare the question embedding against every slot, and read out a weighted mixture of the facts that match. The original 2014 model did this with discrete argmax retrieval and needed the *supporting facts* labeled during training — strong supervision that told it which sentences mattered. The 2015 end-to-end version made every step soft and differentiable so that only the final answer needs a label: the model learns to retrieve because wrong retrieval produces wrong answers. Multi-hop retrieval adds the reasoning step the single hop lacks: after reading "the ball was in the box", the query can be updated ("so who put it there?") and the memory consulted again — attention over memory as an iterative inference procedure. The key–value variant makes the design explicit and scalable: slots are addressed by compact keys but return rich values, with hashing replacing the full scan; this is precisely the query–key–value split of transformer attention, arrived at from the memory side.
+
+## Formally
+
+**The end-to-end model** (Sukhbaatar and Fergus, 2015). Given a story as sentences $x_1, \dots, x_n$ and a question $x_q$, each sentence is embedded into a memory slot $m_i = A\, x_i$ (a learned bag-of-words embedding, plus a learned positional/temporal encoding marking *when* in the story slot $i$ was written — the order information a set of slots would otherwise lose), and the question into the initial query state $u^{(1)} = B\, x_q$, with embedding matrices $A, B$. Retrieval hop $k \in \{1, \dots, K\}$ computes attention over slots,
+
+$$
+p_i^{(k)} \;=\; \operatorname*{softmax}_i\!\bigl( u^{(k)\top} m_i \bigr)
+\;=\; \frac{\exp\!\bigl(u^{(k)\top} m_i\bigr)}{\sum_{j=1}^{n} \exp\!\bigl(u^{(k)\top} m_j\bigr)},
+\qquad
+o^{(k)} \;=\; \sum_{i=1}^{n} p_i^{(k)}\, C\, m_i ,
+$$
+
+reading the slots with a second embedding $C$ and folding what was read back into the query for the next hop, $u^{(k+1)} = u^{(k)} + o^{(k)}$. After $K$ hops the answer is
+
+$$
+\hat{y} \;=\; \operatorname*{softmax}\!\bigl(W_o\,(u^{(K+1)} + o^{(K)}) + b_o\bigr),
+$$
+
+with $W_o, b_o$ mapping the final state to the output vocabulary. All of it is differentiable, so the answer loss $\mathcal{L}(\theta)$ — cross-entropy against the correct answer on the dataset $D$ — trains the embeddings, the attention, and the response jointly; the original formulation's separate components ($I$: write facts into slots, $G$: update them, $O$: choose which to read, $R$: produce the answer) are the same machinery with hard argmax reads and per-step supervision.
+
+**Key–value addressing** (Miller et al., 2016). Slot $i$ stores two vectors — a key $k_i$ for addressing and a value $v_i$ for content — and the hop splits accordingly:
+
+$$
+p_i \;=\; \operatorname*{softmax}_i\!\bigl(q^\top k_i\bigr),
+\qquad
+o \;=\; \sum_{i=1}^{n} p_i\, v_i ,
+$$
+
+so *what a slot is found by* and *what it returns* are decoupled. With the query as the attention query, keys as the attention keys, and values as the attention values, this is exactly scaled dot-product attention read over a memory array; Miller and colleagues scale it to Wikipedia by hashing the query to candidate keys instead of scanning all slots — the hard-retrieval trick that retrieval-augmented generation later made standard.
+
+**What the supervision story shows.** The 2014-to-2016 arc — strong supervision (labeled supporting facts), then answer-only soft attention, then unsupervised retrieval training on raw text (Hill and colleagues' self-supervised access, in this node's library) — is a miniature of the field's later move from labeled intermediate tasks to end-to-end learning, and it is why the architecture could run before large pretrained encoders existed.
+
+## In context
+
+Memory networks are the read-only twin of the Neural Turing Machine — the `same-family` edge declares the kinship from this side: explicit, addressable memory instead of a hidden state, but episodic and attention-only where the NTM is writable and computational. Their `reuses` edge to the attention-mechanism node records that the read head *is* attention — contemporaneous with Bahdanau's and with the same softmax-content-matching shape, developed for memory rather than alignment; the modern Hopfield node gives the converse identification from the physics side. The `follows` edge to the sequence-to-sequence models records the training philosophy: one differentiable pipeline, answer loss only, no hand-built intermediate structure. Downstream, the declared `informs` edges say where the family's ideas live on: question answering (the bAbI, CNN/Daily Mail and Simple QA tasks were this family's proving grounds, and multi-hop retrieval became a standard for reading comprehension and open-domain QA), and retrieval-augmented generation, whose retrieve-then-read loop is a memory network with a hard, corpus-sized key–value store — the closest living descendant. What displaced the architecture itself: the transformer, which turned the memory array into the context window and the multi-hop loop into stacked attention layers, and pretrained language models, which absorbed the reasoning the hops were compensating for.
+
+## Further reading
+
+The defining works live in `_literature/`: the original memory-networks paper, the end-to-end version, dynamic memory networks, the key–value form, the large-scale QA application, and the two benchmark papers (machine reading with CNN/Daily Mail; the Children's Book Test with self-supervised retrieval).

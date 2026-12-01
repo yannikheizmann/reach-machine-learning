@@ -1,0 +1,51 @@
+---
+id: pomdps
+---
+# Partially Observable MDPs
+
+## What it is
+
+A **partially observable Markov decision process (POMDP)** is an MDP in which the agent no longer gets to see the state. The state still exists — the world is as Markovian as ever — but the agent receives only an *observation* that constrains it without revealing it, the way a poker player sees the table but not the opponents' hands. The classical repair is to replace the unobservable state by a *belief*: a probability distribution over states, updated as evidence arrives. Beliefs are provably a sufficient summary of the entire history, so the POMDP becomes an MDP *over beliefs* — the theory of the parent group transfers intact — but at a devastating computational price: the belief space is a continuum, the exact value function over it is a hard geometric object, and the problem jumps from polynomially solvable to PSPACE-hard and, in the infinite-horizon discounted case, undecidable. Practical agents therefore live with finite-memory approximations — and reinforcement learning under partial observability is largely the art of learning a memory that stands in for the belief.
+
+## The idea
+
+Poker, a physician treating from symptoms and test results, a robot navigating from noisy sensors, a dialogue system hearing one sentence at a time: in most real decision problems, the state is not given — it is *inferred*. What happens if you pretend the observation is the state? The Markov property breaks, exactly as the parent node described: two identical observations can demand different actions, because they arise from different hidden situations. A poker player who bets the same amount on every hand with the same visible cards, ignoring what the earlier betting rounds revealed, is beaten by a player with memory.
+
+The theoretical answer is beautiful: keep a probability distribution $b(s)$ over the hidden states — everything you have ever observed, compressed into one number per state — and update it by Bayes' rule as each new observation arrives. Åström (1965) proved the key structural fact: the belief is a **sufficient statistic**. Nothing about the raw history predicts or controls the future better than the belief does. And a sufficient statistic of a Markov process behaves like a state: the pair (belief, action) determines the distribution of the next belief. So the POMDP over states *is* an MDP over beliefs — a **belief-MDP** — with a continuum of "states" (every probability distribution over $\mathcal{S}$). Policies on beliefs, value functions on beliefs, Bellman equations on beliefs: the entire apparatus of this group applies, unchanged in form.
+
+The price is computational, and it is steep. An MDP is solved by sweeping a finite table; the belief-MDP's table is the entire probability simplex — a continuum of dimension $|\mathcal{S}| - 1$. Exact value functions over the simplex turn out to be piecewise-linear and convex, representable by finite sets of linear pieces ("$\alpha$-vectors", the contribution of Smallwood and Sondik) — but the number of pieces grows explosively with each backup. The consequences were pinned down by complexity theory: Papadimitriou and Tsitsiklis (1987) showed that solving finite-horizon POMDPs exactly is PSPACE-complete, and Madani, Hanks and Condon showed that even *deciding whether a target value is achievable* in the infinite-horizon discounted case is undecidable. The practical world therefore runs on approximations of three kinds: solve for a restricted set of beliefs (point-based value iteration), approximate the value function's shape, or — the RL route — replace the belief with a *learned memory*: act on the last $k$ observations, or on the internal state of a recurrent network, and hope the network reconstructs something belief-like.
+
+## Formally
+
+A POMDP is a seven-part tuple
+
+$$(\mathcal{S}, \mathcal{A}, \mathcal{O}, P, \Omega, R, \gamma)$$
+
+extending the MDP of the parent group with an observation set $\mathcal{O}$ and an **observation kernel** $\Omega(o \mid s', a)$: the probability that taking action $a$ and arriving in state $s'$ emits observation $o$. The dynamics $P(s' \mid s, a)$, rewards $r(s, a, s')$ and discount $\gamma$ are as before; what is removed is the agent's access to $s_t$.
+
+**Beliefs.** A belief is a distribution $b \in \Delta(\mathcal{S})$ over states, with $b(s) = \mathbb{P}(s_t = s \mid o_1, \ldots, o_t, a_0, \ldots, a_{t-1})$ the posterior over the hidden state given the entire history. After taking action $a$ and receiving observation $o$, the belief updates by Bayes' rule:
+
+$$b'(s') \;=\; \frac{1}{\eta}\; \Omega(o \mid s', a) \sum_{s \in \mathcal{S}} P(s' \mid s, a)\, b(s),
+\qquad \eta = \sum_{s'} \Omega(o \mid s', a) \sum_s P(s' \mid s, a)\, b(s),$$
+
+with $\eta$ the normalizing constant. This update is exactly the filtering recursion of the hidden Markov model family — a POMDP is an HMM with a controller attached — and it is Markovian in $b$: the new belief depends only on the old belief, the action and the observation.
+
+**Sufficiency.** Formally: the joint process $(b_t, a_t)$ determines the distribution of $(r_t, b_{t+1})$ regardless of the history that produced $b_t$. Equivalently, no policy that sees the raw history can achieve a larger expected return than the best policy that sees only the belief. This is the precise sense in which the belief "is" the state.
+
+**The belief-MDP.** Define $\bar{r}(b, a) = \sum_s b(s) \sum_{s'} P(s' \mid s, a)\, r(s, a, s')$ (expected one-step reward) and $\bar{P}(\cdot \mid b, a)$ as the distribution over updated beliefs induced by the observation draw. Then $(\Delta(\mathcal{S}), \mathcal{A}, \bar{P}, \bar{r}, \gamma)$ is an MDP in the exact sense of the parent node — with an uncountable state space. Every object of this group carries over: stationary policies $\pi(a \mid b)$, value functions $v_\pi(b)$ and $q_\pi(b, a)$, and Bellman expectation and optimality equations over the simplex,
+
+$$v_*(b) \;=\; \max_{a}\, \bar{r}(b, a) + \gamma \sum_{o} \mathbb{P}(o \mid b, a)\; v_*\big(\tau(b, a, o)\big),$$
+
+with $\tau$ the Bayes update above. "POMDPs are theoretically MDPs but computationally much worse" is exactly this: the theory transfers because the belief is a genuine Markov state; the computation explodes because that state space is a continuum.
+
+**The geometry of exact solutions.** For the finite-horizon case the optimal value function over beliefs is piecewise-linear and convex, representable by a finite set of vectors $\{\alpha_i\}$ with $v(b) = \max_i \alpha_i^\top b$; the Bellman backup maps an $\alpha$-set to a larger one, and the sets grow without usable bound — this is the machinery Smallwood and Sondik introduced and Sondik extended to the infinite-horizon discounted case. Complexity sharpens the difficulty into hardness: finite-horizon exact planning is PSPACE-complete in the horizon, and the infinite-horizon discounted decision problem is undecidable.
+
+**Finite-memory approximations.** A general POMDP policy maps whole histories to actions; a **finite-memory policy** replaces the history by a finite summary. The window version acts on the last $k$ observations, $\pi(a \mid o_{t-k+1}, \ldots, o_t)$. The recurrent version maintains an internal state $h_t = f(h_{t-1}, o_t, a_{t-1})$ updated by any (learned) function $f$ and acts through $\pi(a \mid h_t)$ — the internal state playing the role of a learned belief surrogate. Deep recurrent Q-learning (Hausknecht and Stone, 2015) is the canonical demonstration: a DQN whose first post-convolutional layer is an LSTM learns to play Atari games from single frames, integrating evidence through time the way a filter does — no explicit beliefs, no $\alpha$-vectors, memory learned end to end. On the planning side, point-based value iteration (Pineau, Gordon and Thrun, 2003) restricts the Bellman backups to a finite set of reachable beliefs, trading optimality for an anytime algorithm that scales to non-trivial problems.
+
+## In context
+
+Within this group, the POMDP is the child that drops the parent's key gift — observability — and shows how far the apparatus bends: policies, values and Bellman equations all survive, transplanted onto beliefs. The declared edges record the two outward links. The belief update is the hidden Markov model's filtering recursion, so this node *reuses* that family's core technique — a POMDP is an HMM with a controller. And the node *informs* the state-representation branch of deep RL: the sufficient-statistic analysis is the theory of what a learned internal state should aim to reconstruct — RL under partial observability is, in this light, representation learning trying to make the world Markovian again in a learned state space. Two borders are worth naming. When several agents cannot share observations, the model becomes a decentralized-POMDP (Dec-POMDP), harder still — the multi-agent branch carries that line. And the honest boundary case: a POMDP whose observations are rich enough that beliefs stay near point-masses is indistinguishable in practice from an MDP — partial observability is a matter of degree, detected by *history mattering*: if two identical recent-observation sequences demand different actions, the world is not yet an MDP to you.
+
+## Further reading
+
+This node's `_literature/` files the line of definitive works: Åström's 1965 paper introducing the belief as the state of optimal control with incomplete information; Smallwood and Sondik's 1973 finite-horizon optimal control paper, with Sondik's 1978 infinite-horizon companion (the $\alpha$-vector machinery and the acronym POMDP); Lovejoy's 1991 survey of computable bounds; Hauskrecht's 2000 study of value-function approximations; the two complexity landmarks (Papadimitriou and Tsitsiklis 1987; Madani, Hanks and Condon 2003); point-based value iteration (Pineau, Gordon and Thrun 2003); Spaan's 2012 synthesis survey; and deep recurrent Q-learning (Hausknecht and Stone 2015) as the RL-side bridge. Kaelbling, Littman and Cassandra's 1998 survey — the standard reference of the field — lives in the reinforcement-learning branch library.

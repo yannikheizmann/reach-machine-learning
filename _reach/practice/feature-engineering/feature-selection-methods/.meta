@@ -1,0 +1,70 @@
+---
+id: feature-selection-methods
+---
+# Feature Selection
+
+## What it is
+
+Feature selection is the discipline of deciding which input columns a model is allowed to see — not by guessing, but by measurement. Given a dataset $D = \{(x_i, y_i)\}_{i=1}^n$ with $x_i \in \mathbb{R}^d$, selection chooses a subset $S \subseteq \{1, \dots, d\}$ and trains on the restricted inputs $\{x_{i,S}\}$ instead of the full $x_i$. The goal is to *remove* columns: the raw world hands over every column a database happens to contain, and most of them are noise for the task at hand. Keeping them costs three times — the model spends statistical budget fitting accidents, distance- and gradient-based methods degrade in the high-dimensional geometry (the *curse of dimensionality*), and every retained column is one more thing to collect, store, and explain. Selection is the counter-attack, and it is a *model-input* intervention: unlike construction (which adds columns) and unlike dimensionality reduction (which blends columns into new ones), it keeps original, interpretable columns and throws the rest away.
+
+## The idea
+
+How do you know a column is useless without first seeing what a model does with it? The field's answer is a three-way taxonomy, and the three families trade a single resource: *fidelity to the final model* against *how many subsets you can afford to try*.
+
+- **Filter methods** score each column *against the labels alone*, ignoring the model entirely, then keep the top scorers. Cheap — every column is scored once, in parallel — but blind to the fact that two individually-good columns may be redundant with each other, and that a "weak" column may be exactly the partner a model needs.
+- **Wrapper methods** *run the model* as a subroutine: try a subset, fit, measure, repeat, letting the search (greedy forward/backward, recursive elimination) be steered by actual performance. Faithful — they optimize exactly the quantity that matters — and expensive, because every candidate subset costs a full fit.
+- **Embedded methods** perform selection *inside the fit itself*: the training objective, not a separate loop, is what zeroes columns. The lasso's $\ell_1$ penalty shrinks coefficients all the way to exactly zero, so one fit both trains and selects.
+
+Two traps give selection its dark reputation. First, selecting on all of $D$ and then cross-validating *the selected model* leaks: the validation folds already voted on which columns survive, so the reported score is contaminated. Second, screening thousands of columns and keeping the lucky ones is a multiple-testing problem — pure noise, tested often enough, produces "significant" features with mathematical certainty.
+
+## Formally
+
+**Filter: mutual-information ranking.** For a feature $X_j$ and label $Y$, the mutual information
+
+$$
+I(X_j; Y) \;=\; \sum_{x}\sum_{y} p(x, y)\, \log \frac{p(x, y)}{p(x)\, p(y)} \;=\; H(Y) - H(Y \mid X_j)
+$$
+
+measures, in bits, how much knowing $X_j$ reduces uncertainty about $Y$ — a nonparametric, model-free score that catches arbitrary dependence (unlike correlation, which sees only linear relations). For continuous features, the probabilities are replaced by density estimates, most robustly the $k$-nearest-neighbor estimator of Kraskov, Stögbauer and Grassberger (kraskov-2004-estimating). Ranking by $I(X_j; Y)$ and keeping the top $m$ is the simplest filter. Its blind spot is redundancy: copies of one good column all score high. The mRMR criterion (Peng, Long and Ding, peng-2005-mrmr) fixes this greedily, choosing $S$ to maximize
+
+$$
+\frac{1}{|S|}\sum_{j \in S} I(X_j; Y) \;-\; \frac{1}{|S|^2}\sum_{j, k \in S} I(X_j; X_k),
+$$
+
+*relevance* minus average *redundancy*, so each added column must bring new information rather than a rerun of what is already in $S$.
+
+**Wrapper: recursive feature elimination.** RFE (Guyon, Weston, Barnhill and Vapnik, guyon-2002-gene) trains the full model, ranks columns by a fitted importance weight — for a linear model the coefficient magnitude $|w_j|$, for support-vector machines the contribution $\alpha_i y_i x_i$ — deletes the $r$ lowest-ranked columns, refits, and repeats until the target size is reached:
+
+1. Fit $f_\theta$ on the current column set $S$.
+2. Rank $j \in S$ by importance $\omega_j$ (e.g. $\omega_j = |w_j|$).
+3. Set $S \leftarrow S \setminus \{\text{the } r \text{ smallest}\}$; repeat from 1 until $|S|$ is small enough.
+
+Each iteration is a full fit, so wrappers are honest but costly — and the fit-measure-refit loop is exactly a *model selection* loop, so it inherits every rule of honest evaluation (below).
+
+**Embedded: $\ell_1$ sparsity.** The lasso (Tibshirani, 1996) fits
+
+$$
+\hat\theta \;=\; \arg\min_{\theta} \;\frac{1}{n} \sum_{i=1}^{n} \mathcal{L}\big(f_\theta(x_i), y_i\big) \;+\; \lambda \|\theta\|_1,
+$$
+
+where the $\ell_1$ norm $\|\theta\|_1 = \sum_j |w_j|$ has corners at every coordinate axis: soft-thresholding pushes small coefficients to *exactly zero*, so the sparsity level is controlled by $\lambda$ and the selected set is the nonzero support of $\hat\theta$. Selection and prediction optimize one objective, with none of the wrapper's refit cascade — at the price of the lasso's known biases (it tends to keep one of a pair of correlated columns and drops the other arbitrarily; elastic nets soften this). The classical-models home of this machinery is the *Lasso* node.
+
+**Why remove columns at all: the curse.** In high dimension the geometry degrades — distances concentrate, nearest neighbors stop being meaningful, and noise dimensions dilute every notion of similarity. The *curse of dimensionality* node develops the mathematics; for this node the operational fact is that with $n$ fixed and $d$ growing, every extra uninformative column makes the fitted model worse, not merely slower.
+
+**The multiple-testing trap.** Suppose $m_0$ of the $m$ candidate features are pure noise, and each is screened with a test at significance level $\alpha$. The expected number of noise features that *pass* is
+
+$$
+\mathbb{E}[\text{false keeps}] \;=\; m_0\, \alpha,
+$$
+
+which is 50 false survivors from $m_0 = 10{,}000$ noise columns at $\alpha = 0.005$ — and a greedy search over subsets multiplies the number of implicit tests far beyond $m$. The selected set then encodes the accidents of *this* sample, and the model built on it fails out of sample. The remedies are the standard multiple-comparisons corrections (Bonferroni, false-discovery-rate control — the toolkit of the *Multiple Comparisons Correction* node), or better, **stability selection** (Meinshausen and Bühlmann, meinshausen-2010-stability): repeat the selection on many random subsamples of the data and keep only features selected in more than a fraction $\pi_{\text{thr}}$ of the runs; the expected number of falsely selected features can then be bounded regardless of $m$.
+
+**The evaluation rule.** Whatever the method, selection is part of the pipeline being evaluated, so it must live *inside* the honest evaluation: select within each training split only (ideally inside each cross-validation training fold), or use the nested scheme of the *Nested Cross-Validation* node. Selecting on the full $D$ and then reporting cross-validated performance of the selected model reports the training data's opinion of itself twice.
+
+## In context
+
+This node is the subtractive half of the *Feature Engineering and Selection* group: its sibling *Feature Construction* manufactures candidates, this node prunes them, and the wrapper family is literally "model selection over input subsets" — the same selection-bias mathematics that the *Nested Cross-Validation* node formalizes for hyperparameters. The `reuses` edges record its debts: the *Lasso* node owns the $\ell_1$ machinery that the embedded family borrows; the *Curse of Dimensionality* node owns the high-dimensional geometry that motivates the whole enterprise; the *Multiple Comparisons Correction* node owns the false-discovery toolkit that the screening trap demands. The `informs` edge to *Data Leakage* is the shadow side of the craft: selecting on the same data you later validate on is one of leakage's standard entry points, and the fit-measure-refit loop of wrapper methods is exactly where it slips in.
+
+## Further reading
+
+The defining works live in `_literature/`: Guyon and Elisseeff's *An Introduction to Variable and Feature Selection* (guyon-2003-introduction), the field-organizing JMLR introduction; Chandrashekar and Sahin's survey (chandrashekar-2014-survey), the clean filter/wrapper/embedded taxonomy; Peng, Long and Ding's mRMR paper (peng-2005-mrmr); Guyon and colleagues' RFE paper (guyon-2002-gene); Meinshausen and Bühlmann's *Stability Selection* (meinshausen-2010-stability); and Kraskov and colleagues' mutual-information estimator (kraskov-2004-estimating). The big data-side survey (Li et al., li-2017-feature) is filed with the parent group.

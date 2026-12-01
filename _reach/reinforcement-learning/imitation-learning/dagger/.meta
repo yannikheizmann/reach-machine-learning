@@ -1,0 +1,174 @@
+---
+id: dagger
+---
+# DAgger
+
+## What it is
+
+**DAgger** — Dataset Aggregation (Ross, Gordon and Bagnell, 2011) —
+is the imitation-learning algorithm that fixes behavior cloning's
+compounding error with one structural change: the expert is kept
+available during training and is queried *at the states the learner
+itself visits*, not the states the expert visits. Each round, the
+current learner drives, the expert labels the states it passes
+through with the actions it would have taken, the labels are
+aggregated into the dataset, and a new policy is trained. Beyond the
+algorithm, DAgger's lasting contribution is the analysis: imitation
+learning is reduced to **no-regret online learning**, and the
+reduction comes with a performance guarantee linear in the horizon —
+where behavior cloning's error was quadratic.
+
+## The idea
+
+Behavior cloning fails because it is trained on the expert's state
+distribution and executed on its own. The distribution the learner
+faces at deployment is a function of the learner's own policy — so
+make that distribution part of the training data. DAgger's loop:
+run the learner, collect the states it actually sees, ask the expert
+"what would you do here?", add the answers to the training set,
+retrain. After a few rounds, the dataset covers exactly the
+distribution the learner induces — the covariate shift that broke
+cloning is not repaired after the fact but *designed away*, because
+the training and evaluation distributions converge to the same thing.
+
+The second half of the idea is the theory. Look at the loop from the
+perspective of the sequence of learned policies: each round presents
+the supervised learner with a new dataset drawn from the *current*
+policy's distribution — a new "online" example batch, chosen
+adaptively by the learner's own behavior. That is precisely the
+setting of online learning against an adaptive adversary, and
+no-regret algorithms handle it without distributional assumptions.
+Imitation, DAgger shows, is no-regret online learning in disguise:
+the average policy over the rounds imitates the expert as well as
+the best single policy in the class imitates the expert *on every
+distribution the process ever visited* — which includes the
+distribution the final policy induces on itself. The guarantee
+follows by charging each round's per-step imitation error once per
+time step: linear in $T$, not quadratic.
+
+## Formally
+
+**Setup.** As in behavior cloning: states, actions, transitions
+$P(s' \mid s, a)$, initial distribution $\mu_0$, horizon $T$; expert
+policy $\pi^*$ (available for *queries*: given any state $s$, it
+returns $\pi^*(s)$); policy class $\Pi$; per-state loss $\ell(\hat a,
+a^*) \in [0, H]$. The departure from the project's table: $\Pi$
+denotes the policy class (the RL-branch convention for what the table
+calls $\mathcal H$).
+
+**The algorithm.** Initialize $\pi_0$ (the expert, or a policy cloned
+from its demonstrations). For $k = 1, \dots, N$:
+
+1. Roll out $\pi_{k-1}$; collect the states visited, sampled from
+   the induced distribution $d_{\pi_{k-1}}$.
+2. Label each state with the queried expert action: pairs
+   $(s, \pi^*(s))$.
+3. Aggregate: $D_k = D_{k-1} \cup \{(s, \pi^*(s))\}$ — the
+   *dataset aggregation* that names the method.
+4. Train $\pi_k$ on $D_k$ with a no-regret online learning algorithm
+   (any of the algorithms of the regret-minimization family; in
+   practice, empirical risk minimization on the aggregate, justified
+   by online-to-batch conversion).
+
+**The reduction.** Round $k$'s loss for a candidate policy $\pi$ is
+the per-state imitation loss under the *current* distribution:
+
+$$\ell_k(\pi) \;=\; \mathbb E_{s \sim d_{\pi_{k-1}}}\bigl[\,
+\ell\bigl(\pi(s),\, \pi^*(s)\bigr)\,\bigr] \in [0, H].$$
+
+The sequence $\ell_1, \ell_2, \dots$ is *not* i.i.d.: $\ell_k$ is
+determined by $\pi_{k-1}$, which is determined by the learner's own
+history. This is the online-learning model — losses chosen
+adaptively, even adversarially — which is exactly why the reduction
+works: no-regret algorithms make no distributional assumptions, so
+self-induced adaptivity costs nothing.
+
+**The guarantee.** Run a no-regret algorithm for $N$ rounds: its
+regret $R_N$ against the best fixed policy in hindsight grows
+sublinearly, $R_N = O\bigl(H \sqrt{N \log N}\bigr)$ generically. The
+deployed policy $\hat\pi$ is the uniform mixture
+$\frac{1}{N}\sum_k \pi_k$ (or, by online-to-batch conversion, the
+policy trained on the aggregate dataset, which approximates the
+mixture). Two steps chain the bounds:
+
+1. *Per-round imitation error.* The mixture's average loss against
+   the expert, on the mixture's own induced distributions, satisfies
+
+   $$\varepsilon_N \;:=\; \frac{1}{N} \sum_{k=1}^N \mathbb E_{s
+   \sim d_{\pi_{k-1}}}\bigl[\ell(\pi_k(s), \pi^*(s))\bigr] \;\le\;
+   \min_{\pi \in \Pi} \varepsilon(\pi) \;+\; \frac{R_N}{N},$$
+
+   where $\varepsilon(\pi) = \sup_{\pi'} \mathbb E_{s \sim
+   d_{\pi'}}[\ell(\pi(s), \pi^*(s))]$ is the best any policy in the
+   class achieves under *every* distribution the process can visit —
+   with high probability, adding the usual $\sqrt{\log(1/\delta)/N}$
+   concentration for finite samples.
+
+2. *Chaining to return.* Unrolling the closed loop, the probability
+   of deviating from expert behavior at step $t$ is bounded by
+   $\varepsilon_N$ — because the mixture is no worse than
+   $\varepsilon_N$ on the distribution the mixture itself induces.
+   Expected mistakes therefore telescope:
+
+   $$\mathbb E[\#\text{mistakes}] \;\le\; T\,
+   \varepsilon_N \;\le\; T \Bigl(\min_{\pi \in \Pi}
+   \varepsilon(\pi) + O\Bigl(\tfrac{1}{\sqrt N}\Bigr)\Bigr),$$
+
+   and likewise for the gap in expected cumulative cost, $J(\pi^*) -
+   J(\hat\pi) \le O(T \varepsilon_N)$. **Linear in $T$**, against
+   behavior cloning's $O(T^2 \epsilon)$: the same $\epsilon$ per
+   step, a different distribution to measure it on, and the
+   compounding term vanishes. The residual $\varepsilon(\pi)$ is the
+   honest floor — DAgger cannot imitate better than the best policy
+   in its class imitates everywhere.
+
+**Imitation as distribution matching.** DAgger's loop has a second
+reading that generalizes: each round matches the learner's *state
+distribution* to the expert's joint state–action distribution — at
+convergence, the aggregate dataset is drawn from exactly the
+distribution the learner sees at execution. From this viewpoint,
+imitation learning is the problem of **matching the expert's
+distribution over behavior** — trajectories, or their sufficient
+statistic, the occupancy measure — and the difference between the
+methods of this branch is only the mechanism of matching: iterative
+re-labeling here, a discriminator in generative adversarial
+imitation learning, reward recovery in inverse reinforcement
+learning.
+
+**Costs and descendants.** The price is explicit: the expert must
+remain queryable during training — often the binding constraint in
+practice (a human expert labeling thousands of learner states, or a
+planner queried online). The family of descendants adapts the loop:
+HG-DAgger (Kelly et al., 2018) puts a human back in physical control
+with a learned safety gate; AggreVaTe (Ross and Bagnell, 2014) and its
+differentiable extension Deeply AggreVaTeD (Sun et al., 2017) label
+states with cost-to-go values instead of actions, exploiting RL
+structure and differentiable losses; DART (Laskey et al., 2017, in the
+behavior-cloning library) buys partial coverage
+without expert queries by injecting noise into the executed
+trajectory; hierarchical variants (Le et al., 2018) cut the expert's
+labeling burden; ensemble and uncertainty-gated variants decide
+*when* to query.
+
+## In context
+
+DAgger `follows` behavior cloning directly — it keeps the supervised
+learner and changes only where the labels come from — and `reuses`
+the two theory nodes that carry its analysis: regret minimization
+supplies the no-regret algorithms and the sublinear-regret premise;
+online-to-batch conversion is what licenses training the final
+policy on the aggregated dataset and identifies it with the mixture
+the guarantee is stated for. Against the adversarial branch next
+door (GAIL), DAgger needs an interactive expert but needs no reward
+learning and comes with a clean guarantee; against inverse
+reinforcement learning, it matches behavior directly where IRL
+recovers the intent behind it. The defining paper (Ross, Gordon and
+Bagnell, 2011) is filed with the reinforcement-learning branch
+library; this node's library holds the descendants.
+
+## Further reading
+
+The defining paper lives in the branch library; `_literature/` here
+holds the lineage after it: AggreVaTe and Deeply AggreVaTeD,
+HG-DAgger, and the hierarchical-guidance analysis of expert labeling
+cost.

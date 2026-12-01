@@ -1,0 +1,59 @@
+---
+id: value-iteration
+---
+# Value Iteration
+
+## What it is
+
+**Value iteration (VI)** is the exact dynamic-programming algorithm that finds the optimal value function of a known Markov decision process by *repeatedly applying the Bellman optimality operator* to a candidate value function — sweep after sweep, each state's estimate replaced by the best one-step lookahead available — until the estimates settle onto the unique fixed point. Where its sibling policy iteration walks through fully evaluated policies, heavy step by heavy step, VI stays purely in value-function space and takes many small, cheap, uniform steps; and where PI's convergence was a finite ratchet, VI's is geometric, with a rate governed by the discount factor.
+
+It is the simplest nontrivial algorithm in reinforcement learning — one line of algebra — and simultaneously the deepest: its convergence is the contraction-mapping fixed-point argument, the mathematical engine that recurs across the entire field (in stochastic games since Shapley 1953, in discounted MDPs since Blackwell, and in every approximate descendant).
+
+## The idea
+
+The Bellman optimality equation says: the optimal value of a state is the best you can do taking one step and then behaving optimally after. Read as an *assignment* rather than a fact, it defines an update rule — the **Bellman backup**: look at each action, compute its immediate reward plus the discounted value of where it lands (under the *current*, possibly wrong, estimates), take the best over actions, and write that in as the state's new value. One pass of backups over all states is a **sweep**.
+
+Why would repeatedly doing this converge? Because the backup operator is a **contraction**: it shrinks distance between value functions. Whatever two candidate estimates you start with, after one application they are closer together than before (by at least the factor $\gamma$); like a spiral tightening to its center, the iterated backups must converge to a single point, and that point is exactly the solution of the optimality equation — the fixed point the contraction leaves in place. Banach's fixed-point theorem turns this geometric picture into a guarantee, and even delivers a quantitative error bound: after $k$ sweeps you are within $\gamma^k/(1-\gamma)$ of the answer (measured from the first sweep's change).
+
+At the end — or at any point along the way, since the values approach $v_*$ from any direction — a policy falls out for free: **act greedily with respect to the current values**. The closer the values, the closer the greedy policy to optimal, with an explicit bound tying the policy's suboptimality to the value error.
+
+## Formally
+
+**Setting.** As in the sibling policy iteration: a finite discounted MDP $\langle \mathcal{S}, \mathcal{A}, p, r, \gamma \rangle$ with $\gamma \in [0,1)$, and the sup-norm $\|u\|_\infty = \max_s |u(s)|$ on vectors over $\mathcal{S}$.
+
+**The optimality operator.** Define $\mathcal{T}$ acting on any value vector $v$ by
+$$(\mathcal{T}v)(s) \;=\; \max_{a \in \mathcal{A}} \Bigl[\, r(s,a) + \gamma \sum_{s' \in \mathcal{S}} p(s' \mid s, a)\, v(s') \Bigr].$$
+A value function satisfies the **Bellman optimality equation** exactly when $v = \mathcal{T}v$ — a fixed point of $\mathcal{T}$. Value iteration is the iteration
+$$v_{k+1} = \mathcal{T} v_k, \qquad v_0 \text{ arbitrary (typically } v_0 = 0\text{)}.$$
+
+**$\mathcal{T}$ is a $\gamma$-contraction.** For any $u, v$:
+$$\|\mathcal{T}u - \mathcal{T}v\|_\infty \;\le\; \gamma\, \|u - v\|_\infty.$$
+*Proof.* For each state $s$, let $a^* = \arg\max_a [r(s,a) + \gamma \sum_{s'} p(s'|s,a) u(s')]$ attain the max for $u$. Then
+$$(\mathcal{T}u)(s) - (\mathcal{T}v)(s) \;\le\; \Bigl[r(s,a^*) + \gamma \textstyle\sum_{s'} p(s'|s,a^*) u(s')\Bigr] - \Bigl[r(s,a^*) + \gamma \sum_{s'} p(s'|s,a^*) v(s')\Bigr] \;\le\; \gamma \|u - v\|_\infty,$$
+and swapping the roles of $u$ and $v$ bounds the absolute value; taking the max over $s$ gives the claim. The discount factor does all the work: it shrinks whatever disagreement the lookaheads inherit.
+
+**Convergence: the Banach fixed-point argument.** Because $\mathcal{T}$ maps the complete metric space $(\mathbb{R}^{|\mathcal{S}|}, \|\cdot\|_\infty)$ to itself and contracts distances by $\gamma < 1$, the **Banach fixed-point theorem** applies: $\mathcal{T}$ has a *unique* fixed point $v_*$, and from any $v_0$ the iterates converge to it, with
+$$\|v_k - v_*\|_\infty \;\le\; \gamma^k \, \|v_0 - v_*\|_\infty.$$
+Since $v_* = \mathcal{T}v_*$, uniqueness says the Bellman optimality equation has exactly one solution, and VI computes it. The sharper a-priori bound, computable without knowing $v_*$, is
+$$\|v_k - v_*\|_\infty \;\le\; \frac{\gamma^k}{1-\gamma}\, \|\mathcal{T}v_0 - v_0\|_\infty.$$
+*Derivation:* by contraction, $\|v_{j+1} - v_j\| = \|\mathcal{T}v_j - \mathcal{T}v_{j-1}\| \le \gamma^j \|\mathcal{T}v_0 - v_0\|$, so $\|v_k - v_*\| \le \sum_{j \ge k} \|v_{j+1} - v_j\| \le \frac{\gamma^k}{1-\gamma}\|\mathcal{T}v_0 - v_0\|$. The error shrinks geometrically with ratio exactly $\gamma$ — which is also the honest weakness: as $\gamma \to 1$ convergence crawls, and the number of sweeps needed for a fixed tolerance grows like $1/(1-\gamma)$.
+
+**Stopping and policy extraction.** In practice one monitors the **Bellman residual** $\|v_{k+1} - v_k\|_\infty = \|\mathcal{T}v_k - v_k\|_\infty$. Applying the derivation above from $v_k$ instead of $v_0$:
+$$\|v_k - v_*\|_\infty \;\le\; \frac{\|\mathcal{T}v_k - v_k\|_\infty}{1-\gamma}.$$
+And the **greedy policy** $\pi_k(s) = \arg\max_a [r(s,a) + \gamma \sum_{s'} p(s'|s,a) v_k(s')]$ inherits a loss bounded by twice the value error, amplified by the discount:
+$$\|v_* - v_{\pi_k}\|_\infty \;\le\; \frac{2\gamma\, \|v_k - v_*\|_\infty}{1-\gamma}.$$
+So to guarantee an $\varepsilon$-optimal policy it suffices to stop when the residual is at most $\varepsilon (1-\gamma)^2 / (2\gamma)$ — the standard stopping rule. Policy extraction is a single greedy pass at the end (or at any intermediate point); a common variant runs the same iteration directly on action values, backing up
+$$q_{k+1}(s,a) = r(s,a) + \gamma \sum_{s'} p(s'|s,a) \max_{a'} q_k(s', a'),$$
+so the greedy policy is read off by argmax without any lookahead at all.
+
+**Synchronous and asynchronous sweeps.** The update above, where all entries of $v_{k+1}$ are computed from the old vector $v_k$, is **synchronous** iteration — a Jacobi-style full sweep, $O(|\mathcal{S}|^2 |\mathcal{A}|)$ work per sweep. **Asynchronous** variants update states one at a time, immediately writing the new value into the shared vector and using it for subsequent updates within the same pass: **in-place** iteration, **Gauss–Seidel** orderings, prioritized sweeping (updating first the states whose Bellman residual is largest), and real-time updates of only the states actually visited. Asynchrony typically converges in far fewer backups because fresh values propagate immediately, and the guarantee survives fully: as long as every state is updated infinitely often (and a bounded-frequencies condition holds), asynchronous value iteration converges to $v_*$ — the distributed dynamic programming result of Bertsekas (1982), later generalized in the Bertsekas–Tsitsiklis framework. Sweeping priority itself can be scheduled on residuals, which is what prioritized sweeping exploits.
+
+**VI as repeated improvement.** Value iteration is exactly policy iteration with the evaluation step *truncated to a single sweep*: since the improvement step makes the policy greedy with respect to $v_k$, one subsequent evaluation backup of that greedy policy is precisely the optimality backup $\mathcal{T}v_k$ — each VI sweep is improvement and (one-step) evaluation fused into one pass. Truncating to $m$ iterative evaluation sweeps per improvement instead gives **modified policy iteration** (Puterman and Shin 1978); $m \to \infty$ recovers PI, $m = 1$ recovers VI, and the whole spectrum between is one algorithm with a knob. This is the PI-vs-VI tradeoff in its cleanest form: **PI spends a full evaluation ($O(|\mathcal{S}|^3)$ or several sweeps) to make each improvement maximally informed and needs few iterations; VI spends one cheap sweep per improvement and needs many** — geometrically many, with ratio $\gamma$. Neither dominates: on small dense MDPs PI's few heavy iterations usually win; on large sparse ones, in-place Gauss–Seidel value iteration (or modified PI with small $m$) usually does.
+
+## In context
+
+Value iteration is the second of the two exact solvers of the dynamic-programming group and the *value-space* one, iterating the Bellman equations' optimality operator directly while its sibling policy iteration iterates in policy space — the declared same-family edge. Its reuses are structural: the backup is the Bellman optimality equation read as an update rule, and the object it computes is the optimal state-value function of the sibling node, from which a policy is extracted rather than maintained. Historically the contraction argument is older than the MDP itself — Shapley's 1953 analysis of stochastic games iterates the very same operator (a two-player generalization), and Blackwell's 1962–1965 papers made discounted dynamic programming a contraction problem in the modern sense. Downstream the influence is everywhere: every temporal-difference method is a sampled, approximate Bellman backup; Q-learning is literally the action-value update above with the model sum replaced by an observed transition; and the evaluate/improve interplay that VI shares with PI — each sweep both kinds of step at once — is formalized in the sibling generalized-policy-iteration frame. The same honesty as the rest of the family applies: a sweep costs $O(|\mathcal{S}|^2|\mathcal{A}|)$ and the table has to fit in memory, so exact VI lives on small model-known MDPs and hands the large problems to function approximation.
+
+## Further reading
+
+Shapley's stochastic-game ancestor, Blackwell's discounted-DP foundations, Bertsekas's distributed/asynchronous DP, and the modified-policy-iteration bridge live in `_literature/`; textbook treatments are in the family library (Bellman; Bertsekas; Puterman; Sutton & Barto).

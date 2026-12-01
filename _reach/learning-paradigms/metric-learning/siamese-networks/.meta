@@ -1,0 +1,56 @@
+---
+id: siamese-networks
+---
+# Siamese Networks
+
+Twin networks with shared weights that learn an embedding space, trained by contrastive and triplet losses to make distance mean similarity.
+
+## What it is
+
+A **Siamese network** is two copies of the *same* network, with *identical* weights, run side by side on two inputs. Each copy maps its input to an embedding vector $z = f_\theta(x)$; the network's output is not a class label but the **distance between the two embeddings** — a number meant to answer "how similar are these two things?" The architecture was born for signature verification (Bromley, Guyon, LeCun, Säckinger & Shah, 1993): to check whether a signature matches the one on file, embed both with the same function and compare. Sharing weights is the whole trick — it guarantees the two inputs are measured by the *same* ruler, so the comparison is meaningful, and it is what makes the pair (input, learned distance) a **learned metric** rather than a learned classifier.
+
+With deep networks in the branches, this becomes **deep metric learning**: the network is the nonlinear generalization of the linear map $L$ inside a classical Mahalanobis metric, and the training signal comes from losses defined directly on pairs or triplets of examples — the **contrastive loss** and the **triplet loss**.
+
+## The idea
+
+**Verification beats classification when the classes never end.** A classifier must enumerate its classes at training time; a signature system, a face-unlock phone, or a speaker-verification service cannot — new people and new writers appear forever. The verification question, "are these two the same?", needs only a metric and a threshold: embed both, check the distance. One metric, learned once, generalizes to classes that did not exist during training — the open-set property that makes metric learning the backbone of face recognition and few-shot learning alike.
+
+**Learning by comparison.** You cannot supervise a distance directly — nobody knows the "true" distance between two faces. What you *can* observe is whether two inputs belong together (two photos of the same person) or not. The losses of this node turn those binary or relative judgments into geometry: pull same-class pairs to distance zero, push different-class pairs beyond a margin $m$. Do this across millions of pairs and the embedding space organizes itself: clusters per class, with gaps between clusters that make a simple threshold work.
+
+**From pairs to triplets.** The contrastive loss compares a pair to a *fixed* radius: dissimilar pairs only need to reach distance $m$, similar pairs must reach $0$. The triplet loss (introduced at scale by FaceNet — Schroff, Kalenichenko & Philbin, 2015, filed at the family level) makes the requirement *relative*: the anchor's positive must be closer than its negative by a fixed gap. Relative constraints are easier to satisfy — there is always slack to trade — but they create a new problem: with $n^3$ possible triplets, *which* triplets to train on becomes the central engineering question. Hard-negative and semi-hard mining (FaceNet's answer) select the informative triplets; most randomly chosen ones are already satisfied and contribute zero gradient.
+
+## Formally
+
+Throughout, $z_i = f_\theta(x_i)$ is the **embedding** of $x_i$ — a departure from this encyclopedia's convention that $z$ denotes a pre-activation, made here because "the embedding $z$" is the field's invariable usage — and $d(z_i, z_j) = \|z_i - z_j\|_2$ is Euclidean distance in embedding space.
+
+**Contrastive loss** (Chopra, Hadsell & LeCun, 2005; Hadsell, Chopra & LeCun, 2006). For a pair $(x_i, x_j)$ with binary label $y = 1$ if the pair is *similar* and $y = 0$ if dissimilar, and a margin $m > 0$:
+
+$$
+\mathcal{L}_{\text{con}}(i, j) \;=\; y \cdot d(z_i, z_j)^2 \;+\; (1 - y) \cdot \big[\max(0,\, m - d(z_i, z_j))\big]^2 .
+$$
+
+*Margin analysis.* The similar term ($y=1$) is a quadratic well: its gradient $2 d \cdot \partial d/\partial z$ grows *unboundedly* with distance, so an already-far similar pair dominates the batch. The dissimilar term is a **squared hinge**: it is zero for any pair already beyond the margin — a *dead zone* in which dissimilar pairs are ignored — and inside the margin it pushes quadratically. Two asymmetries follow. First, scale: since only $d < m$ triggers the push, $m$ sets the radius of the region a dissimilar pair is expelled from; a large $m$ demands more capacity. Second, pressure imbalance: far similar pairs pull infinitely hard, far dissimilar pairs push not at all, so training oscillates unless pairs are balanced or distances normalized. Gradients flow into *both* branches through the same weights — the shared parameterization is what keeps the two rulers identical.
+
+**Triplet loss** (Schroff et al., 2015). For a triplet $(x_a, x_p, x_n)$ — an anchor, a same-class **positive**, a different-class **negative** — with margin $\alpha > 0$:
+
+$$
+\mathcal{L}_{\text{tri}}(a, p, n) \;=\; \big[\, \alpha + d(z_a, z_p)^2 - d(z_a, z_n)^2 \,\big]_+ ,
+$$
+
+active only when the negative is not yet $\alpha$ (in squared distance) closer-safe than the positive; satisfied triplets cost nothing. When active, the gradients are
+
+$$
+\nabla_{z_a} = 2\,(z_n - z_p), \qquad \nabla_{z_p} = 2\,(z_p - z_a), \qquad \nabla_{z_n} = 2\,(z_a - z_n),
+$$
+
+so the anchor is pushed away from the negative *and* toward the positive in one combined step whose strength is the full inter-point difference — no separate margin term appears in the gradient, only in the activation test. *Margin analysis, three points.* (i) $\alpha$ is a **gap in squared distance**, not a radius: the constraint carves out a region around the anchor (actually a ring between the positive's radius and $\sqrt{d(a,p)^2 + \alpha}$) that must stay free of negatives; raising $\alpha$ widens the safety buffer but slows convergence since fewer triplets are satisfiable. (ii) The objective is **scale-free**: shrinking all embeddings uniformly changes both squared distances equally, so the loss can be served by a collapsed geometry unless the embedding norm is pinned down by normalization or regularization — the known degeneracy of pure relative losses. (iii) **Mining is part of the loss**: FaceNet generated triplets online within large batches using hard positives and semi-hard negatives (negatives closer than the positive, but not so hard that $d(a,n) < d(a,p)$, which yields noise from mislabeled near-duplicates), and trained a 128-dimensional embedding that reached 99.63% verification accuracy on the LFW face benchmark — the result that made triplet training the field's default.
+
+**One-shot learning by pairwise prediction** (Koch, Zemel & Salakhutdinov, 2015). The siamese pattern also solves "learn a new class from a single example": embed the one support image and the query with twin networks, combine the two embeddings (distance, or a learned head on their absolute difference), and train a binary same/different predictor across *classes* — the network never sees the test classes during training, only the *art of comparing*. This was the first practical demonstration of one-shot image classification, and the direct ancestor of modern few-shot learning.
+
+## In context
+
+This node is the second child of *Metric Learning*: it keeps the classical branch's objective — pull similar together, push dissimilar apart, with a margin — and replaces the linear Mahalanobis map with a learned network, trading convexity for expressiveness. The losses themselves have their formal home in the loss-functions family (see *Contrastive and Triplet Losses*, which files them as members of the hinge family: both are $\max(0, \cdot)$ penalties applied to *distances* rather than to classification margins). The lineage runs in both directions: **backward** to classical metric learning (the triplet loss is LMNN's per-neighborhood hinge, re-attached to a deep embedding; NCA's softmax already contained the contrastive gradient in soft form) and **forward** to contrastive self-supervision — SimCLR and its relatives are siamese architectures trained on pairs of views of *unlabeled* data, with the same pull-push geometry. Face recognition is the field's showcase application (DeepFace, Taigman et al., 2014, established the embedding-plus-threshold pipeline on web-scale face data; FaceNet made the metric itself the objective). The standing weakness — the very $n^2$/$n^3$ pair and triplet enumeration that mining only partially tames, and the gradient noise that mislabeled hard negatives inject — is exactly what the next child, *Proxy-Based Losses*, was invented to remove.
+
+## Further reading
+
+The defining works live in `_literature/` here: the 1993 NIPS paper that introduced the siamese architecture for signature verification; the CVPR 2005/2006 pair by Chopra, Hadsell and LeCun that defined discriminative similarity learning and the contrastive loss; Koch et al.'s one-shot siamese networks; and DeepFace as the web-scale face-verification landmark. Schroff et al.'s FaceNet — the triplet loss's defining paper — is filed at the Learning-Paradigms family level; the formal treatment of the losses as hinge-family members belongs to the loss-functions family.

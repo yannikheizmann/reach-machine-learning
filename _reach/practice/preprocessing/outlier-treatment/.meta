@@ -1,0 +1,48 @@
+---
+id: outlier-treatment
+---
+# Outlier Treatment
+
+## What it is
+
+Every real dataset contains values wildly unlike the rest: a salary with two extra zeros, a sensor glitch at 300°C in a room-temperature lab, a customer who bought ten thousand units. Such *outliers* — whether errors or legitimate extremes — distort means, inflate variances, and drag fitted models toward themselves. Outlier treatment is the two-step craft of dealing with them: **detection** (flagging which values are inconsistent with the bulk of the data) and **decision** (what to do with the flagged rows: fix, cap, or remove them — or leave the data alone and use a model that refuses to be bullied). The step that is easy to forget is the first one of all: deciding whether the outlier is the *problem* or the *point* — in fraud detection, the outliers are the labels, and removing them destroys the task.
+
+## The idea
+
+A single extreme value has outsized influence because the statistics that summarize a column are themselves computed *from* the column. The mean is dragged toward the outlier; the standard deviation — the very quantity that should reveal the outlier — is inflated by it and hides it. So the naive recipe "flag everything more than three standard deviations out" fails exactly when needed most: the outlier *masks* itself. The fix is to measure the column with statistics that outliers cannot move: the median, and the spread of the middle of the data (the interquartile range). Detection methods split along this line — parametric ones that assume a shape (z-scores) versus robust ones that do not (IQR fences, median absolute deviations), with a third, model-based family (isolation forests and other anomaly detectors) that takes over once outliers are patterns across *many* columns rather than extremes on one.
+
+After detection, the decision has three honest answers. **Removal** drops the row: strongest medicine, costs data, and biases the sample whenever the outliers are systematic rather than random. **Winsorization** (capping) replaces extreme values with the values of a chosen quantile — the row stays, its other columns stay, but the extreme value's leverage is capped; this is the workhorse for heavy-tailed columns. **The robust-model alternative** changes nothing in the data and everything in the estimator: swap least squares for an objective that grows linearly (not quadratically) with residual size, and outliers lose their vote. Which to choose is a decision tree about *why* the value is extreme — and that diagnosis lives outside the data.
+
+## Formally
+
+Let $x_1, \dots, x_n$ be a column's values with mean $\mu$, standard deviation $\sigma$, median $\mathrm{med}$, and empirical quantiles $Q_1 \leq Q_3$ with $\mathrm{IQR} = Q_3 - Q_1$.
+
+**z-score detection.** Flag values with $|z_i| = \left|\frac{x_i - \mu}{\sigma}\right| > 3$ — under exact normality, $\Pr(|z| > 3) \approx 0.27\%$. **Masking:** both $\mu$ and $\sigma$ are functions of the $x_i$, so a single contamination value of magnitude $M$ inflates $\sigma$ by up to a factor $\approx M/\sqrt{n}$, letting it and moderately deviant neighbors slip under the threshold — a small cluster of outliers protects itself. **Swamping** is the converse failure: extreme contamination inflates $\sigma$ so much that ordinary values get flagged too.
+
+**The robust alternative — modified z-score.** Replace mean and standard deviation by the *median absolute deviation*
+$$\mathrm{MAD} = \operatorname{median}_i \big(\,|x_i - \mathrm{med}|\,\big), \qquad M_{z,i} = \frac{0.6745\,(x_i - \mathrm{med})}{\mathrm{MAD}},$$
+where 0.6745 $= \Phi^{-1}(3/4)$ makes $\mathrm{MAD}/0.6745$ a consistent estimator of $\sigma$ at the normal, so the familiar "3" threshold retains its meaning; the convention $|M_z| > 3.5$ flags outliers (Leys et al., 2013). The MAD has a 50% breakdown point: up to half the data may be arbitrary before the statistic fails — exactly the immunity $\mu, \sigma$ lack.
+
+**IQR fences.** Tukey's boxplot rule flags values outside
+$$\big[\,Q_1 - 1.5\,\mathrm{IQR},\;\; Q_3 + 1.5\,\mathrm{IQR}\,\big],$$
+with 3·IQR fences marking "extreme" outliers. At the normal the inner fences sit $\approx \mu \pm 2.7\sigma$ (since $Q_1 \approx \mu - 0.6745\sigma$), so about 0.7% of genuine normal values are flagged — a rule of thumb to tune toward the column's skew rather than obey. The fences need no normality assumption and no iterative fitting; they are the default for skewed data.
+
+**Multivariate detection.** One column at a time misses outliers that are ordinary on every coordinate but bizarre in combination (a 30-year-old with a 40-year work history). The machinery for that regime belongs to the *Classical Anomaly Detection* family: density-based scores (local outlier factors), one-class boundaries, and the *isolation forest* — whose principle (outliers are few and different, hence separable with few random cuts, giving short average path lengths $h(x)$ and scores $s(x) = 2^{-\mathbb{E}[h(x)]/c(n)}$ close to 1) is developed at that node; the declared edge records this node's borrowing. The detection-then-decide split of this node treats those methods as its multivariate instruments.
+
+**Winsorization / capping.** Fix tail quantiles at probabilities $\alpha$ (commonly $0.5\%$–$1\%$) and clamp:
+$$x_i \;\longmapsto\; \min\big(\max(x_i,\; q_\alpha),\; q_{1-\alpha}\big),$$
+where $q_\alpha, q_{1-\alpha}$ are the empirical quantiles *of the training split*. The row and its other columns are preserved; the value's leverage is bounded; the column's central structure is untouched. Trimming (removal) is the same operation at the row level; because both replace or discard *observed* data, both change the distribution the model sees, and both belong inside the leakage-disciplined, train-only-fitted pipeline of the parent node.
+
+**The decision tree.** For each flagged value, the first question is causal, not statistical. (1) *Provable error* — a data-entry or sensor fault, checkable against the source: fix it if possible, else treat as missing and route to *Missing Data and Imputation*. (2) *Legitimate extreme of a heavy-tailed process* — the million-dollar client is real: either cap (winsorize) so the model is not dominated by a handful of rows, or keep the value and switch to a model that resists it. (3) *Systematic subpopulation* — the "outliers" are a coherent group (corporate accounts in a retail dataset): removal biases the sample; cap or model explicitly. Removal is the last resort precisely because it is the only option that can bias — it is unbiased only when the outliers are pure error.
+
+**The robust-model alternative.** Instead of editing the data, change $\mathcal{L}$: least squares, $\mathcal{L}(\theta) = \sum_i r_i(\theta)^2$, weights every residual quadratically, so a residual ten times larger pulls a hundred times harder. M-estimators such as the Huber loss replace the square by a function growing linearly beyond a cutoff — large residuals get constant marginal pull, and the estimator's *breakdown point* (the contamination fraction it tolerates before its limit fails: 0% for the mean, 50% for the median, and the LMS/LTS family achieving 50%) becomes the formal dial. The *Robust Regression* node (classical models) develops this estimator-side machinery; the declared edge records the alternative route, and the two options are duals — cap the data for a non-robust model, or keep the data and make the model robust.
+
+**When the outliers ARE the signal.** In fraud, intrusion, defect, and failure applications the extreme values are the *targets*; "treatment" would delete the class of interest. The task inverts into detection itself — the *Classical Anomaly Detection* family and its application siblings, where the flagged rows are the deliverable.
+
+## In context
+
+This is the extreme-values child of *Preprocessing*, and its siblings supply its alternatives: *Distribution Transformations* answer the same heavy tail by re-expressing the whole column (the log keeps the rich client's information, compressed — winsorization amputates it), and *Feature Scaling* explains why robust (median/IQR) scalers exist — the same robustness principle, applied to the preprocessing statistics rather than the fitted model. The node's two declared edges name its external dependencies: detection machinery borrowed from *Classical Anomaly Detection* and the estimator-side alternative from *Robust Regression*. The statistical lineage runs from Tukey's exploratory tradition (Tukey's EDA, filed at the Robust Regression node, is where the 1.5·IQR fences were standardized) through the robustness theory of Hampel, Rousseeuw and colleagues, whose books are filed in that same family.
+
+## Further reading
+
+The works filed in `_literature/` here cover the three layers named above: Hodge and Austin's survey of outlier detection methodologies (hodge-2004-survey) for the detection landscape; Rousseeuw and Hubert's *Robust statistics for outlier detection* (rousseeuw-2011-robust) for the formal robustness machinery; and Leys and colleagues' methodological paper (leys-2013-detecting) for the case — with simulations — that median-based detection beats the standard-deviation default. Liu, Ting and Zhou's isolation forest paper (liu-2008-iforest) and Aggarwal's *Outlier Analysis* (aggarwal-2013-outlier) are filed at the Classical Anomaly Detection family, where the multivariate machinery lives.

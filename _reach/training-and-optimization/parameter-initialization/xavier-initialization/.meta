@@ -1,0 +1,54 @@
+---
+id: xavier-initialization
+---
+# Xavier/Glorot Initialization
+
+## What it is
+
+**Xavier initialization** (Glorot & Bengio, 2010) is a recipe for the random starting values of a network's weights: draw each weight independently from a distribution whose variance is $2/(n_{\mathrm{in}} + n_{\mathrm{out}})$, where $n_{\mathrm{in}}$ and $n_{\mathrm{out}}$ are the layer's input and output widths (its fan-in and fan-out) — usually the uniform distribution on $\bigl[-\sqrt{6/(n_{\mathrm{in}}+n_{\mathrm{out}})},\,+\sqrt{6/(n_{\mathrm{in}}+n_{\mathrm{out}})}\bigr]$, which has exactly that variance. The number is not folklore: it is the first initialization derived from an analysis of what happens to signal magnitude *through depth*, by requiring that neither the forward-flowing activations nor the backward-flowing gradients systematically grow or shrink from layer to layer. The recipe made deep networks with tanh-type activations trainable without layer-wise pretraining, it is named after its first author (also called Glorot initialization), and variants of it remain a library default to this day.
+
+## The idea
+
+A layer's signal scale is a matter of luck unless the random weights are calibrated to the width of the layer. Wider layers sum more terms, so their weights must be individually smaller to keep the output scale fixed: the per-weight variance should behave like one over the width. But *which* width? The forward pass crosses the layer from its fan-in side — preserving activation scale there argues for variance $1/n_{\mathrm{in}}$. The backward pass crosses the same layer from its fan-out side, recombining $n_{\mathrm{out}}$ error signals into each gradient — preserving gradient scale argues for variance $1/n_{\mathrm{out}}$. The two requirements conflict whenever the layer is not square, and neither can be satisfied exactly in general. Glorot and Bengio's move was to split the difference: use the reciprocal of the *average* of the two widths. For the roughly uniform-width stacks of practice this keeps both journeys within a small constant factor per layer — and since deviations of adjacent layers largely cancel in the depth-product, the signal survives.
+
+The deeper insight of the 2010 paper was diagnostic. Measuring what actually happens inside deep tanh networks started from the then-standard small random weights, they found the top hidden layers saturating (tanh outputs pinned at $\pm 1$, derivatives near zero) and the backpropagated gradient variance falling layer by layer — the vanishing-gradient problem of the sibling entry arriving exactly at initialization. The normalized initialization fixed it: with the variance calibrated, every layer's tanh units start near the origin, in the regime where tanh is almost linear, and the backward signal reaches the bottom layers at full strength. The recipe, in other words, is the parameter-level answer to the vanishing gradient: keep each layer's factor at the knife edge $1$ and the exponential decay never starts.
+
+## Formally
+
+**Setup.** A layer computes pre-activations $z = Wa + b$ and activations $\phi(z)$, with $\phi = \tanh$; layer $\ell$'s weights $W_\ell$ have i.i.d. entries with mean $0$ and variance $\sigma^2$, biases $b = 0$. Write $n_{\mathrm{in}}$ for the width of $a_{\ell-1}$ and $n_{\mathrm{out}}$ for the width of $z_\ell$. The derivation (following Glorot & Bengio, and LeCun's earlier one-sided version in *Efficient BackProp*, filed in the family library) rests on three standing assumptions: the weights are independent of the activations; the components of $a_{\ell-1}$ are zero-mean, independent, with common variance $v$; and the network operates in the **quasi-linear regime** of tanh — pre-activations small enough that $\tanh(z) \approx z$ and $\phi'(z) \approx 1$. The last assumption is honest about what it is: the sibling entry on sigmoid and tanh records that $\tanh$ has slope $1$ at the origin, and the recipe's job includes *keeping* the network in that regime.
+
+**Forward variance.** Each pre-activation component is $z_i = \sum_{j=1}^{n_{\mathrm{in}}} W_{ij} a_j + b_i$. Independence and zero-mean weights make the cross terms vanish:
+
+$$\operatorname{Var}(z_i) = \sum_{j=1}^{n_{\mathrm{in}}} \operatorname{Var}(W_{ij})\,\operatorname{Var}(a_j) = n_{\mathrm{in}}\,\sigma^2\, v.$$
+
+In the quasi-linear regime $\operatorname{Var}(a_\ell) \approx \operatorname{Var}(z_\ell)$, so preserving activation variance layer by layer requires
+
+$$n_{\mathrm{in}}\,\sigma^2 = 1 \quad\Longleftrightarrow\quad \sigma^2 = \frac{1}{n_{\mathrm{in}}}.$$
+
+This is exactly LeCun's criterion from *Efficient BackProp*: scale the weights by the reciprocal of the fan-in and the forward journey is safe.
+
+**Backward variance.** The error signal for the layer below is $\partial \mathcal{L}/\partial a_{\ell-1} = W_\ell^{\top}\, \partial \mathcal{L}/\partial z_\ell$. The same computation with the sum running over the $n_{\mathrm{out}}$ rows of $W_\ell$ gives
+
+$$\operatorname{Var}\!\left(\frac{\partial \mathcal{L}}{\partial a_{\ell-1,j}}\right) = n_{\mathrm{out}}\,\sigma^2\, \operatorname{Var}\!\left(\frac{\partial \mathcal{L}}{\partial z_{\ell,i}}\right),$$
+
+and $\tanh$'s unit slope in the linear regime passes this variance through undamped. Preserving *gradient* variance layer by layer requires $\sigma^2 = 1/n_{\mathrm{out}}$.
+
+**The compromise.** The forward criterion wants $1/n_{\mathrm{in}}$, the backward criterion $1/n_{\mathrm{out}}$; both hold simultaneously only for square layers. Glorot & Bengio imposed both conditions as approximately as possible and adopted
+
+$$\sigma^2 = \frac{2}{n_{\mathrm{in}} + n_{\mathrm{out}}},$$
+
+implemented as the uniform draw $W_{ij} \sim U\bigl[-\sqrt{6/(n_{\mathrm{in}}+n_{\mathrm{out}})},\,+\sqrt{6/(n_{\mathrm{in}}+n_{\mathrm{out}})}\bigr]$ (a uniform variable on $[-c, +c]$ has variance $c^2/3$). For square layers the compromise is exact; for a layer with fan-out twice its fan-in, the forward factor is $2/3$ and the backward factor $4/3$ per layer — and across a stack whose widths rise and fall, these deviations compensate each other in the product, which is why the recipe works on the roughly hourglass-shaped networks of practice.
+
+**Why depth makes it non-negotiable.** Suppose each layer rescales the signal by a factor $\beta$ instead of $1$ — with Xavier's constant the per-layer factor is within a few tens of percent of $1$, but with an uncalibrated draw it can be anything. After $L$ layers the total scaling is $\beta^L = e^{L \ln \beta}$: *exponential in depth*. A factor of $2$ per layer means a 30-layer network multiplies its signal by $2^{30}$; a factor of $1/2$ crushes it to $2^{-30} \approx 10^{-9}$. This is the shared depth-product argument — the same product-of-Jacobians criterion the vanishing- and exploding-gradient entries state for training dynamics, applied to the network's very first forward and backward pass — and it is why a constant that looks like a detail ($1/n_{\mathrm{in}}$ vs. $0.01$) decides whether the network trains at all.
+
+**What the derivation assumed — and when it fails.** (i) The quasi-linear regime: if activations drift large, $\tanh$ saturates, $\phi' < 1$, and the true factors fall below the computed ones — the criterion is self-consistent at initialization precisely because the calibrated start keeps pre-activations small. (ii) For the logistic sigmoid, the peak slope is $1/4$, not $1$: the same derivation then wants $\sigma^2 = 4 \cdot 2/(n_{\mathrm{in}}+n_{\mathrm{out}})$-scale constants, and the non-zero-mean activations bias weight updates (the zig-zag of the sigmoid-and-tanh entry) — which is why LeCun's handbook and Glorot's paper both prefer tanh between layers. (iii) For the rectifier, activations are neither zero-mean nor quasi-linear: each unit passes only the positive half of the pre-activation distribution, and the effective gain is $1/2$ — the Xavier constant under-scales by that factor, gradients decay like $2^{-L/2}$ in std, and deep ReLU networks stall. That correction is the He sibling's entire content. (iv) Independence itself weakens with depth: correlations between units build up even when variance is preserved, a refinement owned by the mean-field line (below).
+
+## In context
+
+Xavier initialization builds directly on LeCun's $1/\text{fan-in}$ analysis (both in the family library) and adds the backward pass, the compromise, and the saturation diagnosis; its declared edges record that it *reuses* the sigmoid-and-tanh entry (the quasi-linear, zero-mean regime of tanh is the standing assumption of the whole derivation) and that it *answers* the vanishing-gradients entry — Glorot & Bengio's paper is titled *Understanding the difficulty of training deep feedforward neural networks*, and the normalized initialization was its proposed remedy. The vanishing entry returns the relation from its side, listing the variance-preserving initializations as its standard parameter-level fix.
+
+What superseded and refined it: the He sibling corrected the constant for rectifiers and became the deep-learning default; the orthogonal sibling upgraded "preservation on average" to preservation in every direction; and the mean-field line — Saxe's deep-linear solutions, Poole et al.'s order-to-chaos phases, and Schoenholz et al.'s depth scale (all filed with the vanishing-gradients sibling) — turned the variance criterion into a phase diagram, showing that Xavier's tanh constant sits at the critical boundary where information propagates to arbitrary depth, and that off the boundary the trainable depth is finite. Hayou, Doucet & Rousseau (filed here) use that framework to *tune* the initialization scale deliberately to the boundary — accelerating training beyond what the fixed constants achieve — and Hanin (filed with the group entry) proved that even a variance-preserving recipe leaves the gradient variance at initialization growing exponentially in the sum of reciprocal layer widths: the criterion protects wide networks, and only width rescues narrow deep ones. Xavier's practical life today: it remains the default for tanh-adjacent blocks and many attention and projection matrices, with the large-residual-stream models replacing it by small-variance Gaussians plus depth-scaled residual branches (the transformer and residual-connections entries own that story, and the muP entry owns the width-scaling question the compromise silently raises).
+
+## Further reading
+
+The defining works live in the family library above this node: Glorot & Bengio (2010) and LeCun's *Efficient BackProp* (1998). The local `_literature/` holds the modern refinements of the criterion — Hayou, Doucet & Rousseau's edge-of-chaos tuning of initialization scales (2019) — while the mean-field theory line is filed with the vanishing-gradients sibling, whose analysis this entry exists to answer.

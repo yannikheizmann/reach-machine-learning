@@ -1,0 +1,174 @@
+---
+id: two-stage-recsys
+---
+# Retrieval-Ranking System Architecture
+
+## What it is
+
+No model scores ten million videos in the fraction of a second a
+page request allows — and none needs to: the user will look at
+a few dozen. Production recommenders are therefore *pipelines*
+of models, not models. The canonical split is two stages: a
+**retrieval** (candidate generation) stage cheaply filters the
+whole catalog down to a few hundred plausibly relevant items,
+and a **ranking** (scoring) stage applies an expensive, feature-
+rich model to polish that short list into the final order. The
+architecture is the recsys incarnation of information
+retrieval's retrieve-then-rerank pattern, and the YouTube
+system that formalized it (Covington, Adams and Sargin, below)
+remains the field's reference deployment.
+
+## The idea
+
+The economics drive the split. Ranking quality improves with
+model complexity and features; latency budgets do not. So the
+system spends its budget asymmetrically: retrieval models are
+simple, embedding-based, served by approximate nearest-neighbor
+indexes over precomputed vectors, and personalized only coarsely;
+rankers are the heavyweight CTR models of this family's
+click-through-rate branch, saturated with features (freshness,
+context, predicted watch-time, format) and latency-bound only
+because the candidate set is small. Every stage is a
+recall–precision trade: retrieval must not *lose* the good
+items (high recall over the corpus); ranking must *order* the
+retrieved ones well.
+
+The retrieval model of choice is the **two-tower** embedder: one
+network encodes the user (and context) into a query vector,
+another encodes each item into a candidate vector, and relevance
+is the dot product of the two — inner products, because only
+inner products can be served at scale by approximate
+nearest-neighbor search over a single indexed vector store. That
+makes retrieval a **metric-learning** problem: the encoder
+training is what decides what "close" means.
+
+## Formally
+
+Let the catalog $I$ have $m$ items and the user-side context be
+$x_u$ (user features, history). The pipeline approximates the
+intractable exact posterior ranking
+
+$$
+i^*(u) \;=\; \arg\max_{i \in I}\; s_\theta(u, i)
+$$
+
+with two nested maximizations:
+
+$$
+C(u) \;=\; \operatorname{top}_{c}\!\Bigl[\, s_{\theta}^{\text{ret}}(u, i) \,\Bigr]
+\;\subseteq\; I,
+\qquad
+\text{final order} \;=\; \operatorname{sort}_{i \in C(u)}\;
+s_{\phi}^{\text{rank}}(u, i),
+$$
+
+with $|C(u)| = c \approx 10^2$ versus $m \approx 10^7$. The
+stages typically use *different* parameterizations because they
+have different jobs: the declared edge to the CTR-models node
+records that the ranker is one of those models.
+
+**Two-tower retrieval.** Two parameterized encoders —
+$f_\theta(x_u) \in \mathbb{R}^d$ for the query side,
+$g_\theta(x_i) \in \mathbb{R}^d$ for the item side (over item
+features: content, ID embeddings, statistics) — with
+
+$$
+s_{\theta}^{\text{ret}}(u,i) \;=\; \langle f_\theta(x_u),\,
+g_\theta(x_i)\rangle .
+$$
+
+Item vectors $g_\theta(x_i)$ are computed offline for the whole
+catalog and loaded into an ANN index; at request time one
+forward pass produces $f_\theta(x_u)$ and the index returns
+the top-$c$ by inner product. The index is the classical-models
+family's nearest-neighbor-search machinery — the declared edge.
+
+**Training: sampled softmax with bias correction.** The
+maximum-likelihood retrieval objective is a softmax over the
+entire corpus,
+
+$$
+\mathcal{L}_{\text{full}} \;=\;
+-\sum_{(u, i^+) \in D}
+\log \frac{\exp s_\theta(u, i^+)}
+            {\sum_{j \in I} \exp s_\theta(u, j)},
+$$
+
+intractable because the denominator touches every item. The
+standard estimator replaces it with a **sampled softmax** over a
+small negative set $S$ — for years, simply the other positives
+in the training mini-batch (**in-batch negatives**): the
+denominator becomes
+$\sum_{j \in \{i^+\} \cup S} \exp s_\theta(u,j)$. But in-batch
+negatives follow the *training distribution*, which is
+popularity-skewed: frequent items are over-represented among
+negatives, so the model learns to suppress popular items by a
+bias that is pure artifact. The correction (Yi and colleagues,
+below) treats sampling as importance weighting — each sampled
+negative $j$ is an estimate of its corpus-wide contribution
+$\exp s_\theta(u,j) / p(j)$ with $p(j)$ the item's sampling
+probability — and adds the correction to the logit:
+
+$$
+\tilde s_\theta(u, j) \;=\; s_\theta(u, j) - \log p(j),
+\qquad
+\mathcal{L}_{\text{corr}} \;=\;
+-\sum_{(u,i^+) \in D}
+\log \frac{\exp \tilde s_\theta(u, i^+)}
+            {\sum_{j \in \{i^+\} \cup S}
+             \exp \tilde s_\theta(u, j)} ,
+$$
+
+with $p(j)$ estimated online from the stream (Yi and colleagues
+give a sketch-and-gradient-descent estimator that tracks
+changing item frequencies without a fixed vocabulary). This is
+exactly the BPR sampling-bias concern of the learning-to-rank
+node, moved into softmax language — negative *design* is a
+first-class part of retrieval objectives.
+
+**What the ranker adds.** The scoring stage
+$s_\phi^{\text{rank}}$ sees features retrieval cannot afford:
+crossed user-item interactions, real-time context, predicted
+engagement (watch time, probability of completion), freshness.
+It is trained on logged impressions with the CTR-family losses.
+Two structural consequences deserve stating. *The pipeline is
+only as good as its first stage* — an item never retrieved is
+never seen by the ranker, so retrieval recall caps the whole
+system, which is why retrieval evaluation is reported as
+recall@$k$ against held-out interactions. *And the stages are
+optimized on mismatched distributions* — the ranker trains only
+on what retrieval previously surfaced, an instance of the
+feedback-loop problems this family's closing node collects.
+
+## In context
+
+Within the family, this node is the systems-level view that the
+other nodes slot into: retrieval is served matrix factorization
+or a two-tower generalization of it; the ranker is a CTR model;
+the sequential branch's session vectors feed both stages as
+features; and BPR/sampled-softmax losses supply the training
+objectives. In the wider encyclopedia, the retrieval stage is
+metric learning with inner-product similarity (declared edge),
+served by nearest-neighbor-search indexes; the whole shape is
+information retrieval's two-phase pattern industrialized, and it
+is the deployment-patterns node's serving architecture in its
+most revenue-critical form. Historically, Covington, Adams and
+Sargin's RecSys 2016 paper split YouTube's recommender into
+"candidate generation" (a two-tower-era implicit-feedback
+softmax model over the corpus) and "ranking" and made the split
+the industry default; Yi and colleagues' RecSys 2019 system
+(described by its authors as "Neural Deep Retrieval" for
+YouTube) is the modern statement of the corrected two-tower
+recipe.
+
+## Further reading
+
+The defining works live in `_literature/`: Covington, Adams and
+Sargin's *Deep Neural Networks for YouTube Recommendations*
+(covington-2016-youtube), the reference two-stage deployment;
+and Yi and colleagues' *Sampling-Bias-Corrected Neural Modeling
+for Large Corpus Item Recommendations* (yi-2019-samplingbias),
+the two-tower retrieval model with the in-batch-negatives
+correction. The negative-sampling companion (Mixed Negative
+Sampling, Yang, Yi and colleagues, WWW 2020 companion) is
+referenced in that paper and discussed above.

@@ -1,0 +1,56 @@
+---
+id: rule-induction
+---
+# Rule Induction
+
+## What it is
+
+Rule induction learns classification models written directly as **IF–THEN rules** — "IF income $> 40{,}000$ AND years employed $> 5$ AND no prior default, THEN grant the loan" — rather than as trees, networks, or equations. A learned model in this family is a set of such rules, usually with a **default rule** that fires when nothing else matches. The field has two historical routes to rule sets: *compile them from a tree* (every root-to-leaf path is already a rule — C4.5rules works this way), or *learn rules directly* by **separate-and-conquer**, the covering strategy of Michalski's AQ, Clark and Niblett's CN2, and Cohen's RIPPER. The output form is the most human-readable in all of machine learning, which is why rule induction descends from, and remains the natural dialect of, the symbolic tradition of expert systems.
+
+## The idea
+
+A **rule** is a conjunction of simple conditions (the *antecedent*, or body) attached to a prediction (the *consequent*, or head). Two rules can share conditions, overlap, or leave gaps; nothing forces them to tile the input space the way a tree's branches must. That freedom is both the appeal and the mechanism: a tree tests each attribute once per path and must partition exhaustively, so expressing "the same good idea" twice costs a whole replicated subtree — the replication problem again — while a rule set can simply state the idea twice as two flat rules.
+
+Direct rule learners use a strategy that is the tree recursion's mirror image. **Divide and conquer** (trees) splits *all* the data at once and recurses inside every branch. **Separate and conquer** instead finds *one good rule at a time*: learn a rule covering some positive examples, *remove* those examples (separate), and repeat on what remains (conquer), until no positives are left to cover. Each rule is grown by greedily accumulating conditions that improve a **rule-quality heuristic** — accuracy-like at heart, corrected so that a rule covering three examples at 100% is not preferred over a rule covering three thousand at 98% — and each rule is then **pruned** by dropping conditions whose removal helps on held-out data, because a greedily grown rule body is almost always too specific.
+
+The learned rules can be **ordered** — a decision list in which the first matching rule wins — or **unordered**, with all matching rules voting and a default covering the gaps. Order is simpler to learn but entangles the rules: the meaning of rule number seven is "…and rules one through six did not match". Unordered rule sets are more modular, each rule readable in isolation, at the price of learning them under coverage constraints so they do not contradict each other.
+
+## Formally
+
+**A rule** is a pair $r : \varphi_r(x) \Rightarrow c$, where $\varphi_r$ is a conjunction of tests on single features (comparisons for numeric attributes, equalities for nominal ones) and $c$ a class. On the dataset $D$, let
+$$
+P_r = \bigl|\{(x_i, y_i) \in D : \varphi_r(x_i),\; y_i = c\}\bigr|,
+\qquad
+N_r = \bigl|\{(x_i, y_i) \in D : \varphi_r(x_i),\; y_i \neq c\}\bigr|
+$$
+be the numbers of true and false matches: $P_r$ the *true positives*, $N_r$ the *false positives*. The raw quality $\frac{P_r}{P_r + N_r}$ is the rule's observed **accuracy** (confidence), unstable at small coverage; the standard corrections are the **Laplace estimate**
+$$
+q_{\text{Lap}}(r) \;=\; \frac{P_r + 1}{P_r + N_r + 2},
+$$
+and CN2's **$m$-estimate**
+$$
+q_m(r) \;=\; \frac{P_r + m\, p_a}{P_r + N_r + m},
+$$
+which shrinks toward a prior class rate $p_a$ with strength $m$ — both penalize rules that cover little, without banning them outright. (These are the same Laplace and Bayesian smoothing ideas that appear across the probabilistic branches of this encyclopedia.)
+
+**Sequential covering (separate and conquer).** To learn rules for a class $c$ against the rest:
+1. **Grow** a rule greedily: start from the empty antecedent (matching everything) and repeatedly add the condition that most increases the quality $q$ (or the information gain of the covered set's label entropy), until the rule is accurate enough or covers only positives. Beam search (CN2 keeps the $w$ best partial rules rather than the single best) protects this step from the greediness the tree family knows well.
+2. **Prune** the rule: drop conditions one at a time, keeping each removal that improves the rule's accuracy on *pruning data* — a rule-level replay of the tree-pruning logic, with conditions as the unit of complexity.
+3. **Separate**: add the rule to the set, remove the examples it covers, and repeat until no positive examples of $c$ remain (or the best next rule would be worse than the default).
+Classes are handled one at a time, smallest first (RIPPER's ordering), each becoming a rule set whose complement is the default.
+
+**C4.5rules: the tree-compiled route.** Quinlan's alternative starts from an induced, pruned tree and reads one initial rule off every root-to-leaf path. Because path conditions were chosen to help *that* leaf in *that* context, each rule is then **simplified globally**: conditions are dropped greedily by the same pessimistic-error reasoning as error-based pruning, and two rules that end up identical are merged. The surviving rules are ordered into a decision list — most accurate and most general first — with a default class closing the list. The lesson of this compile-then-simplify pipeline is that the *rule set is often smaller than the tree it came from*: the tree's rigid partition forced redundant structure that rule-level simplification dissolves.
+
+**RIPPER.** Cohen's RIPPER ("Repeated Incremental Pruning to Produce Error Reduction") made covering practical for large, noisy datasets by putting the grow–prune cycle on a loop. For each rule: grow on a two-thirds sample of the remaining data, immediately prune against the held-out third, and — once the whole rule set is built — run an **optimization pass** that revisits each rule $r$, tries two revisions (a regrown variant of $r$, and a minimal rule grown from $r$'s nearest neighbors), and keeps whichever minimizes the *description length* of rule set plus errors — an MDL criterion settling tie-breaks. Because each rule is fitted on data its predecessors have not touched, RIPPER needs no separate pruning pass over the full dataset and remains linear-ish in practice; its incremental grow-prune rhythm is also what made rule learners natural candidates for streaming and drifting data.
+
+**Decision lists.** Rivest formalized the ordered model class: a $k$-decision list applies a sequence of terms, each a conjunction of at most $k$ literals, with the first satisfied term deciding the output. His result gave the rule-family its learning-theoretic anchor: $k$-decision lists are PAC-learnable in time polynomial in the usual parameters — one of the earliest nontrivial Boolean classes with an efficient learning algorithm, and the formal skeleton beneath every "ordered rules, first match wins" system.
+
+**The baseline that humbles everything.** Holte's 1R study found that rules using a *single* attribute — one branch per value, the most trivial rule set imaginable — reach accuracy within a few points of full decision trees on most benchmark datasets of the era. Its role in this family is calibration: most of the signal in ordinary data is carried by a few obvious conditions, and the value of sophisticated rule induction lies in the margin and the model's honesty, not in a different species of answer.
+
+## In context
+
+Within the decision-trees group, rules are the symbolic reading of the tree's geometry — every path is a rule — and the direct learners are the tree's sibling technology: divide-and-conquer and separate-and-conquer are the two faces of the same greedy impulse, and the compilation pipeline between them (C4.5rules) is a two-way street. The family's nearest relative outside the group is **association rule mining**, one branch over: it also outputs IF–THEN rules, but discovers them *unsupervised* by frequency thresholds (support and confidence over itemsets) rather than learning them *supervised* to classify — the declared `same-family` edge records the kinship and the divide. Historically, rule induction is the machine-learning wing of the symbolic tradition: Michalski's AQ grew directly out of the expert-systems era's appetite for human-checkable knowledge (the Michalski–Carbonell–Mitchell volume is filed in the history branch), and CN2 was built expressly to marry that tradition with noise tolerance. In the modern landscape, rule learners survive where their virtues are decisive — compact, auditable, printable rule sets for compliance-heavy domains — as charter members of the intrinsically interpretable models, where the interpretability branch asks the harder question of what a rule set owes a reader beyond being short.
+
+## Further reading
+
+The defining works live in `_literature/`: Michalski's founding rule-guided induction, Rivest's decision lists, the CN2 algorithm, Holte's 1R study, Fürnkranz's systematic study of rule pruning, and Cohen's RIPPER. The C4.5 book (filed with the induction node) documents the tree-to-rules pipeline.

@@ -1,0 +1,73 @@
+---
+id: equivariant-geometric-gnns
+---
+# Equivariant and Geometric GNNs
+
+## What it is
+
+A molecule is not an abstract graph: its atoms sit at positions in three-dimensional space, and the physics — energies, forces, orbital shapes — depends on those positions. Yet nothing in the physics depends on the molecule's *pose*. Rotate the whole molecule, or translate it across the room, and the energy is unchanged; a rotated molecule is the same molecule. **Equivariant geometric GNNs** are graph neural networks built so that this fact holds *by construction*: rotate the input and the predictions rotate with it exactly, instead of changing slightly the way an unconstrained network's would. They are the answer to a question every molecular model faces — "should the network learn physics' symmetries from data, or be given them for free?" — and the answer turned out to be worth enormous gains in accuracy, data efficiency, and robustness. Today they are the backbone of machine learning for molecules, materials, and proteins.
+
+## The idea
+
+The brute-force way to handle rotation is *data augmentation*: show the network the same molecule in thousands of random orientations so it eventually learns "rotated inputs deserve the same answer". This is wasteful (the network must memorize every orientation it will see), approximate (it never sees all of them), and shaky (a pose it was never trained on can still fool it). The alternative is to design the network so the symmetry is a mathematical property of its architecture, not something inferred. Two words formalize the property. **Invariance**: the output does not change when the input transforms — the energy of a molecule is invariant under rotation. **Equivariance**: the output transforms *in the same way* as the input — the force vector on each atom must rotate exactly as the atoms do. Invariance and equivariance are the internal-representation version of the old capsule-network critique (filed with the historic architectures of the neural-networks family): a network that discards pose outright cannot represent it, and one that keeps it must transform it consistently.
+
+Three mechanisms deliver the property, in escalating order of power:
+
+1. **Invariant features.** Build the model only from quantities that rotation cannot touch: pairwise interatomic *distances*, bond *angles*, torsion angles. A network that never sees coordinates, only distances, is trivially invariant — the molecular energy models SchNet (distances) and DimeNet (distances plus angles) work this way. The price: all directional information is flattened into scalars before it can be used.
+2. **Steerable features and tensor products.** Keep vectors — and higher-order geometric objects — as features throughout the network, and let layers couple them only through operations that respect rotations: spherical harmonics to give rotation-coupled basis functions, and Clebsch–Gordan tensor products to multiply features together equivariantly. This is the Tensor Field Network / SE(3)-Transformer lineage: rich enough to carry full geometric tensors, expensive because every channel costs a bundle of coupled components.
+3. **Vector messages.** A middle path, made popular by E(n)-equivariant GNNs (EGNN): keep the scalar features invariant (mechanism 1) but update the *coordinates* with learned combinations of relative position vectors — displacements, which rotate rigidly — so the geometry flows through the network without any spherical harmonics at all.
+
+The design principle behind all three is the same one that convolution gave images — hard-wire the symmetry of the domain into the operation — except that here the symmetry group is the continuous rotation group of physical space, not translation on a pixel grid.
+
+## Formally
+
+**The symmetry group and the two definitions.** Let a configuration be a point cloud with graph structure: vertices $i = 1, \dots, n$ at positions $x_i \in \mathbb{R}^3$ (a stated departure from the table's dataset symbol: throughout this node $x_i$ is a 3D coordinate) with scalar features $h_i \in \mathbb{R}^{d}$. The **Euclidean group** $E(3) = \mathbb{R}^3 \rtimes O(3)$ acts on a configuration by
+$$
+\bigl( (t, Q) \cdot X \bigr)_i \;=\; Q\, x_i + t,
+\qquad t \in \mathbb{R}^3, \; Q \in O(3),
+$$
+where $O(3)$ is rotations composed with reflections; restricting to $Q \in SO(3)$ gives the **special Euclidean group** $SE(3)$ (rotations only — the right group when mirror images must be distinguished, as they are pharmacologically for chiral molecules). A model $f_\theta$ mapping configurations to outputs in a space carrying the same action is **E(3)-equivariant** if
+$$
+f_\theta\bigl( (t,Q) \cdot X \bigr) \;=\; (t, Q) \cdot f_\theta(X) \quad \text{for all } (t,Q) \in E(3),
+$$
+and **E(3)-invariant** if the output space carries the trivial action, i.e. $f_\theta((t,Q)\cdot X) = f_\theta(X)$. Equivariance is the stronger and more useful statement: invariance of the *content* with controlled transformation of the *pose*.
+
+**Why molecules force both.** The total energy $E(X) = f_\theta(X)$ is a scalar, hence must be invariant: rotating the molecule cannot change its energy. The force on atom $i$ is $F_i(X) = -\nabla_{x_i} E(X)$ — and invariance of $E$ automatically makes $F$ equivariant: differentiating the identity $E((t,Q)\cdot X) = E(X)$ along the rotated coordinates gives $\nabla E((t,Q)\cdot X)\, Q = \nabla E(X)$, i.e. $F((t,Q) \cdot X) = Q\, F(X)$. A network with an invariant energy head therefore predicts rotation-correct forces for free — one reason equivariant architectures dominate molecular dynamics applications.
+
+**Mechanism 1: invariant features.** Distances $d_{ij} = \lVert x_i - x_j \rVert$, bond angles $\theta_{ijk} = \angle\bigl( x_j - x_i,\, x_k - x_i \bigr)$, and torsions are unchanged by $(t,Q)$ because $\lVert Q v \rVert = \lVert v \rVert$ and $Q$ preserves inner products. Any composition of learned functions of these scalars is invariant. SchNet instantiates this as a *continuous-filter convolution*: with a learned filter network $\tilde{W}: \mathbb{R}_{\ge 0} \to \mathbb{R}^{d}$,
+$$
+h_i^{(t+1)} \;=\; h_i^{(t)} + \sum_{j \in \mathcal{N}(i)} h_j^{(t)} \odot \tilde{W}\bigl(d_{ij}\bigr),
+$$
+where $\odot$ is elementwise multiplication — a message-passing layer whose "weight matrix" is a function of distance rather than a fixed tensor, which is exactly what makes it invariant. DimeNet upgrades the input from distances to *directions*: messages live on directed edges and are modulated by the angles $\theta_{jik}$ between incoming bonds, encoded through spherical Bessel functions — recovering angular physics (bond-angle potentials) that pure distance models cannot express while staying invariant.
+
+**Mechanism 2: steerable features and the Clebsch–Gordan tensor product.** To *keep* geometric information, features must themselves transform. An **order-$l$ (spherical tensor) feature** $u \in \mathbb{R}^{2l+1}$ is one that transforms under rotation as $u \mapsto \rho_l(Q)\, u$, where $\rho_l$ is the $(2l{+}1)$-dimensional irreducible representation of $SO(3)$ (the Wigner matrix): order-0 features are scalars (invariant), order-1 features are vectors (rotate as $Q u$). The natural rotation-coupled basis functions are the **spherical harmonics** $Y_l(\hat{x}) \in \mathbb{R}^{2l+1}$ (with $\hat{x} = x / \lVert x \rVert$), which satisfy $Y_l(Q \hat{x}) = \rho_l(Q)\, Y_l(\hat{x})$: rotating the argument rotates the feature values. A **steerable layer** mixes features of orders $l_{\mathrm{in}}$ into orders $l_{\mathrm{out}}$ through kernels $W(x)$ constrained by the equivariance requirement
+$$
+W(Qx) \;=\; \rho_{l_{\mathrm{out}}}(Q)\; W(x)\; \rho_{l_{\mathrm{in}}}(Q)^{\top}.
+$$
+The Tensor Field Network solves this constraint explicitly: every such kernel is of the form
+$$
+W(x) \;=\; \sum_{l} \hat{W}_l\bigl(\lVert x \rVert\bigr)\; Y_l(\hat{x})\, C_l,
+$$
+with $\hat{W}_l$ learned *radial* functions and $C_l$ fixed matrices built from **Clebsch–Gordan coefficients** — the angular part is frozen by symmetry; only the radial profile is learned. The same coefficients govern the only admissible way to *multiply* two features: the **Clebsch–Gordan tensor product** of an order-$l_1$ feature $u$ and an order-$l_2$ feature $v$ produces, for every coupling order $l \in \{|l_1 - l_2|, \dots, l_1 + l_2\}$, an order-$l$ feature
+$$
+\bigl( u \otimes_{\mathrm{CG}} v \bigr)_{l, m} \;=\; \sum_{m_1, m_2}\; C^{(l, m)}_{(l_1, m_1), (l_2, m_2)}\; u_{m_1}\, v_{m_2},
+$$
+where the coefficients $C$ are the change-of-basis between the product representation $\rho_{l_1} \otimes \rho_{l_2}$ and the irreducible representations $\rho_l$. By Schur's lemma these are, up to scalar factors, the *only* bilinear equivariant couplings — so a nonlinearity built from self-interaction and tensor products is not a heuristic but the complete set of building blocks. The **SE(3)-Transformer** adds attention on top: attention scores are computed from invariant quantities (inner products and norms of steerable features), so the attention weights are invariant while the messages they weight remain equivariant; Cormorant runs the same Clebsch–Gordan machinery in Fourier space. The cost is real: a feature of order $l$ costs $2l{+}1$ channels per logical dimension, and tensor products over all allowed couplings multiply channel counts further — the reason the steerable family is powerful but slow. The e3nn framework packages these primitives (spherical harmonics, tensor products, gated nonlinearities) into the standard library from which most custom equivariant models are now assembled.
+
+**Mechanism 3: vector messages (EGNN).** The E(n)-equivariant GNN keeps every feature scalar (invariant, mechanism 1) but moves the geometry through the *coordinate update*: with messages $m_{ij} = \phi_e\bigl(h_i, h_j, \lVert x_i - x_j \rVert^2, e_{ij}\bigr)$ from learned MLPs $\phi_e, \phi_x$,
+$$
+x_i^{(t+1)} \;=\; x_i^{(t)} + \sum_{j \neq i} \bigl( x_i^{(t)} - x_j^{(t)} \bigr)\, \phi_x\bigl( m_{ij} \bigr),
+\qquad
+h_i^{(t+1)} \;=\; \phi_h\bigl( h_i^{(t)}, \sum_{j \neq i} m_{ij} \bigr).
+$$
+Equivariance is immediate: the coefficients $\phi_x(m_{ij})$ depend only on squared distances and invariant features, and a sum of rotated displacement vectors is the rotated sum — rotate the configuration and the coefficients are untouched while every displacement $x_i - x_j$ rotates, so $x_i^{(t+1)}$ rotates exactly; translations cancel in the differences. No spherical harmonics, no irreducible representations, and nothing tied to $n = 3$: the same layer is equivariant in any dimension $n$, which is the $E(n)$ in the name.
+
+**Internal symmetries: gauges.** On a curved surface (a mesh), there is no global rotation at all — each vertex has its own tangent frame, and the choice of frame is arbitrary. *Gauge equivariant mesh CNNs* generalize the formalism once more: features are collections of tangent vectors that transform under local frame changes, and messages are *parallel transported* across edges before aggregation. The same symmetry bookkeeping that handles global rotations handles the frame-gauge freedom of a manifold.
+
+## In context
+
+The node's lineage has two declared anchors. To the neural-networks family, it `reuses` **Capsule Networks**: the motivation is shared — a representation should carry pose and transform predictably under it, rather than achieving invariance by discarding spatial structure — but here the transformations are the continuous groups of physics and the guarantees are exact. To the graph family, it is `same-family` with **Graph Transformers**: the SE(3)-Transformer is literally both at once — global attention over geometric graphs under exact roto-translation equivariance — and the two branches increasingly converge on attention over 3D point clouds. Its largest impact is declared as an `informs` edge to **Molecules and Drug Discovery**: property prediction (QM9), force fields (MD17 and successors), and structure prediction systems — whose structure modules descend from the equivariant toolkit — all rest on these architectures; the invariant-force argument above is why. The broader umbrella is the geometric-deep-learning program (Bronstein and colleagues' survey line; the 2017 paper is filed with this group's parent, the 2021 manifesto with the convolutional-GNN branch), which frames convolution, message passing, and equivariance as one subject: learning under symmetry. The permutation symmetry of vertex sets — the other symmetry GNNs exploit, via Zaheer's deep-sets results and Maron's invariant graph networks (filed with the graphs-as-data branch) — is the finite-group chapter of the same story. Within the family, the steerable route and the vector-message route compete on the accuracy/compute frontier, and the invariant-feature route (SchNet, DimeNet) remains the efficient baseline every equivariant model is measured against.
+
+## Further reading
+
+The defining works live in `_literature/`: Tensor Field Networks (thomas-2018-tensor), the founding steerable architecture; SchNet (schutt-2017-schnet) and DimeNet (klicpera-2020-dimenet), the invariant-feature molecular models; Cormorant (anderson-2019-cormorant), Clebsch–Gordan networks in Fourier space; the SE(3)-Transformer (fuchs-2020-se3); E(n)-equivariant GNNs (satorras-2021-egnn), the vector-message simplification; Gauge Equivariant Mesh CNNs (de-haan-2021-gauge) for the intrinsic/gauge generalization; and the e3nn framework paper (geiger-2022-e3nn) in which modern models are assembled. The geometric-deep-learning surveys and the message-passing framework paper (gilmer-2017-mpnn) are filed with the family-level library and the sibling branches.

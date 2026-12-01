@@ -1,0 +1,28 @@
+---
+id: dynamic-programming-rl
+---
+# Dynamic Programming for RL
+
+## What it is
+
+**Dynamic programming (DP)** is the family of algorithms that computes an *exactly optimal* behavior for a Markov decision process — provided you are handed the process itself: every state, every action, every transition probability, every reward, in closed form. When the model is fully known, "solving" reinforcement learning stops being *learning* and becomes *computation*: the Bellman equations are a complete mathematical specification of the optimal value function and the optimal policy, and the algorithms in this group — **policy iteration**, **value iteration**, and the abstract frame that contains them both, **generalized policy iteration** — are the exact solvers for that specification. Nothing is estimated from data; the answer is calculated.
+
+That is why this group matters far beyond the rare cases where it can actually be run. Every method in the rest of reinforcement learning — temporal-difference learning, Q-learning, actor-critic, deep RL — is, structurally, an *approximation* of one of these three exact procedures: the same fixed-point computations with the model's transition probabilities replaced by samples, or the exact value function replaced by a parametric one. DP is the ideal the whole field is measured against.
+
+## The idea
+
+The Bellman equations say that an optimal value function is a *fixed point*: apply the Bellman optimality operator to $v_*$ and you get $v_*$ back. Two consequences drive everything in this group.
+
+First, **the fixed point can be reached by iteration.** The Bellman operator is a *contraction* — every application pulls any candidate value function strictly closer to the fixed point, like a spiral shrinking toward its center. So repeatedly "backing up" values through the model (take the best action's one-step reward plus the discounted value of where it lands, write that in as the new value) cannot fail to converge to the optimum. That is value iteration.
+
+Second, **evaluation and improvement decompose.** The problem "find the best policy" splits into two easier subproblems that answer each other: *given a policy, how good is it?* (evaluation — solving the Bellman *expectation* equation for that policy) and *given a value function, what is the best policy with respect to it?* (improvement — acting greedily). Alternate the two and the policy ratchets upward, never getting worse, until it cannot improve — at which point it is provably optimal. That is policy iteration, and the abstract evaluate/improve loop underneath it — generalized policy iteration — turns out to be the skeleton of essentially every RL algorithm ever written, whether it knows a model or not.
+
+**What belongs in this group, and why:** policy iteration and value iteration, the two classical exact solvers; and generalized policy iteration, the frame that describes the spectrum between them (and beyond them). Variants — asynchronous sweeps, modified policy iteration — are treated inside those nodes. The group's common defining property: the transitions and rewards are *read off the model*, not sampled from it. Where the numbers come from is a separate axis — model-based RL learns a model and then plans with these very algorithms, model-free RL replaces the model with experience — and that axis is orthogonal to the evaluate/improve machinery, which is identical on both sides.
+
+## In context
+
+This group sits directly on top of the formal language of the sibling Markov decision processes branch: DP *is* the algorithmic content of the Bellman equations once the model is in hand. It competes with nothing inside RL — it is the reference point — but it is honestly bounded by two facts. It needs the model, which real agents rarely have; and even with the model it is **exponential in the state count**. The Bellman curse of dimensionality: a state described by $d$ binary features has up to $2^d$ states, and DP's cost per sweep scales with the number of states (and the number of policies with $|\mathcal{A}|^{|\mathcal{S}|}$). Backgammon, Go, robot arm control: tabular DP is hopeless there. This is not a footnote — it is *the* reason the rest of the field exists: function approximation replaces the table of values, and sampling replaces the sweep over all transitions. The honest statement is that DP solves the problem exactly for problems small enough to write down, and defines what "solving" means for all the others.
+
+## Further reading
+
+The founding works live in `_literature/`: Bellman's 1957 book that named the field, and the modern standard references of Bertsekas and of Puterman. Sutton & Barto's textbook treatment is filed one level up.

@@ -1,0 +1,80 @@
+---
+id: laplace-smoothing
+---
+# Laplace Smoothing
+
+## What it is
+
+Laplace smoothing — also called add-one or, in its generalized form, add-$\alpha$ smoothing — is the oldest and simplest fix to the zero-frequency problem of count-based probability estimates. When you estimate how likely each of $V$ outcomes is by counting, an outcome that never occurred gets probability exactly zero — and zero is a catastrophic number in a probabilistic model: multiplied into a chain of probabilities (as in naive Bayes or a language model), one zero erases all other evidence, and a model that assigns probability zero to an event that then happens is infinitely surprised. The fix is to pretend you saw a little evidence for every outcome before looking at the data: add $\alpha$ (classically $\alpha = 1$) to every count and renormalize. The resulting estimate is not a hack but a theorem: it is exactly the Bayesian posterior-predictive probability of the outcome under a symmetric Dirichlet prior — which is why a technique from Laplace's 1774 memoir still runs inside spam filters, language models, and recommender systems today.
+
+## The idea
+
+Counting is the most natural way to estimate a probability: the chance of a word is its frequency in the corpus. But small samples lie by omission — the word "the" and the word "aardvark" may both be absent from ten sentences, and raw counting declares them equally *impossible*. The failure becomes acute exactly where the estimates are multiplied together. A naive Bayes spam classifier computes the posterior as a product over words; one never-seen word in the wrong class multiplies that class's score by zero. A trigram language model multiplies thousands of conditional probabilities; a single unseen trigram zeros the whole sentence.
+
+Smoothing's move is to add pseudocounts: act as though the experiment had already run a few times before you got there, once (or $\alpha$ times) per possible outcome. For counts $c_v$ over $V$ outcomes with $N = \sum_v c_v$ total observations,
+
+$$
+\hat p_v \;=\; \frac{c_v + \alpha}{N + \alpha V}.
+$$
+
+Unseen outcomes now get $\frac{\alpha}{N + \alpha V} > 0$; common outcomes barely move. Two readings make this more than a patch. **The Bayesian reading:** the estimate is exactly what you get by putting a symmetric Dirichlet$(\alpha, \dots, \alpha)$ prior on the outcome probabilities and computing the posterior predictive — the prior acts as $\alpha$ phantom observations of each category, and the smoothed estimate is the probability of the next outcome after averaging over the posterior. **The regularization reading:** smoothing is MAP estimation with a Dirichlet prior — a penalized likelihood, the same structural move as ridge regression, just in the simplex instead of weight space. Both readings are worked precisely below, including a piece of bookkeeping folklore usually gets wrong: add-$\alpha$ is the posterior *mean* under Dirichlet($\alpha$), and the posterior *mode* (strict MAP) under Dirichlet($\alpha + 1$) — for the classical add-one case, Laplace's own rule of succession is the posterior mean under a uniform prior.
+
+The tuning question is what $\alpha$ should be, and practice answers: much smaller than one, when $V$ is large. Add-one hands every unseen word in a 50,000-word vocabulary more total mass than many common words deserve — for language data, add-0.01 to add-0.5, or better yet smarter schemes that discount seen events rather than inflate unseen ones, perform far better (Chen and Goodman, 1999). Smoothing is where the Bayes machinery meets the engineering trade-off of how strongly to trust small counts.
+
+## Formally
+
+### The zero-frequency problem, precisely
+
+Given counts $c_1, \dots, c_V$ over outcomes $v \in \{1, \dots, V\}$, the MLE of the categorical parameter (Maximum Likelihood Estimation) is $\hat p_v = c_v / N$ — the empirical frequency. Two degeneracies: any $c_v = 0$ gives $\hat p_v = 0$, so an event can be declared impossible by absence of evidence; and when the model is a *product* over many such estimates (naive Bayes, an $n$-gram model), a single zero factor annihilates the product. The likelihood cannot warn about this: $\prod_v (c_v/N)^{c_v}$ is maximized exactly at the frequencies, memorization included.
+
+### Add-$\alpha$ and its exact Bayesian content
+
+Let $\pi = (\pi_1, \dots, \pi_V)$ be the categorical parameter with a symmetric Dirichlet prior,
+
+$$
+p(\pi) = \text{Dirichlet}(\alpha, \dots, \alpha) \;\propto\; \prod_{v=1}^{V} \pi_v^{\alpha - 1}.
+$$
+
+The Dirichlet is conjugate to the multinomial (Conjugacy), so the posterior given counts $c$ is $\text{Dirichlet}(\alpha + c_1, \dots, \alpha + c_V)$. Three estimates follow from this one posterior, and it pays to keep them straight:
+
+- **Posterior mean** (equivalently, the posterior predictive probability of the next observation being $v$ — see Posterior Predictive Distributions):
+$$
+\mathbb{E}[\pi_v \mid D] = p(\tilde x = v \mid D) = \frac{\alpha + c_v}{N + \alpha V} \quad \text{— exactly add-}\alpha \text{ smoothing.}
+$$
+- **Posterior mode** (strict MAP — MAP Estimation and Priors): the mode of a Dirichlet$(\gamma_1, \dots, \gamma_V)$ with all $\gamma_v > 1$ is $\frac{\gamma_v - 1}{\sum_j \gamma_j - V}$, so the mode of the posterior above is
+$$
+\frac{c_v + \alpha - 1}{N + \alpha V - V} \quad \text{— add-}\alpha \text{ smoothing again, but under a Dirichlet}(\alpha{+}1) \text{ prior.}
+$$
+- The textbook one-liner "Laplace smoothing is MAP with a Dirichlet(1) prior" is therefore loose: with $\alpha = 1$ the *mode* of the posterior is the raw frequency $c_v/N$ (the uniform prior's mode coincides with the MLE), while the add-one estimate $(c_v+1)/(N+V)$ is the posterior *mean* — equivalently the exact MAP under Dirichlet(2). The estimates agree up to this $\pm 1$ bookkeeping; the substantive point survives: pseudocounts are a prior, and the smoothed estimate is a Bayesian one.
+
+For the Bernoulli case ($V = 2$, $\alpha = 1$) this is Laplace's **rule of succession** (his 1774 memoir; Stigler, 1986, translates and annotates it): after $s$ successes in $n$ trials, the probability that the next trial succeeds is
+
+$$
+\frac{s + 1}{n + 2},
+$$
+
+famously applied by Laplace to the sunrise problem — and the formula is still the correct answer to the question "with a uniform prior and no other knowledge".
+
+### Choosing $\alpha$, and what practice does instead
+
+The prior strength $\alpha$ is a genuine hyperparameter — the number of phantom observations per outcome — and its natural scale is set by the count distribution:
+
+- **Large $\alpha$** (toward 1) over-smooths when $V$ is large and counts are skewed: with $V = 50{,}000$ and $N = 10^6$ tokens, add-one gives unseen words collective mass $\frac{\alpha V}{N + \alpha V} \approx 4.8\%$ — more mass than most common individual words get.
+- **Small $\alpha$** (0.01–0.5) behaves like a weak prior; $\alpha = \tfrac12$ corresponds to the Jeffreys prior for the categorical, the reparameterization-invariant choice (Jeffreys, 1946), and dominates add-one empirically. Zhai and Lafferty (2001) show that for retrieval, a Dirichlet prior with document-length-proportional strength (smoothing toward the *collection* distribution rather than the uniform) is the consistently best performer — the general lesson being that the prior's shape matters more than its strength: smoothing toward a good background distribution (corpus frequencies, unigram rates) is what actually helps.
+- **Learned or structured discounts**: the state-of-the-art line for language modeling does not add uniform pseudocounts at all but *discounts* observed counts and redistributes the mass by interpolating with lower-order models — Kneser–Ney smoothing (Kneser and Ney, 1995) being the canonical method. Add-$\alpha$ remains the pedagogical and baseline case, and the Bayesian framing (Dirichlet priors at multiple levels) generalizes exactly to the hierarchical smoothing schemes that succeeded it.
+
+### Where it runs
+
+- **Naive Bayes text classification**: the standard fix for unseen word/class pairs; the multinomial event model comparison of McCallum and Nigam (1998, filed with the Naive Bayes node) uses add-one as the default. See the Naive Bayes node for the classifier-side analysis.
+- **N-gram and neural language models**: every pre-neural LM was smoothed (Manning and Schütze, 1999, ch. 6; Chen and Goodman, 1999, for the classic empirical comparison); neural LMs smooth structurally instead — via softmax with distributed representations — but the categorical head of any classifier still needs the same care for rare classes.
+- **Bayesian estimation generally**: any posterior-predictive estimate of a categorical or multinomial parameter is an add-$\alpha$ estimate with $\alpha$ vector determined by the prior — the technique is the smallest complete instance of the entire probabilistic pipeline in this branch: prior, likelihood, posterior, predictive, all in one fraction.
+
+One neighboring concept needs explicit disentangling: **label smoothing** (filed with the regularization techniques) also spreads probability mass onto "wrong" categories, but it operates on *training targets* — softening the one-hot labels a network is pushed toward — rather than on *frequency estimates* from counts. The two share a philosophy (never believe a zero) but act on different objects; the declared `same-family` edge records the kinship.
+
+## In context
+
+Laplace smoothing is the worked micro-example that ties this branch together, and its declared edges are the ties: it *reuses* **MAP Estimation and Priors** (pseudocounts are a Dirichlet prior; the smoothed estimate is penalized-likelihood), *reuses* **Conjugacy** (Dirichlet–multinomial closure is why the update is one line of arithmetic), and *follows* **Posterior Predictive Distributions** (the add-$\alpha$ estimate is that node's integral evaluated at the smallest possible scale — the rule of succession is its 1774 special case). Outward it *informs* **Naive Bayes** (the canonical rescue of the zero-frequency problem in its classifier) and **Language Modeling** (n-gram models live or die by smoothing; add-$\alpha$ is the baseline from which Kneser–Ney and interpolation schemes grew), and declares a `same-family` kinship with **Label Smoothing** (same philosophy of never assigning zero, different object of action). Laplace's original memoir is accessible through Stigler's (1986) translation; the modern empirical comparisons are Chen and Goodman (1999) and Zhai and Lafferty (2001).
+
+## Further reading
+
+One line: the defining works live in `_literature/` — Stigler (1986) for the 1774 origin (the rule of succession), Kneser and Ney (1995), Chen and Goodman (1999) and Zhai and Lafferty (2001) for the smoothing craft in language models and retrieval, Manning and Schütze (1999) for the textbook treatment.

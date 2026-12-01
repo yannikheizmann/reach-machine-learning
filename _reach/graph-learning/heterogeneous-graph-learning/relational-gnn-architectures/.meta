@@ -1,0 +1,208 @@
+---
+id: relational-gnn-architectures
+---
+# Relational GNN Architectures
+
+## What it is
+
+The direct architectural answer to typed edges: give every relation
+type its own learned parameters inside the message-passing network
+itself. The founding model is the Relational Graph Convolutional
+Network (R-GCN, Schlichtkrull and colleagues, 2017) — GCN with one
+weight matrix per relation — and this node covers R-GCN's update and
+its two parameter-saving decompositions, its second life as the
+message-passing **encoder** of knowledge-graph models (which is what
+it was actually built for), and the successors that made relation
+representations first-class: CompGCN's composition messages, HGT's
+type-pair attention, RSHN's relation-vertex line graph. Where the
+sibling node (metapaths) organizes a typed graph by *composite
+semantic relations*, this node organizes it by *parameterizing the
+network per type* — no paths required.
+
+## The idea
+
+A knowledge graph's edge types are its content: `treats` must do
+something completely different to a message than `sideEffect` or
+`locatedIn`. A homogeneous GNN has one message function and is
+therefore structurally mute about this. R-GCN's move is the minimal
+possible fix — keep GCN's mean-aggregation layer exactly, but swap
+the single $W$ for a family $\{W_r\}_{r \in \mathcal{R}}$: neighbors
+are grouped by the relation they arrived through, each group is
+averaged and transformed by its own matrix, and the results are
+summed with the vertex's own self-transformation. One line of
+notation, and message passing becomes relation-aware.
+
+The immediate problem is **parameter explosion**. A real knowledge
+graph has hundreds or thousands of relation types (the classic FB15k
+benchmark has 1,345), and each needs a full $d \times d$ matrix per
+layer. R-GCN's answer — and the part every successor inherits — is to
+constrain the per-relation matrices to lie in a shared low-dimensional
+family: either share a **basis** of matrices with per-relation
+coefficients, or build each matrix as a **block-diagonal** stack of
+small ones that act on disjoint groups of features. Both cuts keep
+the semantic capacity (relations still differ) while collapsing the
+parameter count; the basis form additionally lets the model handle a
+relation type *never seen in training*, because a new relation only
+needs coefficients over the shared basis.
+
+R-GCN's celebrated role, though, is as an **encoder**. The shallow
+knowledge-graph embeddings (TransE, DistMult — the
+`knowledge-graph-embeddings` family) score triples from lookup
+tables, which limits them to the graph's observed triples: they
+cannot exploit multi-hop evidence. Plugging a relational GNN in place
+of the tables yields the two-step recipe that now defines the field:
+encode every entity with several rounds of relation-aware message
+passing, then score candidate triples with an unchanged
+knowledge-graph scoring function — a decoder lifted verbatim from the
+shallow family. The encoder sees that Tokyo is reachable from Japan
+by `capitalOf` and from Asia by `locatedIn` even if no direct triple
+mentions it. CompGCN completes the marriage in the other direction:
+it makes the *messages* themselves compositions of entity and
+relation embeddings — using exactly the TransE/DistMult/RotatE
+composition operators inside the aggregation — so encoder and
+decoder share one parameterization and one feature space.
+
+## Formally
+
+**Setting.** (The subfield's typed-graph notation, as at the parent
+node: $\mathcal{G} = (\mathcal{V}, \mathcal{E}, \tau, \phi)$; here the
+edge-type map $\phi: \mathcal{E} \to \mathcal{R}$ carries the weight —
+a knowledge graph is the case $\tau \equiv$ Entity with $\mathcal{R}$
+in the hundreds.) Vertex states $h_v \in \mathbb{R}^d$ (for
+knowledge graphs there are no input features: $h_v$ starts as a
+learned embedding table, one row per entity).
+$\mathcal{N}_r(v) = \{u : (u, r, v) \in \mathcal{E}\}$ is the set of
+vertices reaching $v$ through relation $r$ — a *multigraph*
+neighborhood: the same $u$ can sit in several $\mathcal{N}_r(v)$
+when several relations connect it to $v$, while the vertex's own
+state enters the update separately, through $W_0$.
+
+**The R-GCN layer.**
+$$
+h_v' \;=\; \sigma\Big( W_0\, h_v \;+\; \sum_{r \in \mathcal{R}}\;
+\sum_{u \in \mathcal{N}_r(v)} \frac{1}{c_{v,r}}\; W_r\, h_u \Big),
+$$
+with $W_0$ the self-transformation, $\sigma$ a nonlinearity, and
+$c_{v,r} = |\mathcal{N}_r(v)|$ the per-relation normalization (a
+constant also works and simplifies mini-batching). Layer $\ell$ maps
+$h^{(\ell)}$ to $h^{(\ell+1)}$; two layers suffice in practice, as
+everywhere in the GNN world. The parameter count is the headline: a
+layer costs $d^2$ for $W_0$ plus $|\mathcal{R}| \cdot d^2$ — for FB15k
+with $d = 500$, on the order of $3 \times 10^8$ relation parameters
+in a *single* layer. The two decompositions:
+
+- **Basis decomposition.** Share $B$ basis matrices
+  $B_1, \ldots,B_B \in \mathbb{R}^{d \times d}$ across all relations
+  and let each relation own only coefficients:
+  $$
+  W_r \;=\; \sum_{b=1}^{B} c_{rb}\, B_b, \qquad c_{rb} \in
+  \mathbb{R}.
+  $$
+  The parameter bill drops to $B\,d^2 + |\mathcal{R}|\,B$: every
+  relation's map lives in one $B$-dimensional subspace of matrix
+  space. A relation unseen in training can still be assigned
+  coefficients — the basis form is what makes relational GNNs usable
+  for few-shot or zero-shot relations.
+- **Block-diagonal decomposition.** Restrict each $W_r$ to act on
+  feature groups independently, as a direct sum of $B$ small
+  matrices:
+  $$
+  W_r \;=\; \bigoplus_{b=1}^{B} T_{rb}
+  \;=\; \mathrm{diag}\big(T_{r1}, \ldots, T_{rB}\big), \qquad
+  T_{rb} \in \mathbb{R}^{(d/B) \times (d/B)},
+  $$
+  costing $B \cdot (d/B)^2 = d^2/B$ per relation: the matrix is
+  sparse by construction and different relations can in principle
+  specialize on different feature subspaces.
+
+**The encoder–decoder recipe for knowledge-graph completion.** Run
+$L$ R-GCN layers to produce entity embeddings $z_v = h_v^{(L)}$ and
+relation embeddings $z_r$ (a learned table). Decode with any
+shallow-family scoring function — R-GCN's paper uses DistMult,
+$$
+s(h, r, t) \;=\; \sum_{k=1}^{d} z_h[k] \; z_r[k]\; z_t[k],
+$$
+— and train with negative sampling: for each observed triple,
+corrupt the head or tail with a random entity, and minimize
+$$
+\mathcal{L}(\theta) \;=\; -\sum_{(h,r,t) \in \mathcal{E}}
+\Big[ \log \sigma\big(s(h,r,t)\big) + \sum_{j=1}^{m} \log
+\sigma\big(-\,s(h', r, t')\big) \Big]
+$$
+over $m$ sampled corruptions, with $\sigma$ the logistic function.
+Evaluation is exactly the filtered-ranking protocol of
+Knowledge-Graph Completion (MRR, Hits@$k$); the score function's
+lineage is the `knowledge-graph-embeddings` family, and TransE's
+translation score (bordes-2013-transe, filed in the family library)
+is the other standard decoder.
+
+**CompGCN: relations inside the message.** The composition-based
+generalization (Vashishth, Sanyal, Nitin and Talukdar, ICLR 2020)
+gives relations their own embedding table $h_r$ and builds each
+message by **composing** neighbor state with relation state,
+$$
+h_v^{(\ell+1)} \;=\; \sigma\Big( \sum_{(u, r) \in \mathcal{N}(v)}
+\frac{1}{c_v}\; W_{\lambda(r)}\; \big( h_u^{(\ell)} \circ h_r^{(\ell)}
+\big) \Big),
+$$
+where $\mathcal{N}(v)$ runs over (neighbor, relation) pairs including
+the self-loop, $\lambda(r) \in \{\text{forward}, \text{reverse},
+\text{self}\}$ is one of three direction-specific weight matrices
+(making the propagation directional, which R-GCN is not), $c_v$
+normalizes, and the composition operator $\circ$ is deliberately the
+shallow family's scoring geometry: subtraction for the TransE
+translation, elementwise multiplication for DistMult, or a
+complex-valued correlation for RotatE-style rotation. The design
+point is exact: whatever scoring function the decoder uses, the same
+operator is used in the encoder's messages, so entity and relation
+representations live in one coupled space from the start — closing,
+by design, the gap between what the encoder builds and what the
+decoder scores that R-GCN-style pipelines leave open.
+
+**Type-pair attention and the line-graph alternative, in prose.**
+The Heterogeneous Graph Transformer (HGT, Hu et al., WWW 2020)
+replaces R-GCN's fixed per-relation matrices with type-indexed
+attention: for an edge from $u$ to $v$ through relation $e$, the key,
+query and value projections — and even the additive attention bias —
+are separate learned matrices indexed by the *pairs*
+$(\tau(u), \phi(e))$ and $(\tau(v), \phi(e))$, so parameters are
+shared across node-type pairs and scale with the schema, not the
+relation count. RSHN (Zhu et al., ICDM 2019) makes relation
+*instances* first-class by building a heterogeneous line graph — a
+second graph whose vertices are both the original nodes and the
+relations — and letting two alternating convolutions co-update node
+and relation representations. Both belong to this node's
+architecture-first line; both are filed below.
+
+## In context
+
+R-GCN is an instance of the message-passing loop with one message
+function per relation — the declared edge to Message Passing Neural
+Networks — and it reuses the scoring functions of the shallow
+knowledge-graph-embedding family as its decoders (the declared edges
+to TransE and to `knowledge-graph-embeddings`, whose own node already
+records the reverse debt). Against the sibling node Metapaths and
+Semantic Composition: R-GCN-style models need no path vocabulary and
+scale with the schema, but they treat each relation independently and
+so must relearn, per relation, what a metapath states once for free
+(HAN's Movie–Actor–Movie neighborhood is a composed relation R-GCN
+would have to induce through stacked layers). The encoder–decoder
+recipe is what this branch contributes back to Knowledge-Graph
+Completion, its benchmark home; beyond knowledge graphs, the same
+per-relation machinery serves user–item graphs (with relations like
+buys, views, rates), biomedical multigraphs (drug–drug, drug–disease),
+and any network whose edges carry verbs. The one recurring warning:
+per-relation capacity must be constrained — the explosion R-GCN's
+decompositions fix is not optional bookkeeping but the difference
+between trainable and not.
+
+## Further reading
+
+In `_literature/`: CompGCN (vashishth-2020-compgcn), the
+composition-based unification; HGT (hu-2020-hgt), the type-pair
+attention line; and RSHN (zhu-2019-rshn), the line-graph alternative.
+The defining R-GCN paper itself (schlichtkrull-2017-rgcn) is filed
+in the graph-learning family library; the decoder scoring functions
+(TransE, DistMult, RotatE) live at `knowledge-graph-embeddings`, and
+the completion protocol they are judged by at
+`knowledge-graph-completion`.

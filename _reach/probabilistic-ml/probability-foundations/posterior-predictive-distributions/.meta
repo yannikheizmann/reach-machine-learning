@@ -1,0 +1,77 @@
+---
+id: posterior-predictive-distributions
+---
+# Posterior Predictive Distributions
+
+## What it is
+
+After learning from data, a model should be able to say not just "here is my best guess for the next input" but "here is the *distribution* of what I expect next". The **posterior predictive distribution** is the Bayesian answer, and the recipe is almost insultingly simple: for every parameter value the posterior still considers plausible, work out what the next observation would look like under it, then average all those pictures, each weighted by how plausible it currently is. The formula is an integral over the posterior — averaging instead of optimizing — and that single difference is the source of everything the distribution is prized for: predictions that stay honest when data is scarce, probability that never collapses to zero on events the sample happened to miss, error bars that split cleanly into "the world is noisy" and "I am not sure about my parameters", and a built-in resistance to overfitting that no plug-in estimate can imitate.
+
+## The idea
+
+The naive way to predict is to fit, then plug in: find $\hat\theta$, pretend it is the truth, and forecast with $p(\tilde x \mid \hat\theta)$. The Bayesian criticism is that $\hat\theta$ is a *point summary of a belief*, and collapsing the belief to the point throws away exactly the information that matters when predicting: how sharp the belief was. After ten coin flips, $p$ is known only vaguely — the posterior over $p$ is a wide hill — and a forecast made by averaging over that hill differs from the forecast at the hilltop: it is *more spread out*, because biased-to-either-side parameter values push predictions in different directions, and the average inherits all that disagreement.
+
+The averaging is also what protects against overfitting. A plug-in model chases the sample: whatever was not observed gets probability exactly zero (the classic zero-frequency catastrophe), and near-interpolation of the training data costs nothing. The posterior predictive cannot do this: with little data, the posterior is wide, so the averaging weights many models including ones that expect the unobserved — the predictive is pulled toward the *prior* predictive, which gave everything with positive prior mass some probability. As data accumulates, the posterior narrows, the average concentrates on the best-fitting members, and the predictive relaxes toward the plug-in forecast. The posterior predictive is thus *automatically regularized*, with the strength of the regularization governed by how much the data has actually pinned the parameters down — no early-stopping, no held-out tuning; the uncertainty does the work.
+
+A pleasant identity makes the distribution feel less exotic: the sum of the log predictive probabilities along a data stream, $\sum_t \log p(x_t \mid x_1, \dots, x_{t-1})$, telescopes to exactly the log marginal likelihood — "the probability the model assigned to everything it saw, in order". Sequential prediction and model scoring are the same operation (Dawid's prequential view, 1984): judge a model purely by its online forecasting record.
+
+## Formally
+
+### The integral
+
+Let $D = \{(x_i, y_i)\}_{i=1}^n$ (the development is agnostic to the shape of the observations; read $x$ alone for unsupervised problems) and let a model specify a likelihood $p(D \mid \theta)$ and a prior $p(\theta)$. The posterior is $p(\theta \mid D) \propto p(D \mid \theta)\,p(\theta)$ (Bayesian Updating). The **posterior predictive distribution** of a new observation $\tilde x$ is
+
+$$
+p(\tilde x \mid D) \;=\; \int p(\tilde x \mid \theta)\, p(\theta \mid D)\, d\theta,
+$$
+
+— the model's density for $\tilde x$ averaged over the posterior. Two relatives: the **prior predictive** $p(\tilde x) = \int p(\tilde x \mid \theta) p(\theta) d\theta$ (the same integral before any data; as a function of a *dataset* it is the marginal likelihood, the subject of the Marginal Likelihood node), and the **plug-in** $p(\tilde x \mid \hat\theta)$, which is *not* an average and is the thing the predictive is to be contrasted with.
+
+### Worked example 1: Beta–Bernoulli
+
+Data: $s$ successes in $n$ trials; prior $\text{Beta}(\alpha, \beta)$; posterior $\text{Beta}(\alpha + s,\, \beta + n - s)$ (Conjugacy). With $u = \alpha + s$, $v = \beta + n - s$:
+
+$$
+p(\tilde x = 1 \mid D) = \int_0^1 \theta \cdot \frac{\theta^{u-1}(1-\theta)^{v-1}}{B(u, v)}\, d\theta = \frac{B(u+1, v)}{B(u, v)} = \frac{u}{u+v} = \frac{\alpha + s}{\alpha + \beta + n}.
+$$
+
+The predictive probability of success is the posterior *mean* of the success rate — and it is exactly the add-$\alpha$ smoothed frequency of the Laplace Smoothing node ($\alpha = \beta = 1$ gives Laplace's rule of succession). The zero-frequency problem is structurally impossible here: with a proper prior, $p(\tilde x \mid D) > 0$ for every outcome the prior allowed, however absent from the sample.
+
+### Worked example 2: Gaussian with unknown mean
+
+Data: $x_1, \dots, x_n$ from $\mathcal{N}(\mu, \sigma^2)$ with known $\sigma^2$; flat prior on $\mu$; posterior $\mu \mid D \sim \mathcal{N}(\bar x, \sigma^2/n)$. The predictive is the integral of a Gaussian over a Gaussian, which is again Gaussian:
+
+$$
+p(\tilde x \mid D) = \mathcal{N}\!\big(\tilde x;\; \bar x,\; \sigma^2(1 + \tfrac{1}{n})\big).
+$$
+
+The variance decomposes as
+
+$$
+\operatorname{Var}(\tilde x \mid D) \;=\; \underbrace{\mathbb{E}\big[\operatorname{Var}(\tilde x \mid \theta) \,\big|\, D\big]}_{\sigma^2:\ \text{noise, aleatoric}} \;+\; \underbrace{\operatorname{Var}\big(\mathbb{E}[\tilde x \mid \theta] \,\big|\, D\big)}_{\sigma^2/n:\ \text{parameter uncertainty, epistemic}},
+$$
+
+the general law of total variance specialized to prediction. This is the cleanest mathematical statement of the aleatoric/epistemic split (the Epistemic and Aleatoric Uncertainty node's distinction, here as an equation): even with the mean known perfectly, the world adds $\sigma^2$; the extra $\sigma^2/n$ is *my* ignorance of $\mu$, and it vanishes as $n \to \infty$ — the point where the predictive collapses onto the plug-in. With variance also unknown, the conjugate Normal–Inverse-Gamma posterior integrates to a **Student-$t$** predictive — heavier tails exactly when the variance is poorly known, which is the same caution expressing itself in the shape of the distribution.
+
+### Why it resists overfitting
+
+Three mechanisms, one integral:
+
+1. **Averaging beats memorizing.** The predictive is a mixture over parameter values; a mixture is always at least as spread as its components, so the predictive can never be sharper than the models it averages — sharpness has to be *earned* by the posterior concentrating, which takes data. Contrast the MLE view (Maximum Likelihood Estimation): with enough model family capacity, the plug-in reaches $\hat p_D$, the empirical distribution, giving the sample probability $1$ — perfect training score, zero forecast value.
+2. **Mass never hits zero.** Every parameter value the posterior still weights contributes its own support. Unseen categories keep positive predictive probability (worked example 1); outliers stay in the support. A predictive model is thereby robust to events the sample did not contain — the property exploited by every smoothed language model and naive Bayes classifier.
+3. **Automatic shrinkage.** At small $n$ the average leans toward the prior predictive; at large $n$ toward the data fit; the transition is governed by the posterior width rather than by any tuned regularization constant. In the Gaussian example the shrinkage is explicit: $\tilde x$ is forecast with mean $\bar x$ but inflated variance; in the Beta example the estimate $\frac{\alpha+s}{\alpha+\beta+n}$ is the frequency shrunk toward the prior ratio $\frac{\alpha}{\alpha+\beta}$.
+
+### Scoring, checking, and computing
+
+- **Log score and the prequential identity.** Since $p(x_1, \dots, x_n) = \prod_t p(x_t \mid x_1, \dots, x_{t-1})$ with each factor a posterior predictive, a model's marginal likelihood equals its cumulative one-step-ahead forecast score (Dawid, 1984). Held-out predictive log-likelihood is the operational metric — the Bayesian counterpart of cross-validated error, and what WAIC estimates from a single fit (Watanabe, 2010).
+- **Posterior predictive checks.** Drawing $\tilde D \sim p(\tilde D \mid D)$ and comparing replicas against the observed data turns the predictive into a model-criticism instrument — the subject of the Posterior Predictive Checks node.
+- **Computation.** The integral is closed-form only in conjugate cases (Conjugacy). Generally, with posterior draws $\theta^{(1)}, \dots, \theta^{(S)}$ from an MCMC or variational method (Markov Chain Monte Carlo, Variational Inference), the Monte Carlo approximation $p(\tilde x \mid D) \approx \frac{1}{S}\sum_s p(\tilde x \mid \theta^{(s)})$ is the standard recipe — the mixture becoming a literal finite mixture.
+- **The canonical modern ML instance.** Gaussian process regression predicts with a Gaussian posterior predictive whose variance decomposes into noise and posterior-uncertainty terms exactly as in the worked example — the predictive formulas of the Gaussian Process Regression node are this integral performed in function space.
+
+## In context
+
+The posterior predictive is where the whole branch cashes out: distributions (Distributions and the Exponential Family) and priors (MAP Estimation and Priors) exist so that this integral can be written, and Conjugacy exists so that it can sometimes be *done*. Its declared edges say where the result flows: it *follows* **Bayesian Updating** (the posterior that node produces is for the sake of this distribution — beliefs about parameters are instrumental to beliefs about data), *reuses* **Conjugacy** (both worked examples are conjugate pairs), and *informs* **Posterior Predictive Checks** (criticism by replication), **Gaussian Process Regression** (the nonparametric instance whose closed form made Bayesian prediction practical in ML), **Probabilistic Forecasting for Time Series** (forecast distributions that carry parameter uncertainty, not just noise), and **Overfitting and Underfitting** (the averaging mechanism is a structural cure for the sample-chasing pathology catalogued there). Aitchison and Dunsmore (1975) and Geisser (1993) built the predictive-first view of statistics that this node inherits; Gelman et al. (2013) carry its applied practice.
+
+## Further reading
+
+One line: the defining works live in `_literature/` — Aitchison and Dunsmore (1975) and Geisser (1993) for the predictive-first view of inference, Dawid (1984) for the prequential scoring identity, Watanabe (2010) for the modern asymptotics of predictive evaluation — with Gelman et al. (2013), Bishop (2006, §3.4) and Murphy (2022) as the textbook treatments.

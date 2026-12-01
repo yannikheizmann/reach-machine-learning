@@ -1,0 +1,68 @@
+---
+id: snapshot-models
+---
+# Discrete-Time Snapshot Models
+
+## What it is
+
+A **discrete-time dynamic graph** is what you get when a changing graph is recorded as a sequence of still photographs: whole graphs $g_1, g_2, \dots, g_T$ observed at fixed times $t_1 < \cdots < t_T$ — the monthly snapshot of a social network, the yearly citation graph, the sampled topology of an autonomous-systems map. **Snapshot models** are the neural architectures built for exactly this representation. Their recipe is nearly always two-stage: run a graph neural network *inside* each snapshot to encode who is connected to whom, then run a sequence model *across* the snapshots to encode how that structure changes. The branch's defining designs differ almost solely in what the second stage consumes — the nodes' embeddings, or, in the most influential twist, the GNN's own weights.
+
+## The idea
+
+The naive approach is to ignore time and train one static GNN on the final snapshot, or to train a separate GNN per snapshot and average the predictions. Both discard everything the sequence has to offer: the *trend*. Who befriends whom *next* depends on how the neighborhood has been changing, not just on its current shape. The obvious fix is to treat each node's GNN embedding as a time series and process it with the machinery built for sequences — a recurrent network, or attention over the $T$ snapshots. This is where the field started: the GCRN work of Seo and colleagues replaced the linear maps inside a recurrent cell with graph convolutions, and DySAT (Sankar et al., sankar-2018-dysat) ran self-attention along two axes — across neighbors within a snapshot, and across snapshots for each node.
+
+The per-node recurrence, however, runs straight into a bookkeeping wall: **the alignment problem**. A recurrent state is carried per node, so the model needs to know that "user 17" in snapshot 5 is the *same* vertex as "user 17" in snapshot 4. Vertices that emerge (a new node appears at $t_5$ — carry no prior state) or disappear (a node vanishes — its state must be parked or dropped) need special handling, and in the extreme the node sets of consecutive snapshots may be disjoint. EvolveGCN (Pareja et al., pareja-2020-evolvegcn) made the elegant escape: instead of an RNN *over* the node embeddings, use an RNN *over the GNN's weight matrices*. The hidden state of the recurrence is no longer attached to any vertex, so it does not care whether the vertex set changes — the GNN's parameters simply evolve to reflect the kind of graph the world currently is, and any node present in the current snapshot gets encoded by the same evolved weights. The alignment problem dissolves because there is nothing per-node to align.
+
+The ROLAND framework of You, Du and Leskovec (you-2022-roland) is the branch's systems-thinking paper: it observes that the pieces were never the problem. Any static GNN can be repurposed for snapshots if its intermediate layer outputs are treated as **hierarchical node states** that get recurrently updated over time (by a GRU, by a moving average, by a residual-style $\Delta$-update); and the evaluation was never honest, so ROLAND also fixes the protocol — models predict on each new snapshot *before* being updated on it ("live update"), the way a deployed system would, and are trained incrementally as the stream of snapshots arrives. Its uncomfortable finding: under a fair protocol, well-configured simple models rival the sophisticated ones, and most of the reported progress in the field evaporates — the same evaluation-pitfalls lesson this family's link-prediction node tells, in temporal form.
+
+## Formally
+
+**Setup.** The data is a snapshot sequence $g_1, \dots, g_T$ where $g_t = (v_t, E_t, X_t)$: at time $t$ a vertex set $v_t$, an edge set $E_t$, and a feature matrix $X_t \in \mathbb{R}^{|v_t| \times d}$. Let $\widetilde{A}_t = A_t + I$ be the adjacency with self-loops and $\widehat{A}_t = \widetilde{D}_t^{-1/2}\, \widetilde{A}_t\, \widetilde{D}_t^{-1/2}$ its symmetric normalization with degree matrix $\widetilde{D}_t$.
+
+**The stacked template.** A spatial encoder computes, per snapshot, node representations $H_t \in \mathbb{R}^{|v_t| \times d'}$ — classically a graph convolution
+$$
+H_t^{(\ell)} = \sigma\!\left(\widehat{A}_t\, H_t^{(\ell-1)} W_t^{(\ell)} + b^{(\ell)}\right), \qquad H_t^{(0)} = X_t,
+$$
+with $\sigma$ a nonlinearity and $W_t^{(\ell)}, b^{(\ell)}$ the layer's weights. A temporal integrator then couples $\{H_1, \dots, H_T\}$ across time. Where the integrator sits defines the two families: **spatial-first** encodes the graph and then integrates embeddings over time (GCRN, DySAT, ROLAND); **temporal-first** integrates each node's features over time and then encodes the graph. The spatial-first order is the branch's default because it lets every snapshot reuse the same powerful static GNN.
+
+**Per-node recurrence and the alignment problem.** The direct spatial-first integrator runs a gated recurrent unit per vertex:
+$$
+h_t^u = \mathrm{GRU}\bigl(z_t^u,\, h_{t-1}^u\bigr), \qquad z_t^u = \text{row of } H_t \text{ for vertex } u,
+$$
+where $h_t^u \in \mathbb{R}^{d'}$ is $u$'s temporal state and $z_t^u$ plays the GRU's input. This requires a persistent correspondence of indices across snapshots: for $u \in v_t \setminus v_{t-1}$ there is no $h_{t-1}^u$ (initialize from zeros or from $z_t^u$), and for $u \in v_{t-1} \setminus v_t$ the state is frozen or discarded. The GRU update itself, with hidden state $h$ and input $x$, is
+$$
+r = \sigma(W_r [h, x] + b_r), \qquad
+\tilde{h} = \tanh\!\bigl(W [r \odot h,\, x] + b\bigr), \qquad
+z = \sigma(W_z [h, x] + b_z), \qquad
+h' = (1 - z) \odot h + z \odot \tilde{h},
+$$
+with learnable $W, W_r, W_z, b, b_r, b_z$, elementwise gates $r, z$, and $\odot$ the Hadamard product — the same equations that govern the LSTM's gated sibling in the recurrent-networks family.
+
+**DySAT's two-axis attention.** Sankar and colleagues replace the recurrence with attention on both axes: within snapshot $t$, a self-attention layer mixes $u$'s representation with those of its neighbors in $g_t$ (as in GAT); across snapshots, a second self-attention lets the current representation of $u$ attend to its own representations at earlier snapshots,
+$$
+\alpha_{t,t'}^u = \mathrm{softmax}_{t'}\!\left(\frac{(q_t^u)^\top k_{t'}^u}{\sqrt{d'}}\right), \qquad
+\bar{h}_t^u = \sum_{t'=1}^{T} \alpha_{t,t'}^u\, \bigl(W_v h_{t'}^u\bigr),
+$$
+with query/key maps $q_t^u = W_q h_t^u$, $k_{t'}^u = W_k h_{t'}^u$ and a value map $W_v$. Attention sidesteps recurrence's sequential gradient decay, but still needs the per-node alignment $h_{t'}^u$ across all $t'$.
+
+**EvolveGCN: the RNN moves into the weights.** Pareja and colleagues keep the per-snapshot graph convolution but make its weights time-dependent, $W_t^{(\ell)}$, and produce them by a recurrent update whose *hidden state is the weight matrix itself*:
+$$
+W_t^{(\ell)} = \mathrm{RNN}\bigl(W_{t-1}^{(\ell)},\, H_{t-1}^{(\ell)}\bigr),
+$$
+flattening the matrix into a vector for the GRU above. Two variants: **EvolveGCN-H** uses the previous snapshot's embeddings $H_{t-1}^{(\ell)}$ as the GRU input, so the evolution is informed by what the network just computed; **EvolveGCN-O** feeds no input, so the weights evolve as a self-contained dynamical system. The snapshot encoding then proceeds as usual,
+$$
+H_t^{(\ell)} = \sigma\!\left(\widehat{A}_t\, H_t^{(\ell-1)} W_t^{(\ell)}\right),
+$$
+and crucially nothing in these equations references a vertex of an earlier snapshot: emergence and disappearance are handled for free, which is precisely the property the per-node designs had to engineer.
+
+**ROLAND's pipeline and its evaluation.** ROLAND generalizes the recipe: at every GNN layer $\ell$, the layer's outputs at successive snapshots are node states $s_t^{(\ell)}$, updated over time by any of three rules — a GRU as above, a moving average $s_t^{(\ell)} = \frac{1}{k}\sum_{j=0}^{k-1} H_{t-j}^{(\ell)}$, or a $\Delta$-update $s_t^{(\ell)} = s_{t-1}^{(\ell)} + \lambda\,\bigl(H_t^{(\ell)} - s_{t-1}^{(\ell)}\bigr)$ with blending rate $\lambda$ — trained end-to-end by backpropagation through the update rule. Its **live-update protocol** scores the model on snapshot $g_{t+1}$ *using only the state from snapshots $\le t$*, then updates the state on $g_{t+1}$ and rolls forward; a fixed-split variant trains on early snapshots and evaluates once on later ones. Both respect causality — never train on the future of what you predict.
+
+**Tasks.** *Future-edge prediction:* score a candidate pair by the proximity of the current states, $s_\theta(u, w) = (h_T^u)^\top h_T^w$, and train with the link-prediction machinery — binary cross-entropy against negatives sampled from non-edges, evaluated by AUC / mean reciprocal rank / hits@$k$ — with the decisive temporal twist that the positives are the edges of snapshots *after* $T$. *Node evolution classification:* predict a label at the next time step from the trajectory, $\hat{y}^u_{t+1} = f_\theta(h_{\le t}^u)$, trained with a standard cross-entropy loss $\mathcal{L}(\theta)$; fraud detection and churn prediction are instances. EvolveGCN's original evaluation also included edge classification over time.
+
+## In context
+
+The branch reuses two declared neighbors from the neural-networks family: `recurrent-networks`, whose gated hidden-state machinery is the temporal integrator in everything above, and `lstm`, since the GRU that EvolveGCN's update is written in is the LSTM's streamlined sibling, and the branch's GCRN ancestor was conceived as a graph-convolutional LSTM in the first place. Its canonical task makes it *inform* `link-prediction`: future-edge prediction is link prediction with the negatives and metrics of that node, plus a temporal split. Within this group the sibling is `continuous-time-dynamic-graphs`: the two regimes trade recording fidelity for modeling cost — snapshots throw away the order and timing of events inside each window, while event streams keep both but demand online, per-event computation — and any event stream can be discretized into snapshots, a conversion that loses exactly the intra-window ordering. ROLAND's live-update protocol is best read as importing the sibling's strict-causality discipline back into the discrete world, and its empirical warning — that under honest evaluation simple recurrent updates over ordinary GNNs rival bespoke architectures — is the temporal echo of the evaluation-pitfalls result the link-prediction node carries. Classic snapshot benchmarks include the autonomous-systems topology sequence AS-733, the Bitcoin trust graphs OTC/Alpha, and the bipartite rating networks studied by DySAT.
+
+## Further reading
+
+Four defining works live in `_literature/`: EvolveGCN (pareja-2020-evolvegcn), the AAAI 2020 paper that moved the recurrence into the GNN's weights and dissolved the alignment problem; DySAT (sankar-2018-dysat), the two-axis self-attention design; ROLAND (you-2022-roland), the KDD 2022 framework that standardized hierarchical node states, live-update evaluation, and incremental training; and the GCRN paper (seo-2017-gcrn), the branch's 2017 origin point where graph convolutions first entered a recurrent cell. The field's surveys are filed at the parent `temporal-graphs` node, and the memory-based treatment of the event-stream regime — TGN, rossi-2020-tgn — lives at the family level.

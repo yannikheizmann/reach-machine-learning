@@ -1,0 +1,44 @@
+---
+id: instance-and-group-norm
+---
+# Instance and Group Normalization
+
+## What it is
+
+Two members of the normalization family built for images, both transposing batch normalization away from the batch axis and down into the channel structure of a single example. **Instance normalization** (Ulyanov, Vedaldi & Lempitsky, 2016) standardizes each channel of each example by *that channel's own statistics over the spatial positions* — per image, per channel, nothing else. It was discovered by accident, inside the style-transfer bake-off: swapping batch normalization for instance normalization in a feed-forward stylization network improved the generated images qualitatively more than any architectural tuning, and the trick became a standard ingredient of style-transfer networks. **Group normalization** (Wu & He, ECCV 2018) is the deliberate synthesis: split the channels into groups, and standardize each group by its own statistics. It exists to fix batch normalization's small-batch collapse — the error blow-up when memory limits the batch — and it does: on ImageNet with batch size 2, group normalization beats its batch-normalized counterpart by 10.6% error, and it takes the state of the art in the small-batch regimes of object detection, segmentation, and video, where batch statistics fail but per-example statistics do not.
+
+## The idea
+
+A convolutional feature map is a stack of $C$ channels, each a $H \times W$ spatial map. Batch normalization pools its statistics over the batch axis *and* all positions of the map; the per-sample variants move the pool inward. Instance normalization shrinks the pool all the way: one example, one channel, all its spatial positions. Each feature map gets recentered and rescaled to zero mean and unit variance over *itself alone*.
+
+Why should that help generate images? Ulyanov et al.'s reading: the per-channel spatial statistics of a feature map carry the *content* of the specific image — its contrast, its illumination, the "photograph" in it — while the spatial pattern of values carries the appearance. Wiping the per-image statistics wipes the instance-specific part; in a stylization network, which must map any photograph onto a fixed artistic style, that proves to be exactly the right wiping. Notably, they apply instance normalization *at both training and test time* — the per-sample statistics are always available, so unlike batch normalization there is no train/test mismatch and no running averages.
+
+Group normalization starts from a different observation: the channels are not interchangeable, but they are also not unrelated — feature maps come in families (edge detectors, texture detectors, semantic parts at several scales), and within a family their statistics are meaningfully shared. A group of channels is a statistics pool big enough to be stable yet small enough to stay example-specific. With $G$ groups of $C/G$ channels each, the two extremes of the dial are the family's other members: $G = C$ is instance normalization (each channel alone), $G = 1$ is layer normalization for images (all channels together). The design point in between is the one vision practice settled on — and because every pool lives inside one example, group normalization inherits the per-sample virtues: identical train/test behavior, batch-size independence, and transferability of pretrained weights to small-batch downstream tasks.
+
+## Formally
+
+Write the activation tensor of a convolutional layer as $x \in \mathbb{R}^{m \times C \times H \times W}$: a mini-batch of $m$ examples, $C$ channels, $H \times W$ spatial positions. Both schemes instantiate the family template (stated in full in the batch-normalization entry) with per-example pools, then apply a learned affine $(\gamma_c, \beta_c)$ per channel; both compute the *same* function at training and test time.
+
+**Instance normalization.** The pool $S$ is one channel of one example; for each example $i$ and channel $c$,
+
+$$\mu_{ic} = \frac{1}{HW}\sum_{h=1}^{H}\sum_{w=1}^{W} x_{ichw}, \qquad \sigma_{ic}^2 = \frac{1}{HW}\sum_{h,w}\left(x_{ichw} - \mu_{ic}\right)^2, \qquad y_{ic\text{-}hw} = \gamma_c\,\frac{x_{ic\text{-}hw} - \mu_{ic}}{\sqrt{\sigma_{ic}^2 + \epsilon}} + \beta_c.$$
+
+No index of the statistics touches the batch axis: inference repeats training verbatim, and the operation is well-defined for $m = 1$. The descendant that made instance statistics a *style control* is adaptive instance normalization (Huang & Belongie 2017, filed in the stylegan library): drop the affine and instead align the normalized map to a style image's statistics, $y = \sigma_s\,(x - \mu_x)/\sigma_x + \mu_s$, which turns "the statistics *are* the style" into a differentiable operation — the mechanism inside StyleGAN's style mixing.
+
+**Group normalization.** Partition the channels into $G$ groups $S_1, \dots, S_G$ of $C/G$ channels each (fixed, adjacent channels per group, chosen once). The pool is one example's group; for example $i$ and group $g$,
+
+$$\mu_{ig} = \frac{1}{(C/G)\,HW}\sum_{c \in S_g}\sum_{h,w} x_{ic\text{-}hw}, \qquad \sigma_{ig}^2 = \frac{1}{(C/G)\,HW}\sum_{c \in S_g}\sum_{h,w}\left(x_{ic\text{-}hw} - \mu_{ig}\right)^2,$$
+
+$$y_{ic\text{-}hw} = \gamma_c\,\frac{x_{ic\text{-}hw} - \mu_{i\,g(c)}}{\sqrt{\sigma_{i\,g(c)}^2 + \epsilon}} + \beta_c,$$
+
+where $g(c)$ is the group containing channel $c$. The dial closes the family: $G = C$ recovers instance normalization, $G = 1$ recovers layer normalization over images' channel-and-spatial axes, and only the *batch* member (batch normalization) is not on the dial — its pool crosses the batch axis, with the running-average machinery and the $1/m$ statistical noise that follow (the batch-normalization entry carries that analysis).
+
+**The batch-size robustness.** Batch normalization's per-batch estimator has variance $\sim 1/m$; group normalization's pool has fixed size $(C/G)\,HW$ regardless of $m$. Wu & He's measurements make the contrast concrete: ImageNet ResNet-50 error is flat across batch sizes for group normalization, while the batch-normalized model degrades sharply as the batch shrinks below $\sim 16$ and is $10.6\%$ worse at batch size $2$; at typical batch sizes the two are comparable. The practical payoff arrives where batches are forced small by memory: in COCO object detection and segmentation and Kinetics video classification, backbones pretrained with group normalization outperform their batch-normalized counterparts — and, unlike a batch-normalized backbone whose frozen running averages then mismatch fine-tuning statistics, the per-sample scheme transfers from pretraining to fine-tuning without that seam.
+
+## In context
+
+Both schemes are children of the axis taxonomy: they reuse the family skeleton with pools nested inside a single example, which is what removes the train/test mismatch and the batch-size coupling that the batch-normalization entry analyzes. Instance normalization's declared edge runs to the neural-style-transfer home in computer vision: it *informs* that field — it was discovered inside the fast-stylization bake-off, and its descendants (conditional instance normalization in the learned-style networks of Dumoulin, Shlens & Kudlur 2017, filed here; adaptive instance normalization in the stylegan entry) are standard machinery there. Group normalization's deepest relation is to its siblings: it is the compromise point on the instance/layer dial, and its batch-size robustness is the per-sample answer to the small-batch problem that batch renormalization attacks from inside the batch axis. The GAN-side survey of regularization and normalization (Li et al. 2022, filed in the family grouping) covers where these per-sample layers sit in generative practice.
+
+## Further reading
+
+The defining papers (Ulyanov et al. 2016; Wu & He, ECCV 2018) and the conditional-instance-norm style network (Dumoulin et al., ICLR 2017) live in `_literature/`; adaptive instance normalization is filed in the stylegan library.

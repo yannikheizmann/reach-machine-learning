@@ -1,0 +1,161 @@
+---
+id: label-smoothing
+---
+# Label Smoothing
+
+## What it is
+
+Label smoothing is a one-line change to how a classifier is
+trained: instead of teaching it that the correct class has
+probability 1 and every other class probability 0, teach it that
+the correct class has probability just below 1 and all classes
+together share a small slice of probability. The target
+distribution is *smoothed* — the hard one-hot is mixed with a
+uniform distribution over classes. This tiny change removes the
+impossible demand that the model be infinitely confident, and it
+reliably improves generalization and — its most celebrated
+side effect — makes the model's stated confidences honest: after
+label smoothing, a model that says "80% cat" is right about 80% of
+the time. It entered mainstream practice through the Inception-v3
+paper (Szegedy et al., 2016, filed under *GoogLeNet* — the
+Inception lineage where it was introduced) and has been a
+standard ingredient of vision training recipes ever since.
+
+## The idea
+
+Cross-entropy training with one-hot targets has a pathological
+endpoint: the loss keeps decreasing as the correct class's
+predicted probability approaches 1, so the logits — the raw,
+unnormalized scores feeding the softmax — are driven to grow
+without bound. The model is never allowed to say "this is a cat,
+with a bit of residual doubt"; it is ordered to say "this is
+*only* a cat". Two things go wrong. The model overfits the
+absolute certainty (real data contains ambiguous and mislabeled
+examples, and those now demand maximal wrongness), and the logit
+magnitudes themselves become a memorization signal — the network
+parks its capacity in logit size rather than in useful features.
+Label smoothing replaces the unachievable target with an
+achievable one: be confident, but no more than $(1-\epsilon)$
+confident. The optimum of the training loss is now a finite,
+calibrated operating point instead of a limit at infinity.
+
+## Formally
+
+Let the classifier output class probabilities via a softmax over
+$K$ classes: $\hat{y} = f_\theta(x) \in \Delta^{K-1}$ (the
+probability simplex), trained with the cross-entropy loss on
+targets $y_i$. With a **smoothing weight** $\epsilon \in [0, 1)$
+(typical: $0.1$), the label-smoothed target for an example of
+true class $k$ is the mixture
+$$y^{\mathrm{LS}} \;=\; (1 - \epsilon)\, y \;+\;
+\frac{\epsilon}{K}\, \mathbf{1},$$
+where $y$ is the one-hot vector and $\mathbf{1}$ the all-ones
+vector: probability $(1-\epsilon) + \epsilon/K$ on the true class
+and $\epsilon/K$ on each of the $K-1$ others. The loss is
+ordinary cross-entropy against this target,
+$$\mathcal{L}(\theta) \;=\;
+-\sum_{i=1}^{n} \sum_{k=1}^{K}
+y^{\mathrm{LS}}_k \log \hat{y}_k .$$
+
+**The cross-entropy effect.** The gradient of cross-entropy with
+respect to the logits $z$ is $\partial \mathcal{L}/\partial z =
+\hat{y} - y^{\mathrm{LS}}$. Under one-hot targets
+($\epsilon = 0$) this gradient never vanishes unless
+$\hat{y}$ equals $y$ *exactly* — achievable only as the logit
+gaps $z_k - z_{k'} \to +\infty$; the optimization pressure
+toward infinite logits is permanent. With smoothing, the
+optimum is the softmax output simply matching the target:
+$$\hat{y}^{\star}_k \;=\; y^{\mathrm{LS}}_k,$$
+which pins the optimal logit gap between the true class and any
+incorrect class at the finite value
+$$z^{\star}_{k} - z^{\star}_{k'} \;=\;
+\log\frac{(1-\epsilon) + \epsilon/K}{\epsilon/K} .$$
+For $\epsilon = 0.1$ and $K = 1000$ this is
+$\log 9001 \approx 9.1$ — the model is asked to separate the true
+class from every wrong class by about nine nats, a large but
+*finite* margin, instead of by an unbounded one. Formally, smoothing
+turns the **support of the targets** into the *interior* of the
+simplex, and the training objective from an unbounded chase into
+a proper minimization problem with a finite optimum; the pull
+toward ever-larger logits is replaced by a restoring force that
+activates exactly when the model becomes more confident than the
+target allows. This is the same mechanism as explicitly
+penalizing confident output distributions (Pereyra, Tucker,
+Chorowski, Kaiser, and Hinton, 2017): an entropy penalty
+$-\tau\, H(\hat y)$ added to the one-hot loss reproduces a
+soft-target optimum for matched $\epsilon(\tau)$ — the Lagrangian
+and the constrained view of one constraint.
+
+**Calibration.** Because the trained optimum sits at finite
+confidence, the model's predicted probabilities concentrate in
+the same range as real accuracies: a smoothed network's
+"90%" predictions are correct roughly 90% of the time, and
+standard calibration measures (expected calibration error) drop,
+even as accuracy improves slightly. The one-hot-trained
+baseline, in contrast, is systematically overconfident — its
+probabilities encode *training-set certainty*, not evidence.
+
+**The knowledge-distillation interplay.** *Knowledge
+Distillation* (in the compression-and-serving branch) trains a
+student against the teacher's softmax outputs — soft targets
+carrying *dark knowledge*: the ranking and relative
+similarities of the non-target classes ("this 3 is mostly a 3,
+but more a 5 than an 8"). Müller, Kornblith, and Hinton (2019)
+analyzed what smoothing does to that information, and the
+finding is a warning: uniform smoothing *overwrites* the dark
+knowledge — all non-target classes receive exactly $\epsilon/K$,
+erasing their ordering. Two consequences follow. First, a
+teacher trained with label smoothing distills *worse*: its
+non-target logits no longer rank the confusable classes, and
+students distilled from smoothed teachers underperform. Second,
+the penultimate-layer representation changes character: smoothed
+networks pull each class's examples into a tight, roughly
+equidistant cluster (the finite logit-gap optimum leaves no
+gradient pressure to spread them), which is partly why
+calibration improves — but the clustering also destroys the
+inter-class geometry that distillation transfers. Label
+smoothing and distillation are two members of one family — both
+train against soft targets — and their interaction must be
+managed, not assumed benign.
+
+**Noise robustness.** A one-hot target asserts that the label is
+certainly, infinitely right. Smoothing asserts it is right with
+probability $(1-\epsilon) + \epsilon/K$ — which is exactly the
+right prior when a fraction of training labels are wrong.
+Lukasik, Bhojanapalli, Menon, and Kumar (2020) verified the
+exchangeability: label smoothing behaves like implicit
+correction of label noise, and adding smoothing is a cheap,
+effective mitigation in noisy-label regimes (where the
+*Focal Loss* node's machinery competes on the noise side).
+
+## In context
+
+Label smoothing reuses the cross-entropy machinery unchanged —
+it is a target modification, not a loss modification (its
+declared `reuses` edge to *Cross-Entropy Loss*) — and it belongs
+to the soft-target lineage together with knowledge distillation
+(its `same-family` edge). It is essentially free at train time
+(one line), stacks with every other regularizer, and is a
+standard component of modern vision recipes — including the
+ViT-era training studies that map the interplay of
+augmentation, weight decay, and smoothing. Its costs are the
+ones the distillation analysis exposed: it caps useful
+confidence (it should not be used when a task genuinely needs
+extreme probabilities, e.g. some detection pipelines), it erases
+inter-class similarity information, and it weakens a model as a
+distillation teacher. What it teaches, more generally, is that
+*targets are part of the hypothesis*: the zero-one labeling
+convention is itself an inductive-bias choice, and smoothing is
+the observation that the convention was never statistically
+honest.
+
+## Further reading
+
+The defining works live in `_literature/`: the deep empirical
+analysis and the distillation interaction (Müller, Kornblith,
+and Hinton, 2019), the confidence-penalty view (Pereyra et al.,
+2017), and the label-noise study (Lukasik et al., 2020). The
+introducing paper — Szegedy et al.'s Inception-v3 work — is
+filed under *GoogLeNet* (key `szegedy-2016-rethinking`), and
+Hinton et al.'s distillation paper with *Self-Distillation
+Methods* (`hinton-2015-distilling`).

@@ -1,0 +1,122 @@
+---
+id: gradient-free-optimization
+---
+# Gradient-Free Optimization
+
+## What it is
+
+Machine learning is optimization: find the parameter settings that make
+a loss small. Nearly all of modern training does this by following the
+gradient — the arrow that points in the direction of steepest local
+improvement — and the whole sibling branch of this family is about
+doing that well. This branch is about what to do when that arrow is
+missing, lies, or leads somewhere useless. Gradient-free (equivalently
+*derivative-free* or *black-box*) optimization is the family of
+algorithms that improve a candidate solution using **only evaluations
+of the objective function**: propose candidates, compare the numbers
+that come back, keep what works, discard what does not. No derivatives
+are computed, none are approximated by backpropagation, and the method
+never needs to look inside the thing it is optimizing. Its four main
+members, covered by the children of this node, are simulated annealing
+(a physics-inspired single-candidate search), evolution strategies
+(populations of perturbed candidates), CMA-ES (a population method
+that additionally *learns the shape of the landscape* — the strongest
+black-box optimizer in low-to-mid dimension), and neuroevolution
+(evolution applied to the weights, and even the wiring, of neural
+networks).
+
+## The idea
+
+Following a gradient presumes three things: the objective is
+differentiable, the derivative can actually be computed, and the
+local slope is a trustworthy guide. Each presumption fails in its own
+characteristic way, and each failure mode motivates this family.
+
+**Unavailable.** The reward of a reinforcement-learning episode comes
+from a simulator or the real world, not from a differentiable formula.
+Validation accuracy changes only when the model's discrete predictions
+flip. The objective may live over a discrete or combinatorial space —
+a graph layout, a sequence of moves, a choice of architecture. A human
+gives a preference; nobody can write its derivative.
+
+**Unreliable.** Even when a gradient *can* be estimated, the estimate
+may be biased (differentiating through a sampling step incorrectly) or
+so noisy that a step "downhill" is as likely to go up. Optimization
+through non-differentiable operations — ties, piecewise functions,
+discrete choices — produces gradients that are wrong, not just
+noisy.
+
+**Unwise.** On rugged, deceptive landscapes the local slope points at
+the nearest basin, and the nearest basin may be a poor one. A method
+that can *deliberately* move uphill sometimes can escape traps that
+gradient descent cannot.
+
+The shared principle of every method in this branch is **comparison
+instead of differentiation**: extract a direction of improvement from
+the *ranking* of a handful of evaluated candidates. This is a trade.
+What is given up: the enormous information a full gradient carries
+(one number per parameter, all at once) — so gradient-free methods
+need many more function evaluations to move the same distance, and in
+high dimension they suffer badly. What is gained: no differentiability
+assumptions at all, evaluation by any scalar-feedback oracle, and —
+because candidate evaluations are independent — embarrassingly easy
+parallelism: a thousand workers can evaluate a thousand candidates
+simultaneously, with no gradient graph, no data pipeline, and only a
+few bytes of communication each.
+
+What belongs here, beyond the children: the math-programming side of
+derivative-free optimization (trust-region model building around
+sampled points, pattern and coordinate search), which shares the
+evaluation-only oracle but adds local surrogate models; random and
+grid search; and Bayesian optimization, which spends its evaluations
+on a probabilistic model of the objective — the last two live under
+hyperparameter optimization in the practice branch, where evaluation
+budgets are tiny. What does not belong: anything that differentiates
+the objective, however approximately — that is the gradient-based
+branch next door.
+
+## In context
+
+Structurally, this node declares two relations beyond its family. It
+**reuses** the empirical-risk-minimization objective: nothing about
+being gradient-free changes *what* is minimized — the same training
+loss, the same data — only the estimator of the descent direction
+changes. And it **asks** the question that the no-free-lunch theorem
+answers: since these methods assume nothing about the objective's
+shape, is any one of them universally better than the others? The
+theorem's answer — no, not without problem structure — is the honest
+boundary of this whole branch: gradient-free methods win exactly
+where a gradient's assumptions break, and lose to gradient descent
+wherever those assumptions hold.
+
+Within the branch, the children are comparable variations on the
+comparison-not-differentiation principle. Simulated annealing is the
+minimalist: one candidate, one temperature-controlled willingness to
+accept worse solutions, borrowed from statistical physics. Evolution
+strategies scale it up: a population of perturbations whose weighted
+average *is* a direction estimate — and the modern "OpenAI-ES" form
+makes that estimator explicit, turning the method into a
+gradient-descent look-alike that never differentiates. CMA-ES is the
+maximalist: it learns a full covariance matrix — an ellipsoidal
+metric of the landscape — which is why it dominates low-to-mid
+dimensional black-box problems and why its cost grows too fast for
+millions of parameters. Neuroevolution applies the same machinery to
+neural networks, at three levels: weights only (where it competes with
+the evolution-strategies child directly), wiring (topology), and the
+learning configuration itself (population-based training, in the
+practice branch). Two neighboring ideas round out the map: the
+Metropolis acceptance rule that simulated annealing borrows is the
+engine of the Markov-chain-Monte-Carlo family in probabilistic ML, and
+the score-function identity that modern evolution strategies reuse is
+the same identity that powers policy-gradient methods in
+reinforcement learning — the declared edges from the children lead
+to both.
+
+## Further reading
+
+The branch library holds the field-level surveys of derivative-free
+optimization: the review of algorithms and software by Rios and
+Sahinidis, the Acta Numerica survey by Larson, Menickelly and Wild,
+and the two standard monographs (Conn, Scheinberg and Vicente; Audet
+and Hare). The defining works of each child live in the children's
+own `_literature/` folders.

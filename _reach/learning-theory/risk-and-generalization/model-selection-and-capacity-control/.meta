@@ -1,0 +1,61 @@
+---
+id: model-selection-and-capacity-control
+---
+# Model Selection and Structural Risk Minimization
+
+## What it is
+
+Model selection is the problem of choosing the model's complexity — which family, which architecture, which regularization strength — *using the data*, rather than committing in advance. It is the decision node of this whole branch: capacity must be controlled (overfitting otherwise), but the right amount of capacity depends on the unknown problem, so the dial must be set empirically. **Structural risk minimization (SRM)** is Vapnik's principled answer: order the candidate families from simple to complex and select the one with the best *provably guaranteed* risk, by minimizing training error plus the theory's own complexity penalty. Its statistical cousins — AIC, BIC, and their penalized-criterion family — estimate the same future risk with different asymptotic arguments, and cross-validation estimates it directly by hiding data from the training procedure.
+
+## The idea
+
+Every guard against overfitting eventually produces a tunable dial: a penalty weight $\lambda$, a tree depth, a network width, a number of features. Naively, one would turn the dial by looking at training error — but training error *always* prefers more capacity, so that criterion selects the most overfittable model by construction. The selection decision is itself a learning decision, subject to the same overfitting risk it is meant to prevent (selecting the best of many models by noisy validation scores already overfits the validation scores — a point with its own practical literature).
+
+So the honest question becomes: how can one estimate *future* error when the future cannot be observed? Three families of answers, and the branch's story is that they are variations on one theme — *pay for capacity out of the data's own budget*:
+
+1. **Estimate the risk analytically.** Vapnik's route: the uniform-convergence theory supplies an explicit capacity penalty; choose the family minimizing training error + penalty. This is structural risk minimization. Akaike's route (AIC): correct the training likelihood for the optimism of fit, costing two units per parameter. Schwarz's route (BIC): approximate the Bayesian evidence, costing $\log n$ per parameter.
+2. **Estimate the risk by simulation of the future.** Cross-validation: hide part of the data from training, fit on the rest, and score on the hidden part — a laboratory sample of "new cases." Its home is the practice branch; here it enters as the empirical estimate of the very quantity SRM bounds analytically.
+3. **Make the dial continuous and trust stability.** Modern practice: gradient-based training with early stopping on a validation signal, or fully Bayesian model averaging rather than selection.
+
+The classical result that knits the families together is Stone's 1977 theorem: leave-one-out cross-validation is *asymptotically equivalent* to AIC — two completely different-looking criteria (simulated future, analytic correction) select the same models in the limit. The classical warning that keeps honesty in the picture is Shao's 1993 counterexample: that same leave-one-out CV is *inconsistent* for selecting the simplest predictive-best linear model — consistency requires holding out a growing fraction of the data. Selection criteria disagree in principled ways, because they answer subtly different questions: optimal *prediction* (AIC, CV) versus recovery of the *true* model (BIC, consistent CV).
+
+## Formally
+
+Keep the encyclopedia's notation: data $D = \{(x_i, y_i)\}_{i=1}^n$ i.i.d. from an unknown $\mathcal{D}$, empirical risk $\hat{R}$, risk $R$, capacity of a hypothesis family $\mathcal{H}$ (the *Model Capacity* node). A **model selection procedure** is a data-dependent choice among candidate families; write the candidates as a list $\{\mathcal{H}_k\}$, each with its own ERM solution $\hat{\theta}_k$.
+
+**The naive criterion fails.** Choosing $k$ by minimal training error $\hat{R}(\hat{\theta}_k)$ selects maximal capacity: if $\mathcal{H}_k \subseteq \mathcal{H}_{k'}$ then $\hat{R}(\hat{\theta}_{k'}) \leq \hat{R}(\hat{\theta}_k)$ — nesting makes training error monotone in capacity, while true risk is not. Any valid criterion must therefore subtract an estimate of the *optimism* of the training score, and the capacity term is exactly that.
+
+**Structural risk minimization (Vapnik).** Fix a **nested structure**: a sequence of hypothesis spaces
+$$\mathcal{H}_1 \;\subset\; \mathcal{H}_2 \;\subset\; \cdots \;\subset\; \mathcal{H}_K,$$
+each of finite capacity $d_k = \operatorname{capacity}(\mathcal{H}_k)$, with $d_k$ increasing (polynomials by degree; trees by depth; weight balls by radius $r$ — the same nested families as the regularization node's equivalence). The VC theory guarantees, uniformly within each $\mathcal{H}_k$, that with probability at least $1 - \delta$:
+$$R(h) \;\leq\; \hat{R}(h) + \varepsilon(n, d_k, \delta)
+\qquad \text{for all } h \in \mathcal{H}_k,$$
+with $\varepsilon(n, d_k, \delta) \sim \sqrt{(d_k \log n + \log(1/\delta))/n}$. **SRM selects the element of the structure minimizing the guaranteed bound**:
+$$k^{*} \;=\; \arg\min_{k}\; \min_{h \in \mathcal{H}_k}\; \Bigl[\hat{R}(h) + \varepsilon(n, d_k, \delta)\Bigr].$$
+Read as a penalty criterion: minimize empirical risk plus a complexity penalty $\varepsilon(n, d_k, \delta)$ that *decreases in $n$ and increases in capacity* — data buys the right to complexity. As $n \to \infty$, SRM over a universal nested structure is consistent: the selected model's risk converges to the Bayes risk $R^{*}$, repairing exactly the failure mode of raw ERM (which, unregularized over too-rich families, memorizes). SRM is thus regularization *derived from the uniform-bound theory* rather than imported from inverse problems — the two nodes meet at the same nested-family picture. Vapnik's monograph on estimation of dependences (filed below) is SRM's founding home.
+
+**Penalized criteria: the statistical selection family.** For parametric models with $k$ parameters fitted by likelihood, the same idea — training score plus capacity penalty — yields the classical criteria:
+
+- **AIC** (Akaike's information criterion, 1973, filed below): select the model minimizing
+  $$\mathrm{AIC} \;=\; -2\,(\text{maximized log-likelihood}) \;+\; 2k.$$
+  The penalty $2k$ is an asymptotically unbiased correction of the training likelihood's *optimism*: the fitted likelihood overstates expected out-of-sample log-likelihood by about one unit per estimated parameter. AIC targets **optimal prediction**: it (asymptotically) selects the model with minimal expected KL-divergence to the truth, even when no candidate is true — but it is *not consistent* for recovering a true fixed-dimensional model (with a true model in the list, AIC keeps overfitting with probability bounded away from zero).
+- **BIC** (Schwarz, 1978 — filed with the probabilistic-ML branch's marginal-likelihood node, which owns its Bayesian derivation): select the model minimizing
+  $$\mathrm{BIC} \;=\; -2\,(\text{maximized log-likelihood}) \;+\; k \log n.$$
+  BIC is (up to constants) $-2 \log$ of an asymptotic approximation to the **marginal likelihood** — the Bayesian evidence for a model, integrated over its parameters — and it is the data-side face of Bayesian model comparison. Its heavier penalty makes it **consistent** for selecting the true smallest model when one exists, at the price of worse prediction when all candidates are approximations. The AIC/BIC contrast is not a contradiction but a fork: optimal prediction versus true-model recovery.
+- **Related penalized forms:** Mallows' $C_p$ (AIC's least-squares twin), the MDL principle's description-length penalties (Rissanen's MDL, in the family library and its own branch — the same $\lambda$-dial with an information-theoretic price tag), and Vapnik's $\varepsilon$ above — each charges complexity differently, but all charge it.
+
+**Cross-validation: risk estimated by a simulated future.** Split the data: fit on a training part, score on a held-out part; the held-out average loss is an (almost) unbiased estimate of the risk of a model trained on $n - |V|$ points. The practice — K-fold, leave-one-out, nested schemes — has its home in the *Cross-Validation* node of the practice branch, and this node records the theory's verdicts on it:
+
+- **Stone's equivalence (1977, filed below):** leave-one-out CV is asymptotically equivalent to AIC — the simulated-future estimate and the analytic correction agree in the large-sample limit.
+- **Shao's inconsistency warning (1993, filed below):** leave-one-out CV, and with it AIC and $C_p$, is asymptotically *inconsistent* for model *selection* in linear regression: the probability of selecting the best predictive model does not converge to 1, because holding out one point barely penalizes extra parameters. Consistency is restored only when the fraction of data held out for validation grows with $n$ — a "shocking" reversal of the leave-one-out intuition, and the formal reason K-fold with small K is not automatically safe for selection.
+- The general trade: CV is assumption-light and uniformly applicable but spends data and carries its own variance (especially leave-one-out's high variance at the selection stage); penalized criteria are cheap and stable but lean on asymptotic or distributional arguments.
+
+**What SRM, AIC/BIC, and CV share.** All three subtract from the observable training score an estimate of the optimism that searching over a family injects — the data-dependent part of the estimation error of the ERM node. SRM prices it with the uniform-convergence theory (distribution-free, capacity-based); AIC/BIC price it with likelihood asymptotics (per parameter, plus $\log n$ or not); CV measures it directly. The no-free-lunch backdrop explains why any of this is necessary: with no a priori ranking of families, selection must be empirical or theory-priced, never free.
+
+## In context
+
+This node is the decision procedure of the branch: the overfitting diagnosis and the capacity analysis terminate here in an actual choice among models. It descends from Vapnik's structural risk minimization (the 1982 monograph below, and *The Nature of Statistical Learning Theory* in the family library) and, in parallel, from the statistical model-selection line of Akaike (1973), Schwarz (1978 — filed with the marginal-likelihood node, whose Bayesian derivation it approximates) and Stone's CV-equivalence result. Downstream, the modern practice of hyperparameter optimization — grid, random, Bayesian search over learning rates, depths, and penalty weights — is model selection industrialized (the practice branch's hyperparameter-optimization family), and early stopping on a validation signal is its streaming variant. The MDL branch of this family gives the information-theoretic pricing of the same dial; the probabilistic-ML branch gives the evidence-based averaging alternative to selection; and the ensembles branch gives the cleverest dodge — keep several models and combine them.
+
+## Further reading
+
+The defining works live in `_literature/`: Vapnik's SRM monograph, Akaike's 1973 paper, Stone's CV–AIC equivalence, and Shao's inconsistency analysis. Schwarz's BIC paper is filed with the marginal-likelihood node, Rissanen's MDL with its own branch.

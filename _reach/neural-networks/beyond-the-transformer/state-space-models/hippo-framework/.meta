@@ -1,0 +1,205 @@
+---
+id: hippo-framework
+---
+# The HiPPO Framework
+
+## What it is
+
+HiPPO — **High-order Polynomial Projection Operators**, Gu, Dao, Ermon,
+Rudra and Ré, 2020 (filed with the S4 entry's library) — is the
+mathematical answer to the question every recurrent model faces and
+none before it could even pose precisely: *what should a fixed-size
+memory of the past contain?* A state of $N$ numbers summarizes a
+history that may be thousands of steps long; something must be
+sacrificed, and the sacrifice should be principled. HiPPO's answer:
+the state should hold the coefficients of the **best polynomial
+approximation of the entire input history so far**, computed
+*online* — and the framework proves that for a whole family of
+weightings of the past (how much each time scale matters), this
+online optimal projection is computed by a **linear differential
+equation**: the ideal fixed-size memory is a linear state-space
+system, with matrices that the chosen measure prescribes in closed
+form. This one theorem is the mathematical foundation of S4 (whose
+initialization it supplies), of Mamba (which inherits it), and of the
+broader claim of the state-space family that a linear recurrence can
+be a *provably good* memory rather than a learned guess.
+
+## The idea
+
+Take the input signal $u(\cdot)$ observed so far — the whole history
+from time $0$ up to now, $t$. Any fixed-size summary must compress it;
+polynomial approximation is the classical way to compress functions:
+project $u$ onto the first $N$ elements of an orthogonal basis, and
+keep the coefficients. Two ingredients make this a *memory rule*
+rather than a one-shot fit.
+
+First, the basis must be indexed by *the present*: the approximation
+should describe $u$ as seen from time $t$ — recent values fine-grained,
+ancient values coarse. That is what an orthogonal basis over the
+window $[0, t]$ provides (scaled so the window is always $[0, 1]$: the
+scaled-Legendre "LegS" case below), and it is why the polynomial lens
+beats a sliding buffer: the degree budget automatically spends itself
+on the recent past at high resolution while keeping a smoothed outline
+of the distant past, at every $t$ simultaneously.
+
+Second, the projection must be **online and exact**: when one more
+time step elapses, the best coefficients must update *without
+refitting*. Here is the surprising core of HiPPO: for the classical
+measures on the past, the optimal coefficients evolve by themselves
+according to a *linear* ODE driven by the current input,
+
+$$
+\frac{d}{dt} c(t) \;=\; A(t)\, c(t) + B(t)\, u(t),
+$$
+
+with $A, B$ explicit matrices determined by the measure. The proof
+mechanism is the three-term recurrence of orthogonal polynomials (the
+backbone of Szegő's classical theory, in `_literature/` here): when
+the window slides or stretches, each basis element deforms into a
+fixed linear combination of its neighbors, and orthogonality converts
+that deformation into explicit $A, B$ entries. The ideal memory is
+therefore not just *describable* as a linear state-space system — it
+*is* one, and the framework hands over its matrices. The founding
+paper's table covers a family of measures (translated Legendre for a
+sliding window, Chebyshev- and Jacobi-like for past-weighted
+variants); the one that became the family's engine is the scaled
+Legendre (LegS), because its uniform-over-time measure gives
+timescale invariance — the memory generalizes across sampling rates,
+which is why SSMs took to audio and irregular signals so naturally.
+
+The lineage matters: the same polynomial-compression idea had
+already appeared, derived independently from least-squares
+functional approximation, as the **Legendre Memory Unit** (Voelker,
+Kajic and Eliasmith, 2019, in `_literature/` here) — HiPPO's
+contribution is the *framework* (the measure-indexed operator family,
+the closed-form recurrences, and above all the demonstration that
+these matrices, dropped into a modern deep architecture, produce a
+trainable long-range memory).
+
+## Formally
+
+Notation follows the state-space literature (a stated departure from
+the project's generic table): $u(t) \in \mathbb{R}$ is the scalar
+input signal, $x(t) \in \mathbb{R}^N$ the state, and the basis
+coefficients $c(t) \in \mathbb{R}^N$.
+
+**The online projection problem.** Fix a family of probability
+measures $\mu^{(t)}$ on $[0, t]$ (one per present time $t$).
+The target is the coefficient vector
+
+$$
+c_k(t) \;=\; \sqrt{2k+1}\int_0^{t} P_k\!\Bigl(\frac{2s}{t} - 1\Bigr)
+\, u(s)\; d\mu^{(t)}(s), \qquad k = 0, \dots, N-1,
+$$
+
+of the projection of $u\big|_{[0,t]}$ onto the first $N$ (scaled)
+Legendre polynomials $P_0, P_1, \dots$ — i.e. the unique degree-$(N{-}1)$
+polynomial least-squares summary of the history under measure
+$\mu^{(t)}$. Different $\mu^{(t)}$ give different notions of "the
+relevant past".
+
+**The LegS operator.** For the scaled-uniform measure
+$d\mu^{(t)}(s) = \tfrac{1}{t} ds$ — every instant of the past equally
+weighted, however long ago — the coefficients provably satisfy a
+linear ODE with the HiPPO-LegS matrices (up to the paper's sign
+conventions, as in the S4 entry):
+
+$$
+A_{nk} \;=\; -\begin{cases}
+(2n+1)^{1/2}\,(2k+1)^{1/2} & n > k,\\[2pt]
+2n+1 & n = k,\\[2pt]
+0 & n < k,
+\end{cases}
+\qquad
+B_n \;=\; (2n+1)^{1/2},
+$$
+
+$$
+\frac{d}{dt} c(t) \;=\; \tfrac{1}{t}\, A\, c(t) \;+\;
+\tfrac{1}{t}\, B\, u(t).
+$$
+
+(Two structural facts to read off. $A$ is lower-triangular with
+negative diagonal — its eigenvalues lie in $[-1, 0)$, so old
+contributions decay smoothly and *no* mode grows: the memory
+compresses rather than accumulates, and gradients through the
+unrolled system stay bounded — the architectural answer to
+vanishing-and-exploding gradients that the sibling entries cite. And
+the $\tfrac{1}{t}$ rescaling is the timescale invariance made
+visible: the operator describes the *shape* of the history, whatever
+its length — change $t$ and the same summary applies to the stretched
+signal.)
+
+**The family.** The translated measure $\mu^{(t)} =
+\mathbf{1}[s \ge t-\theta]\, ds$ (a sliding window of length
+$\theta$) gives the LegT operator — a differentiablized sliding
+window; other measures give Chebyshev- and Jacobi-weighted variants
+and the delay-lag operators of the paper's table. All are derived by
+the same mechanism: expand the basis' time-deformation in the
+orthogonal-polynomial recurrence relations, and collect terms. The
+classical theory behind that mechanism — orthogonal polynomials
+generated by three-term recurrences, their Christoffel–Darboux
+structure, the measure-invariance of the recurrence coefficients —
+is Szegő's monograph (1939, in `_literature/`), which HiPPO
+effectively imports into representation learning.
+
+**From operator to architecture.** The ODE above is already a linear
+state-space system in the family's sense: discretize it (bilinear or
+zero-order-hold, exactly as the @s4 entry develops) and the memory
+*is* a discrete linear recurrence with HiPPO-initialized $(\bar A,
+\bar B)$ and learned readout $C$. The LSSL paper (2021, filed with
+this family's library) took that step literally — HiPPO matrices as
+the layer, end-to-end trained — and S4 made it scale by restructuring
+$A$ into diagonal-plus-low-rank (S4D later diagonal-only) while
+keeping the HiPPO spectrum; @mamba then made the $(\bar B, \bar C,
+\bar\Delta)$ input-dependent, with the HiPPO-initialized diagonal
+$A$ surviving as the substrate. The measure-weighting story also
+explains what selectivity buys and what it gives up: LegS weights
+every past instant *equally by design*, which is optimal for summary
+tasks and hopeless for content-based recall — the selective
+successor's write gate is exactly a learned, input-dependent rejection
+of the uniform measure.
+
+**What the guarantees are.** The approximation guarantee is the
+projection's: the degree-$(N{-}1)$ polynomial summary is the
+best-ranked-$N$ summary of the history in the $L_2(\mu^{(t)})$ sense,
+with error controlled by the decay of $u$'s Legendre coefficients
+(smooth pasts compress well; the framework's own bounds and the S4
+paper's theory connect this to the long-range benchmark wins). The
+memory guarantee is the operator's: an $O(1/N)$-scaled, provably
+decay-stable linear system — never an unrolled recurrent guess whose
+internal behavior must be learned from scratch. That is the precise
+content of "memory by construction instead of by learning".
+
+## In context
+
+Within this family HiPPO is the mathematical ancestor the two
+architecture children cite: @s4 inherits its matrices (the `informs`
+edge — the structured parameterization is built around the HiPPO
+operator), and @mamba inherits its initialization under the selective
+rewrite (the second `informs` edge). The sibling parallel-scan entry
+is the *computational* complement: HiPPO prescribes what the state
+should hold, the scan computes its evolution in parallel. Across the
+graph, the idea is the control-theory branch of the beyond-transformer
+program: where the linear-recurrent-models group re-derived
+well-conditioned recurrences from RNN practice (and where the
+Legendre Memory Unit first made polynomial compression a neural
+component — the LMU, in `_literature/` here, is the kinship link),
+HiPPO derived it from an optimality question — and the
+hybrid-architectures group's interleaved attention layers are the
+acknowledgment of what a fixed polynomial summary cannot do:
+content-based retrieval of a *specific* earlier token. The theory
+filed here — the founding paper with the S4 entry, the LMU and the
+classical orthogonal-polynomial monograph locally — is the complete
+mathematical backbone of the family's "principled memory" claim.
+
+## Further reading
+
+The founding paper (Gu et al., 2020) is filed with the @s4 entry's
+library; this node's `_literature/` carries the independent ancestor
+(Voelker, Kajic and Eliasmith's Legendre Memory Units, 2019) and the
+classical mathematical foundation (Szegő's *Orthogonal Polynomials*,
+1939). The LSSL paper (2021) that first turned the operator into a
+learnable layer, and the survey of the family (Lv et al., 2025), are
+filed with this family's group library; S4D's diagonalization of the
+operator is filed with the @s4 entry.

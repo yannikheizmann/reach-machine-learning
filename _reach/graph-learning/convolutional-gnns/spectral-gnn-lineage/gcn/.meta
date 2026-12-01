@@ -1,0 +1,53 @@
+---
+id: gcn
+---
+# GCN
+
+## What it is
+
+GCN — the Graph Convolutional Network of Kipf and Welling (2017) — is the model that made graph neural networks usable by everyone, by reducing "convolution on a graph" to something you can state in one line: **every vertex replaces its features by a weighted average of its own and its neighbors' features, then applies a learned linear map, and the network repeats this for two or three layers.** The exact layer update is
+$$H' = \sigma\bigl(\tilde{D}^{-1/2} \tilde{A} \tilde{D}^{-1/2}\, H\, W\bigr),$$
+where $\tilde{A}$ is the adjacency matrix with a self-loop added to every vertex, $\tilde{D}$ its degree matrix, $H$ the current vertex features, $W$ learned weights, $\sigma$ a nonlinearity. GCN arrived as the first-order simplification of the spectral filter machinery of ChebNet — and turned out to be a pure spatial operation: gather your neighborhood, average it, transform it. That averaging-with-weights form became the default GNN layer, the "hello world" of the field, against which nearly every later architecture is measured.
+
+## The idea
+
+The derivation starts where ChebNet starts: a filter on a graph signal should be a function of the normalized Laplacian's eigenvalues. ChebNet constrained that function to a degree-$K$ Chebyshev polynomial. Kipf and Welling's move was ruthless truncation: **set $K = 1$** — each vertex mixes only with its immediate neighbors. Working through the algebra (below), the degree-1 filter collapses to a combination of the identity and one fixed smoothing operator $\Delta^{-1/2} A \Delta^{-1/2}$, with the two remaining constants constrained to a single learned weight per layer. The result is mathematically a **low-pass graph filter**: each application lets through the smooth, low-frequency components of the signal — the parts where adjacent vertices agree — and damps the rest. Stack layers and you smooth repeatedly.
+
+Two fixes turned this into the layer at the top. First, the smoothing operator's eigenvalues run up to $2$; adding the identity matrix (as the truncation dictates) pushes eigenvalues up to $3$, and stacking such layers explodes activations and gradients. The **renormalization trick**: instead of adding a separate identity, add a self-loop to the adjacency itself, $\tilde{A} = A + I$, and renormalize by the new degrees $\tilde{D}$. The spectrum stays inside $[-1, 1]$, deep stacks stay stable, and — the quiet bonus — "myself plus my neighbors" is exactly the neighborhood a message passer wants anyway. Second, the interpretation flipped: once the layer reads $\tilde{D}^{-1/2}\tilde{A}\tilde{D}^{-1/2} H W$, no eigenvalue is in sight. Each vertex's update is a fixed-weight average of a closed neighborhood. The spectral theory explains *why those weights* (they are the best first-order approximation of a spectral filter, and low-pass smoothing matches the homophily of the benchmark graphs); the *implementation* is spatial message passing.
+
+The **translation-invariance metaphor** and its limits. On images, a convolution reuses one filter at every position — invariance to translation. GCN's analog: the same $W$ and the *same fixed mixing weights* $1/\sqrt{\tilde d_i \tilde d_j}$ are applied at every vertex, independent of any vertex's identity, position, or features — the layer commutes with any relabeling of the graph, which is the only invariance a graph has to offer. The metaphor's limits are exactly where the successors live: the mixing weights are *not learned*, so every neighbor of a vertex contributes with a weight fixed in advance by degrees alone — no attention, no per-edge model (GAT fixes this); the operator is a *fixed* low-pass filter, so no graph-adaptive or high-pass component is expressible (the polynomial-filter revival fixes this); and the averaging smooths *every* layer, so depth destroys information (over-smoothing). Also, one full-batch matrix multiply by $\tilde{A}$ per layer means the entire graph participates in every training step — the transductive bottleneck that GraphSAGE and the scaling literature attacked.
+
+## Formally
+
+**Setting.** Undirected graph $g = (v, E, A)$ with $|v|$ vertices, adjacency $A$, degree matrix $\Delta = \mathrm{diag}(d_1, \dots, d_{|v|})$, symmetric normalized Laplacian $\mathcal{L} = I - \Delta^{-1/2} A \Delta^{-1/2}$ ($\Delta$ is used for degrees because $D$ is reserved for the dataset; the one departure below is the *renormalized* degree matrix $\tilde D$, which keeps the symbol the GCN literature itself established). Input features $X \in \mathbb{R}^{|v| \times d}$; hidden states $H^{(0)} = X$.
+
+**Step 1 — truncate ChebNet to first order.** ChebNet's filter is $\sum_{k=0}^{K} \theta_k T_k(\tilde\lambda)$ with $\tilde\lambda = 2\lambda/\lambda_{\max} - 1 \in [-1,1]$. Set $K = 1$ and free the parameter $\lambda_{\max}$, approximating $\lambda_{\max} \approx 2$, so $\tilde\lambda \approx \lambda - 1$. Then $T_0(\tilde\lambda) = 1$ and $T_1(\tilde\lambda) = \tilde\lambda \approx \lambda - 1$, giving
+$$g_\theta(\lambda) \;\approx\; \theta_0 + \theta_1 (\lambda - 1) \;=\; (\theta_0 - \theta_1) + \theta_1 \lambda,$$
+a linear function of the Laplacian eigenvalue: the filter operator is
+$$g_\theta(\mathcal{L}) \;\approx\; (\theta_0 - \theta_1)\, I + \theta_1 \mathcal{L} \;=\; (\theta_0 - \theta_1)\, I - \theta_1 \Delta^{-1/2} A \Delta^{-1/2}.$$
+
+**Step 2 — one parameter per layer.** Constrain $\theta_0 = -\theta_1 = \theta$:
+$$g_\theta(\mathcal{L}) \;\approx\; \theta\, \bigl(I + \Delta^{-1/2} A \Delta^{-1/2}\bigr).$$
+Repeated multiplication by a matrix whose spectrum reaches $3$ is numerically explosive; instead of scaling the filter, Kipf and Welling apply the **renormalization trick**, replacing the operator by its graph-normalized counterpart:
+$$I + \Delta^{-1/2} A \Delta^{-1/2} \;\;\longrightarrow\;\; \tilde{D}^{-1/2} \tilde{A} \tilde{D}^{-1/2}, \qquad \tilde{A} = A + I, \qquad \tilde{D} = \mathrm{diag}(\tilde d_i),\ \ \tilde d_i = d_i + 1.$$
+Both sides act on the same closed neighborhood (self plus neighbors), but the renormalized operator's eigenvalues live in $[-1, 1]$, so stacking is stable.
+
+**The layer and the network.** With $\sigma$ a nonlinearity (ReLU) and per-layer weights $W^{(\ell)}$:
+$$\boxed{\; H^{(\ell+1)} \;=\; \sigma\bigl(\tilde{D}^{-1/2} \tilde{A} \tilde{D}^{-1/2}\, H^{(\ell)}\, W^{(\ell)}\bigr), \qquad H^{(0)} = X \;}$$
+For semi-supervised node classification with $c$ classes, a two-layer GCN computes
+$$\hat{Y} = \mathrm{softmax}\bigl(\tilde{D}^{-1/2} \tilde{A} \tilde{D}^{-1/2}\, \sigma\bigl(\tilde{D}^{-1/2} \tilde{A} \tilde{D}^{-1/2} X W^{(0)}\bigr) W^{(1)}\bigr),$$
+trained with cross-entropy loss evaluated **only on the labeled vertices** $\mathcal{V}_L \subseteq v$:
+$$\mathcal{L}(\theta) = -\sum_{i \in \mathcal{V}_L} \sum_{k=1}^{c} y_{ik} \log \hat{Y}_{ik}.$$
+The unlabeled vertices still participate — their features are smoothed into their neighbors' representations — which is exactly how the graph structure acts as a semi-supervised regularizer.
+
+**The message-passing reading.** Row $i$ of the update is
+$$h_i^{(\ell+1)} = \sigma\biggl(W^{(\ell)} \sum_{j \in \tilde{\mathcal{N}}(i)} c_{ij}\, h_j^{(\ell)}\biggr), \qquad c_{ij} = \frac{1}{\sqrt{\tilde d_i \tilde d_j}},$$
+where $\tilde{\mathcal{N}}(i) = \mathcal{N}(i) \cup \{i\}$ is the self-augmented neighborhood and the $c_{ij}$ are **fixed, unlearned constants**. This is a message-passing layer whose aggregation is *degree-normalized summation* — averaging that counts a neighbor less the more popular it is. It exposes at a glance what GCN can and cannot do: the weights $c_{ij}$ ignore the vertices' *content* entirely; the aggregation being (normalized) summation, it is not injective on multisets, so GCN sits strictly below GIN in expressive power; and every layer being the same low-pass smoother, the $L$-layer network is (per the SGC analysis) essentially a fixed $L$-hop smoother followed by a linear classifier — accurate on homophilic benchmarks, blind on graphs where neighbors disagree (heterophily) or where different frequencies matter.
+
+## In context
+
+GCN directly extends ChebNet — formally it *is* the $K{=}1$ ChebNet with two constants constrained into one weight and the renormalization applied — and that derivation is this family's version of the classic "the complicated thing was really the simple thing all along." As a message passer it was instantly folded into the MPNN framework, and every spatial successor positions itself against its fixed averaging: GAT makes the $c_{ij}$ learned and content-dependent, GIN trades the averaging for injective summation, GraphSAGE replaces the full neighborhood with a sample for inductive, scalable training. The analyses of what GCN really computes — smoothing plus linear classification (SGC, Wu and colleagues, ICML 2019), the over-smoothing that caps it at two-to-four layers (Li and colleagues, AAAI 2018, and the *Over-smoothing* node), and the deep-GCN rescues via initial residuals and identity mapping (GCNII, Chen and colleagues, ICML 2020) — are filed in this node's `_literature/`. Its costs shaped whole research programs: the full-batch Laplacian multiply begat the sampling and partitioning schemes of *Scaling GCN Beyond Full Graphs*, and the original formulation's dependence on one fixed graph made the transductive-vs-inductive distinction urgent. The defining paper (Kipf and Welling, ICLR 2017) lives in the graph-learning family's shared `_literature/`.
+
+## Further reading
+
+The defining paper (Kipf and Welling, 2017) lives in the family `_literature/`; the analysis-and-extension line — SGC, the deeper-insights study, GCNII — lives in this node's `_literature/`.

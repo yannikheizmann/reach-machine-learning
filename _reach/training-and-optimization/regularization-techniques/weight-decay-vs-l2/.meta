@@ -1,0 +1,173 @@
+---
+id: weight-decay-vs-l2
+---
+# Weight Decay versus L2 Regularization
+
+## What it is
+
+The most common regularizer in deep learning is phrased in two
+ways that sound identical and are not. **L2 regularization** adds
+a penalty term $\tfrac{\lambda}{2}\lVert\theta\rVert_2^2$ to the
+loss, so that every gradient step is pushed against the weights'
+growth. **Weight decay** instead multiplies the weights by a
+slightly-smaller-than-one factor after every update,
+shrinking them multiplicatively — $\theta \leftarrow
+(1-\eta\lambda)\,\theta$ — regardless of what the loss says. For
+plain stochastic gradient descent the two are *exactly
+equivalent*: the penalty's gradient just is the multiplicative
+shrinkage. But under **adaptive optimizers** like Adam, which
+rescale each coordinate's update by its own gradient-history
+statistics, the penalty form gets mangled — the decay strength
+silently becomes different for every parameter — while the
+multiplicative form survives intact. The AdamW optimizer
+(Loshchilov and Hutter, 2019, filed in the training-and-
+optimization family library) exists to make exactly this
+correction, and this node is the full analysis: why the
+distinction appears, why the multiplicative form is the right
+one for modern networks, and what decay really does to a
+normalized network.
+
+## The idea
+
+The two formulations embody two different philosophies of what
+regularization is. The L2 penalty says: *the loss itself should
+prefer small weights* — which is the classical statistical
+view, a Gaussian prior over parameters whose mode is at zero
+(the MAP/Tikhonov reading carried by the *Regularization as
+Capacity Control* node; Krogh and Hertz's 1992 analysis is filed
+there). Weight decay says: *the training dynamics should
+shrink weights* — whatever the loss's opinion, the optimizer
+pulls the parameters home by a fixed fraction per step. When the
+optimization is plain gradient descent these opinions coincide,
+because the penalty enters the update only through its gradient.
+The moment the update rule is no longer plain gradient descent —
+because a second-moment estimator rescales each coordinate, as in
+Adam — the two opinions diverge: the penalty's gradient gets
+rescaled along with everything else, while the multiplicative
+shrinkage is applied where no rescaling can touch it. The
+practical upshot discovered by Loshchilov and Hutter: "Adam with
+L2 penalty" is a different, worse algorithm than "Adam with
+weight decay", and the difference is visible in generalization
+across essentially every workload. Deeper still, in networks
+with normalization layers the multiplicative view turns out to
+be the honest description of what decay does: because such
+networks cannot see the *scale* of their weights at all, decay
+is not a complexity penalty — it is a speed control on training.
+
+## Formally
+
+**The classical equivalence (plain SGD).** L2-regularized
+training minimizes
+$$\mathcal{L}(\theta) \;=\; \hat{R}(\theta) +
+\frac{\lambda}{2}\,\lVert\theta\rVert_2^2,$$
+with $\hat{R}$ the empirical risk and $\lambda \geq 0$ the decay
+strength. The gradient is $g_t + \lambda\theta_t$ (with $g_t =
+\nabla\hat{R}(\theta_t)$ the minibatch gradient), and plain SGD
+with step size $\eta$ gives
+$$\theta_{t+1} \;=\; \theta_t - \eta\,(g_t + \lambda\theta_t)
+\;=\; (1 - \eta\lambda)\,\theta_t - \eta\, g_t .$$
+The right-hand side is *weight decay* verbatim: multiply by
+$(1-\eta\lambda)$, then descend. So for SGD, "decay in the loss"
+and "decay in the update" produce the same iterates — the
+identities that make the two phrases interchangeable, and the
+reason the confusion went unnoticed for two decades.
+
+**The divergence under Adam.** Adam (see the *Adam and AdamW*
+node for its full definition) rescales each coordinate $j$ by an
+estimate of its gradient's typical magnitude, updating with
+$\hat m_t / (\sqrt{\hat v_t} + \epsilon)$ — where $m_t$ is a
+running average of gradients $g_t$ and $v_t$ of squared
+gradients. Fold the penalty into the gradient, as "Adam + L2"
+does, and two things go wrong. First, the decay term
+$\lambda\theta_t$ is now divided by $\sqrt{\hat v_{t,j}}$ like
+everything else: the *effective* decay strength of coordinate
+$j$ is $\lambda/\sqrt{\hat v_{t,j}}$, which varies across
+coordinates and drifts over training — weights with large noisy
+gradient histories decay less than the formula says, and the
+penalty also contaminates the moment estimates $m_t, v_t$
+themselves (the running averages now average
+$g_t + \lambda\theta_t$). Second, and structurally, the decay
+strength becomes coupled to the loss's gradient scale, so the
+hyperparameters $\eta$ and $\lambda$ stop being independent
+dials: changing the learning rate silently changes what the
+regularization does. **AdamW** decouples them by applying the
+decay outside the adaptive machinery:
+$$\theta_{t+1} \;=\; (1 - \eta\lambda)\,\theta_t \;-\;
+\eta\,\frac{\hat m_t}{\sqrt{\hat v_t} + \epsilon},$$
+restoring a uniform, gradient-statistics-independent shrinkage
+with strength $\eta\lambda$. Empirically this improves
+generalization across vision and language workloads and, as a
+bonus, makes the optimal $\lambda$ transferable across learning
+rates. One bookkeeping note for practice: decay is applied to
+weights but conventionally *not* to biases and normalization
+parameters — those have no scale-invariance to exploit (below)
+and shrinking them only cripples the network.
+
+**The scale-invariance argument.** Why is the multiplicative
+form the "true" one for modern networks? Because of
+normalization. A layer preceded by batch or layer normalization
+is invariant to rescaling its incoming weights: for any $c > 0$,
+the network's function satisfies
+$$f(x;\, c\,W) \;=\; f(x;\, W),$$
+since the normalization immediately divides out the scale factor
+(the *Batch Normalization* node; Hoffer, Hubara, and Soudry's
+scale-invariance analysis is filed there). The loss landscape
+over $W$ is therefore constant along each radial ray — the
+gradient is perpendicular to $W$, and the loss depends only on
+$W$'s *direction*. In this regime the classical reading of decay
+as a prior on parameter size is hollow: no value of
+$\lVert W\rVert$ is intrinsically simpler. What the shrinkage
+changes is *how fast training moves*: the angular (function-space)
+speed of an SGD step scales like the effective learning rate
+$\eta_{\mathrm{eff}} \propto \eta / \lVert W\rVert^2$, so as decay
+pulls $\lVert W\rVert$ down multiplicatively, $\eta_{\mathrm{eff}}$
+*grows* over training. In a normalized network, weight decay is
+not (only) a complexity penalty: it is an implicit **learning-rate
+warm-up schedule**, and it also keeps the distance from
+initialization bounded — the mechanisms analysis
+(Zhang, Wang, Xu, and Grosse, 2018) decomposes decay's benefit
+along exactly these lines: an effective-LR schedule via scale
+invariance, a control of distance traveled, and only thirdly the
+classical capacity-restriction effect. The interplay also has
+pitfalls: decay and gradient noise push the weight norm toward an
+equilibrium that shrinks as $\lambda$ grows and grows with the
+step size — scaling like $\sqrt{\eta/\lambda}$ in the
+scale-invariant analyses (Zhang et al., 2018; Xie, Xu, Zhang,
+Sato, and Sugiyama, 2021) — so the two hyperparameters are not
+independent even in the decoupled form: the equilibrium radius,
+not the nominal decay rate, is what training actually
+experiences.
+
+## In context
+
+The penalty-versus-decay distinction is a special case of the
+general theme that *where a regularizer enters the training
+procedure matters* — the *Regularization as Capacity Control*
+node frames both as explicit capacity control, but the update
+rule is part of the procedure too, and it is where this node
+lives. The AdamW optimizer is the consumer of this analysis
+(declared `informs` edge; the optimizer node treats the decoupled
+update as its design), and batch normalization is what makes the
+distinction bite (declared `informs` edge; scale invariance is
+the property the whole story rests on). Follow-ups and refinements
+live in `_literature/`: the mechanisms decomposition (Zhang et
+al., 2018), per-parameter adaptive decay (Nakamura and Hong's
+AdaDecay, 2019), and the gradient-norm pitfalls analysis (Xie
+et al., 2021). Competing frames: the classical Gaussian-prior
+reading of $\ell_2$ (filed with the learning-theory branch)
+remains correct for *unnormalized* models — linear regression
+first and foremost — and the honest summary is that "weight decay
+versus L2" is not a dispute about statistics but about which
+object the optimizer actually regularizes: the loss's weights or
+the trajectory's weights.
+
+## Further reading
+
+The defining paper — Loshchilov and Hutter's decoupled weight
+decay (2019) — is filed in the training-and-optimization family
+library (`loshchilov-2019-adamw`). The analysis in `_literature/`
+covers the three-mechanisms decomposition (Zhang et al., 2018),
+adaptive decay rates (Nakamura and Hong, 2019), and the
+equilibrium-norm pitfalls (Xie et al., 2021); Krogh and Hertz's
+classic weight-decay theory and Tikhonov's regularization are
+filed under *Regularization as Capacity Control*.

@@ -1,0 +1,59 @@
+---
+id: parsing-and-coreference
+---
+# Parsing and Coreference
+
+## What it is
+
+Parsing recovers the syntactic structure of a sentence — either the nested phrase structure of a constituency grammar ("the cat" is a noun phrase inside "sat on the mat"'s verb phrase) or the dependency links that connect each word to its head (which word modifies which). Coreference recovery answers a different "hidden structure" question: which expressions in a discourse refer to the same entity — that "she", "the minister", and "Dr. Anja Weber" all denote one person. Both tasks turn flat text into graphs and trees that downstream reasoning (relation extraction, question answering over documents, summarization that must not contradict itself) needs; both were the pride of classical NLP; and both are the case studies for what happened to explicit linguistic structure in the deep era: the models that answer and generate best no longer build these trees at all, having internalized whatever structure they use.
+
+## The idea
+
+**Constituency parsing** asks for the full phrase-structure tree, and the classical solution is dynamic programming over all binary trees: a probabilistic context-free grammar (PCFG) scores each production rule, and the CKY chart algorithm fills a table of best parses for every substring — cubic in sentence length. The great classical result (Klein and Manning) was that a carefully *unlexicalized* PCFG — no word identities in the rules, just phrasal categories with fine-grained splits — could rival parsers that memorized how every verb behaves, by encoding the right linguistic distinctions (what kind of subject, what kind of clause) into the symbol inventory.
+
+**Dependency parsing** asks for a simpler object — for every word, its head — and admits a much faster classical solution: *transition-based* parsing reads the sentence left to right with a shift–reduce automaton (a stack, a buffer, arcs built so far), and a learned classifier chooses the next action at every state. Neural transition-based parsing (Chen and Manning; then BiLSTM feature versions — Kiperwasser and Goldberg) replaced the hand-designed feature templates of the classifier with learned representations and made parsers both faster and multilingual, which is why the *Universal Dependencies* annotation scheme made dependency parsing the world's shared parsing format.
+
+**Coreference** decomposes into: find the *mentions* (noun phrases, names, pronouns — a sequence-labeling problem, the sibling node's machinery), then decide which mentions *cluster together*. The classical system (Soon, Ng and Lim) turned clustering into classification: for each anaphoric pair, a feature vector (string match, number/gender agreement, distance in sentences and words, syntactic constraints) and a logistic decision "do these corefer?", then transitive closure builds the clusters. Later work rebuilt the decision as mention-ranking (each mention votes for its best antecedent) or as direct clustering; the deterministic *multi-sieve* system (a cascade from exact-match to looser rules) showed how far carefully engineered precision-first passes get. The hard linguistic facts that no model may ignore: binding-theory constraints on pronouns ("herself" needs a feminine antecedent), and the cataphoric and split-antecedent cases that break pairwise assumptions.
+
+## Formally
+
+**Probabilistic constituency parsing.** A PCFG with nonterminals $\mathcal{N}$ and productions $A \to \beta$ with probabilities $q(A \to \beta)$ defines a joint $p(x, t) = \prod_{A \to \beta \in t} q(A \to \beta)$ over a sentence $x$ and its trees $t$. Parsing is the max-product search
+
+$$
+t^*(x) \;=\; \arg\max_{t \in T(x)} \prod_{A \to \beta \in t} q(A \to \beta),
+$$
+
+solved exactly by the CKY chart recursion over substring spans $[i, j]$: $\mathrm{score}[i, j, A] = \max_{k, B, C} \; q(A \to B\, C) \cdot \mathrm{score}[i, k, B] \cdot \mathrm{score}[k, j, C]$ — $O(n^3 |\mathcal{N}|^3)$ for a sentence of $n$ words, and structurally the same max-product recursion as the Viterbi algorithm of the sequence-labeling node, one dimension higher (spans over positions rather than labels over positions). Fine-grained rule splitting (Klein and Manning's move) expands $\mathcal{N}$ with latent subcategories, the grammar retrained by EM — the honest mechanism behind "unlexicalized parsers work".
+
+**Neural transition-based dependency parsing.** Maintain a parser configuration $c = (s, b, A)$ — stack, buffer, arc set; actions $\mathrm{SHIFT}$, $\mathrm{ARC}_{\mathrm{left}}$, $\mathrm{ARC}_{\mathrm{right}}$; an action sequence maps $x$ to a dependency tree. A scorer reads the configuration through the top stack/buffer words (embeddings, then BiLSTM states of the whole sentence in the modern form),
+
+$$
+a^*(c) \;=\; \arg\max_{a \in \mathcal{A}(c)} \; f_\theta(\mathrm{features}(c))_a,
+$$
+
+executes greedily, and the whole thing trains with cross-entropy on gold action sequences (oracle transitions) — a structured prediction made tractable by choosing a *deterministic* search (greedy, or beam) instead of exact decoding; errors here are transition errors, and beam search with exploration is the classical repair.
+
+**Coreference as pairwise classification.** With mentions $m_1, \dots, m_M$ in reading order, Soon's model scores each anaphoric candidate pair $(m_j, m_i)$, $j < i$, with features $\phi$:
+
+$$
+p(\mathrm{coref} \mid m_j, m_i) \;=\; \sigma\big( w^{\!\top} \phi(m_j, m_i) \big),
+$$
+
+linked by a transitive-closure heuristic: cluster $m_j$ with $m_i$ iff coreference is predicted and $m_i$ is the *nearest* such antecedent; training pairs are extracted from gold clusters with the same nearest-antecedent convention. The mention-ranking repair replaces the local binary decision with a per-mention argmax over candidate antecedents (including a "start new cluster" option), so links compete globally.
+
+**Coreference evaluation.** The metrics differ instructively. **MUC** counts the links (partitions minus one) that must be added/removed to turn predicted into gold clustering — link-based, it undercredits singleton merges. **B$^3$** is mention-based: with $\text{sys}(m)$, $\text{gold}(m)$ the predicted and gold clusters containing mention $m$,
+
+$$
+P_{B^3} \;=\; \frac{1}{M} \sum_{m} \frac{|\text{sys}(m) \cap \text{gold}(m)|}{|\text{sys}(m)|}, \qquad
+R_{B^3} \;=\; \frac{1}{M} \sum_{m} \frac{|\text{sys}(m) \cap \text{gold}(m)|}{|\text{gold}(m)|},
+$$
+
+so a mention is credited fractionally for how well its two clusters overlap. **CEAF** aligns clusters one-to-one before scoring. The CoNLL-2011/2012 convention reports the mean of MUC, B$^3$, and CEAF$_{F_1}$ — three nonequivalent views of the same clustering, because what "correct coreference" means is genuinely metric-dependent (OntoNotes-era $F_1$ sat in the 60s; modern encoders reach the low 70s; the metric triad, not a single number, is the honest report).
+
+## In context
+
+Both tasks are structured prediction in the sense of the learning-paradigms family (the declared edges record the inheritance: chart recursion as Viterbi's span form, transition parsing as classification-driven search), and both consumed the representation history in miniature: hand-crafted features and generative grammars (1990s), discriminative feature engineering (2000s), neural features (2014–2016), then pretrained encoders. Downstream, coreference was the flagship task of the "wizard" era of reading comprehension — the Stanford coreference system, and the OntoNotes corpus that standardized its evaluation, fed open-domain QA and multi-document summarization pipelines. The honest modern status: in the LLM era almost nobody emits explicit trees — generation and answering models use whatever implicit syntax they learned — but the tasks did not die: they moved into evaluation (does the model's *generated* text keep pronoun references consistent?), into multilingual documentation (Universal Dependencies), and into the probabilistic-ml family's continued use of parsing as the canonical structured-prediction exemplar.
+
+## Further reading
+
+The defining works live in `_literature/`: Klein and Manning's unlexicalized parser, the neural transition parsers, Soon and colleagues' coreference classifier, the multi-sieve system, and the MUC scoring scheme that defined coreference evaluation.

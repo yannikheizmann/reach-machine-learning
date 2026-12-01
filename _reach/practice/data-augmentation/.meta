@@ -1,0 +1,31 @@
+---
+id: data-augmentation
+---
+# Data Augmentation
+
+## What it is
+
+A supervised learner wants more labeled data; labeling is expensive. **Data augmentation** is the loophole: take the examples you already have and *manufacture* new ones by transforming them in ways that provably keep the label — flip the image and it is still a cat; slow the audio down and those are still the same words; paraphrase the sentence and it still complains about the hotel. Every transformed copy is a fresh training example that cost nothing to label, because the transformation itself declares what the label must be. In modern practice this is the **cheapest regularizer** available: expanding the training distribution by construction rather than by collection, and the first line of defense against overfitting in every deep-learning pipeline.
+
+The mechanism is worth stating precisely even in this grouping node: ordinary training says "fit these points"; augmentation says "fit this *region* around each point" — the region swept out by all label-preserving transforms. The model is no longer allowed to be confident everywhere except exactly at the training data; it must be right across the whole region, which is a much harder, much better-conditioned problem.
+
+## The idea
+
+Augmentation is not merely "more data" — it is a **statement about which variations do not matter**. Declaring that horizontal flips are allowed is a claim: left-facing and right-facing cats carry the same label. That claim is *knowledge about the task*, injected into training for free, and it makes augmentation a stronger and more informative regularizer than generic capacity control: instead of "prefer simple functions", it says "prefer functions invariant to these specific, task-chosen perturbations". This *invariance view* is the organizing principle of the whole family — and its failure mode: when the declared invariance is false (a vertical flip turns a 6 into a 9; a hue shift erases the color cue that defined the class), augmentation becomes label noise injected at scale, and the model learns falsehoods confidently. The art is choosing transforms whose invariance is real, and calibrating their strength: too weak and the model memorizes, too strong and the labels no longer survive the transform. The optimal strength depends on model size, dataset size and training length — a hyperparameter in its own right, increasingly set by learned policies rather than hand-tuned menus.
+
+The children split the field by modality, because what "label-preserving" means is entirely domain-specific — plus one modality-agnostic child that operates on the examples themselves:
+
+- **Image Augmentation** — the geometric and photometric menu (flips, crops, color jitter, masking) and the learned-policy line (AutoAugment, RandAugment). The oldest and most developed branch; the standard component of every vision pipeline.
+- **MixUp and CutMix** — a different idea entirely: instead of transforming one example, *combine two* — blend inputs and labels convexly (mixup) or swap rectangular regions (CutMix). This extends beyond invariance to a smoothness prior *between* examples, and it works on any modality with vectorial inputs.
+- **Text Augmentation** — the hard case: text meaning is discrete and fragile, so tiny edits can flip a label; back-translation, rule-based edits, and LLM paraphrasing.
+- **Audio Augmentation** — time stretching, pitch shifting, noise mixing, and SpecAugment's spectrogram masking, the transform that carried speech recognition to state-of-the-art WER without any architecture change.
+
+What belongs here, and why: any intervention that *expands the training distribution by construction from existing labeled data* belongs; collecting genuinely new data (the dataset-construction family), synthesizing data from generative models trained on the task distribution (the foundation-models family's synthetic-data concerns), and semi-supervised learning over unlabeled data are adjacent but distinct — though the boundary is porous, and the modern LLM-paraphrase default for text is exactly the synthetic-data idea wearing an augmentation costume.
+
+## In context
+
+Augmentation is regularization by another route — a prior on the hypothesis space expressed as a data distribution — and in deep-learning practice it is often the *dominant* regularizer, which is why this family declares its kinship with the training-and-optimization family's regularization nodes rather than living under them: augmentation belongs to the data side of the craft. Its history runs from Simard, Steinkraus and Platt's elastic distortions for document analysis (simard-2003-best, the founding modern reference) through the learned policies of the AutoML era to the modality-specific menus below. Its consumers reach far beyond supervised training: consistency-based semi-supervised learning is *built* from augmentations (the perturbation defines the consistency target), and contrastive self-supervised learning is extraordinarily sensitive to the augmentation menu — the composition of transforms, more than the loss, determines what the representation learns. Surveys of the field are filed below: Shorten and Khoshgoftaar for images (shorten-2019-survey), Iwana and Uchida for time series (iwana-2021-empirical), Feng et al. for NLP (filed under *Text Augmentation*).
+
+## Further reading
+
+The anchors live in `_literature/`: Simard, Steinkraus and Platt's *Best Practices for Convolutional Neural Networks Applied to Visual Document Analysis* (simard-2003-best), the paper that established elastic-distortion augmentation; Shorten and Khoshgoftaar's *A Survey on Image Data Augmentation for Deep Learning* (shorten-2019-survey); and Iwana and Uchida's *An Empirical Survey of Data Augmentation for Time Series Classification* (iwana-2021-empirical), the cross-modality perspective. The mixup paper (zhang-2018-mixup) is filed in the family library one level up.

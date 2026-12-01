@@ -1,0 +1,199 @@
+---
+id: dense-prediction-metrics
+---
+# Dense Prediction Metrics
+
+## What it is
+
+Dense-prediction metrics are the scoring rules for models that
+answer at *every pixel* rather than once per image: semantic
+segmentation (one class label per pixel), instance segmentation
+(one mask per object), object detection (a box plus a class plus a
+confidence), and panoptic segmentation (everything at once, with
+each pixel assigned to both a class and a segment). Because the
+answers are spatial sets — masks, boxes, regions — the metrics are
+built on one core quantity, the **intersection over union**, and on
+precision–recall sweeps over it. This entry covers IoU and Dice,
+pixel accuracy versus mean-class accuracy, the mAP family used in
+detection, the panoptic quality PQ, and the contrast between
+region-based and boundary-based measures.
+
+## The idea
+
+Judging a mask, a box, or a region is judging two sets: what the
+model said, and what is actually there. The natural score is how
+much the sets overlap relative to how much territory they jointly
+cover — intersection over union. One number in $[0,1]$: 1 means
+perfect agreement, 0.5 means half right, 0 means total
+disagreement. Nearly everything in this entry is IoU wearing a
+different costume: averaged over classes for semantic
+segmentation (mIoU), used as the *matching rule* for detection
+(a predicted box counts as a hit only if it overlaps a true box
+enough), swept over thresholds to reward better-localized boxes
+(AP@[.5:.95]), or generalized to whole-object matching for
+panoptic quality.
+
+The second recurring tension is **class imbalance**. In a typical
+image, background and large classes cover most of the pixels;
+small objects cover almost none. A naive score that counts correct
+pixels rewards a model that nails the background and botches every
+small object — which is why segmentation reports mean *per class*
+rather than *per pixel*.
+
+The third design choice is what a "miss" is: a detection metric
+must decide both how well a box must overlap to count (the IoU
+threshold) and how to trade missing objects (recall errors)
+against hallucinated ones (precision errors) as the confidence
+threshold sweeps — hence the precision–recall curve underlies every
+detection metric.
+
+## Formally
+
+Let a prediction be a set $A$ (mask or box pixels) and ground
+truth a set $B$.
+
+**IoU (Jaccard index).**
+
+$$
+\mathrm{IoU}(A, B) \;=\; \frac{|A \cap B|}{|A \cup B|}.
+$$
+
+**Dice.** The Sørensen–Dice coefficient moves the cardinalities
+from the union to the average of the two sets:
+
+$$
+\mathrm{Dice}(A, B) \;=\; \frac{2\,|A \cap B|}{|A| + |B|},
+$$
+
+and the two are strictly related by
+$\mathrm{Dice} = \frac{2\,\mathrm{IoU}}{1 + \mathrm{IoU}}$, so
+they rank predictions identically and differ only in how they
+spread the same information over $[0,1]$ (Dice is always the
+larger). Dice earned its popularity as a *training* objective: its
+soft form — plug in per-pixel class probabilities instead of a
+hard set — is directly differentiable and optimizes overlap
+directly, which is how the volumetric segmentation networks of the
+U-Net lineage were trained (Milletari, Navab, and Ahmadi's V-Net,
+2016).
+
+**Pixel accuracy vs. mean-class accuracy.** With per-class
+correct-pixel counts $c_k$ (pixels predicted class $k$ that truly
+are class $k$), true-class totals $t_k = |B_k|$, and $C$ classes,
+
+$$
+\text{pixel acc} = \frac{\sum_{k=1}^{C} c_k}{\sum_{k=1}^{C} t_k},
+\qquad
+\text{mean-class acc} = \frac{1}{C}\sum_{k=1}^{C} \frac{c_k}{t_k}.
+$$
+
+Pixel accuracy is dominated by big classes; mean-class accuracy
+counts the rare class as much as the background. The standard
+segmentation compromise is **mIoU**: compute
+$\mathrm{IoU}(A_k, B_k)$ per class and average over classes — the
+per-class view of IoU with the same imbalance correction.
+
+**Detection mAP.** A detection is $(\text{box}, \text{class},
+\text{confidence})$. Fix an IoU threshold $t$ (e.g. 0.5) and a
+class. Match predictions to ground-truth objects greedily by
+descending confidence, allowing each ground truth at most one
+match, counting a prediction as a true positive if its best
+remaining ground-truth overlap satisfies
+$\mathrm{IoU} \ge t$ and as a false positive otherwise. Sweeping
+the confidence threshold from 1 down to 0 produces a
+precision–recall curve: at each recall level $r$, the precision
+$P(r)$ is the fraction of emitted predictions that are true
+positives. Average precision summarizes the curve by its area —
+PASCAL VOC's protocol interpolated over 11 equally spaced recall
+levels, COCO's over all 101 levels $r \in \{0, 0.01, \dots, 1\}$:
+
+$$
+\mathrm{AP}_t \;=\; \sum_{r \in \{0, 0.01, \dots, 1\}}
+  \big(P(r) - P(r + 0.01)\big)\, P(r),
+\qquad
+\mathrm{mAP} = \frac{1}{K}\sum_{k=1}^{K} \mathrm{AP}^{(k)}.
+$$
+
+Because a fixed threshold is lenient to sloppy boxes, COCO
+averages over ten of them — **AP@[.5:.95]** is the mean of
+$\mathrm{AP}_t$ over $t \in \{0.5, 0.55, \dots, 0.95\}$, so a
+detector is rewarded for *localization quality*, not just for
+finding the object somewhere in the neighborhood. The final
+"mean" over classes weights every class equally — small classes
+with few instances count as much as cars and persons — a
+deliberate choice that shapes what detector research optimizes.
+
+**Panoptic quality (PQ).** Panoptic segmentation assigns every
+pixel to a segment with a class, treating "things" (countable
+objects) and "stuff" (amorphous regions) uniformly. Predicted
+segments and ground-truth segments are matched *uniquely*: a pair
+$(p, g)$ counts as a match only if
+$\mathrm{IoU}(p, g) > 0.5$, and each ground-truth segment matches
+at most one prediction. With the matched pairs forming $TP$, the
+unmatched predictions $FP$, and the unmatched ground truths $FN$,
+
+$$
+\mathrm{PQ} \;=\;
+\frac{\sum_{(p, g) \in TP} \mathrm{IoU}(p, g)}
+     {|TP| + \tfrac{1}{2}|FP| + \tfrac{1}{2}|FN|}.
+$$
+
+The formula splits exactly into two interpretable factors — the
+**recognition-quality split** of Kirillov, He, and Ravi:
+
+$$
+\mathrm{PQ} \;=\; \underbrace{\frac{\sum_{(p,g) \in TP}\mathrm{IoU}(p,g)}{|TP|}}_{\text{SQ: segmentation quality}}
+\;\times\;
+\underbrace{\frac{|TP|}{|TP| + \tfrac{1}{2}|FP| + \tfrac{1}{2}|FN|}}_{\text{RQ: recognition quality}},
+$$
+
+where SQ is the mean IoU over matched segments (how faithfully the
+matched segments were delineated) and RQ is the F1 score of the
+segment-matching itself (how many segments were found, at all, and
+how many were hallucinated). PQ can be read without the split, but
+the split is what makes failure analysis possible: a model with
+high SQ and low RQ delineates well but misses or hallucinates
+objects; the reverse profile finds the objects but draws them
+sloppily.
+
+**Boundary vs. region.** All the set-overlap measures above are
+*region* metrics — they integrate over areas — and areas hide
+boundaries: on a large object, a one-pixel-wide band of boundary
+error is a rounding error, while on a one-pixel-wide object it is
+everything. Region IoU therefore saturates for large objects and
+cannot distinguish a sharp mask from a slightly fuzzy one. The
+boundary family instead compares the *boundary pixels* of
+prediction and ground truth, classifying a predicted boundary pixel
+as correct if a true boundary pixel lies within a distance
+tolerance $\theta$ and computing precision, recall, and F-score
+over boundary pixels — the classic boundary F-measure. The modern
+refinement, Boundary IoU (Cheng, Girshick, Dollár, Berg, and
+Kirillov, 2021), computes plain IoU on the regions within distance
+$\theta$ of each contour, which keeps the clean semantics of
+intersection-over-union while remaining sensitive to boundary
+error at all object scales, and yields boundary-sensitive
+companions to the standard protocols (Boundary AP, Boundary PQ).
+
+## In context
+
+These metrics are the scoreboard of the dense-prediction
+architectures: fully-convolutional networks and the U-Net lineage
+live and die by mIoU and Dice, the detection families by
+mAP@[.5:.95], and the panoptic architectures by PQ — the declared
+edges to the segmentation and object-detection application entries
+record that dependence. The Dice entry doubles as a bridge to the
+loss-functions branch: the soft-Dice *training objective* is this
+evaluation metric made differentiable, one of the clearest cases
+of a metric migrating into the objective. Within this
+evaluation-metrics family, the dense-prediction node extends the
+classification metrics: mAP is literally the average-precision
+instrument of the classification subtree (the PR sweep, AP@k)
+lifted to boxes by the IoU matching rule, and mean-class accuracy
+is the imbalance correction that the confusion-matrix entry makes
+general. The boundary-versus-region contrast, finally, is a small
+instance of the whole family's theme — every metric answers a
+specific "what does better mean", and IoU's answer has a known
+blind spot exactly where human perception is most sensitive.
+
+## Further reading
+
+The defining works live in `_literature/`.

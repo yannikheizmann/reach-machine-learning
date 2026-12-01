@@ -1,0 +1,183 @@
+---
+id: shampoo
+---
+# Shampoo
+
+## What it is
+
+Shampoo (Gupta, Koren and Singer, 2018) is AdaGrad promoted from
+scalars to matrices. AdaGrad tracks one running sum of squared
+gradients per parameter and divides each coordinate's update by its
+square root — a *diagonal* preconditioner estimated online. Shampoo
+instead keeps one running *matrix* of gradient second moments per
+dimension of each parameter tensor: for a weight matrix, one
+statistic for its rows and one for its columns. The update whitens
+the gradient from both sides, using matrix square roots of these
+statistics — fourth roots, since each side contributes half the
+whitening — producing a preconditioner that sees the correlation
+structure of the gradients, not just their per-coordinate scales,
+at a per-step cost comparable to Adam. The name is the method's
+self-description: wash the gradient, from every direction at once.
+
+## The idea
+
+Full-matrix AdaGrad — precondition with the inverse square root of
+the accumulated gradient outer product — is the theoretically
+ideal adaptive method for convex problems, and is hopeless in
+practice: the outer product is a $d \times d$ matrix. Shampoo's
+observation is that parameters are not unstructured bags of $d$
+coordinates; they come as tensors, and a tensor has one *mode* per
+dimension. For a weight matrix $W \in \mathbb{R}^{m \times n}$, the
+accumulated gradient statistic $\sum G G^{\top}$ (how gradients
+covary across rows) is only $m \times m$, and $\sum G^{\top} G$
+(columns) only $n \times n$ — small objects the optimizer can
+actually afford. Precondition the gradient on the left with a root
+of the first and on the right with a root of the second, and the
+combined effect on each entry mimics full-matrix whitening: the
+two half-normalizations, one per mode, multiply to the one
+inverse-square-root normalization AdaGrad applies on scalars.
+That is where the quarter powers come from — the whitening budget
+of $-1/2$ total power is split symmetrically across the two sides.
+
+Because the statistics are just sums of gradient moments — the same
+raw material AdaGrad and Adam already accumulate — Shampoo needs no
+probabilistic model, no Hessian, no Fisher: it is pure
+"curvature-like information from the gradient stream," which is
+both its strength (no assumptions, works on any loss) and the
+handle its critics grab (what it estimates is closer to the
+*empirical* Fisher than to true curvature — the distinction the
+natural-gradient node develops).
+
+## Formally
+
+Fix one layer's weight matrix $W \in \mathbb{R}^{m \times n}$ with
+stochastic gradient $G_t = \nabla_W \mathcal{L}(\theta_t)$
+(minibatch estimate), and let $\eta$ be the learning rate. Plain
+AdaGrad for comparison, on a single coordinate $j$: accumulate
+$V_{t,j} = \sum_{s \le t} G_{s,j}^2 + \epsilon$ and update
+$W_{t+1,j} = W_{t,j} - \eta\, G_{t,j} / \sqrt{V_{t,j}}$ — inverse
+square root of a squared-gradient sum.
+
+**Shampoo's statistics.** Accumulate one second-moment matrix per
+mode of the tensor — for a matrix, two:
+
+$$L_t \;=\; \sum_{s \le t} G_s G_s^{\top} + \epsilon I_m
+\;\in\; \mathbb{R}^{m \times m},
+\qquad
+R_t \;=\; \sum_{s \le t} G_s^{\top} G_s + \epsilon I_n
+\;\in\; \mathbb{R}^{n \times n},$$
+
+with the $\epsilon I$ damping keeping the roots well-defined
+(the same role $\epsilon$ plays in AdaGrad). Each statistic
+contracts the gradient over all modes but one: $L_t$ says how
+gradient mass correlates across output rows, $R_t$ across input
+columns.
+
+**The update.** The Shampoo step is
+
+$$W_{t+1} \;=\; W_t \;-\; \eta\;
+L_t^{-1/4}\, G_t\, R_t^{-1/4},$$
+
+where $L_t^{-1/4}$ and $R_t^{-1/4}$ are **matrix inverse fourth
+roots** — the unique positive definite matrices whose fourth power
+is $L_t^{-1}$ (computed by eigendecomposition, $L_t^{-1/4} = Q
+\Lambda^{-1/4} Q^{\top}$, or by a Newton–Schulz-type iteration).
+The general rule for a $d$-mode tensor parameter of shape
+$(n_1, \dots, n_d)$: keep one preconditioner matrix $H^{(i)} \in
+\mathbb{R}^{n_i \times n_i}$ per mode (the gradient contracted over
+all other modes), and scale the gradient by the product of
+$\bigl(H^{(i)}\bigr)^{-1/(2d)}$ over the modes. Two sanity checks
+pin down the design:
+
+- *Scalar limit* ($d = 1$, a vector of independent parameters):
+  each $H^{(i)}$ collapses to the diagonal matrix of AdaGrad's
+  squared-gradient sums, and $-1/(2 \cdot 1) = -1/2$ — Shampoo
+  reduces exactly to AdaGrad.
+- *Power budget*: full-matrix AdaGrad on $\operatorname{vec}(W)$
+  whitens with a single $-1/2$ power of the whole outer-product
+  statistic; Shampoo spends the same $-1/2$ total, split evenly
+  across modes. The one-sided variant — apply a single factor with
+  the full $-1/2$ power and drop the other — is the version that
+  connects cleanly to Adam-style updates (below).
+
+**What the theory guarantees.** In the stochastic convex setting,
+Shampoo inherits AdaGrad-style regret guarantees, with proofs that
+run through matrix trace inequalities (the analysis lives in the
+defining paper); like all full-matrix adaptive methods it adapts to
+gradient geometry that diagonal methods cannot see — correlations
+*between* parameters in the same layer, e.g. whole directions in
+row-space along which gradients consistently point.
+
+**Practice.** The eigendecompositions are the cost bottleneck
+($O(m^3 + n^3)$), so implementations compute the roots only every
+$T$ steps (interpolating in between), block large layers into
+smaller submatrices before factoring, and — the standard deployment
+trick — **graft**: take the *direction* from Shampoo but the
+per-coordinate update *magnitude* from Adam, inheriting Adam's
+tuned step-size behavior while replacing its diagonal whitening by
+matrix whitening. At Google-scale production settings, blocked and
+grafted Shampoo variants train large recommendation and language
+models faster in wall-clock time than Adam (Anil et al., 2020,
+the scalable full-matrix-AdaGrad line).
+
+**Relation to K-FAC.** The formal kinship is exact: both maintain
+two small matrices per weight layer, one input-side and one
+output-side, and precondition from both sides. The difference is
+what the matrices measure. K-FAC estimates the *true Fisher* of the
+model family — input-activation moments against
+model-sampled sensitivities, $\mathbb{E}[aa^{\top}] \otimes
+\mathbb{E}[\delta\delta^{\top}]$ — with damped inverses; Shampoo
+accumulates raw gradient moments $G G^{\top}$, $G^{\top} G$ —
+dataset-gradient statistics, in the empirical-Fisher sense — and
+applies matrix roots. When gradients factor as $\delta
+a^{\top}$ with $\delta$ uncorrelated with $a$, the two statistics
+converge to the same pair of matrices, and the two updates differ
+only in how the damping and the root powers are chosen; when the
+model is misspecified or far from the data, they diverge, and the
+K-FAC/Fisher distinction is the one that matters (natural-gradient
+node).
+
+**The SOAP follow-up.** Shampoo's remaining costs are its
+eigendecompositions, its extra hyperparameters, and its Adam
+incomparability. SOAP (Vyas et al., 2024) resolves all three with
+one observation: one-sided Shampoo with the $1/2$ power is
+*equivalent to running Adafactor* — a factored, Adam-like memory —
+*in the eigenbasis of Shampoo's preconditioner*. So run Adam's
+moment machinery in a rotated coordinate system: compute the
+eigendecomposition of the preconditioners only occasionally (one
+extra hyperparameter, the preconditioning frequency), let Adam's
+exponential moving averages do the fast adaptation *within* the
+slowly rotating basis, and store everything factored. SOAP trains
+transformer language models in over 40% fewer iterations than
+AdamW in the large-batch regime (about 20% better than Shampoo
+itself) at Adam-like per-step cost, and has become the standard
+practical form of this line. A further relative, Muon (the
+recent-optimizers sibling), can be read as the cheapest member of
+the family: orthogonalize the momentum matrix by a few
+Newton–Schulz iterations — whitening without any accumulated
+statistics at all.
+
+## In context
+
+Shampoo reuses the adaptive-optimizers machinery — the online
+accumulation of gradient moments, the $\epsilon$-damping, the
+regret-analysis tradition of AdaGrad — and generalizes its
+preconditioner from a diagonal to one matrix per tensor mode; it is
+the bridge between that sibling branch and this one, and its
+declared kinship edge to K-FAC records that the two are the
+empirical-statistics and model-geometry answers to the same
+factorization question. Its descendants run in both directions:
+SOAP is its practical consolidation at language-model scale, and
+the Muon line (which may want its own lineage edge to this node)
+carries the whitening idea to compute budgets where even the
+factored statistics are too much.
+
+## Further reading
+
+The defining paper (Gupta, Koren and Singer, 2018) with its
+convergence guarantees, the SOAP consolidation (Vyas et al.,
+2024), and the scalable production line (Anil et al., 2020) live
+in `_literature/`. AdaGrad's founding paper (Duchi, Hazan and
+Singer, 2011) is filed in the training-and-optimization family
+library; K-FAC's defining paper (Martens and Grosse, 2015) likewise,
+and with the K-FAC sibling node.

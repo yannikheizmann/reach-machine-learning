@@ -1,0 +1,52 @@
+---
+id: dialogue-systems
+---
+# Dialogue Systems
+
+## What it is
+
+A dialogue system converses: it must produce the *next turn* of a conversation, in a context where every good conversation is different and no single response is correct. The field splits by purpose into two kinds of system with almost disjoint mathematics. **Task-oriented** dialogue — booking flights, resetting passwords, ordering coffee — is a stateful, goal-directed interaction, classically built as an explicit pipeline (understand the utterance, track the state of the conversation, choose a communicative action, render it in words). **Open-domain** conversation — the chatbot proper — has no task to complete and no state machine to track; its only objective is being a good conversational partner, which is exactly why it is the family's hardest *evaluation* problem: fluent nonsense scores as well as insight on every automatic metric, and the field has been fighting a decades-long rear-guard action against bland, evasive, self-contradicting chatbots.
+
+## The idea
+
+The task-oriented pipeline is the family's other machinery arranged into a control loop, and its components are this encyclopedia's nodes wearing uniforms: **natural language understanding** is text classification (intent) plus sequence labeling (slots — "book a flight to Boston on Friday" has intent *book-flight* and slots destination=Boston, date=Friday); **dialogue state tracking** maintains a belief over what the conversation has established so far (which slots filled, which candidates remain — a Bayesian filter over a hidden state, updated turn by turn); the **policy** chooses the next action given that belief (ask for the missing date, confirm, offer the cheapest option — a sequential decision, and in the classical formulation a reinforcement-learning problem, with the "environment" being the human); and **natural language generation** renders the chosen action as words. The pipeline's honesty was inspectability — you can see *why* the assistant asked that — and its pain was hand-built state machines and ontology engineering per domain.
+
+The neural open-domain program tried to replace all of that with the seq2seq recipe: read the conversation so far, generate the next turn, train on chat logs (the 2015 neural conversational model — the honest result was fluent, boring, and occasionally alarming). The failure modes became a textbook taxonomy. The MLE objective averages over the *many* valid responses to any turn, so the model's mode is the mush every response-distribution has in common ("I don't know", "that's interesting") — the **generic response problem**, whose every proposed fix (mutual-information reranking that penalizes high-entropy responses, RL against simulated users, conditioning on a persona) made the same diagnosis: maximum likelihood on a one-to-many task points at blandness by construction. **Consistency** broke because each turn was generated independently — the system contradicted its own claimed age and dog ownership turn by turn, which is what persona-conditioned training (a persistent representation of who the speaker is) attacked. And **grounding** broke because chat logs reward reactive mirroring, not truth. The task-oriented line meanwhile went neural gradually — neural state tracking, neural policy, then end-to-end trainable networks — while retaining the slot-and-intent skeleton, which is why commercial assistants to this day are pipelines: the skeleton audits, the neural parts improve. The chat-format resolution of the modern era — instruction-tuned models with reinforcement learning from human preference — is the foundation-models branch's story, but its two ingredients (turn structure, and human preference as the reward that finally prices interestingness and consistency) were defined by this field's failures.
+
+## Formally
+
+Model the conversation as a sequence of turns $u_1, u_2, \dots$ (user, system alternating); the system's job at turn $t$ is to produce $y_t$ given the history $h_t = (u_1, \dots, u_{t-1})$.
+
+**Open-domain response generation.** The seq2seq conditional directly:
+
+$$
+p_\theta(y_t \mid h_t) \;=\; \prod_{j} p_\theta\big(y_{t,j} \mid y_{t,<j}, h_t\big),
+$$
+
+trained by next-token likelihood on (history, response) pairs from conversation corpora — the machine-translation objective with dialogue history as the source. The generic-response pathology is a property of this estimator on one-to-many data: maximum likelihood recovers the *conditional distribution*, and the highest-probability sequence of a high-entropy conditional is short and content-free (the response-distribution's overlap across all its modes). The maximum mutual information repair ranks candidate responses by $\log p_\theta(y \mid h) - \lambda \log p_\theta(y)$ — rewarding responses that are *specific to this history* by subtracting the response's unconditional likelihood; the persona repair appends a learned speaker representation $z_{\text{speaker}}$ to the conditioning, $p_\theta(y_t \mid h_t, z_{\text{speaker}})$, trained so that responses from one speaker are consistent with a fixed profile; the RL repairs optimize turns of reward against a (simulated) user with the standard policy-gradient machinery.
+
+**Task-oriented dialogue as a decision process.** State: the belief $b_t$ over the hidden conversation state $s_t$ (slots, constraints, user goal); actions $a_t$ = system dialog acts (request(slot), confirm, offer(item)); the pipeline factorizes:
+
+$$
+\text{NLU: } (u_t) \mapsto (\text{intent}, \text{slots}), \qquad
+\text{policy: } a_t = \pi_\theta(a \mid b_t), \qquad
+\text{NLG: } y_t = g_\theta(y \mid a_t).
+$$
+
+**Belief tracking as a Bayesian filter.** With candidate values $v$ for a slot, the belief update from the current turn's observations $o_t$ (NLU outputs, with error):
+
+$$
+b_{t+1}(v) \;=\; \eta\; p(o_{t+1} \mid s_{t+1}, v)\, \sum_{s'} T(s_{t+1} \mid s', a_t)\, b_t(v, s'),
+$$
+
+with $\eta$ a normalizer — the same filter recursion as the state-space models of the probabilistic-ml family, run over a discrete user-goal state instead of a latent continuous trajectory, and worth having because it prices *uncertainty in what the user meant* — a task-oriented system can decide to confirm ("Boston, Massachusetts — got it?") exactly when its belief is split.
+
+**Evaluation — the honest centerpiece.** Open-domain dialogue is the canonical failure case of automatic metrics: BLEU-style overlap and even embedding similarity correlate near-zero with human judgments of response quality (the metrics node documents why: one-to-many targets), so the field's evidence has been human pairwise preference from the start — the protocol that the foundation-models branch's arena culture later industrialized. Task-oriented evaluation is tractable where the task has a completion signal: task success rate and dialogue length against simulated or paid users, plus slot-F1 for the state tracker.
+
+## In context
+
+Dialogue is the family's integrator: it runs text classification and sequence labeling every turn (intent and slots), NLI-shaped inference (did the user's utterance satisfy the constraint?), retrieval (find the flight in the database — the ranking problem), and conditional generation (say it) — and its task-oriented branch is sequential decision-making, importing the reinforcement-learning family's machinery where the user is the environment (the declared edge records the flow toward RL for language models). It exports the two things the modern chat era runs on: the turn structure that instruction tuning inherited, and the evaluation lesson — human preference as ground truth — that became RLHF; the foundation-models branch's chat models are, on this node's ledger, open-domain dialogue systems whose generic-response problem was finally solved by changing the training signal rather than the architecture. The survey filed below remains the cleanest single map of the pre-LLM systems landscape.
+
+## Further reading
+
+The defining works live in `_literature/`: the neural conversational model, the hierarchical response model, the end-to-end trainable task-oriented network, persona-based chat, and the comprehensive survey.

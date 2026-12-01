@@ -1,0 +1,38 @@
+---
+id: nerf
+---
+# Neural Radiance Fields
+
+## What it is
+
+A neural radiance field (NeRF) represents a 3D scene as a *function* — a neural network mapping (position, viewing direction) to (color, density) — trained from nothing but a set of posed photographs and the requirement that *rendering the function reproduces the photos*. It solved novel view synthesis — generate any camera angle of a scene from a handful of real ones — by making the representation a learned, continuous, view-consistent 3D model without ever building an explicit mesh. NeRF is the encyclopedia's clearest case of "supervision was hiding in plain sight": no labels, no correspondence, just differentiable rendering and reprojection error, the same objective classical multi-view geometry had minimized for decades — now inside a network's training loop.
+
+## The idea
+
+**The representation.** The original NeRF (mildenhall-2020-nerf) asks a small MLP to learn two fields over the scene volume: volume density $\sigma(\mathbf{x})$ (how much "stuff" is at point $\mathbf{x}$, view-independent) and emitted color $\mathbf{c}(\mathbf{x}, \mathbf{d})$ (view-dependent — specular highlights move when you move). Rendering is classical volume rendering: march a camera ray through the field, accumulate what it meets. Differentiate the rendered pixels back to the network weights, compare with the real photographs, and train. The revolutionary bet was *sampling continuous space directly* — no voxels, no meshes — because the network interpolates smoothly between observations, which is exactly what aliasing-prone discrete representations could not do.
+
+**Why the naive version was slow, and the fixes.** A ray through a scene must be sampled finely (coarse features like thin geometry are invisible to coarse sampling), and the original trained one network per scene for a day on a GPU. The follow-up lineage is a study in engineering the representation without changing the idea: Instant-NGP (muller-2022-instant-ngp) moved the *spatial mapping* out of the MLP into a multiresolution hash grid of learned feature tables — a learned, resolution-adaptive voxel indexing — collapsing training to seconds. Mip-NeRF (barron-2021-mipnerf) fixed aliasing the principled way: real cameras integrate light over finite cones, so feed the network *integrated* (conical) position encodings rather than infinitely thin rays — scale-aware by construction. Zip-NeRF (barron-2023-zipnerf) fused the two: the hash grid's speed with mip's anti-aliasing, the line's current quality ceiling before explicit representations took over (@gaussian-splatting).
+
+## Formally
+
+**Volume rendering.** For a camera ray $\mathbf{r}(t) = \mathbf{o} + t\mathbf{d}$, $t \in [t_n, t_f]$, the rendered color is the radiance integral
+
+$$C(\mathbf{r}) = \int_{t_n}^{t_f} T(t)\, \sigma\big(\mathbf{r}(t)\big)\, \mathbf{c}\big(\mathbf{r}(t), \mathbf{d}\big)\, dt, \qquad T(t) = \exp\!\Big(-\!\int_{t_n}^{t} \sigma\big(\mathbf{r}(s)\big)\, ds\Big),$$
+
+where $T(t)$ is the accumulated transmittance — the probability the ray reaches $t$ unabsorbed; the integrand weights emitted color by density and survivability, and the integral is *ordered* (near surfaces occlude far ones). **Quadrature.** The integral is estimated by sampling $N$ points $t_1 < \dots < t_N$ along the ray (stratified, plus a coarse pass that learns to place samples where mass is):
+
+$$\hat{C}(\mathbf{r}) = \sum_{i=1}^{N} T_i\, \big(1 - e^{-\sigma_i \delta_i}\big)\, \mathbf{c}_i, \qquad T_i = \exp\Big(-\!\sum_{j<i} \sigma_j \delta_j\Big),$$
+
+with $\delta_i$ the inter-sample spacing — a Riemann sum whose weights are, exactly, alpha compositing. **The training objective** is per-image photometric loss over rays $\mathcal{R}$:
+
+$$\mathcal{L}(\theta) = \sum_{\mathbf{r} \in \mathcal{R}} \big\| \hat{C}_\theta(\mathbf{r}) - C^\star(\mathbf{r}) \big\|_2^2,$$
+
+summed over coarse and fine networks; pose comes from the classic structure-from-motion pipeline (filed at @3d-vision, snavely-2006-phototourism). **Positional encoding** supplies high frequency to the MLP — inputs $\gamma(p) = (\sin 2^k \pi p, \cos 2^k \pi p)$ for bands $k$ — because coordinate MLPs alone spectral-bias toward smooth functions and cannot represent sharp geometry; the fix (inject Fourier features before a small network) is the same one the **neural-networks** family rediscovered across coordinate regression tasks. **Instant-NGP's hash grid** replaces $\gamma$ with features from learned tables indexed by hashed, multiresolution cell coordinates — capacity concentrated where geometry exists. **Mip-NeRF's conical frustums** replace the point $\gamma(\mathbf{r}(t))$ with its integral over the frustum the pixel actually subtends, making the representation a function of *scale* too: the anti-aliasing move (averaging over the footprint) that graphics had always done and NeRF had skipped.
+
+## In context
+
+This node is @3d-vision's novel-view child and the implicit-representation half of the family's modern split — @gaussian-splatting is its explicit sibling, keeping the rendering equation and replacing the network with geometry. Its supervision is the classical reprojection objective (hartley-2004-multiview's bundle adjustment) differentiated end-to-end — the same "render and compare" loop that powers the 3D generators of the @diffusion-models era, where NeRF (and its successor 3DGS) became the 3D decoder conditioning generative models. Its core-only-MLP representation is a study in the **neural-networks** family's recurring trade — function approximator versus explicit data structure — and Instant-NGP's resolution is the trade reversed: keep the idea, store the table. The honest note: a radiance field is only what was *seen* — novel views interpolate the photographed distribution faithfully and extrapolate behind sofas into hallucination, and scene capture remains per-scene optimization unless a generative prior supplies what the camera missed.
+
+## Further reading
+
+The defining works live in `_literature/`: Mip-NeRF (barron-2021-mipnerf), Instant-NGP (muller-2022-instant-ngp), and Zip-NeRF (barron-2023-zipnerf). The original NeRF (mildenhall-2020-nerf) is filed at @computer-vision's family library; the structure-from-motion that supplies its poses at @3d-vision's home (snavely-2006-phototourism) — both referenced in prose above. The explicit-representation continuation is @gaussian-splatting's own library (kerbl-2023-3dgs).

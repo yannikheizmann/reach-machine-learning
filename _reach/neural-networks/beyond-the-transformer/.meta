@@ -1,0 +1,28 @@
+---
+id: beyond-the-transformer
+---
+# Beyond the Transformer
+
+## What it is
+
+"Beyond the Transformer" is the family of sequence architectures that emerged after 2020 which keep the Transformer's single most valuable property — the ability to train on a whole sequence in parallel — while abandoning its defining cost: attention's quadratic comparison of every token with every other token. Its members replace the attention sublayer with a *linear-time* sequence mixer built on a constant-size running state: the state-space models S4 and Mamba, the modern linear recurrences RWKV and xLSTM, the gated long convolutions of Hyena, and the hybrid stacks that interleave attention back in. The shared claim: the all-pairs matrix is not the only way to mix a sequence, and for long contexts it is the wrong one.
+
+## The idea
+
+The Transformer won because its training is parallel: all $n$ positions are processed at once, so GPUs stay saturated. Its price is the $n^2$ attention matrix, and at inference a *key-value cache* that grows linearly with context — every token ever processed must be stored so that any future token can look back at it.
+
+Before the Transformer, recurrent networks had the opposite profile: an RNN carries a fixed-size state $h_t$, updated token by token, so a million-token history costs the same memory as a hundred-token one — but the recurrence is sequential, training cannot be parallelized across time, and gradients through hundreds of timesteps vanish or explode.
+
+The architectures in this group are built on one insight that dissolves this trade-off: **if the recurrence is linear, it is no longer essentially sequential.** A linear recurrence $h_t = \bar{A} h_{t-1} + \bar{B} x_t$ unrolls into a convolution over the input, and it can also be evaluated by an *associative parallel scan* — so it trains in parallel like a Transformer while decoding with the constant state of an RNN. Recurrence is not dead; it is reborn as a parallelizable linear operation. The families under this node differ mainly in where their linear recurrence comes from: the state-space lineage derives it from continuous-time control theory, the linear-recurrent lineage rebuilds the RNN cell directly, and the gated-convolution lineage (Hyena) pushes the same idea through explicit long convolution kernels.
+
+The era's boundary is also known: fixed-state linear models provably cannot do everything attention does. Merrill, Petty and Sabharwal showed that state-space models, like Transformers, are confined to the complexity class $\mathsf{TC}^0$ — they cannot track arbitrary state, such as composing permutations; Jelassi et al. showed that a Transformer can copy strings of exponential length while any fixed-state model is bounded by its state size, an observable gap on real recall-heavy language tasks. Pure efficiency alone does not win; each pure family wins *somewhere* (attention at exact retrieval, linear-state models at streaming, throughput, and length extrapolation), and the hybrid architectures are the synthesis the field converged on.
+
+## In context
+
+This group is defined by its relations to two older lineages: it *limits* @the-transformer, bounding the regime in which quadratic attention is the obviously right default (long contexts, streaming, constant-memory inference), and it *follows* the recurrent networks of the pre-Transformer era, resurrecting their constant-state inference in parallelizable form. The efficient-attention family (@efficient-attention — FlashAttention, sparse and linear attention) attacks the same quadratic wall from the other side, by making attention itself cheaper rather than replacing it; @linear-attention is the precise bridge between the two programs, since a linear attention layer *is* a linear recurrence.
+
+The children of this node group the field into its three natural branches, comparable in their relation to it: @state-space-models (the control-theory route: a continuous system $\dot{x} = Ax + Bu$ made trainable and fast), @linear-recurrent-models (the RNN-revival route: rebuild the recurrent cell with gates that admit parallel training), and @hybrid-architectures (the synthesis: interleave attention and linear-state layers so each covers the other's weakness). The defining papers of the individual architectures — Gu and Dao's Mamba (filed at the family level), S4, RWKV, xLSTM, Jamba — live in the `_literature/` folders of the respective nodes.
+
+## Further reading
+
+The works that frame the group as a whole live in `_literature/`: Poli et al.'s Hyena (2023), the gated long-convolution member of the family; Merrill, Petty and Sabharwal's *The Illusion of State in State-Space Models* (2024), the expressivity bound that applies to every fixed-state model in the group; and Jelassi et al.'s *Repeat After Me* (2024), the copying/retrieval gap that motivates the hybrids. Vaswani et al.'s Transformer and Gu and Dao's Mamba are filed at the neural-networks family level; each child node carries its own defining literature.

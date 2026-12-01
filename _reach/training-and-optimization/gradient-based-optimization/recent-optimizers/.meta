@@ -1,0 +1,103 @@
+---
+id: recent-optimizers
+---
+# Recent Optimizers
+
+## What it is
+
+This group collects the optimizers of the 2020s — the wave of methods that
+tried, after Adam and AdamW had been the field's default for the better part
+of a decade, to beat them. Hundreds were proposed; almost all were forgotten,
+and the two that survived here are **Lion** (2023), a sign-based optimizer
+found by evolutionary program search that keeps only a momentum, and **Muon**
+(2024), which treats transformer weight matrices as matrices and
+orthogonalizes the momentum before applying it. The group exists because its
+children stand in the same relation to it: each is one concrete answer to the
+question "what, if anything, is still wrong with AdamW, and what do you change
+to fix it?"
+
+The honest summary of the whole wave is also this group's thesis: none of the
+survivors won by better *optimization theory* — the new gains came from
+interacting better with what modern architectures and training regimes
+actually look like. Lion's advantage grows in the large-batch, memory-bound
+regime of large vision and multimodal training; Muon's comes from exploiting
+the matrix structure of transformer hidden layers. And none of them dominates
+AdamW everywhere: independent benchmarking keeps finding that under equal
+tuning the differences shrink, which is why this group's story is as much
+about evidence standards as about update rules.
+
+## The idea
+
+What problem did each new optimizer actually solve? The post-Adam lineage,
+read as a sequence of answers:
+
+- **Memory.** Adam needs two moments per parameter; at billions of parameters
+  that is real money. Adafactor (Shazeer and Stern, 2018 — the paper is filed
+  with the Lion node) factored the second moment into row and column
+  statistics; Lion went further and deleted the second moment entirely.
+- **Large batches.** The LAMB era (filed with the Adam and AdamW node) showed
+  adaptive updates can be stabilized at enormous batch sizes; Lion's gains
+  grow with the batch, Muon retains its data efficiency far past the
+  "critical batch size" where AdamW's degrades — both interact with the
+  data-parallel scaling regime rather than with the loss surface.
+- **Matrix structure.** Adam treats every parameter as an unstructured bag of
+  coordinates; but a transformer's hidden weights are matrices, and Shampoo,
+  SOAP and then Muon (cheapest of the line — see the second-order sibling
+  branch, where the Shampoo lineage is filed) built preconditioners that see
+  rows and columns. Muon gets the same effect with no accumulated statistics
+  at all: orthogonalize the momentum, and every singular direction of the
+  update moves at once.
+- **Discovery itself.** Lion was not designed; it was found — an evolutionary
+  program search, warm-started at AdamW, that mutated optimizer pseudocode
+  and kept what survived progressively larger validation tasks (the
+  AutoML-Zero line of work, filed with the Lion node). That the winning
+  program was a two-line sign rule was a finding about the search space, not
+  a theorem.
+
+The pattern across all four answers: each works because it fits a fact about
+*modern training* — big models, big batches, matrix-shaped weights, memory
+walls — not because it improves the convex-analysis guarantees, which for this
+family have been unreliable guides anyway (Adam's original regret proof was
+flawed; Lion has no theory at all; Muon's theoretical account was written
+after the method won). Bernstein and Newhouse's *Old Optimizer, New Norm*
+(filed here) is the clearest statement of this reframing: optimizers are
+steepest descent under a chosen norm, and progress comes from choosing norms
+that match the role each tensor plays in the architecture.
+
+The other lesson the wave taught is about evidence. The benchmark of Schmidt,
+Schneider and Hennig (2021, filed with the parent group) had already shown
+that across the pre-2020 optimizer zoo no single method dominates; Zhao et
+al.'s independent comparison for language modeling (2025, filed here) found
+that Adafactor, Adam, Lion and Sophia perform comparably when each is tuned
+properly — while a bare sign-momentum optimizer matches Adam, suggesting the
+fancy machinery is worth less than advertised. Muon's authors answered with a
+different evidential standard: competitive speedrunning (the modded-nanogpt
+records, filed here), where the baseline is the previous record — held by
+other researchers who know how to tune AdamW — and a spurious win can be
+reverted by anyone who can beat it.
+
+## In context
+
+This group follows directly from Adam and AdamW: every method here is
+defined, tuned and measured against AdamW, and Muon's production recipes pair
+it with AdamW for all parameters it does not handle. It reuses the adaptive
+optimizers' sign view of updates (Lion keeps the sign direction and drops the
+second moment), the momentum methods' velocity (both children carry it, Muon
+verbatim from SGD-momentum), and reaches across the branch boundary to the
+second-order and natural-gradient family, whose Shampoo node carries the
+whitening idea that Muon made cheap. The large-batch training story runs
+through both children. Within the group, the two children are complementary
+case studies of the same thesis: Lion found its gains in the large-batch,
+memory-bound regime of vision and multimodal training; Muon in the
+matrix-structured, pretraining-dominated regime of language models.
+
+## Further reading
+
+The design-space view of the whole wave (Bernstein and Newhouse's *Old
+Optimizer, New Norm*), the independent language-model comparison of the
+lineage (Zhao, Morwani, Brandfonbrener, Vyas and Kakade, 2025), and the
+competitive-task record collection where the Muon evidence lives
+(modded-nanogpt) are filed in `_literature/`. The defining papers of the
+children live elsewhere by the project's one-key-one-bib rule: Lion's
+discovery paper (Chen et al., 2023) in the training-and-optimization family
+library, Muon's defining writeup (Jordan et al., 2024) with the Muon node.

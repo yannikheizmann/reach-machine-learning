@@ -1,0 +1,66 @@
+---
+id: graph-kernels
+---
+# Graph Kernels
+
+## What it is
+
+A **graph kernel** is a similarity measure between two *whole graphs* — two molecules, two protein contact maps, two scene descriptions — engineered to satisfy the two algebraic conditions that make kernel algorithms work: it is symmetric, and it is positive semidefinite, which means it is secretly an inner product in some enormous, never-materialized feature space. With such a function in hand, a support vector machine can classify graphs without anyone ever converting a graph into a fixed-length vector: decide whether a new molecule is toxic by measuring its similarity to the molecules already labeled. Before graph neural networks, this was how graph classification was done — and one kernel in the family, the Weisfeiler-Lehman subtree kernel, is the direct ancestor of the neural era's expressiveness theory, its relabeling scheme reappearing unchanged inside message-passing networks.
+
+## The idea
+
+The kernel trick promises: if an algorithm touches its data only through inner products, then *defining* an inner product on a new data type is enough to make the algorithm work on it. Graphs resist this — no natural features, no fixed size, no canonical vertex order. Haussler's **R-convolution** framework (1999) is the escape: decompose each structure into parts, and let the similarity of the wholes be a sum over similarities of their parts. Every kernel family is then a choice of decomposition. Walks through the graph (random-walk kernels), shortest paths between vertex pairs (shortest-path kernel), rooted neighborhood subtrees (the Weisfeiler-Lehman kernel), or tiny induced subgraphs (graphlet kernels). The features are never built — only *counted*, and only when two graphs are compared.
+
+## Formally
+
+*Notation: the dataset is $D = \{(g_i, y_i)\}_{i=1}^N$ of labeled graphs $g_i$ (the table's $g$), each $g = (v, E)$ with vertex set $v$ (the table's $v$), edge set $E$, and $n = |v|$ vertices. Stated departure from the table: the dataset size is $N$ here, because $n$ is reserved for a single graph's vertex count, as throughout the graph-kernel literature.*
+
+A valid kernel $k(g, g')$ must be symmetric and **positive semidefinite**: for every finite collection of graphs and every real weighting, $\sum_{i,j} \alpha_i \alpha_j\, k(g_i, g_j) \ge 0$. By the kernel-methods family's theory (its RKHS and representer-theorem node), $k$ is then the inner product $\langle \phi(g), \phi(g') \rangle_{\mathcal{H}}$ in a reproducing kernel Hilbert space $\mathcal{H}$ — even though the feature map $\phi$ is never constructed.
+
+**R-convolution (Haussler, 1999).** Let $\mathcal{R}^{-1}(g)$ be the set of *parts* of $g$ under some decomposition relation $\mathcal{R}$ (all its walks, all its shortest paths, ...), and let $k_{\text{part}}$ be a kernel on parts. The **R-convolution** of the parts-kernel is
+
+$$k_{\mathcal{R}}(g, g') \;=\; \sum_{r \,\in\, \mathcal{R}^{-1}(g)}\; \sum_{r' \,\in\, \mathcal{R}^{-1}(g')} k_{\text{part}}(r, r'),$$
+
+and Haussler's theorem is that positive semidefiniteness is closed under this construction: legal parts build legal wholes. Almost every named graph kernel is an instance with one clever $\mathcal{R}$.
+
+**Random-walk (marginalized) kernels.** Kashima, Tsuda and Inokuchi (2003) send random walks through both graphs — at each step the walk either stops, with probability $p_q(u)$, or moves on with transition probabilities $p_t(w \mid u)$ satisfying $p_q(u) + \sum_w p_t(w \mid u) = 1$ — and compare the *label sequences* the walks spell out. The feature space is infinite-dimensional: the coordinate $\phi(g)_{\bar s}$ indexed by label sequence $\bar s$ is the probability that $g$'s random walk produces $\bar s$, and the kernel is the inner product of these expected count vectors,
+
+$$k_{\text{walk}}(g, g') \;=\; \sum_{\bar s} \phi(g)_{\bar s}\, \phi(g')_{\bar s},$$
+
+computable without enumerating any sequence by solving a linear system — the stationary state of a discrete-time linear system. Vishwanathan, Schraudolph, Kondor and Borgwardt (2010) unified this whole family as walks on the **direct product graph** of $g$ and $g'$, with vertex- and edge-kernels folded into its adjacency $A_\times$ and long walks geometrically damped by $\beta$:
+
+$$k_{\text{walk}}(g, g') \;=\; \mathbf{q}_{\text{init}}^\top \Big( \sum_{\ell=0}^{\infty} \beta^\ell A_\times^\ell \Big) \mathbf{q}_{\text{final}} \;=\; \mathbf{q}_{\text{init}}^\top (I - \beta A_\times)^{-1} \mathbf{q}_{\text{final}}, \qquad 0 < \beta < \tfrac{1}{\lambda_{\max}(A_\times)},$$
+
+and reduced the pairwise cost for unlabeled graphs from $O(n^6)$ to $O(n^3)$ by solving a Sylvester equation instead of the naive inverse.
+
+**Shortest-path kernel.** Borgwardt and Kriegel (2005) decompose by *shortest paths*: a part of $g$ is the triplet $(\ell(u),\, d(u,w),\, \ell(w))$ — the labels of the endpoints and the graph distance $d(u,w)$ between them (all-pairs shortest paths computed first). The kernel is the R-convolution with a Dirac part-kernel,
+
+$$k_{\text{SP}}(g, g') \;=\; \sum_{\substack{u, w \in v \\ d(u,w) < \infty}} \;\; \sum_{\substack{u', w' \in v' \\ d(u',w') < \infty}} \delta\big(\ell(u), \ell(u')\big)\; \delta\big(d(u,w),\, d(u',w')\big)\; \delta\big(\ell(w), \ell(w')\big),$$
+
+a comparison of the two graphs' histograms over (label, distance, label) triplets — strictly more informative than walk counts, which cannot tell a path from a detour, at $O(n^4)$ pairwise cost.
+
+**The Weisfeiler-Lehman subtree kernel — a full feature map.** Shervashidze, Schweitzer, van Leeuwen, Mehlhorn and Borgwardt (2011) turn an isomorphism-test subroutine into features. Initialize each vertex's compressed label to its original label, $\ell^{(0)}(u) = \ell(u)$, and relabel for $h = 0, 1, \dots, H-1$:
+
+$$\ell^{(h+1)}(u) \;=\; \mathrm{hash}\Big( \ell^{(h)}(u),\; \mathrm{sort}\big\{\, \ell^{(h)}(w) : w \in \mathcal{N}(u) \,\big\} \Big),$$
+
+where $\mathcal{N}(u)$ is $u$'s neighborhood and the multiset of neighbor labels is sorted first, so the result does not depend on any vertex ordering. The compressed label $\ell^{(h)}(u)$ *is* a code for the rooted subtree of height $h$ hanging at $u$: two vertices share a code exactly when their depth-$h$ neighborhood trees are identical. The depth-$h$ **feature map** of a graph is the histogram over codes,
+
+$$\phi^{(h)}_{\text{WL}}(g) \;=\; \Big( \#\{\, u \in v : \ell^{(h)}(u) = s \,\} \Big)_{s \in \Sigma_h},$$
+
+and the kernel sums inner products over the rounds:
+
+$$k_{\text{WL}}(g, g') \;=\; \sum_{h=0}^{H} \big\langle \phi^{(h)}_{\text{WL}}(g),\; \phi^{(h)}_{\text{WL}}(g') \big\rangle.$$
+
+It is positive semidefinite because it is a finite sum of inner products, and feature computation costs $O(H\, m)$ per graph with dictionary-compressed codes. The name is exact, not decorative: if two graphs have equal WL histograms for all $h$, the 1-dimensional Weisfeiler-Lehman isomorphism test cannot tell them apart — so $k_{\text{WL}}$ is precisely similarity *as seen by* WL, which is why this kernel became the bridge into the neural era's expressive-power theory.
+
+**Graphlet kernels.** Shervashidze, Vishwanathan, Petri, Mehlhorn and Borgwardt (2009) instead count induced subgraphs on $k \in \{3,4,5\}$ vertices — *graphlets* — and compare count vectors; exhaustive counting is $O(n^k)$, made practical by sampling with proven deviation bounds or by $O(n\, d^{k-1})$ exact counting on bounded-degree graphs. (Counting *arbitrary* subgraphs, by contrast, is NP-hard in general — a fact documented in both the graphlet paper and the JMLR unification, and the reason kernels decompose into these restricted families at all.)
+
+**The kernel-SVM pairing, and the wall.** With $k$ in hand, graph classification proceeds exactly as the classical-models family prescribes: compute the Gram matrix $K_{ij} = k(g_i, g_j)$ over the training set, train a support vector machine in the implicit space $\mathcal{H}$ — the maximum-margin machinery is reused unchanged; the kernel is the only graph-specific part — and predict a new graph as a weighted sum of kernel evaluations against the support vectors. The wall is in the first step: the Gram matrix has $N^2$ entries, each a pairwise graph comparison costing anywhere from $O(n^2)$ to $O(n^6)$ depending on the kernel; nothing is computed once per graph, no new graph ever receives an explicit, reusable representation, and nothing learned on one dataset transfers to another. That $O(N^2)$-pairs wall — not a lack of accuracy on the small molecule benchmarks of the era, where WL-kernel SVMs were and remain competitive with GNNs — is what motivated the learned representations of the neighboring branch: first the shallow embeddings of DeepWalk and node2vec, then message-passing networks, which compute a fixed-size embedding per graph in one forward pass and make cost grow linearly in the number of graphs, not quadratically in pairs.
+
+## In context
+
+The node builds directly on the classical-models family's kernel-methods home (@kernel-methods): the Gram-matrix pipeline, the PSD theory, and the downstream learner are all that family's machinery, and the SVM pairing is declared structurally as a reuse of @support-vector-machines. Its most consequential forward edge is to the neural era: the WL subtree kernel carried the Weisfeiler-Lehman relabeling scheme from isomorphism testing into graph machine learning (2011), and the GNN-expressiveness branch (@the-weisfeiler-lehman-test) built its theory — GIN's equivalence between message passing and WL — on exactly that foundation; a modern message-passing layer is, in this light, one learned step of the WL feature map. Its competitors: the shallow-embedding and GNN branches for everything large or feature-rich, while the 2020 survey evidence (Kriege, Johansson and Morris) keeps kernels competitive on small, discrete-labeled datasets — and even shows simple baselines becoming competitive once a kernel's induced metric is re-blurred through an RBF kernel, a sobering result for claims of representation advantage.
+
+## Further reading
+
+The defining works live in `_literature/`: Haussler's R-convolution framework (haussler-1999-convolution); the walk-based lineage — the marginalized random-walk kernel (kashima-2003-marginalized) and the JMLR unification with its fast Sylvester-equation computation (vishwanathan-2010-graphkernels); the shortest-path kernel (borgwardt-2005-shortest); the neighborhood lineage — graphlet kernels (shervashidze-2009-graphlet) and the Weisfeiler-Lehman subtree kernel (shervashidze-2011-wl); and the field's standard survey (kriege-2020-survey) with its practitioner's guide.

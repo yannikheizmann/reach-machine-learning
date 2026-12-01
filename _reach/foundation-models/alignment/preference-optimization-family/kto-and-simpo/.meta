@@ -1,0 +1,59 @@
+---
+id: kto-and-simpo
+---
+# KTO and SimPO
+
+## What it is
+
+DPO needs two things that real preference pipelines find awkward: **paired data** (every training point must be a winner–loser couple on the same prompt) and a **reference model** (a second full language model held in memory to compute log-ratios). KTO (Kahneman–Tversky Optimization; Ethayarajh and colleagues, 2024) drops the pairing requirement: it trains on *unpaired* binary feedback — "this response was good" / "this one was bad" — the kind of signal production systems emit constantly (thumbs up/down, accepted edits, retained completions), using the value function of prospect theory instead of pairwise likelihood. SimPO (Simple Preference Optimization; Meng and colleagues, NeurIPS 2024) drops the reference model: its reward is a length-normalized log-likelihood the policy computes on itself, with a fixed margin target instead of a comparative ratio. Together they mark where the preference-optimization family stopped simplifying the *optimizer* and started simplifying the *data and the bookkeeping*.
+
+## The idea
+
+**KTO: from comparisons to valence.** The psychological observation behind KTO is that human evaluation is not fundamentally comparative — it is *affective*: responses register as more-or-less good or bad against an expectation, and losses loom larger than gains (prospect theory's loss aversion: the value function is kinked at the reference point, steeper on the negative side). KTO operationalizes this for a language model. For each prompt, the model's current average output quality defines a reference point; a desirable response is rewarded for sitting *above* that reference by a margin, and an undesirable one is penalized for sitting below it — with asymmetric slopes, losses weighted more heavily. No winner needs to be compared to a loser: the comparison is each response against the running expectation, which is estimated from the policy's own KL drift. The practical payoff: any binary-feedback corpus becomes alignment data, and the loss provably avoids DPO's overfitting pathology on noisy pairs (it bounds the KL from below, keeping the policy from the degenerate collapse DPO can exhibit when a dataset contains many near-tie or contradictory pairs — the failure the IPO/Azar theory line diagnosed).
+
+**SimPO: from ratios to levels.** DPO's reward is a *relative* quantity — a log-ratio to a reference model — which forces a second model in memory and makes the reward's meaning depend on that reference's quirks. SimPO's move: use the policy's own length-averaged log-likelihood as reward,
+
+$$
+r_{\text{SimPO}}(x, y) \;=\; \frac{\beta}{|y|} \log \pi_\theta(y \mid x),
+$$
+
+and require the winner to beat the loser by a fixed **target margin** $\gamma > 0$, rather than merely by any positive amount. The length normalization kills the free lunch of padding (the plain log-likelihood grows with length, so DPO-style rewards secretly reward verbosity; averaging per token removes it), and the margin adds robustness — a preference barely satisfied contributes gradient until the gap clears $\gamma$. One model, no reference, no reward head; measured against DPO on the same preference data, SimPO wins more often than not, especially at larger scale. The honest trade: removing the reference removes the tether — nothing anchors SimPO to the SFT distribution except the loss's own saturation, so the drift containment that DPO gets for free must instead come from careful hyperparameters (the margin and $\beta$) and, in practice, from iteration discipline.
+
+**Where they sit.** Both are DPO-lineage amendments, published within a year of it, and both caught on because they remove exactly the operational frictions practitioners hit first (KTO: real feedback is unpaired; SimPO: serving a second 70B reference costs real memory). Both still inherit the family's fine print: label biases pass straight through (a thumbs-up corpus that rewards confidence trains a confident model), offline objectives drift without iterated data, and the simplifications trade theoretical anchoring (BT identifiability in KTO's case, the KL tether in SimPO's) for practical ergonomics — the terms of that trade are what this node's formal section prices.
+
+## Formally
+
+**Notation:** prompt $x$, responses $y$; policy $\pi_\theta$; reference $\pi_{\text{ref}}$ (SFT model; used by KTO, absent in SimPO); $\beta > 0$ a temperature; $\sigma(z) = 1/(1+e^{-z})$; $\lambda_D, \lambda_U > 0$ asymmetric weights (desirable/undesirable); $\gamma > 0$ SimPO's target margin.
+
+**KTO.** Define the per-example reward-to-reference distance using the same policy-relative quantity as DPO, $\delta_\theta(x, y) = \beta \log \frac{\pi_\theta(y \mid x)}{\pi_{\text{ref}}(y \mid x)}$, and the reference point as the policy's expected KL under the *prompt* distribution,
+
+$$
+z_{\text{ref}} \;=\; \beta\, \mathbb{E}_{x' \sim \mathcal{D},\, y' \sim \pi_{\text{ref}}(\cdot \mid x')}\!\left[ \mathrm{KL}\big(\pi_\theta(\cdot \mid x') \,\big\|\, \pi_{\text{ref}}(\cdot \mid x')\big) \right]
+\qquad \text{(in practice clipped to } [z_{\min}, z_{\max}]\text{, tracked as a running average).}
+$$
+
+For a desirable example $(x, y)$ the loss is the prospect-theory gain branch — decreasing in how far above the reference the response sits; for an undesirable example, the loss branch is the mirrored, **steeper** loss branch:
+
+$$
+\mathcal{L}_{\text{KTO}} \;=\; \mathbb{E}_{(x, y) \sim \mathcal{D}_{D}}\!\Big[\, \lambda_D \big(1 - \sigma\big(\delta_\theta(x, y) - z_{\text{ref}}\big)\big) \,\Big]
+\;+\;
+\mathbb{E}_{(x, y) \sim \mathcal{D}_{U}}\!\Big[\, \lambda_U \big(1 - \sigma\big(z_{\text{ref}} - \delta_\theta(x, y)\big)\big) \,\Big],
+$$
+
+with $\mathcal{D}_{D}$ the desirable set and $\mathcal{D}_{U}$ the undesirable; choosing $\lambda_U > \lambda_D$ encodes loss aversion (an undesirable response costs more than a desirable one gains). The gradient pushes a desirable response's log-ratio up (once past $z_{\text{ref}}$, the sigmoid saturates and the gradient fades — diminishing sensitivity) and an undesirable one's down, with no coupling *within* a pair — every example is its own comparison against the running expectation.
+
+**SimPO.** With $|y|$ the number of tokens in $y$, the length-normalized reward $r(x, y) = \frac{\beta}{|y|} \log \pi_\theta(y \mid x)$, and preference pairs $(x, y^{w}, y^{l})$, the loss is the same logistic form as DPO's, but on levels with a margin:
+
+$$
+\mathcal{L}_{\text{SimPO}}(\theta) \;=\; -\,\mathbb{E}_{(x, y^{w}, y^{l})}\!\left[ \log \sigma\!\left( \frac{\beta}{|y^{w}|} \log \pi_\theta(y^{w} \mid x) \;-\; \frac{\beta}{|y^{l}|} \log \pi_\theta(y^{l} \mid x) \;-\; \gamma \right) \right].
+$$
+
+Note what vanished relative to DPO: both $\log \pi_{\text{ref}}$ terms (no reference pass, no second model's memory), and the length dividend (per-token averaging means a longer response no longer scores higher *by construction*). The margin $\gamma$ shifts the logistic's midpoint: pairs must clear it before the loss stops pushing — the same trick as margin-based classification (max-margin logistic regression), trading guaranteed separation for a regularization bias toward robustly-preferred pairs. Together the two losses bracket the design space opened by DPO's derivation: keep the policy-relative reward but change the data (KTO), or keep the paired data but change the reward's parameterization (SimPO).
+
+## In context
+
+Both nodes `follow` DPO (declared edges) — KTO keeps DPO's log-ratio score and replaces the Bradley–Terry pairing with a prospect-theoretic value function; SimPO keeps the pairwise logistic loss and replaces the ratio with a normalized level; the `amends` edge on DPO's side records the correction direction. Within the alignment family they are the second generation of the preference-optimization child: the practical simplifications that made direct preference training the default for mid-scale open models (where a frozen second model is a real memory cost and where unpaired binary feedback is the most abundant data there is). The length-bias removal in SimPO connects back to the preference-data node's bias catalog and to the overoptimization node's verbosity story — the same pathology, patched at the objective level; and KTO's prospect-theoretic value function is a rare instance of alignment borrowing from behavioral economics rather than from RL theory — a borrowing whose honest limit is that loss-aversion parameters are fit to human choices in the lab, not to what a deployed assistant should optimize.
+
+## Further reading
+
+The defining works live in `_literature/`: SimPO (Meng and colleagues) and the preference-optimization-in-machine-translation transfer (Xu and colleagues, showing the DPO-family objectives retrained for a domain task). KTO itself (Ethayarajh and colleagues) and DPO (Rafailov and colleagues) are filed at the family level.

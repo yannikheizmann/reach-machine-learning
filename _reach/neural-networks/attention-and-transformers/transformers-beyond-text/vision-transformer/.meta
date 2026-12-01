@@ -1,0 +1,44 @@
+---
+id: vision-transformer
+---
+# Vision Transformer
+
+## What it is
+
+The Vision Transformer (ViT) is the model that moved the transformer from language to images. It cuts an image into a grid of small square patches, treats each patch exactly the way a language model treats a word — one vector, one position, one token — and runs the resulting sequence through a completely standard transformer encoder. A single learned "class token" rides at the front of the sequence, and after the last encoder block its state serves as the image's representation for classification. ViT's headline result is not an architectural trick but an empirical discovery about where image understanding comes from: stripped of the built-in priors that convolutional networks enjoy, the transformer needs much more data than a CNN to get going — but once pretrained at sufficient scale, it surpasses them.
+
+## The idea
+
+Attention is famously agnostic: it consumes a sequence of vectors and asks nothing about what the vectors mean. Words arrive pre-cut into tokens, but an image has no vocabulary. ViT's move is the most direct possible: manufacture words out of pixels. Cut the image into $16\times16$ patches, flatten each patch into one long vector, project it into the model's working dimension, add a learned position embedding — done. The encoder that follows is the same block that reads sentences, byte for byte: nothing about it knows it is looking at pictures. From the BERT line ViT borrows the class token, a learnable vector prepended to the sequence that has no patch of its own; it is an empty slot whose only job is to accumulate a summary of the whole sequence, slot by slot through the layers, until it can be read out as the image's label.
+
+What makes the experiment profound is what was *removed*, not added. A convolutional network is born believing two things: nearby pixels belong together (each filter looks at a small neighborhood), and objects look the same wherever they appear (the same filter slides over every position). These are inductive biases — correct assumptions baked into the architecture, and they explain why CNNs learn images so well from modest data. ViT throws both away. Every bit of image structure — edges, textures, "this grid position is a neighbor of that one" — must be learned from the training set. The prediction is then sharp: with little data, the biased CNN should win; with enormous data, the bias becomes a straitjacket and the unbiased learner, which can discover whatever structure the data actually has, should win. The experiment delivered exactly this crossover: trained on ImageNet-1k alone (1.3M images), ViT underperforms a comparable ResNet; trained on the 300-million-image JFT-300M and transferred, it beats the best CNNs. Scale beats inductive bias — the finding that reorganized vision research, and whose application-side consequences are traced at @image-classification-cv and whose general concept is @inductive-bias.
+
+The transformer did not simply fail to have image priors — it learned them. Probing trained models shows that early-layer attention heads act local (attending to nearby patches) and deeper heads act global, and that the learned 1D position embeddings organize themselves into a 2D neighbor map. Locality, in ViT, is discovered rather than donated.
+
+## Formally
+
+*Notation departs from the project table in one place: throughout the transformer-architecture branch, $n$ is the sequence length (number of tokens) and $d$ the hidden dimension, following the attention literature; $L$ is the number of encoder blocks and $h$ the number of heads.*
+
+**Patch embedding.** The input is an image $x \in \mathbb{R}^{H \times W \times 3}$. Fix a patch size $P$ (the canonical choice $P=16$; patch sizes $P=14, 32$ also appear). The image splits into $n = \frac{H W}{P^2}$ non-overlapping patches, each flattened to $x_p^i \in \mathbb{R}^{3P^2}$ — for the standard $224\times224$ input with $P=16$, a $14\times14$ grid, $n=196$. A linear map $E \in \mathbb{R}^{(3P^2) \times d}$ embeds each patch, a learnable class vector $x_{\mathrm{cls}} \in \mathbb{R}^d$ is prepended, and learnable position embeddings are added. The layer-0 activations are
+
+$$z_0 = \big[\,x_{\mathrm{cls}};\; x_p^1 E;\; \dots;\; x_p^n E\,\big] + E_{\mathrm{pos}}, \qquad E_{\mathrm{pos}} \in \mathbb{R}^{(n+1)\times d},$$
+
+where $z_0 \in \mathbb{R}^{(n+1)\times d}$ and the semicolons are row-stacking. This $E$ is the entire "tokenization": an image becomes $n+1$ vectors, indistinguishable in form from $n+1$ words. Position embeddings are learnable and 1D — they carry a linear ordering, yet training recovers 2D neighbor structure; finer resolutions require interpolating them.
+
+**Encoder.** $L$ standard pre-activation transformer blocks act on the sequence. With $\mathrm{LN}$ = layer normalization, $\mathrm{MSA}$ = multi-head self-attention (as defined at @multi-head-attention) and $\mathrm{MLP}$ = a two-layer feed-forward network with GELU:
+
+$$z_\ell' = z_{\ell-1} + \mathrm{MSA}\big(\mathrm{LN}(z_{\ell-1})\big), \qquad z_\ell = z_\ell' + \mathrm{MLP}\big(\mathrm{LN}(z_\ell')\big), \qquad \ell = 1,\dots,L.$$
+
+**Head.** Only the class token is used: a final $\mathrm{LN}$ then a linear map on $z_L^0$ produces class logits, trained with cross-entropy on the classification dataset. Canonical sizes: ViT-B/16 ($d=768$, $L=12$, $h=12$, 86M parameters), ViT-L/16 ($d=1024$, $L=24$, $h=16$), ViT-H/14 ($d=1280$, $L=32$, 632M) — the suffix is patch size.
+
+**Cost.** Self-attention over $n+1$ tokens is $O(n^2 d)$ in time and memory. Token count is *quadratic in the inverse patch size*: halving $P$ quadruples $n$. High-resolution inputs therefore explode the attention matrix — the bottleneck attacked by the @efficient-attention branch and, for dense tasks, by the hierarchical @swin-transformer.
+
+**The scale finding, quantitatively.** Dosovitskiy et al. compared ViT against comparably-sized ResNets under three pretraining regimes — ImageNet-1k (1.28M images), ImageNet-21k (14M), JFT-300M (~303M) — then fine-tuned on target tasks. Below roughly 14M images, ViT loses (the CNN's inductive bias is worth more than the data); at 14M it draws; at 300M it wins decisively. The interpretation: inductive bias is a data prior, and priors only pay when data cannot supply the same information. DeiT (Touvron et al., ICML 2021) then showed strong augmentation plus a distillation token — a second special token through which a CNN teacher's knowledge enters the sequence — recovers ViT-B/16 accuracy on ImageNet-1k alone; Steiner et al. mapped the recipes; Xiao et al. showed the patchify stem is fragile and that a small conv stem restores robustness.
+
+## In context
+
+ViT reuses the transformer encoder and BERT's class token unchanged (@the-transformer), and inherits the whole language pretraining playbook: masked image modeling (MAE, filed with the neural-networks family library; the paradigm at @masked-modeling-paradigm) and contrastive pretraining both turned out to transfer. It is same-family with @swin-transformer, which amends the flat design for dense prediction, and it posed the question its siblings answer: dense-task applicability and the quadratic wall (@efficient-attention). Downstream, it became the default backbone of the vision foundation-model line — CLIP, DINO-style self-supervised models, and the modern multimodal stacks — covered at @vision-foundation-backbones, and the workhorse of @image-classification-cv. The declared `.edges` record these relations.
+
+## Further reading
+
+The defining works live in `_literature/`: the data-efficient training study of Steiner et al., the robustness analysis of Naseer et al., the conv-stem study of Xiao et al., and the scaling analysis of Zhai et al. The founding ViT paper itself (Dosovitskiy et al., ICLR 2021) is filed with the neural-networks family library, and DeiT (Touvron et al., ICML 2021) is filed with the ConvNeXt node's library; both are discussed in the prose above.

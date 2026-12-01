@@ -1,0 +1,54 @@
+---
+id: curriculum-learning
+---
+# Curriculum Learning
+
+## What it is
+
+Standard training shuffles the data into an undifferentiated stream: every batch is sampled uniformly, and a mislabeled corrupted image is exactly as likely to appear on day one as on day forty. **Curriculum learning** instead orders the training data — canonically from *easy to hard* — the way a human course does: start with the clear, typical, unambiguous examples; introduce the difficult, noisy, borderline ones only once the model has found its footing. The ordering is not part of the final evaluation; it is a training-time device, a bet that the *sequence* in which experience arrives changes what a learner ends up learning.
+
+The bet is real but fragile. On some problems — very deep networks, noisy labels, long training regimes, RL with sparse rewards — curricula were reported to accelerate training substantially and sometimes to improve final performance. But the modern audit came out sober: on standard clean benchmarks, thousands of tested orderings show curricula, anti-curricula (hard examples first), and random orderings performing about the same, with any small benefit coming mostly from the fact that the *training set grows over time* rather than from the difficulty ordering itself (Wu, Dyer and Neyshabur 2021). Where curricula genuinely help, two situations stand out: when the data contain label noise (easy examples are mostly clean ones, so easy-first training delays the memorization of noise), and when the training budget is limited (easy examples produce progress quickly). Understanding *when and why* ordering matters is the topic's live center.
+
+## The idea
+
+The founding modern statement is Bengio et al. (2009), and its two hypotheses remain the standard explanations. The **optimization hypothesis**: training a deep network is a non-convex search, and the examples it first meets decide which basin it falls into. Easy examples carve a smooth, coarse version of the problem — the network first learns the broad regularities that almost all examples agree on — and having settled into that region, it is then pulled toward the sharper minimum defined by the full, harder data. A curriculum is thus a kind of continuation method: solve the smoothed problem first, then sharpen. The **sample-efficiency hypothesis**: hard examples are hard for a reason — ambiguity, atypicality, label noise — and spending early capacity on them both slows learning and risks fitting their noise; easy examples deliver the most reliable gradient signal per unit of compute.
+
+Both hypotheses say the same thing from different sides: ordering data is a way of injecting *inductive bias through the data stream* rather than through the architecture. The model space is unchanged; what changes is which part of the loss landscape is explored first. This is why curriculum and its opposite both make sense depending on the problem: **hard-example mining** and the focal loss — the deliberate over-weighting of difficult examples — are the same observation run in reverse, appropriate when "hard" means "underemphasized minority" rather than "noisy or premature."
+
+Three questions organize every curriculum design, and each has a well-developed menu of answers:
+
+1. **What is "easy"?** Difficulty must be measured by something. A **transfer teacher** scores each example by another model's loss (a pretrained network, or an ensemble). A **learnability** score asks not "is this example hard for a good model?" but "how fast is the model currently improving on it?" — the score moves during training. An a-priori score uses metadata (sentence length, image clutter, class typicality).
+2. **Who sets the pace?** A **fixed pacing function** exposes the easiest $g(t) \cdot n$ examples at step $t$, growing $g$ from small to 1 with any of several shapes (linear, exponential, step). An **automated curriculum** learns the schedule from the learner's own feedback — a bandit fed with learning progress (Graves et al. 2017), or a teacher network trained by its own objective (teacher-student curriculum learning, Matiisen et al. 2017). The limit of this line is **self-paced learning**, where the curriculum is not scheduled at all but becomes part of the objective: the model itself selects the samples it is ready for. It is treated in its own child node.
+3. **Easy-first — or hard-first?** Almost always easy-first. The reverse — **anti-curriculum**, hard examples first — has been tried deliberately (and occurs accidentally whenever data pipelines front-load "interesting" hard cases); the audit found it generally no better, and often worse, than random. The exception proves the rule: for learning with noisy labels, where "hard" correlates with "wrong", a *curriculum* is a noise filter while an *anti-curriculum* concentrates on exactly the corrupted examples.
+
+## Formally
+
+Fix a dataset $D = \{(x_i, y_i)\}_{i=1}^n$ (notation as in the encyclopedia's table) and a model $f_\theta$ with loss $\mathcal{L}(\theta) = \tfrac{1}{n}\sum_{i=1}^n \ell(f_\theta(x_i), y_i)$. Plain empirical risk minimization treats every example equally and in any order. Curriculum learning modifies *which examples enter the training loss at which time*.
+
+**Difficulty measurer.** A scoring function assigns each example a difficulty $s_i \geq 0$, chosen by one of the designs above:
+$$ s \colon D \to \mathbb{R}_{\geq 0}, \qquad s(x_i) = \ell(f_{\mathrm{teacher}}(x_i), y_i) \quad \text{(transfer teacher)}, $$
+with small $s_i$ meaning easy. Ranking $D$ by $s_i$ yields a sequence from easiest to hardest.
+
+**Pacing function.** At training step $t \in \{1, \dots, T\}$ the learner trains only on the easiest
+$$ N(t) \;=\; \lceil g(t)\, n \rceil \in \{1, \dots, n\} $$
+examples, where $g : [1, T] \to (0, 1]$ is non-decreasing — commonly linear ($g(t) = t/T$ after a warm start), exponential-rooted ($g(t) \propto t^{1/\kappa}$, growing fast at first then slowly), or staircase. The curriculum objective is therefore the time-weighted objective
+$$ \min_\theta \sum_{t=1}^{T} \mathbb{E}_{i \sim \mathrm{Unif}\{ \text{easiest } N(t) \}}\; \ell\bigl(f_{\theta_t}(x_i), y_i\bigr), $$
+where $\theta_t$ is the parameter state at step $t$: the hypothesis space $\mathcal{H}$ is unchanged, but the *effective objective* seen by gradient descent is annealed from the coarse sub-problem defined by easy examples toward the full one. This is exactly the structure of a **continuation method** in optimization — solve a smoothed surrogate, refine — and Hacohen and Weinshall (2019) formalize it so: an "ideal curriculum" that presents coarse structure first does not change the location of the global minimum but changes which attractor a gradient method finds from a random initialization.
+
+**Learnability and automated curricula.** A fixed difficulty score is static; the alternative measures *learning progress*, e.g. the change of the learner's own loss on an example over a window,
+$$ \rho_i(t) \;=\; \hat\ell_i(t - \Delta) - \hat\ell_i(t), $$
+and prioritizes examples with the largest $\rho_i$ — the ones currently being learned fastest — a signal that can drive a multi-armed bandit (Graves et al. 2017) or a separate teacher policy (Matiisen et al. 2017), both of which adapt the curriculum online and also guard against forgetting by re-selecting tasks on which performance is falling.
+
+**When the benefit is not the ordering.** The negative result worth stating precisely: if the only effect of a curriculum were "use more data later", then a *random curriculum* — growing the training subset exactly the same way but with the subset chosen at random — would be equally good. Wu et al. (2021) found precisely this on clean benchmarks, locating the true benefit of difficulty ordering in the regimes where difficulty correlates with noise or with usefulness-early. This turns the design question from "what schedule?" into the sharper "what does my difficulty score actually sort by?"
+
+## In context
+
+Inside the *Learning Paradigms* family, curriculum learning is the paradigm-level recognition that *the order of experience is itself a learning variable* — a knob of bias next to architecture, loss, and data quantity. Its nearest kin is **self-paced learning**, its own child node, where the curriculum is learned inside the objective rather than imposed; the TPAMI survey by Wang, Chen and Zhu (2021) organizes the whole design space as difficulty measurer + pacing function and classifies automatic curricula into self-paced, transfer-teacher and RL-teacher families.
+
+The concept has strong presences outside supervised learning, and the encyclopedia homes differ. In **reinforcement learning** — where a curriculum cannot reorder a fixed dataset but can shape the *sequence of tasks or start states* — curricula are a standard remedy for sparse-reward problems: begin near the goal, or on easy subtasks, and expand outward; Narvekar et al.'s JMLR survey (2020) is the field's framework and taxonomy (the RL branch's sparse-reward node carries the applied side). In **learning with noisy labels**, easy-first pacing is a robustness mechanism — the practice branch's noisy-labels node collects the family it belongs to. The contrast family — methods that *emphasize* hard examples (hard-example mining, the focal loss of detection training) — shares the same difficulty scores with opposite pacing; which direction is right depends on whether hardness means "informative minority" or "corrupted/atypical".
+
+Finally, the honest limitation. On clean data with unlimited budget, curricula mostly do not matter (the implicit curriculum imposed by optimization itself — networks learn clean/easy examples before noisy/hard ones regardless of the sampler — already delivers much of the effect). A curriculum earns its keep in proportion to how badly the undifferentiated stream would otherwise spend early training: noise, imbalance, or a hard final target that only a scaffolded path reaches.
+
+## Further reading
+
+The defining and survey works live in `_literature/`: Graves et al.'s automated curriculum via learning-progress bandits, Matiisen et al.'s teacher-student framework, Hacohen and Weinshall's ICML theory-plus-practice analysis, Wu, Dyer and Neyshabur's audit of when curricula work, the TPAMI survey of Wang, Chen and Zhu, and the JMLR survey of curriculum RL by Narvekar et al. Bengio et al.'s founding 2009 paper is filed in the family-level library.

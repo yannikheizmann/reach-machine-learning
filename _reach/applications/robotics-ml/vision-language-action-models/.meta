@@ -1,0 +1,48 @@
+---
+id: vision-language-action-models
+---
+# Vision-Language-Action Models
+
+## What it is
+
+The bet that robots get their "ChatGPT moment" the same way language did: not by training a controller per task, but by training *one* large model on top of everything and asking it in words. A vision-language-action (VLA) model is a multimodal network that consumes camera images plus a natural-language instruction — "pick up the red mug and put it in the drawer" — and emits the robot's actions, token by token, like a language model emitting words. The recipe is deliberately borrowed: take a pretrained vision-language backbone (the multimodal-foundation-model machinery), add action outputs to its vocabulary, and fine-tune on large robot demonstration datasets. The result is a *generalist policy* — one network, many tasks, many robot bodies — and whether that generalizes is currently the central open question of applied robotics.
+
+## The idea
+
+**The tokenization move.** Language models became general because text is a universal interface: any skill becomes a sequence of tokens. VLA models manufacture the same universality for robotics by *making actions into tokens*: a joint command is discretized into a few hundred bins per dimension and emitted like a word; an image becomes a sequence of visual tokens like any other input. Once both directions are tokenized, "robot control" becomes "sequence prediction", and everything the foundation-model stack knows about pretraining, scaling and instruction-following applies. RT-1 (brohan-2022-rt1, this node's library) demonstrated the skeleton at Google scale: a transformer mapping camera images and instructions to discretized arm actions, trained on 130k real-robot demonstrations across hundreds of tasks, executing instructions it had never seen verbatim. Gato (reed-2022-gato) made the same point across domains — one network playing Atari, captioning images, and controlling robot arms.
+
+**Embodied language.** PaLM-E (driess-2023-palme) fused a robot's sensor streams *into* a large language model's input, letting physical observations prompt the same reasoning that answers text questions — the robot plans in language and acts through learned control. RT-2 (cited in prose — it is filed in the applications family library) showed the transfer in the other direction: web-scale visual-semantic knowledge ("what a movable object is, where the opening of a bin is") flowing into arm actions, because the action head was *literally* the language model's output layer re-purposed. The hybrid name of the field — vision, language, action — is accurate: it is the multimodal foundation stack with a body bolted on.
+
+**Data is the bottleneck — again.** Language models train on trillions of tokens; robot demonstration datasets are thousands of times smaller. The community's response was infrastructure: Open X-Embodiment (open-x-embodiment-2024) pooled demonstration datasets across labs and robot types into a shared format and vocabulary, and the resulting cross-embodiment training (RT-X models) showed that sharing helps — actions from a different robot, with remapped vocabularies, still teach the world's physics and task structure. Octo (octo-2024-generalist) and OpenVLA (kim-2024-openvla) made the models themselves open, turning generalist policies from a corporate demonstration into a field-wide research program. The honest notes: instruction-following is brittle outside training distributions; fine-tuning on a few dozen local demonstrations remains necessary for real competence (OpenVLA's own pitch); and "generalist" today means dozens-to-hundreds of tasks, not the open-ended competence the name implies.
+
+## Formally
+
+Sequence-model notation (a stated departure from this encyclopedia's generic letters): observations $o$ (camera images), language instructions $\ell$, action tokens $a_t$; the model is an autoregressive distribution $p_\theta$.
+
+**1. Action tokenization.** Continuous actions $u_t \in \mathbb{R}^{d_a}$ (end-effector deltas, gripper commands) are discretized per dimension: each coordinate $u^{(j)}_t \in [l_j, h_j]$ maps to one of $B$ bins, $u^{(j)}_t \mapsto b_t^{(j)} \in \{1, \dots, B\}$ (RT-1 uses $B = 256$), and an action becomes a token sequence of length $d_a$. Control resolution becomes a vocabulary problem: $B$ bins bound the policy's precision, and inference cost scales with $d_a$ emitted tokens per control step.
+
+**2. The VLA as one autoregressive model.** The network defines a joint distribution over interleaved multimodal tokens — image tokens $I$, instruction tokens $\ell$, action tokens $a$ —
+
+$$
+p_\theta\big(a_{1:T_a} \mid I, \ell\big) \;=\; \prod_{t=1}^{T_a} p_\theta\big(a_t \mid a_{<t}, I, \ell\big),
+$$
+
+implemented exactly as the language-model stack: attention over the token sequence, with visual tokens produced by an encoder and embedded in the same sequence space (the foundation-models and multimodal-foundation-models nodes own this architecture). PaLM-E's variant makes the token stream fully homogeneous — images and state readings are themselves *projected embeddings* $\mathrm{Enc}(o) \in \mathbb{R}^{d}$ of the LM's input space, so that "reasoning about a scene" and "reasoning about a sentence" share one attention algebra.
+
+**3. Training: pretraining plus behavior cloning.** VLA training is two-stage imitation learning. Stage one is pretraining: web-scale vision-language (or fully multimodal) objectives — $\max_\theta \mathbb{E}_{(I, \ell, \text{text}) \sim D_{\text{web}}} [\log p_\theta(\text{text} \mid I, \ell)]$ — install the semantics: objects, affordances, instruction parsing. Stage two is action fine-tuning on demonstration data $D_{\text{demo}} = \{(o_i, \ell_i, a_i)\}_{i=1}^n$:
+
+$$
+\max_\theta\; \mathbb{E}_{(o, \ell, a) \sim D_{\text{demo}}}\big[\log p_\theta(a \mid \mathrm{Enc}(o), \ell)\big],
+$$
+
+which is behavior cloning on tokens — the imitation-learning branch's objective verbatim, with all its known limits (compounding error, no exploration) inherited unchanged. Cross-embodiment training replaces $D_{\text{demo}}$ with a mixture $\sum_e \lambda_e D_e$ over embodiments $e$ with normalized action vocabularies; the mixture teaches task structure that transfers, at the documented price of per-embodiment fine-tuning to recover precision.
+
+**4. What the objective guarantees — and doesn't.** The $\log$-likelihood above guarantees imitation of the demonstration distribution, nothing more: generalization to new instructions arrives only through the pretrained backbone's semantics, and generalization to new physical situations arrives only through data diversity — the same two crutches every foundation model leans on, now with contact dynamics added. The field's open formal question is where exploration fits: fine-tuning by reinforcement (with sparse success rewards on real hardware or in simulation) re-enters exactly where cloning stalls, and the two-stage-plus-RL pattern is the emerging shape of the deployed stack.
+
+## In context
+
+The node is the imitation-learning branch's lineage worn at foundation scale, and its `reuses` edges record the four debts: to **imitation-learning** (the training objective is behavior cloning; its compounding-error and distribution-mismatch theory is that branch's), to **foundation-models** and **multimodal-foundation-models** (the pretraining recipe, token interface and scaling culture are those families' exports, imported wholesale), and to **the-transformer** (the autoregressive skeleton underneath). Within robotics, the node is the family's frontier child: it consumes robot-perception's tokenized observations, competes with manipulation's task-specific pipelines on their home tasks, and inherits sim-to-real-transfer's acceptance discipline for its hardware claims. In the applications family at large, VLAs are the robotics counterpart of the multimodal-learning domain's vision-language models — the same alignment machinery, grounded in torque commands instead of captions — and RT-2, the cleanest demonstration of web knowledge flowing into control, is filed in the applications family library and cited in prose above.
+
+## Further reading
+
+The founding works live in `_literature/`: RT-1 (brohan-2022-rt1), the first instruction-following robot transformer; PaLM-E (driess-2023-palme), the embodied-language experiment; Gato (reed-2022-gato), the generalist-agent proof of concept; Open X-Embodiment (open-x-embodiment-2024), the cross-lab data pooling; Octo (octo-2024-generalist) and OpenVLA (kim-2024-openvla), the open generalist policies. RT-2, the web-knowledge-transfer result, is filed in the applications family's shared library, cited in prose.

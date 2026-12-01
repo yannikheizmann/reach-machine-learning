@@ -1,0 +1,80 @@
+---
+id: random-walk-embeddings
+---
+# Random-Walk Embeddings
+
+## What it is
+
+The pre-GNN recipe for learning node vectors from a plain graph: stroll
+around the graph randomly, read each stroll as a "sentence" in which nodes
+play the role of words, and train a word-embedding model on the resulting
+corpus. Nodes that keep turning up near each other on these strolls end up
+with similar vectors. DeepWalk introduced the recipe in 2014 and node2vec
+made the strolls steerable in 2016; together they turned graph
+representation learning into an almost embarrassingly reusable engineering
+trick.
+
+## The idea
+
+A random walk is a Markov chain over the vertex set $v$ of a graph $g$: from
+the current node jump to a uniformly random neighbor, then repeat, producing
+a sequence $u_0, u_1, u_2, \ldots$ — the same mathematical object studied
+under Markov-chain Monte Carlo, here used as a *generator of context* rather
+than as a sampler of a target distribution. The walk solves the one problem
+a raw edge list cannot: defining what "nearby" means beyond one hop. Two
+nodes five steps apart never share an edge, but they can co-occur inside a
+short walk, and co-occurrence is exactly the signal word2vec's skip-gram
+turns into vector similarity. Walks are also cheap: they can be streamed,
+parallelized, and run incrementally, which is why this family scaled to
+million-node social graphs a decade ago.
+
+Once the corpus of walks exists, the machinery is word2vec's verbatim: a
+sliding window of $T$ steps along each walk defines center/context pairs,
+and skip-gram pulls the center's vector toward its contexts' vectors. The
+family members differ almost only in how walks and windows are produced:
+
+- **DeepWalk** — uniform walks, fixed window, the original recipe.
+- **node2vec** — biased second-order walks with two steering parameters,
+  interpolating between community-flavored and role-flavored geometry.
+- **LINE** — the degenerate window $T = 1$: co-occurrence on edges only.
+- **GraRep** — skip the sampling entirely and factorize powers of the
+  transition matrix directly, one representation per hop distance.
+- **WalkLets** — skip steps *within* a walk to obtain one embedding per
+  scale, making the multi-hop structure explicit.
+- **HARP** — a meta-strategy that coarsens the graph, embeds the coarse
+  version, and uses it to initialize DeepWalk, LINE, or node2vec.
+
+The theoretical punchline (the NetMF result, developed fully under
+DeepWalk): all of these methods are, in expectation, implicitly
+factorizing *one closed-form matrix* — the logarithm of a window-averaged
+sum of powers of the random-walk transition matrix, scaled by the graph's
+volume and degree matrix, minus a negative-sampling shift. In words: a
+shifted pointwise mutual information matrix over node pairs. Sampling walks
+and running skip-gram is just a stochastic, streaming way of factorizing
+that matrix.
+
+One axis organizes the whole family: should "similar" mean *same community*
+(homophily — nodes in the same dense region) or *same structural role*
+(structural equivalence — hubs with hubs, bridges with bridges, wherever
+they sit)? Window size and walk bias are the knobs that steer between the
+two, and node2vec is the method built explicitly around that dial.
+
+## In context
+
+This group is the homogeneous-graph half of shallow embeddings; the
+knowledge-graph half is its sibling. It reuses word2vec — the entire
+pipeline is word2vec with walks in place of sentences — and follows the
+distributional word-embedding paradigm of the Word Embeddings family more
+generally: co-occurrence within a context window, recoded as vector
+geometry. Its outputs feed node classification, clustering, visualization,
+and Link Prediction downstream. The GraphSAGE-style message-passing models
+later answered its main limitation — transductivity, the inability to embed
+an unseen node — by computing representations from features instead of
+storing them.
+
+## Further reading
+
+Cui et al.'s survey of network embedding (2019), Goyal and Ferrara's
+survey (2018), and the Walklets paper (2017) live in `_literature/`;
+Walklets documents the multi-scale view. DeepWalk and node2vec are the
+defining members below.

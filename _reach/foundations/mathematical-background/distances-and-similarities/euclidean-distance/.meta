@@ -1,0 +1,44 @@
+---
+id: euclidean-distance
+---
+# Euclidean Distance
+
+## What it is
+
+Before any machine learning happens, someone has to answer a deceptively simple question: given two data points — two rows of numbers — how far apart *are* they? Euclidean distance is the textbook answer: the straight-line distance, "as the crow flies," generalized from the flat geometry of maps and rulers to data with any number of coordinates. It is the default distance of the field: when a paper or a library says "distance" without saying which, it almost always means this one, and the most famous distance-based algorithms — $k$-nearest-neighbor classification, $k$-means clustering, most outlier detectors — use it out of the box.
+
+## The idea
+
+It is Pythagoras's theorem, applied one coordinate at a time. To get the distance between two points you take their difference in each coordinate, square each difference, add the squares up, and take the square root. In two or three dimensions this is exactly what a ruler measures: the length of the straight segment joining the two points. A data point with $d$ coordinates lives in a space we cannot picture, but the same formula still produces a number with the same everyday meaning — how far apart, along the most direct route, treating all coordinates equally. Squaring before summing has a nice side effect: no difference can cancel another out (a point far to the east of you cannot be "close" because it is also far to the south), and large differences are punished disproportionately, so one big discrepancy dominates. If you only ever *compare* distances — which is all kNN does — the square root can even be skipped, since it does not change the ordering.
+
+## Formally
+
+Let $x, x' \in \mathbb{R}^d$ be two data points with coordinates $x_1, \dots, x_d$ (say, two feature vectors from a dataset $D = \{(x_i, y_i)\}_{i=1}^n$). The **Euclidean distance** is
+
+$$
+d_2(x, x') \;=\; \Big( \sum_{j=1}^{d} (x_j - x'_j)^2 \Big)^{1/2} \;=\; \|x - x'\|_2,
+$$
+
+and the **squared Euclidean distance** is its square, $\|x - x'\|_2^2$. Via the inner product $\langle x, x' \rangle = \sum_j x_j x'_j$ it satisfies
+
+$$
+\|x - x'\|_2^2 \;=\; \|x\|_2^2 + \|x'\|_2^2 - 2\,\langle x, x'\rangle,
+$$
+
+which is why every algorithm that manipulates squared distances can be rewritten in terms of inner products.
+
+**Metric-axiom check.** $d_2$ is a true metric: it is never negative, zero exactly when $x = x'$, symmetric, and it satisfies the triangle inequality $\|x - x''\|_2 \le \|x - x'\|_2 + \|x' - x''\|_2$ (the Minkowski inequality, proved with Cauchy–Schwarz). The *squared* distance is **not** a metric: on a line, $\|0 - 2\|_2^2 = 4 > 1 + 1$, so the triangle inequality fails. This is harmless for nearest-neighbor-style methods, because squaring preserves the *ordering* of distances — but any algorithm that adds distances together or prunes search with triangle-type bounds must use $d_2$, not its square.
+
+**Scale sensitivity.** $d_2$ treats every coordinate equally, so the units win: measuring a feature in centimeters rather than meters makes it count $100$ times more. Formally, rescaling coordinates by factors $s_1, \dots, s_d$ turns $d_2$ into a *weighted* distance, $d_2^2 = \sum_j s_j^2 (x_j - x'_j)^2$. The silent convention is therefore: standardize features to comparable spread first, or accept that the scaling you happened to use *is* your metric.
+
+**Where it is the right choice.** For continuous, low-dimensional data measured on comparable scales, nothing beats it — it is the distance geometry itself assumes, it is rotation-invariant (no axis is special), and every theorem about averages lines up with it: the arithmetic mean is *exactly* the point minimizing the sum of squared Euclidean distances to the data. That last fact is why $k$-means, whose objective is the sum of squared Euclidean distances from points to their cluster centers, uses the mean as the center. Squared Euclidean distance is also the geometric core of the Gaussian density (its level sets are spheres) and of least-squares regression, and classical multidimensional scaling reconstructs coordinates from nothing but a matrix of Euclidean distances.
+
+**Where it is the wrong choice.** In high dimension it suffers the *curse of dimensionality* in its sharpest form: for a broad class of data distributions, the ratio of the distance to the nearest and to the farthest neighbor approaches $1$ as $d$ grows (Beyer et al., 1999) — all points become almost equally far, and the contrast kNN and clustering depend on quietly evaporates. The effect worsens with the norm exponent, so high-dimensional L2 degrades faster than L1 (Aggarwal et al., 2001). Euclidean distance is also *isotropic* — it assumes every direction in feature space carries the same information — and *sensitive to outliers*, since a single huge coordinate difference dominates through squaring. Correlated features effectively count the same information twice; the fix for that is the Mahalanobis distance.
+
+## In context
+
+Euclidean distance is the $p = 2$ member of the Minkowski family (see *Manhattan and Minkowski Distances*, which trades its clean geometry for robustness and better high-dimensional behavior), and the yardstick that cosine similarity and Mahalanobis distance correct or normalize. Its consumers are everywhere: $k$-nearest-neighbor classification (whose famous guarantee — the 1-NN error rate is at most twice the Bayes rate — is a Euclidean-space result), $k$-means clustering, local outlier factors, RBF kernels $\exp(-\|x - x'\|_2^2 / 2\sigma^2)$, and the L2 indexes inside vector databases. What it builds on is the inner product; what builds on it is metric learning, which replaces the implicit "all coordinates equal, all directions equal" assumptions with a learned matrix of weights.
+
+## Further reading
+
+The defining works live in `_literature/`: MacQueen (1967) for the k-means objective, Torgerson (1952) for recovering coordinates from Euclidean distances, Beyer et al. (1999) for when nearest neighbor stops being meaningful, and Duda, Hart & Stork's *Pattern Classification* for the classical treatment.

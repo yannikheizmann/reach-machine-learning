@@ -1,0 +1,56 @@
+---
+id: web-corpora-and-curation
+---
+# Web Corpora and Curation
+
+## What it is
+
+Every large language model is trained on a corpus, and for text models that corpus is overwhelmingly *the web* — not the web as you browse it, but the web as captured by nonprofit crawls (Common Crawl snapshots, petabytes of raw HTML) and then transformed, stage by stage, into a clean token stream. Web corpora and curation is the discipline that designs this transformation: extracting text from markup, identifying language, filtering junk, scoring quality and toxicity with classifiers, choosing the *mixture* — how much web text, how many books, how much code, how many papers — and deciding the *order and repetition* in which a fixed budget of tokens is presented. It is the least-documented part of the foundation-model recipe: architectures and objectives are published freely, while the corpus recipe is treated as the secret ingredient, which is why nearly all public knowledge here comes from open, fully documented corpora — C4, The Pile, Dolma, FineWeb — and their audits.
+
+## The idea
+
+**The raw material is terrible.** A Common Crawl snapshot is a sample of whatever the crawler happened to fetch: server error pages, navigation bars, keyword spam, adult content, machine-translated text, and the same popular article mirrored on ten thousand sites. Kreutzer and colleagues' audit of released multilingual crawls (filed with the practice family's deduplication node) found much of the "data" to be boilerplate, wrong-language, or junk — so the pipeline's first job is triage: extract the main textual content from HTML, run language identification, drop pages that fail length and character-ratio heuristics. The founding open recipe here is C4 (the *Colossal Clean Crawled Corpus* of Raffel and colleagues' T5 paper, filed with the neural-networks family): a handful of cheap heuristics — discard lines not ending in punctuation, drop pages with bad words or too much JavaScript boilerplate — scaled to hundreds of gigabytes. Dodge and colleagues' documentation study of C4 (dodge-2021-c4, filed with the T5 node) showed both the power and the cost of heuristic curation: the bad-word list quietly removed texts about sensitive topics, and "clean" turned out to mean "like the parts of the web the heuristics like."
+
+**From heuristics to classifiers.** The next generation replaced hand-written rules with *learned filters*: train a small, fast classifier to distinguish "high-quality" text (by some proxy: Wikipedia, textbooks, curated corpora — or, in FineWeb-Edu, text a strong model deems educational) from raw crawl text, then keep only documents the classifier scores above a threshold. This moves the taste from the rule into the training set of the filter — which makes the taste auditable but no less consequential. Gopher's training analysis (Rae and colleagues) was an early systematic demonstration: filtering for quality shifted downstream performance as much as any architecture choice. FineWeb (Penedo and colleagues) then did for pipelines what scaling papers did for compute: ablate every stage with matched model-training runs and publish the results — finding, among other things, that aggressive filtering and deduplication interact, and that per-snapshot deduplication beat global deduplication for their setting.
+
+**The mixture is a hyperparameter.** A corpus is not one distribution but a weighted mixture of domains — web, books, code, mathematical and scientific text, dialogue, non-English material. The mixture weights are set by taste and ablation, and they genuinely matter: the same total token budget, spent with different domain weights, yields models with measurably different capabilities (more code in the mixture, better at code). The principled alternative to taste is DoReMi (Xie and colleagues): let a small *proxy* model discover the weights by playing a minimax game over domains, then train the big model with the discovered weights.
+
+**Order and repetition are design choices too.** With a fixed token budget one may show each document once in a deliberate order (a *curriculum*), or cycle the corpus several times (*epochs*). Muennighoff and colleagues' data-constrained scaling study quantified the trade-off: up to about four epochs of repetition, returns are nearly those of fresh tokens; beyond that, repeated tokens rapidly lose value — the practical answer to "what happens when the internet runs out of unique text."
+
+## Formally
+
+Let a corpus be assembled from $K$ source domains (web pages, books, code repositories, …), each a distribution $p_d$ over token sequences. The **pretraining distribution** is the mixture
+
+$$
+p_{\text{pre}}(x) \;=\; \sum_{d=1}^{K} \alpha_d \, p_d(x), \qquad \alpha_d \geq 0, \quad \sum_{d=1}^{K} \alpha_d = 1,
+$$
+
+and the mixture weights $\alpha = (\alpha_1, \dots, \alpha_K)$ are the hyperparameters this node is about. (Here $p_d$ denotes a distribution, not a prediction — a stated local departure, following the language-modeling convention; the project's $f_\theta$ and $\hat{y}$ keep their roles.)
+
+**Classifier-based quality filtering.** A filter is a small model with parameters $\theta_f$ trained as a binary classifier on positive examples $D_{+}$ (curated "high-quality" text) and negative examples $D_{-}$ (raw crawl), by logistic cross-entropy
+
+$$
+\mathcal{L}_f(\theta_f) \;=\; -\sum_{i} \big[\, y_i \log \sigma(s_{\theta_f}(x_i)) + (1 - y_i) \log\big(1 - \sigma(s_{\theta_f}(x_i))\big) \,\big],
+$$
+
+where $s_{\theta_f}(x)$ is the score (e.g. a linear model over bag-of-features: $s = w^\top \phi(x) + b$) and $y_i \in \{0,1\}$ the curated label. A document $x$ is kept iff $s_{\theta_f}(x) \geq \tau$ for a threshold $\tau$ that sets the quality/quantity trade-off — every kept document set is smaller and cleaner as $\tau$ rises, and the threshold is tuned by *training small models on candidate corpora and comparing them*, which is exactly how FineWeb's ablations proceed.
+
+**DoReMi: discovering the mixture weights.** Train a small *reference* model $f_{\theta_{\text{ref}}}$ on the uniform mixture. Then train a *proxy* model $f_{\theta_p}$ with group distributionally robust optimization over domains. For each domain $d$ define the *excess loss relative to the reference*, averaged over that domain's data $D_d$,
+
+$$
+r_d(\theta) \;=\; \frac{1}{|D_d|} \sum_{x \in D_d} \big[\log f_{\theta_{\text{ref}}}(x) - \log f_{\theta}(x)\big],
+$$
+
+i.e. how much worse the proxy is than the reference on domain $d$ (here $f_\theta(x) = \prod_t f_\theta(x_t \mid x_{<t})$ is the sequence likelihood the objective already uses). The proxy solves $\;\min_{\theta_p} \max_{d}\, \alpha_d\, r_d(\theta_p)$ by exponentiated-gradient updates on the weights $\alpha_d$ — increase the weight of the currently worst domain, renormalize — and the time-averaged weights $\bar\alpha_d$ from this game are then used to resample the corpus and train the full-size model. Empirically this beats hand-set weights — including the weights the original corpus designers chose — in downstream accuracy at fixed compute.
+
+**Repetition and epochs.** Let the deduplicated corpus hold $T_{\text{uniq}}$ tokens and let the training budget be $T_{\text{train}} = E \cdot T_{\text{uniq}}$ tokens, i.e. $E$ epochs. Muennighoff and colleagues extend the Chinchilla framework with a *decaying value of repeated tokens*: the marginal return of each pass over the corpus falls with the epoch index — their measured headline is that up to about $E \approx 4$ epochs, the loss is barely worse than training on the same number of *unique* tokens, while beyond that, additional epochs return rapidly diminishing value and the compute-optimal design shifts (more parameters, fewer effective tokens). The practical consequence: released corpora of the FineWeb/Dolma scale ($10^{13}$ tokens) let frontier models train on mostly unique data, while smaller-budget models loop — the field's working answer to "what happens when the internet runs out of unique text."
+
+**Curation versus leakage.** Keeping a document is a decision $\mathbf{1}[s_{\theta_f}(x) \geq \tau]$; so is *excluding* one. Contamination is the failure where the exclusion decision was not applied to evaluation items — the formal statement of that failure belongs to the sibling node and the practice family's deduplication node, which this subtree reuses.
+
+## In context
+
+This is the sources-and-recipe child of *Pretraining Data Pipelines*; its sibling *Deduplication and Filtering* owns the hygiene stages that run interleaved with the ones here (the classifier above filters for quality, the sibling's machinery removes repeats — FineWeb's ablations show the stages interact). Its declared edges record the structural debts: it **reuses** the practice family's *Sampling and Selection Bias*, because a crawl is a sample of crawlable text production, not of language or truth, and every "quality" criterion encodes a value judgment about whose text counts; and it **informs** *Synthetic Data and Provenance*, the family sibling that tracks what the corpus was, where it came from, and what licenses and consent it carries — questions this node's mixtures raise immediately. The historical consumers are the GPT lineage (GPT-2's WebText and GPT-3's filtered Common Crawl mixtures were the first web-scale curation stories; the lineage node tells that side) and every scaling study that needed a corpus worth ablating. The T5 node's C4 case study (with Dodge and colleagues' critique) is the documented ancestor of everything here.
+
+## Further reading
+
+The defining works live in `_literature/`: Penedo and colleagues' *The FineWeb Datasets* (penedo-2024-fineweb), the fully ablated modern pipeline and its educational-classifier variant; Soldaini and colleagues' *Dolma* (soldaini-2024-dolma), the three-trillion-token open corpus built for reproducible pretraining research; Gao and colleagues' *The Pile* (gao-2020-pile), the founding explicit-mixture corpus with its per-domain documentation; Xie and colleagues' *DoReMi* (xie-2023-doremi), the minimax mixture-weight method; Muennighoff and colleagues' *Scaling Data-Constrained Language Models* (muennighoff-2023-dataconstrained), the repetition/epoch scaling law; and Longpre and colleagues' *A Pretrainer's Guide to Training Data* (longpre-2023-pretrainersguide), the systematic measurement of how data age, domain coverage, quality, and toxicity filters change what a model learns. C4 itself (raffel-2020-t5) and its audit (dodge-2021-c4) are filed with the neural-networks family's T5 node; the crawl-quality audit of Kreutzer and colleagues with the practice family's deduplication node.

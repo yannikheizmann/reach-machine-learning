@@ -1,0 +1,42 @@
+---
+id: denoising-and-restoration
+---
+# Denoising and Restoration
+
+## What it is
+
+Denoising and restoration are the family of tasks that remove degradations from images: noise, blur, compression artifacts, missing patches. It is the oldest problem in image processing — and, improbably, one of the most important in the history of machine learning, because *denoising is where representation learning was invented*: Vincent and colleagues' denoising autoencoder (filed at @denoising-autoencoders' home) showed in 2008 that training a network to reconstruct clean from corrupted inputs forces it to learn the data's structure — the insight that, scaled up, became masked-modeling pretraining across the whole encyclopedia. Modern restoration rides the entire generative-model wave: regression-era CNNs, Noise2Noise's label-free trick, transformer restorers for high resolution, and diffusion models that treat restoration as conditional generation.
+
+## The idea
+
+**The classical anchor.** Non-local means (buades-2005-nlm) is the field's clearest pre-learning idea: a pixel should be denoised with the average of all pixels *everywhere in the image* whose surrounding patches look like its patch — exploiting the natural redundancy of images instead of a hand-set smoothness prior. Every learned method below is, at bottom, this idea with the patch-similarity and the averaging learned rather than defined.
+
+**The regression era.** DnCNN (zhang-2017-dncnn) set the template: a deep CNN trained end-to-end on synthetic noisy/clean pairs, but with a crucial reframing — predict the *noise*, not the clean image ($\hat{x} = y - R_\theta(y)$, residual learning), which is an easier target (the noise is more "local" and well-behaved than image structure) and sidesteps the blurry-mean pathology of regression. One model handled blind noise levels by taking the noise level as input — a small but real step toward restoration that does not require knowing the degradation.
+
+**Noise2Noise's label-free trick.** Clean images are expensive; corrupted ones are not. Lehtinen and colleagues (lehtinen-2018-noise2noise) observed that regression only needs *targets with the right conditional mean*: if you can obtain two noisy versions of the same underlying image (two film exposures, two MRI scans), train on (noisy, noisy) pairs — the model, minimizing squared error, converges to the mean of the noise, which is the clean image. Restoration without clean targets became an entire research direction, and the observation is a permanent lesson in what regression losses actually learn.
+
+**The scale era.** Restormer (zamir-2022-restormer) is the modern answer to a practical constraint: high-resolution restoration exceeds the memory of attention-based models, so it rebuilds attention in *channels* (transpose the problem; global context becomes cheap) and processes huge images in patches with progressive restoration — the deployment-first engineering that defines the task today, with the same story behind diffusion-based restoration, where the machinery of @diffusion-models is applied conditionally (a degraded image guides the reverse process, and the model fills in missing information by sampling plausible structure — restoration finally admitting it is generation). The honest note: "blind" restoration — real degradations, unknown operators — remains genuinely open; every method above assumes the degradation is known or synthetic, and measured performance on synthetic noise transfers poorly to the noise your camera actually makes.
+
+## Formally
+
+**The degradation model.** Restoration is posed as inverting an observation process; the canonical blind setting is
+
+$$y \;=\; B\,x + \eta \qquad \text{or} \qquad y = (x \otimes k)\,\downarrow_s + \eta,$$
+
+with clean image $x \in \mathbb{R}^{H \times W \times 3}$, blur operator $B$ (often convolution with unknown kernel $k$), downsampling $\downarrow_s$, and noise $\eta$ (Gaussian in the classical setting; in reality signal-dependent). **The regression objective.** With pairs $D = \{(y_i, x_i)\}_{i=1}^n$ (synthesized by corrupting clean images),
+
+$$\mathcal{L}(\theta) \;=\; \tfrac{1}{n}\sum_{i=1}^n \big\| f_\theta(y_i) - x_i \big\|_2^2,$$
+
+which estimates $f_\theta(y) \approx \mathbb{E}[x \mid y]$ — the posterior mean, hence the blur: the mean of many plausible clean images is itself no single one of them (the formal statement of the @low-level-vision family's perception–distortion tradeoff). **Residual learning** (DnCNN) replaces the target: with $\hat{x} = y - R_\theta(y)$ the objective becomes $\mathcal{L}(\theta) = \tfrac{1}{n}\sum_i \| R_\theta(y_i) - \eta_i \|_2^2$ — same fixed point, better-conditioned optimization. **Noise2Noise.** With pairs $(y_i, y_i')$ — two independent noisy observations of the same $x_i$ with zero-mean noise — training $\mathcal{L}(\theta) = \tfrac{1}{n}\sum_i \| f_\theta(y_i) - y_i' \|_2^2$ has the minimizer $f_\theta(y) = \mathbb{E}[y' \mid y] = \mathbb{E}[x \mid y]$, since $\mathbb{E}[\eta'] = 0$: squared-error regression never needed the clean image, only an *unbiased* target. **Non-local means, for reference** (the idea the networks internalized):
+
+$$\hat{x}_p \;=\; \sum_{q \in \mathcal{N}_p} w(p, q)\, y_q, \qquad w(p, q) \;\propto\; \exp\!\Big(-\tfrac{\|P_p - P_q\|^2}{h^2}\Big),$$
+
+averaging pixels $q$ weighted by patch similarity between neighborhoods $P_p, P_q$ — deep denoisers replace the explicit weighting and window with learned features and receptive fields.
+
+## In context
+
+This node is @low-level-vision's core child and the applications twin of @denoising-autoencoders (whose pretraining insight it fathered in the reverse direction — the restoration task came first, the representation-learning interpretation after). Its modern machinery is @diffusion-models applied conditionally and @the-autoencoder's variants; its metrics (PSNR, SSIM) are defined at @super-resolution's node, where the perceptual debate played out most publicly; and its evaluation lesson — synthetic degradations do not transfer — is the **practice** family's domain-shift story in miniature. The diffusion connection runs both ways: score-based generative modeling *is* denoising iterated, so the method side of the **generative-models** family and this applied node are one story told twice.
+
+## Further reading
+
+The defining works live in `_literature/`: non-local means (buades-2005-nlm), DnCNN's residual learning (zhang-2017-dncnn), Noise2Noise (lehtinen-2018-noise2noise), and Restormer (zamir-2022-restormer). The denoising-autoencoder insight is filed at @denoising-autoencoders' home; the diffusion restoration line with @diffusion-models' family — both referenced in prose above.

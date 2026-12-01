@@ -1,0 +1,7 @@
+# On Estimation of a Probability Density Function and Mode
+
+Emanuel Parzen's 1962 paper that fixed the kernel density estimator in its modern form and made it a standard tool: the "Parzen window" estimate — a sum of identical smooth bumps placed on the sample points — with a complete asymptotic theory of its bias, variance, and optimal smoothing.
+
+## What the paper contains
+
+Parzen states the estimator in full generality: the estimate is $\frac{1}{nh}\sum_i K\!\left(\frac{x - x_i}{h}\right)$ for a kernel $K$ (his examples include the uniform, triangular, Epanechnikov, and Gaussian windows) and window width $h$. The heart of the paper is the asymptotic analysis: he shows the estimate is a consistent estimator of the density under mild conditions on $K$ and on how $h$ shrinks with $n$, derives the mean integrated squared error's bias-and-variance decomposition, and obtains the optimal rate for the window width. Two further applications widen the paper's reach: he uses the machinery to study estimation of the **mode** (the density's peak — the point of highest concentration) and derives uniform convergence, which later work turned into the foundation for nonparametric classification and regression analysis. The paper is abstract-less; its conclusion — that the window width matters far more than the bump's shape — is the practical maxim of the entire smoothing literature that followed (bandwidth selection, plug-in selectors, Silverman's rule).

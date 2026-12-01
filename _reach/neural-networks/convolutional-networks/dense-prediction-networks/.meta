@@ -1,0 +1,30 @@
+---
+id: dense-prediction-networks
+---
+# Dense Prediction Architectures
+
+## What it is
+
+Most convolutional networks end with a single verdict: "this image contains a cat." **Dense prediction** architectures end with a verdict for *every location at once*: a full map, aligned pixel-by-pixel with the input image, that answers a question at each position — which object class is here, how far away is this surface, how much noise sits on this pixel. A label per image becomes a label per pixel. The canonical task is semantic segmentation (coloring every pixel by the object it belongs to), but the same machinery predicts depth maps, surface normals, optical flow, saliency, and restored images in super-resolution and denoising. The three architecture families gathered here — fully convolutional networks, the U-Net, and DeepLab — are the three classic answers to the one design question dense prediction poses, and nearly every modern image-to-image network descends from one of them.
+
+## The idea
+
+Why does a per-pixel label need different machinery than a per-image label? Two structural obstacles stand in the way, and removing them defines the group.
+
+**Obstacle one: the classifier's tail destroys the map.** A classification network like VGG or ResNet is convolutional for most of its depth — and a convolutional layer naturally computes a *spatial grid* of responses, sliding the same filter across the image. The final layers then flatten this grid into one long vector and feed it through fully connected layers to produce one label for the whole image. The flattening step is where the spatial information dies: after it, "which pixel had what" is irreversibly mixed into "what is somewhere in here". The fix is to keep the network convolutional end to end — replace the fully connected layers with equivalent convolutions (a fully connected layer applied to every spatial position is just a convolution with a large kernel; a 1×1 convolution is the degenerate case). The output is then not one label but a coarse grid of labels, a low-resolution miniature of the final answer that can be enlarged back to full size. This is the **fully convolutional network** insight (@fully-convolutional-networks).
+
+**Obstacle two: context and precision pull in opposite directions.** To *recognize* a pixel — to know it belongs to a cat and not a sofa — the network must see a large context around it, because the decisive evidence may be far away (a tail is only a tail because of the cat attached to it). Large context in a convolutional network means many layers and downsampling, so the feature grid becomes coarse and semantically rich. But to *place* the answer precisely — to draw the boundary in the right place — the network needs fine, high-resolution information that downsampling has thrown away. Every dense prediction architecture is a resolution of this tension, and it is here that the three children differ:
+
+- **Fully convolutional networks** accept the coarse grid and learn to enlarge it, then refine the enlargement by fusing in features from shallower, sharper layers (FCN-8s).
+- **The U-Net** (@u-net) makes the recovery of resolution a first-class citizen: a symmetric *decoder* mirrors the downsampling *encoder* step by step, and skip connections hand each decoder level the fine features its encoder counterpart computed — an encoder–decoder architecture in the full sense.
+- **DeepLab** (@deeplab) refuses to throw resolution away so aggressively in the first place: *atrous* (dilated) convolutions enlarge each filter's field of view without shrinking the grid, and a pyramid of differently-rated filters captures context at several scales at once.
+
+Dense prediction is thus the branch of computer vision where architecture became the story: the general recipe — convolutional backbone, downsampling, upsampling, per-pixel loss, end-to-end training — is constant, and the families beneath this node are its three canonical instantiations.
+
+## In context
+
+These architectures sit in the middle of the convolutional-networks tree (@convolutional-networks) because they are where the convolution's two signature properties — weight sharing and translation equivariance — are exploited most directly: a network of convolutions trained on whole images is automatically a network that answers at every location. They draw on the convolution operation itself (@convolution-operation), on @pooling (whose downsampling they must carefully manage or undo), and on @receptive-fields (the currency in which context is bought). Their applied home is segmentation (@segmentation-cv), and their outputs are exactly what the dense prediction metrics — mIoU, Dice, boundary measures — were built to score (@dense-prediction-metrics). Beyond labeled segmentation, the same encoder–decoder shapes run the image-restoration tasks of @low-level-vision and, with a residual parameterization rather than a label map, the denoising networks at the heart of diffusion models (@diffusion-models).
+
+## Further reading
+
+The defining works live in `_literature/`.

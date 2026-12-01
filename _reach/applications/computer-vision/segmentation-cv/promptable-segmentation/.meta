@@ -1,0 +1,36 @@
+---
+id: promptable-segmentation
+---
+# Promptable Segmentation: SAM
+
+## What it is
+
+Promptable segmentation is the foundation-model turn applied to masks: instead of one model trained to segment a fixed set of classes on a fixed benchmark, a single model that, given any image and a *prompt* — a clicked point, a box, a rough scribble, another mask — segments whatever the prompt indicates, including objects and images never seen in training. The Segment Anything Model (SAM, Kirillov et al., 2023, filed with the applications-family library) is the defining system: trained on 1.1 billion masks (three orders of magnitude more than COCO), it transfers zero-shot to medical images, satellite imagery, and camouflaged animals, and is used less as a standalone product than as *the mask annotator of the field* — the tool that now builds the training data of every other segmentation model. This node tells the task; the foundation-model recipe it instantiates is @foundation-models' story, and the vision-transformer encoder it rides is @vision-transformer's.
+
+## The idea
+
+**The task definition is the contribution.** SAM's authors began not with a model but with a task: given a prompt, return a *valid* mask — where valid is deliberately under-specified, because one prompt is ambiguous (a click inside a shirt could mean the shirt, the person, or the torso). The model is therefore trained to output *three* masks at several ambiguity levels plus an IoU score for each, letting the user's downstream pipeline pick the granularity it wants, and to work *iteratively* — prompts can correct previous outputs, which turned labeling into a short dialogue.
+
+**The data engine.** The billion masks did not exist, so the project bootstrapped them in three stages: first a classical-assisted stage labeled masks by hand, then SAM-early versions suggested masks that humans corrected, and finally the model labeled everything and humans only spot-checked — model-annotates, human-verifies, dataset-grows, model-improves. This loop is SAM's deepest legacy for the **practice** family: it demonstrated that expert-quality dense labels can be manufactured at foundation scale, and its SA-1B dataset is the largest dense-vision dataset ever released.
+
+**The architecture is deliberately asymmetric.** A heavy ViT-H image encoder runs once per image (producing an image embedding); a tiny prompt encoder and a lightweight two-way-transformer mask decoder run per prompt — so interactive use is cheap *because* the expensive part is amortized across prompts. The decoder's two-way attention (image features attend to prompts and prompts to image features — DETR's cross-attention pattern, see @detection-transformer) is what lets one decoder handle points, boxes, and masks with a few learned tokens, and the IoU-score head is what lets the automatic mode (iterate prompts over a grid, keep confident masks) generate 100+ masks per image without a human.
+
+**After SAM.** HQ-SAM (ke-2023-hqsam) diagnosed SAM's one real weakness — mask *boundary* quality on intricate structures (it averaged coarse features; boundaries live in fine ones) — and repaired it by freezing SAM and grafting in a high-quality output token that fuses early and late ViT features, trained on 44k finely annotated masks: 4 hours of GPU training, visible boundary gains, zero-shot behavior intact. SAM 2 (ravi-2024-sam2) extended the promptable task from images to *video*: a streaming memory-attention architecture tracks prompted objects across frames in real time, unifying image segmentation (a one-frame video) and video object segmentation in one model, and making segmentation prompts a *temporal* interface. The honest notes: SAM is class-agnostic (it segments *what you point at*, not "the tumor" — naming still needs a downstream model); its masks are not always fine enough for measurement-grade use (the HQ-SAM gap); and its training distribution biases what one click means, so prompting is a skill — the system is promptable in principle and quirky in practice.
+
+## Formally
+
+*Notation: image $x$; prompt set $q$; image embedding $E = f_{\mathrm{enc}}(x)$ from the frozen-cost ViT; prompt embedding $P(q)$ from the light prompt encoder (points as positional encodings, boxes as corner embeddings, masks as downsampled embeddings).*
+
+The decoder takes $P(q)$ and a learned output token, runs a two-way transformer — cross-attention from prompts to $E$ and from $E$ to prompts — and outputs, per prompt, a mask logit map $\hat{m} \in \mathbb{R}^{H \times W}$ (upsampled to full resolution and compared only over the decoder's 256×256 window) and an IoU prediction $\hat{u} \in [0, 1]$. Training uses a weighted combination of a pixel-level focal loss and a dice loss — the balanced treatment for the extreme foreground/background imbalance of binary masks:
+
+$$\mathcal{L}_{\mathrm{mask}} \;=\; \lambda_f\, \mathcal{L}_{\mathrm{focal}}(\hat{m}, m) \;+\; \lambda_d\, \mathcal{L}_{\mathrm{dice}}(\hat{m}, m), \qquad \mathcal{L}_{\mathrm{dice}} = 1 - \frac{2\,\sum_p \hat{m}_p\, m_p}{\sum_p \hat{m}_p + \sum_p m_p}, \qquad \mathcal{L}_{\mathrm{iou}} = \big\|\hat{u} - \mathrm{IoU}(\hat{m}, m)\big\|_1.$$
+
+**Ambiguity, formally.** Because one prompt can be validly answered at multiple granularities, the training loss takes the *minimum* over the $K$ predicted masks: $\mathcal{L}(\theta) = \min_{k \le K} \mathcal{L}_{\mathrm{mask}}(\hat{m}^{(k)}, m)$, so no single output is forced to be everything at once; the three surviving outputs (coarse, medium, fine) are ranked by $\hat{u}$ at inference. **Zero-shot protocols.** SAM is graded by *transfer*: on a new dataset, prompts are generated from ground-truth masks (center point, box, or dense grid), and the reportable number is the mean best-mask IoU — the zero-shot mask-AP protocol that replaced the fixed-vocabulary benchmarks of @semantic-segmentation; in interactive use, the analogous number is the *number of corrections* to an acceptable mask, which is why SAM 2's headline is "3× fewer interactions than prior video segmentation approaches."
+
+## In context
+
+SAM reuses @vision-transformer as its encoder, @detection-transformer's cross-attention pattern as its decoder's core, and instantiates the @foundation-models recipe (task definition + data engine + zero-shot transfer) for vision; within this family it completes the arc of @segmentation-cv from fixed-vocabulary benchmarks (@semantic-segmentation, @instance-and-panoptic-segmentation) to promptable interfaces. Its text-prompted descendants bridge to @transformer-detectors' grounding lineage (Grounded-SAM pipelines: Grounding DINO names, SAM segments — @vision-language-pretraining's vocabulary without a fixed class list), SAM 2's streaming extension feeds @video-understanding, and the model's own masks now annotate the training sets of systems across the whole encyclopedia — including, recursively, better segmentation models.
+
+## Further reading
+
+The defining works live in `_literature/`: HQ-SAM's boundary-quality study (ke-2023-hqsam) and the SAM 2 video extension (ravi-2024-sam2). The founding Segment Anything paper is filed with the applications-family library and is discussed throughout.

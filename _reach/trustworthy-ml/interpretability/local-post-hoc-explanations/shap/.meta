@@ -1,0 +1,45 @@
+---
+id: shap
+---
+# SHAP
+
+## What it is
+
+SHAP — **SH**apley **A**dditive ex**P**lanations — is the most widely used attribution method in machine learning. Given a prediction $\hat{y} = f_\theta(x)$, it assigns every input feature a number: how much did this feature contribute to moving the prediction away from a baseline? The idea, due to Lundberg and Lee (*A Unified Approach to Interpreting Model Predictions*, NeurIPS 2017, filed at the trustworthy-ml family level), is to treat the features as *players in a cooperative game* whose payout is the prediction, and pay each player its **Shapley value** — the unique fair division of credit from game theory.
+
+## The idea
+
+The Shapley value answers a question that sounds vague — "how much did each input feature matter to this prediction?" — by making it a division problem: the prediction's total departure from a baseline is a fixed budget, and the features split it. Averaging, over every possible ordering of the features, how much each feature changes the prediction when it enters, yields per-feature credit that is provably the only division satisfying a short list of fairness axioms. Nobody gets credit they didn't causally add (symmetric features get equal pay, irrelevant features get zero), and the credits exactly sum to the prediction. That last property — SHAP values add up — is what made SHAP the industry standard: the explanation is arithmetically tied to the output, not just a heat-map.
+
+## Formally
+
+Fix input $x = (x_1, \dots, x_M)$ with $M$ features and a baseline $x'$. Define a *feature game*: for a subset $S \subseteq \{1, \dots, M\}$ of "active" features, the value of the game is the model's expected output when only the features in $S$ are present and the rest are marginalized or replaced by the baseline,
+
+$$
+v_x(S) \;=\; \mathbb{E}\big[ f_\theta(x_{S}, X_{S^c}) \big] \;\approx\; f_\theta(x_{S}, x'_{S^c}) ,
+$$
+
+where $x_S$ keeps the coordinates in $S$ and $S^c = \{1,\dots,M\} \setminus S$. The **Shapley attribution** of feature $i$ is
+
+$$
+\phi_i(x) \;=\; \sum_{S \subseteq \{1,\dots,M\} \setminus \{i\}} \frac{|S|!\,\big(M - |S| - 1\big)!}{M!} \;\Big[\, v_x\big(S \cup \{i\}\big) - v_x(S) \,\Big],
+$$
+
+the average of feature $i$'s marginal contribution $v_x(S \cup \{i\}) - v_x(S)$ over all subsets $S$ not containing $i$, each weighted by the number of orderings in which the members of $S$ precede $i$.
+
+The weights are not a heuristic: they are the unique assignment satisfying the classic Shapley axioms (the game-theoretic literature on which this builds has no dedicated node in this encyclopedia yet — this is the cooperative-game-theory fairness notion of Shapley, 1953, cited here in prose):
+
+- **Efficiency (local accuracy):** $\sum_{i=1}^{M} \phi_i(x) = f_\theta(x) - v_x(\emptyset)$ — the credits exactly decompose the deviation of the prediction from the empty/baseline value;
+- **Symmetry:** if features $i, j$ contribute identically to every subset, $\phi_i(x) = \phi_j(x)$;
+- **Dummy (null player):** if $i$ never changes the value, $v_x(S \cup \{i\}) = v_x(S)$ for all $S$, then $\phi_i(x) = 0$;
+- **Additivity:** for the pointwise sum of two models, the attributions are the sums of the individual attributions.
+
+Exact computation costs $O(2^M)$ subset evaluations, so practice uses approximations: **KernelSHAP** re-derives the Shapley value as the solution of a particular kernel-weighted linear regression — which is precisely LIME's surrogate objective with the kernel pinned to $\pi_{x}(z) \propto M - 1 / \binom{M}{|S|}$ — and **TreeSHAP** (filed below) computes exact Shapley values for tree ensembles in polynomial time by dynamic programming over the tree paths.
+
+## In context
+
+SHAP is the rigorous center of the **Local Post-Hoc Explanations** family, and its relation to **LIME** is explicit: KernelSHAP *amends* LIME's arbitrary sampling kernel with the game-theoretically forced one (declared in `.edges`). Its independence assumption is its best-documented weakness: with $v_x$ built from baseline replacement, correlated features are explained as if they could vary independently, and credits are smeared across redundant features; the dependent-features extension of Aas et al. and the causal reformulation of Janzing et al. (both filed below) address exactly this. Kumar et al.'s critique (filed below) argues that the axioms, however elegant, do not by themselves certify a *human-meaningful* feature importance. Sundararajan and Najmi's *Many Shapley Values* (filed below) shows the choice of baseline $v_x$ embeds a causal claim and that no single choice is canonical. The framework is also the bridge from local to **Global Explanations**: aggregating $\phi_i$ over a dataset yields global importance measures, the route taken by the SHAP-for-trees work of Lundberg et al. (2020, filed in that node). In the **graph-learning** family, SHAP-style credit division underlies several GNN explanation methods, which is declared as an *informs* edge to the GNN explainability node.
+
+## Further reading
+
+The founding paper (lundberg-2017-shap) is filed at the trustworthy-ml family level. This node's bundle holds the technical lineage: TreeSHAP (lundberg-2018-treeshap), the baseline-choice analysis (sundararajan-2020-many), the causal formulation (janzing-2020-relevance), the dependent-features extension (aas-2021-dependent), and the axiomatic critique (kumar-2020-shapley).

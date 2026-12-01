@@ -1,0 +1,179 @@
+---
+id: dropout
+---
+# Dropout
+
+## What it is
+
+Dropout is a training technique that makes a neural network robust
+by sabotage: at every training step, each unit (neuron) of the
+network is temporarily deleted — set to zero — with some
+probability, and the network is trained as if that smaller network
+were the whole story. The deleted units come back on the next
+step, with different ones deleted instead. No single unit can
+ever rely on a particular set of collaborators being present, so
+every unit learns features that are useful in many different
+company. At test time nothing is deleted; the full network runs.
+The result, at the cost of nothing but extra randomness in
+training, is a large reduction in overfitting — dropout was one
+of the defining ingredients of the vision breakthroughs of the
+2010s and the single most-used regularizer of the dense-layer era.
+
+## The idea
+
+Without dropout, units **co-adapt**: feature detectors learn to
+work as tightly coupled teams, each filling in the others' gaps.
+Such a team fits the training set beautifully but is brittle —
+remove or perturb one member and the whole pathway misfires, and
+small changes in the input distribution break the scheme.
+Hinton, Srivastava, Krizhevsky, Sutskever, and Salakhutdinov
+(2012) proposed the biological metaphor of reproduction: genes
+cannot rely on their partner genes being present, so each gene
+must work alone or with a small fraction of the population — which
+produces robust, individually testable units. Deleting random
+subsets of units at each step forces exactly that regime.
+
+The second reading is an **ensemble**. Each mask of deletions
+defines a different, thinner subnetwork; all of them share the
+same weights. Training with a fresh mask per minibatch trains an
+exponential family of subnetworks at once — $2^d$ of them for a
+layer with $d$ masked units — and prediction should ideally
+average over all of them. Dropout approximates that average with
+one carefully scaled full network. This is why dropout is best
+understood as a cheap, weight-sharing ensemble method, and why
+its story continues into Bayesian deep learning, where the masked
+network turns out to approximate a variational posterior over the
+weights.
+
+## Formally
+
+Let a hidden layer produce activations $a \in \mathbb{R}^d$. Fix a
+**drop probability** $p \in [0, 1)$ (typical: $0.2$–$0.5$ for
+dense layers) and draw a mask $m \in \{0,1\}^d$ with independent
+entries
+$$\Pr[m_j = 0] = p, \qquad \Pr[m_j = 1] = 1-p,$$
+where $\odot$ denotes the elementwise (Hadamard) product. During
+training the layer passes on the masked and rescaled activation
+$$\tilde{a} \;=\; \frac{a \odot m}{1-p}.$$
+The division by the keep probability $1-p$ is **inverted
+dropout**: it restores the scale so that the expected activation
+is unchanged,
+$$\mathbb{E}[\tilde{a}_j] \;=\; a_j, \qquad
+\mathrm{Var}[\tilde{a}_j] \;=\; \frac{p}{1-p}\, a_j^2 .$$
+Because the expectation is already right, **test time uses $a$
+unchanged** — no rescaling, no noise. (The original formulation
+did it the other way, masking at train time and multiplying by
+$1-p$ at test time; inverting the scaling is equivalent and lets
+the test network be the train network.)
+
+**Training objective.** Let $f_\theta$ be the network and let
+$f_{\theta, m}$ denote the masked version obtained by applying
+masks at the designated layers. Dropout minimizes the expected
+loss over masks,
+$$\mathcal{L}_{\mathrm{drop}}(\theta) \;=\;
+\mathbb{E}_{D}\,\mathbb{E}_{m}\bigl[\ell\bigl(f_{\theta,m}(x_i),
+\, y_i\bigr)\bigr],$$
+and because expectation and gradient commute, the single-mask
+minibatch gradient is unbiased:
+$$\nabla_\theta \mathcal{L}_{\mathrm{drop}}(\theta) \;=\;
+\mathbb{E}_{m}\bigl[\nabla_\theta \ell(f_{\theta,m}(x_i), y_i)\bigr].$$
+Training is therefore just ordinary backpropagation on a randomly
+thinned network — one line of code per layer.
+
+**The ensemble view and the mean network.** Each mask $m$ defines
+a subnetwork; the ideal prediction is the model average
+$$\bar{f}(x) \;=\; \sum_{m} \Pr[m]\; f_{\theta, m}(x),$$
+a sum over $2^d$ subnetworks. For a single output unit computing
+$z = w^\top a + b$ from masked inputs, linearity gives
+$\mathbb{E}_m[z] = w^\top \mathbb{E}[\tilde a] + b = z$ exactly —
+so *for linear outputs* the average of the masked networks equals
+the output of the full network, which is the mean-network
+argument. For nonlinear layers this becomes an approximation
+(second-order terms pick up the mask-induced variance), and
+Srivastava, Hinton, Krizhevsky, Sutskever, and Salakhutdinov
+(2014, JMLR — filed in the training-and-optimization family
+library) report that the full network approximates the
+*geometric* mean of the ensemble members' predicted
+probabilities, $\prod_m f_{\theta,m}(x)^{\Pr[m]}$, renormalized —
+which outperforms the arithmetic mean in their experiments. The
+practical content survives either reading: one full pass, with
+weights effectively scaled by $1-p$, stands in for an
+exponentially large ensemble.
+
+**Dropout as adaptive $\ell_2$ regularization.** Wager, Wang, and
+Liang (2013) showed that for generalized linear models with
+dropout applied to the input features, the expected dropout
+gradient equals, to first order, the gradient of an $\ell_2$-penalized
+objective — but with a penalty weight that depends on the data
+through the current fit's residuals. Dropout is thus a
+data-dependent, per-example-automatically-weighted alternative to
+the fixed penalty of weight decay: it pulls hard on exactly the
+weights that drive overconfident fits, and lets well-explained
+directions alone. This is the precise sense in which dropout
+"regularizes adaptively" where $\ell_2$ regularizes blindly.
+
+**Gaussian dropout and the variational reading.** The Bernoulli
+mask can be replaced by multiplicative Gaussian noise,
+$\tilde{a} = a \odot \epsilon$ with $\epsilon_j \sim
+\mathcal{N}\bigl(1, \sigma^2\bigr)$ and $\sigma^2 = p/(1-p)$,
+which matches the Bernoulli variant's first and second moments
+and makes the masked pre-activation $z$ Gaussian — so expectations
+over masks through sums of many terms become analytic (the basis
+of "fast dropout" analyses). Kingma, Salimans, and Welling (2016)
+gave this its modern form: multiplicative noise on weights *is* a
+variational distribution $q(W)$ over weights, and minimizing the
+variational objective is exactly dropout training. Their **local
+reparameterization trick** samples the pre-activation $z \sim
+\mathcal{N}(\mu_z, \sigma_z^2)$ (with $\mu_z, \sigma_z^2$ computed
+from the layer inputs) rather than the weights themselves,
+shrinking gradient variance dramatically — which is why Gaussian
+dropout is the version used when dropout rates are *learned*
+rather than fixed: Molchanov, Ashukha, and Vetrov (2017) put a
+per-weight noise variance under variational control and obtain a
+regularizer that prunes weights, sparsifying the network.
+
+**The Bayesian connection.** Gal and Ghahramani (2016, filed in
+the *Bayesian Deep Learning* library) proved the striking
+identification: keeping the masks on *at test time* and averaging
+$T$ stochastic forward passes — Monte Carlo (MC) dropout —
+approximates the posterior predictive distribution of a Bayesian
+neural network, because dropout training had already been
+performing (approximate) variational inference with a Bernoulli
+variational family. The pass-to-pass disagreement becomes an
+uncertainty estimate for free. The interpretation has known
+limits (the Bernoulli family fixes the posterior's shape a
+priori; the implied prior depends on the dropout rate, tuned for
+regularization rather than calibration) — the *Bayesian Deep
+Learning* node carries that debate; what matters here is the
+structural fact that masked training and variational Bayesian
+inference are two readings of one objective.
+
+## In context
+
+Dropout reuses ensemble thinking — it is *Ensemble Methods*
+operating under a weight-sharing budget — and it raises the
+question that MC dropout answers over in the Bayesian branch. Its
+direct family: **DropConnect** (Wan, Zeiler, Zhang, LeCun, and
+Fergus, 2013) drops individual *weights* instead of unit
+activations; **DropBlock** (Ghiasi, Lin, and Le, 2018) drops
+*contiguous spatial regions* of convolutional feature maps,
+because adjacent conv features are so correlated that dropping
+single units changes little; **stochastic depth** (its sibling
+node here) drops entire residual branches. Dropout interacts
+badly with batch normalization — the mask noise perturbs the very
+statistics the normalization layer accumulates — and in the
+transformer era unit dropout has largely retreated to attention
+probas and embeddings, with depth-level dropping and
+augmentation-plus-weight-decay taking over its generalization
+duties. What survives is the principle: noise in the forward pass
+is a regularizer, and *which* noise you inject is a design axis.
+
+## Further reading
+
+The defining works live in `_literature/`: the co-adaptation
+origin (Hinton et al., 2012), the adaptive-$\ell_2$ analysis
+(Wager et al., 2013), DropConnect (Wan et al., 2013), variational
+dropout (Kingma et al., 2016), and the sparsifying extension
+(Molchanov et al., 2017). Srivastava et al.'s JMLR paper is filed
+in the training-and-optimization family library, and Gal and
+Ghahramani's MC-dropout paper with *Bayesian Deep Learning*.

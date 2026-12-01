@@ -1,0 +1,176 @@
+---
+id: inverse-reinforcement-learning
+---
+# Inverse Reinforcement Learning
+
+## What it is
+
+**Inverse reinforcement learning** (IRL) runs reinforcement
+learning backwards: instead of a given reward that the agent must
+optimize, you are given an expert's *behavior* and must find the
+reward function the expert apparently was optimizing. Reinforcement
+learning asks "given that these are the goals, what is the best
+behavior?"; IRL asks "given that this is good behavior, what were the
+goals?" The premise is that the reward is a far more compact and
+transferable description of intent than the policy is: infer what a
+skilled driver cares for — progress, smoothness, distance from
+obstacles — and you can re-optimize it in a new city, a new car, or a
+new simulator, where a cloned steering policy might transfer to
+neither. IRL is the founding idea of imitation learning's indirect
+branch (Ng and Russell, 2000), the ancestor of adversarial imitation,
+and the direct forerunner of modern reward learning from human
+feedback.
+
+## The idea
+
+Behavior is evidence about objectives. An expert's trajectory is
+assumed to be (approximately) optimal *for some reward*; optimality
+is a rich constraint, because an optimal policy is better than every
+deviation from it, at every state, at every time — a huge system of
+inequalities that the unknown reward must satisfy. Recover the reward
+by solving that system, and then use any reinforcement-learning
+algorithm to compute your own optimal policy for it: you never
+copied the expert, you reinvented it from its reasons.
+
+Two honest difficulties shape everything in this node. First, the
+problem is **ill-posed**: wildly different rewards make the same
+behavior optimal. The all-zero reward makes every policy optimal, so
+any expert whatsoever is consistent with it; adding a constant,
+scaling by a positive factor, or adding potential-based shaping
+changes nothing about which policies are optimal. Observing behavior
+therefore never pins down the reward — some inductive bias (parsimony,
+a margin, or an entropy principle) must choose among the infinitely
+many explanations. Second, the *forward* step — computing optimal
+policies to check or enforce a candidate reward — is itself a full
+RL problem, classically the expensive inner loop of every IRL
+algorithm.
+
+## Formally
+
+**Setup.** A Markov decision process with states $\mathcal S$,
+actions $\mathcal A$, transition kernel $P(s' \mid s, a)$, discount
+$\gamma$ and initial distribution $\mu_0$, with the dynamics *known*
+(in the classical setting); the reward $r : \mathcal S \to
+\mathbb R$ is unknown. Observed: the expert policy $\pi^*$ (or
+samples of it). Task: find $r$ such that $\pi^*$ is optimal in
+$(\mathcal S, \mathcal A, P, \gamma, r)$.
+
+**The optimality constraints.** $\pi^*$ is optimal iff for every
+state $s$ and every alternative action $a \neq \pi^*(s)$,
+
+$$Q^{\pi^*}_r(s, \pi^*(s)) \;\ge\; Q^{\pi^*}_r(s, a),$$
+
+where the action values are computed under the candidate $r$. These
+Bellman-optimality constraints are *linear in $r$* — the expected
+discounted sum of rewards along trajectories — so the feasible set of
+rewards explaining the expert is a convex set, and IRL becomes a
+linear program: Ng and Russell (2000) maximize the expert's expected
+return $\mathbb E_{\mu_0}[V^{\pi^*}_r]$ subject to those
+constraints, with a margin perturbation that pushes the expert to be
+*strictly* better than its alternatives — the reward that makes the
+observed behavior most decisively optimal.
+
+**Feature matching.** In large or continuous state spaces the reward
+is not searched over arbitrary functions but assumed **linear in
+features**: $r(s) = w^\top \phi(s)$ for a given feature map $\phi :
+\mathcal S \to \mathbb R^d$ and unknown weights $w$. Define the
+**feature expectations** of a policy,
+
+$$\mu_\pi \;=\; \mathbb E_{\pi}\Bigl[\sum_{t=0}^{\infty} \gamma^t\,
+\phi(s_t)\Bigr],$$
+
+and let $\mu^* = \mu_{\pi^*}$. For linear rewards, expected return
+factors as $J_r(\pi) = w^\top \mu_\pi$, so $\pi^*$ optimal for $w$
+means $w^\top \mu^* \ge w^\top \mu_\pi$ for all $\pi$ — the expert
+*dominates in every direction* $w$, which is guaranteed if the
+feature expectations are **matched**: $\mu_\pi = \mu^*$ makes a
+policy's return equal the expert's for *every* $w$ simultaneously.
+IRL thus reduces to: find $w$ (equivalently, find any policy)
+reconciling the observed feature counts with optimality — the
+feature-matching view of Ng and Russell (2000).
+
+**Apprenticeship learning: the large-margin approach.** Abbeel and
+Ng (2004) turn the observation into an algorithm that never needs
+the true reward: assume only that it is linear in $\phi$ with
+$\|w\| \le 1$, and find a policy whose feature expectations match the
+expert's. Mixing policies mixes feature expectations, so the set of
+achievable $\mu$ is convex; the algorithm alternates an RL black box
+with a projection step: (i) run RL with weights $w$ = the direction in
+feature space where the current policy most lags the expert,
+$w \propto \mu_\pi - \mu^*$; (ii) add the returned policy's feature
+expectations to the achievable set; (iii) project $\mu^*$ onto the
+convex hull of achieved $\mu$'s and repeat — a cutting-plane scheme
+in feature space. After $k$ rounds the mixed policy satisfies
+$\|\mu - \mu^*\| \le \varepsilon$, and therefore
+
+$$w^\top \mu \;\ge\; w^\top \mu^* - \varepsilon
+\qquad \text{for every } w \text{ with } \|w\| \le 1:$$
+
+the apprentice performs *within $\varepsilon$ of the expert under
+every reward in the class* — an apprenticeship guarantee, not a
+cloning one. The same large-margin geometry appears in maximum-margin
+planning (Ratliff, Bagnell and Zinkevich, 2006), which brings the
+SVM hinge-loss machinery to IRL.
+
+**Maximum-entropy IRL.** Matching features does not determine
+*which* trajectories produce the match — many behaviors share the
+same feature counts — so Ziebart, Maas, Bagnell and Dey (2008)
+resolved the residual ambiguity with a **maximum-entropy principle**:
+among all trajectory distributions $p$ consistent with the observed
+feature expectations $\sum_\xi p(\xi) f_\xi = \mu^*$, choose the
+one of maximum entropy,
+
+$$\max_p \; -\sum_\xi p(\xi) \log p(\xi) \quad \text{s.t.} \quad
+\sum_\xi p(\xi) f_\xi = \mu^*, \;\; \sum_\xi p(\xi) = 1.$$
+
+The Lagrangian dual has a closed form: $p(\xi) \propto \exp\bigl(
+\theta^\top f_\xi\bigr)$ — an exponential family over trajectories
+whose natural parameters $\theta$ are exactly the linear reward
+weights, fit by gradient ascent on the log-likelihood of the
+demonstrations, with gradient $\nabla = \mu^* - \mathbb
+E_{p_\theta}[f]$: observed features minus features expected under
+the current reward. Under this model the expert's policy is the
+maximum-**causal**-entropy policy — the soft, Boltzmann distribution
+over actions that the maximum-entropy RL machinery later made into
+soft actor-critic's objective. This is the lineage link this project
+draws to the deep-RL branch: Ziebart's maximum-causal-entropy thesis
+(the complete theory) is filed with the soft actor-critic node, whose
+entropy-regularized objective is its forward-running descendant.
+The same mathematics, made sample-based and deep, powers
+maximum-entropy deep IRL (Wulfmeier, Ondruška and Posner, 2015,
+with $r_\theta$ a deep network) and guided cost learning (Finn,
+Levine and Abbeel, 2016, importance-sampled trajectory fitting),
+and — through the dual formulation, an equivalence made explicit by
+Finn, Christiano, Abbeel and Levine (2016) — the adversarial
+objective of GAIL, the sibling node that absorbs the reward into a
+discriminator instead of recovering it.
+
+## In context
+
+IRL is the indirect branch of imitation: `informs` learning rewards
+from humans, its modern descendant, where the demonstrations are
+replaced (or augmented) by human preference and correction signals,
+but the program — infer the objective from evidence about good
+behavior, then optimize it — is unchanged. It also `informs` soft
+actor-critic across the branch: the maximum-entropy principle that
+resolves IRL's ill-posedness is the same entropy regularization that
+defines SAC's objective. Within the imitation family, behavior
+cloning matches actions, DAgger matches visited states, and IRL
+matches *intent*; GAIL is IRL's dual with the reward never
+materialized. The ill-posedness is the field's honest caveat: every
+recovered reward is one explanation among infinitely many, and the
+inductive biases — margin, parsimony, maximum entropy — are where
+the modeling actually happens; the same caveat, inherited, is why
+modern reward learning prefers richer supervision (comparisons,
+corrections) over optimality alone.
+
+## Further reading
+
+The defining works live in `_literature/`: the founding paper (Ng
+and Russell, 2000), apprenticeship learning (Abbeel and Ng, 2004),
+maximum-entropy IRL (Ziebart et al., 2008), maximum-margin planning,
+and the deep and sample-based descendants. The
+maximum-causal-entropy thesis (Ziebart, 2010) is filed with the soft
+actor-critic node; the potential-shaping invariance that makes IRL
+ill-posed (Ng, Harada and Russell, 1999) is filed with the
+reinforcement-learning branch library.

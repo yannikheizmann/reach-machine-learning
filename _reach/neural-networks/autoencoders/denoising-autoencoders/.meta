@@ -1,0 +1,174 @@
+---
+id: denoising-autoencoders
+---
+# Denoising Autoencoders
+
+## What it is
+
+A denoising autoencoder (DAE) is an autoencoder with a harder job and,
+for exactly that reason, better taste in features. During training
+each input is first *damaged* — noise added, components blanked out —
+and only then handed to the encoder, which must reconstruct the
+original, clean input from the damaged copy. Because simple copying is
+now impossible, the network cannot relay anything: it has to learn
+what clean data looks like — the edges, strokes, and regularities
+that make a blanked pixel recoverable from its neighbors. In the
+modern reading the DAE does something deeper still: it estimates the
+*gradient of the data's log-density* (the score), the very quantity
+that score-based and diffusion generative models train on today. In
+between, it served as the workhorse of deep-network pretraining and
+is the direct ancestor of masked modeling in BERT and MAE.
+
+## The idea
+
+Why is corruption the fix for the autoencoder's copying problem? An
+ordinary autoencoder can cheat: with enough capacity it passes its
+input through the bottleneck untouched, achieving zero reconstruction
+error while learning nothing. Removing damage is a different matter.
+You can only reconstruct a blanked pixel if you know what images look
+like — which edges continue, which strokes belong together. Denoising
+requires a model of the data, not a wire. Vincent et al. (2008)
+turned this into a training criterion with two implicit claims: a good
+representation is one that (i) is *stable* under corruption of the
+input, and (ii) is *useful* for recovering the clean input.
+
+There is also a geometric picture. Natural high-dimensional data
+concentrates near a low-dimensional manifold — almost no pixel
+combinations are images. Corruption, with high probability, pushes an
+input *off* the manifold, into the near-empty space around it. A
+trained DAE maps corrupted points back toward the manifold, so its
+reconstruction function points roughly in the direction of increasing
+data density. That observation, made rigorous, is the score view
+below: the denoiser secretly knows the shape of the distribution.
+
+## Formally
+
+**Corruption operator.** A stochastic map $q_D(\tilde{x} \mid x)$
+produces a corrupted $\tilde{x}$ from a clean $x \in \mathbb{R}^d$.
+Standard choices (Vincent et al. 2010):
+
+- *additive Gaussian noise*: $\tilde{x} = x + \varepsilon$,
+  $\varepsilon \sim \mathcal{N}(0, \sigma^2 I)$ — for real-valued
+  inputs;
+- *masking noise*: a fraction $\nu$ of the components, chosen fresh
+  per example, is set to $0$ — deletion;
+- *salt-and-pepper noise*: a fraction $\nu$ of the components is set
+  to its minimum or maximum value (typically $0$ or $1$) by a fair
+  coin flip — for binary or near-binary domains.
+
+**The objective.** With encoder $e$, decoder $d$ and a per-example
+reconstruction loss $\ell$ (squared error or Bernoulli
+cross-entropy, as in @the-autoencoder), the DAE minimizes
+$$\mathcal{L}(\theta)
+   = \mathbb{E}_{x \sim D}\,
+     \mathbb{E}_{\tilde{x} \sim q_D(\cdot \mid x)}
+     \Bigl[\, \ell\bigl(x,\; d(e(\tilde{x}))\bigr) \Bigr],$$
+where $\mathbb{E}$ denotes expectation, $D$ the data distribution,
+and — the crucial detail — the reconstruction is compared with the
+*clean* $x$, never with the corrupted $\tilde{x}$. In practice a
+fresh corrupted copy is sampled every time an example is presented.
+Note that no bottleneck is needed: even an *overcomplete* code
+($k \ge d$) now learns useful features, because the task itself — not
+a dimensionality constraint — carries the information. This was a
+principal motivation, since ordinary reconstruction cannot in
+principle learn useful overcomplete representations. Vincent et al.
+also showed the criterion is neither a disguised weight decay nor the
+same as supervised training on jittered inputs.
+
+**The score-estimation view (Vincent 2011).** Consider Gaussian
+corruption. Let
+$$r(\tilde{x}) = \mathbb{E}[x \mid \tilde{x}]$$
+be the optimal denoiser — the posterior mean, which is what squared
+loss trains $d \circ e$ to approximate — and let
+$p_\sigma = p * \mathcal{N}(0, \sigma^2 I)$ be the corrupted (Parzen-
+smoothed) data density, obtained by convolving the true density $p$
+with the corruption noise. Differentiating under the integral:
+$$\nabla_{\tilde{x}} \log p_\sigma(\tilde{x})
+   = \frac{1}{\sigma^2}\,
+     \frac{\int (x - \tilde{x})\, p(x)\,
+     q_D(\tilde{x} \mid x)\, dx}{p_\sigma(\tilde{x})}
+   = \frac{r(\tilde{x}) - \tilde{x}}{\sigma^2}.$$
+So the trained denoiser, rescaled, *is* the score of the smoothed
+density — the gradient of $\log p_\sigma$ — and as $\sigma \to 0$,
+of the data density itself. DAE training is score matching
+(Hyvärinen's estimator, which avoids the partition function) in
+disguise: minimizing the denoising loss implicitly matches the score
+of a Parzen estimator of the data. Alain and Bengio (2014) extended
+this from the Gaussian-DAE case to a general theorem: regularized
+autoencoders — including contractive ones — capture the score. Modern
+score-based generative models train exactly this object at a ladder
+of noise scales and sample by following the estimated score
+(Langevin dynamics); denoising diffusion models are the same recipe
+fully developed, learning to predict the clean $x_0$ from a heavily
+noised $x_t$. This is why the DAE is retrospectively recognized as an
+early, implicit score-based generative model (edge to
+@score-based-generative-models).
+
+**Sampling from a DAE (Bengio et al. 2013).** A DAE defines a
+generative model without ever writing down a density: run the Markov
+chain that alternates $x \mapsto \tilde{x} \sim q_D(\cdot \mid x)$
+(corrupt), $x \leftarrow d(e(\tilde{x}))$ (encode and decode), whose
+stationary distribution approximates the data distribution. The
+*walkback* trick — corrupting through the whole encode–decode round
+trip — sharpens it. This iterative corrupt-reconstruct sampling is an
+early ancestor of diffusion sampling.
+
+**Stacked denoising autoencoders (Vincent et al. 2010).** The greedy
+layer-wise recipe of the deep-pretraining era:
+
+1. train a DAE on the raw inputs $x$;
+2. freeze its encoder $e_1$, and train a second DAE on the
+   *uncorrupted* codes $e_1(x)$; continue layer by layer;
+3. cap the stack with a classifier (e.g. logistic regression) and
+   fine-tune all parameters jointly by gradient descent.
+
+Corruption is used only to train each layer; the representations
+passed upward are clean. On the era's benchmark suite this closed the
+performance gap with deep belief networks (the RBM-stacked rival
+recipe) and surpassed it on several problems, while stacking
+*ordinary* autoencoders lagged. Qualitatively, DAEs learned
+Gabor-like edge detectors from natural image patches and stroke
+detectors from digit images — features ordinary autoencoders failed
+to find — which established that a tractable local criterion could
+guide deep feature learning without the RBM's inference machinery.
+
+**The contractive cousin (Rifai et al. 2011).** The contractive
+autoencoder pursues the same program deterministically: add to the
+reconstruction loss the penalty
+$$\lambda\, \bigl\| J_e(x) \bigr\|_F^2
+   = \lambda \sum_{i,j}
+   \Bigl(\frac{\partial e_j(x)}{\partial x_i}\Bigr)^2,$$
+the squared Frobenius norm of the encoder's Jacobian at each training
+point, forcing the representation to be insensitive to small input
+perturbations — a localized contraction along the manifold's
+tangents. It links the deterministic and stochastic branches of the
+same idea, and the theory above shows both estimate the score.
+
+## In context
+
+The DAE was born in Montréal in the deep-pretraining era as the
+autoencoder's answer to restricted Boltzmann machines: the stacked DAE
+and the deep belief network are the two rival greedy layer-wise
+recipes of 2006–2010 (edge to @deep-belief-networks), and the Erhan
+et al. study (in the parent group's library) asked why such
+pretraining helped at all. Its descendants are spread across the
+field, and the edges record them. *Masked modeling* is the DAE with
+deletion as the corruption operator: BERT's masked tokens and MAE's
+masked patches train exactly this objective (edges to
+@masked-modeling-paradigm and the wider self-supervised branch). The
+*score view* was recognized as an early instance of score-based
+generative modeling (edge to @score-based-generative-models), whose
+fully developed descendants are the diffusion models of the
+generative-models family. And as a representation-learning method,
+the DAE is the bridge from the compression-era autoencoder to the
+pretext-task era of self-supervision: it showed that the training
+signal could be *manufactured* from the data — corrupt here —
+rather than constrained architecturally.
+
+## Further reading
+
+The defining works live in `_literature/`: the 2008 ICML paper that
+introduced the criterion, the 2010 stacked-DAE paper that made its
+case, the 2011 Neural Computation paper that connected it to score
+matching, the contractive cousin, the generalized-DAE generative
+model, and the theorem that regularized autoencoders learn the score.

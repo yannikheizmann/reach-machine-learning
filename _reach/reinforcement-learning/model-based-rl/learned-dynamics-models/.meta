@@ -1,0 +1,132 @@
+---
+id: learned-dynamics-models
+---
+# Learned Dynamics Models
+
+## What it is
+
+A learned dynamics model is a predictive model of the environment — a
+function that takes the current state and an action and returns what the
+world will do next — trained as ordinary supervised regression on the
+transitions the agent has experienced. It is the "learn the world" half of
+model-based RL: $\hat{f}_\theta(s, a) \approx s'$, plus a reward model if
+planning needs one. When the state space is too large for the tabular
+counting of the Dyna framework, the model must be a *function approximator*
+fitted to data — and everything hard about model-based RL (its sample
+efficiency, its hallucinations, its mitigations) follows from one
+property of that regression: a model can be good at predicting **one step
+ahead** and catastrophically wrong about **many steps ahead**.
+
+## The idea
+
+Learning the model is the easy-looking part. The agent already collects a
+dataset $D$ of transitions $\{(s_i, a_i, s'_i)\}$; fitting
+$\hat{f}_\theta$ is a standard supervised problem with a clear loss —
+predict the next state — and no reward inference at all. Deisenroth and
+Rasmussen's PILCO (2011) showed how far this can go: a Gaussian-process
+dynamics model, fit on a few seconds of real robot experience, was
+accurate enough that a policy could be optimized entirely *against the
+model*, learning cart-pole swing-ups with a handful of trials where
+model-free methods needed orders of magnitude more.
+
+The hard part is what planning demands of the model. A planner does not
+query the model once; it rolls it out, feeding its own predictions back
+as inputs, step after step. Each step consumes the previous step's error,
+so prediction errors do not add — they **compound**: a 5%-wrong one-step
+model is not a 5%-wrong trajectory model, it is a model whose imagined
+trajectory drifts away from reality at a geometric rate. Worse, the agent
+has no way to notice: the rollout looks perfectly plausible from inside.
+The deep-model era therefore built its progress on three families of
+repairs. *Probabilistic models* (the Gaussian processes of PILCO; later,
+Bayesian neural networks in the "deep PILCO" tradition) keep a
+distribution over dynamics, so long rollouts can marginalize over their
+own uncertainty instead of trusting a point estimate. *Ensembles* (PETS's
+probabilistic ensembles with trajectory sampling) train several networks
+and read their disagreement as epistemic uncertainty — where the members
+disagree, the data does not constrain the world. *Short rollouts*
+(MBPO's model-based policy optimization) stop trusting the model early:
+imagine only a few steps from *real* states and let a learned value
+function finish the evaluation, so no compounding error is allowed to
+accumulate.
+
+## Formally
+
+**One-step model learning.** Given transitions
+$D = \{(s_i, a_i, s'_i)\}_{i=1}^n$, the deterministic model
+$\hat{f}_\theta : \mathcal{S} \times \mathcal{A} \to \mathcal{S}$ is
+trained by empirical risk minimization,
+$$\mathcal{L}(\theta) = \frac{1}{n} \sum_{i=1}^{n} \bigl\| s'_i - \hat{f}_\theta(s_i, a_i) \bigr\|^2,$$
+typically with closed-form targets $\Delta s_i = s'_i - s_i$ (predicting
+the *change* in state, which keeps the regression's target near zero and
+makes the identity map the default). Stochastic environments are modeled
+with a distribution $\hat{p}_\theta(s' \mid s, a)$ — a Gaussian
+$\mathcal{N}(\mu_\theta(s,a), \Sigma_\theta(s,a))$ or a discretized
+mixture — trained by maximum likelihood.
+
+**The compounding-error argument.** Roll out the learned model from a real
+state $s_0$: $\hat{s}_{t+1} = \hat{f}_\theta(\hat{s}_t, a_t)$, and let
+$\delta_t = \|\hat{s}_t - s_t\|$ be the rollout error at step $t$. Suppose
+the model is $\varepsilon$-accurate one step ahead on the visited region,
+$\|\hat{f}_\theta(s, a) - f(s, a)\| \le \varepsilon$, and $L$-Lipschitz in
+the state, $\|\hat{f}_\theta(s, a) - \hat{f}_\theta(s', a)\| \le L \|s -
+s'\|$. Then, conditioning on the same actions,
+$$\delta_{t+1} \;\le\; L\, \delta_t + \varepsilon \qquad\Longrightarrow\qquad \delta_t \;\le\; \varepsilon\, \frac{L^t - 1}{L - 1},$$
+geometric growth for $L > 1$: the horizon over which the model is usable
+shrinks exponentially with per-step error, and *which* one-step accuracy
+the regression buys is decided by the loss above — one-step mean squared
+error — while the planner consumes something else entirely, long-horizon
+fidelity. This mismatch (with the deeper problem that the model is
+trained only on the states the current policy visits, so its errors
+correlate with exactly the explorations a planner would try) is the
+branch's central object; multi-step model losses, which train
+$\hat{f}_\theta$ on its own rolled-out states, attack it directly.
+
+**Uncertainty-aware models.** PILCO's Gaussian process maintains
+$p(s_{t+1} \mid s_t, a_t)$ in closed form; propagating a Gaussian state
+distribution through it (moment matching) yields a predictive
+distribution over entire trajectories, and policy search averages the
+return over that distribution — uncertainty is *marginalized*, not
+ignored. Deep ensembles replace the GP with $E$ networks
+$\{\hat{f}_{\theta_e}\}_{e=1}^{E}$ trained on bootstrap-resampled shards;
+at planning time, trajectories are sampled by picking a *random member
+per step* (trajectory sampling), which both propagates aleatoric noise
+and, through member disagreement, exposes where the model is guessing.
+
+**Short rollouts with value bootstrapping.** MBPO's repair bounds the
+damage: from each real state, generate a *branched* rollout of $h$ steps
+of imagined transitions, then cut the rollout and evaluate its tail with
+the learned policy's value estimate — the planning target becomes an
+$h$-step imagined return plus $\gamma^h V$-bootstrap. Since the
+compounding bound grows like $L^h$, a small $h$ keeps the model's
+contribution to the target within the region it can be trusted, and the
+value function (which learns from *real* returns) handles the long
+horizon. The resulting algorithms match model-free asymptotic
+performance while remaining orders of magnitude more sample-efficient —
+the trade this branch has always promised.
+
+## In context
+
+The node is the model-learning pillar of the model-based branch: it takes
+the model as a serious learning problem where the Dyna node treats it as
+bookkeeping, and it supplies the models that the search, world-model, and
+AlphaGo-family nodes consume. Its techniques are borrowed from
+uncertainty quantification — the declared `reuses` edge — since
+probabilistic models and ensembles are exactly that field's machinery,
+imported because a planner needs to know not just the model's best guess
+but how much to trust it. Its nearest relatives: the world-models node
+moves the regression into a *learned latent space* (modeling
+representations instead of raw states, the better to compound slowly);
+the MuZero node shrinks the model's obligations to the quantities the
+planner actually consumes (reward, value, policy) rather than the full
+state. PILCO and its low-cost-manipulator follow-up, the PETS
+uncertainty-aware baseline, and MBPO's short-rollout algorithm live in
+`_literature/`; the robotics survey of the parent node collects the
+application landscape.
+
+## Further reading
+
+PILCO, its robot-manipulator demonstration, PETS, and MBPO live in
+`_literature/`; the branch-level surveys are filed with the parent node,
+and Deisenroth, Neumann and Peters' policy-search survey (filed with the
+policy-gradient family) covers the model-based policy-search line this
+node's early history belongs to.

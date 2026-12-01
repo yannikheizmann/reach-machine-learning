@@ -1,0 +1,58 @@
+---
+id: mahalanobis-distance
+---
+# Mahalanobis Distance
+
+## What it is
+
+The naive way to answer "how far apart are two data points?" — add up coordinate differences — quietly assumes every coordinate is measured in the same units and varies independently. Real data violates both. The Mahalanobis distance, introduced by P. C. Mahalanobis in 1936 for comparing human populations by anthropometric measurements, is the Euclidean idea rebuilt for real data: it measures distance *in units of how the data itself spreads*, discounting directions along which the data naturally vary a lot and counting heavily directions in which it is tightly bunched. One formula removes the unit problem, the correlation problem, and the "which deviations are actually unusual" problem at once. It is the standard measure inside multivariate outlier detection and every method built on Gaussian statistics.
+
+## The idea
+
+Suppose two measurements differ by 5 centimeters. Is that a lot? It depends on how much that measurement normally varies — and, harder, on whether it varies *together with* another measurement. If height and arm length are strongly correlated, a pair of values with a big height difference *and* a matching arm difference is unremarkable (the two differences encode the same information), while a big height difference with a *normal* arm value is genuinely strange. Euclidean distance cannot tell these cases apart; it counts the correlated information twice and mixes units of incomparable spread. Mahalanobis distance divides the problem out: stretch the data by the inverse of its covariance until it is decorrelated and standardized, then measure ordinary straight-line distance in that corrected space. Points at equal Mahalanobis distance from the center trace an ellipse aligned with the data — the same ellipses you see drawn around a cloud of points.
+
+## Formally
+
+Let $D = \{(x_i, y_i)\}_{i=1}^n$ be a dataset of points $x_i \in \mathbb{R}^d$, with sample mean
+
+$$
+\mu = \frac{1}{n} \sum_{i=1}^{n} x_i
+$$
+
+and sample covariance matrix
+
+$$
+\Sigma = \frac{1}{n} \sum_{i=1}^{n} (x_i - \mu)(x_i - \mu)^{\top},
+$$
+
+where $\Sigma$ collects each coordinate's variance on its diagonal and each pairwise covariance off-diagonal. The **Mahalanobis distance** from a point to the center of its data is
+
+$$
+d_M(x, \mu) \;=\; \sqrt{(x - \mu)^{\top}\, \Sigma^{-1}\, (x - \mu)},
+$$
+
+and between two points, using the shared covariance, $d_M(x, x') = \sqrt{(x - x')^{\top} \Sigma^{-1} (x - x')}$. (Between two *populations*, the same form with pooled covariances is Mahalanobis's original $D^2$ statistic.)
+
+**Covariance whitening.** The formula is exactly Euclidean distance after a linear correction. Any positive definite $\Sigma$ factors as $\Sigma = \Sigma^{1/2} \Sigma^{1/2}$, so with the *whitening* map
+
+$$
+z \;=\; \Sigma^{-1/2}(x - \mu),
+$$
+
+the transformed data has identity covariance — every direction standardized, every pair decorrelated — and $d_M(x, \mu) = \|z\|_2$: plain Euclidean distance in the whitened space. This is the same whitening operation performed in principal component analysis, applied in the coordinate system where the data is spherical. The level sets $\{x : d_M(x, \mu) = c\}$ are ellipsoids; they are exactly the level sets of the Gaussian density $\mathcal{N}(\mu, \Sigma)$ — a point is "typical" precisely when its Mahalanobis distance is small.
+
+**Metric-axiom check.** When $\Sigma$ is positive definite, $d_M$ is a true metric: it *is* Euclidean distance composed with an invertible linear map, so non-negativity, identity, symmetry, and the triangle inequality all carry over. (Conversely, every distance of the form $\sqrt{(x-x')^\top A (x-x')}$ with $A \succ 0$ is a Mahalanobis distance for the covariance $A^{-1}$ — this whole family is "Euclidean after a linear re-scaling of the world.") When $\Sigma$ is singular — always the case once $d \ge n$, or whenever one feature is a linear combination of others — $\Sigma^{-1}$ does not exist; using the Moore–Penrose pseudoinverse gives a **pseudometric**: distinct points can have distance zero. In practice one regularizes ($\Sigma + \lambda I$) or restricts to a subspace.
+
+**Scale invariance.** Rescale any coordinate — meters to centimeters — and the variance rescales with it, so $\Sigma^{-1}$ undoes the change and $d_M$ is unchanged. The unit problem solves itself; this is precisely what Euclidean distance lacks.
+
+**Where it is the right choice.** Multivariate outlier detection: under a roughly Gaussian population, $d_M^2(x, \mu)$ follows a $\chi^2_d$ distribution, so "unusual" gets a calibrated threshold — flag $x$ if $d_M^2$ exceeds the $(1-\alpha)$-quantile of $\chi^2_d$. Because the plain sample covariance is itself distorted by outliers (*masking*), robust covariance estimates such as the minimum covariance determinant are the production-grade pairing. Gaussian classification: a Gaussian-mixture or quadratic-discriminant classifier assigns $x$ to the class minimizing $(x-\mu_c)^\top \Sigma_c^{-1} (x-\mu_c) + \log|\Sigma_c|$ — Mahalanobis distance to each class mean, plus a volume correction. Any setting with heterogeneous units or strongly correlated features (sensor suites, biometrics, spectroscopy, finance) is its natural habitat.
+
+**Where it is the wrong choice.** It inherits its quality from the estimate of $\Sigma$: with $n$ not much larger than $d$, the covariance estimate is unstable to the point of singularity, and the distance reflects estimation noise rather than data geometry. It assumes one elliptical population — on data that is a union of differently shaped clusters, a single global $\Sigma$ yields contours that fit nothing (per-class covariances or metric learning are the fixes). And in very high dimension, the curse of dimensionality strikes the *estimate*, not just the geometry: reliable covariance estimation needs sample sizes that scale with $d$.
+
+## In context
+
+Mahalanobis distance is the statistical refinement of Euclidean distance: same family, but the geometry is learned from the data's second moments instead of assumed. Its whitenings connect it to principal component analysis (whitening in the PCA basis) and to the Gaussian world — mixture models, quadratic discriminants, and every $\chi^2$-calibrated outlier score. Historically it is also the parent of **metric learning**: a learned Mahalanobis metric (a positive semidefinite matrix in the middle of the quadratic form) is exactly what the founding metric-learning algorithms — Xing et al.'s side-information method, and large-margin nearest neighbor — optimize, turning the covariance from an estimated parameter into a supervised one. Within this family it is the right sibling to consult whenever Euclidean distance is being fooled by units, correlations, or unequal spreads.
+
+## Further reading
+
+The defining works live in `_literature/`: Mahalanobis (1936) for the original statistic, De Maesschalck et al. (2000) for the standard tutorial treatment, Rousseeuw & Van Zomeren (1990) for outlier detection with robust covariances, Bishop (2006) for its role in Gaussian models, and Weinberger, Blitzer & Saul (2005) for the learned, large-margin version.

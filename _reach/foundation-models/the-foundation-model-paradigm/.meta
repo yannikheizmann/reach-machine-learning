@@ -1,0 +1,51 @@
+---
+id: the-foundation-model-paradigm
+---
+# The Foundation-Model Paradigm
+
+## What it is
+
+The foundation-model paradigm is the field's organizing bet since roughly 2018: instead of building one small model per task — a spam filter here, a translation engine there, each trained from scratch on its own labeled data — you train **one enormous model, once, on a huge and unlabeled corpus**, and then *adapt* that single model to thousands of downstream tasks it was never explicitly designed for. The model is "foundational" because everything else is built on top of it: it is prompted, fine-tuned, instruction-tuned, aligned, and augmented, but never retrained from scratch. The name comes from the 2021 Stanford report *On the Opportunities and Risks of Foundation Models* (bommasani-2021-foundation, filed in the family `_literature/`), which stepped back from the GPT-3 moment and gave the emerging industrial pattern — pretraining, adaptation, scale, homogeneity — a single name and a research agenda. This node is the frame for the whole branch: it says what changed, why it changed, and what is genuinely new underneath the marketing.
+
+## The idea
+
+Three observations, taken together, define the paradigm.
+
+**First, the pipeline inverted.** The old workflow was "collect labeled data → train a small model → deploy." The new workflow is "pretrain on raw text at enormous expense → adapt cheaply, again and again." The pivot paper is Radford's *Improving Language Understanding by Generative Pre-Training* (radford-2018-gpt1): take a transformer, pretrain it as a plain text predictor, then *fine-tune* the same weights on each downstream task — sweeping task-specific architectures off the table. Its successors (radford-2019-gpt2 and brown-2020-gpt3, both filed in the family `_literature/`) pushed further: with enough scale, even fine-tuning can be dropped, and the model is *prompted* instead — the task specification moves into the input text itself.
+
+**Second, scale produces abilities nobody planned.** Train on enough text with a rich enough model, and capabilities appear that were never in the loss function: translation, arithmetic, code, multi-step reasoning. Wei and colleagues' *Emergent Abilities of Large Language Models* (not yet filed; see the Emergent Abilities node in the Scaling branch) called an ability *emergent* when it is absent in smaller models and present in larger ones — "unpredictable" in the sense that nothing in the training run predicts which ability arrives next, or at what scale. Schaeffer and colleagues' *Are Emergent Abilities of Large Language Models a Mirage?* (schaeffer-2023-mirage, filed in the family `_literature/`) answered with a sharp methodological point: many celebrated emergence curves are artifacts of the *metric* — a nonlinear score (like all-or-nothing exact accuracy) applied to a quantity that is actually improving smoothly makes any smooth improvement look like a phase transition. The honest summary of the debate: the underlying competence mostly grows gradually; the *measured jump* often lives in the measurement, and which framing holds is checked metric by metric, not decided in general.
+
+**Third, homogeneity.** Nearly everyone now uses a small number of base models, built by a small number of labs, trained on overlapping corpora with the same recipes. The Bommasani report emphasized that this concentration is new: when one flawed substrate underlies thousands of applications, its failures correlate everywhere at once — and its biases, memorized data, and blind spots do too.
+
+The result is a genuine paradox that practitioners live with daily (ganguli-2022-predictability): **the aggregate is predictable, the specific is not.** Test loss falls along smooth, well-fit scaling curves that make a $100M training run a calculable investment (kaplan-2020-scaling, hoffmann-2022-chinchilla, filed in the family `_literature/`; the laws themselves are the Scaling branch) — yet no law tells you whether *your* model will do arithmetic at *your* scale. The paradigm is the simultaneous acceptance of both facts.
+
+## Formally
+
+The paradigm is a **two-stage optimization** on a model $f_\theta$ with parameters $\theta$.
+
+**Stage 1 — pretraining.** Let $\mathcal{D}_{\text{pre}}$ be a broad, essentially unlabeled corpus (much of the public internet) and $x = (x_1, \ldots, x_T)$ a token sequence drawn from it. Pretraining solves a *self-supervised* objective — for the language models this branch follows, average next-token cross-entropy:
+
+$$
+\theta_{\text{pre}} \;=\; \arg\min_\theta \; \mathbb{E}_{x \sim \mathcal{D}_{\text{pre}}}
+\left[ -\frac{1}{T} \sum_{t=1}^{T} \log f_\theta(x_t \mid x_{<t}) \right],
+$$
+
+where $x_{<t} = (x_1, \ldots, x_{t-1})$ is the prefix and $f_\theta(\,\cdot \mid x_{<t})$ is a probability distribution over the vocabulary. Crucially there are no labels $y_i$ anywhere: the "label" for position $t$ is the observed token $x_t$ itself, which is why the corpus can be the entire internet rather than an annotated dataset.
+
+**Stage 2 — adaptation.** Given downstream data $D = \{(x_i, y_i)\}_{i=1}^n$ for a task, the pretrained weights $\theta_{\text{pre}}$ are *reused*, not relearned, through a spectrum of operators ordered by how much of $\theta$ they change:
+
+- **Prompting** changes nothing: $\hat{y} = f_{\theta_{\text{pre}}}(\pi(x))$, where $\pi$ wraps the input in task instructions and demonstrations. The parameters are frozen; the adaptation lives entirely in the input.
+- **Fine-tuning** solves $\theta_{\text{task}} = \arg\min_\theta \mathcal{L}(\theta; D)$ *initialized at* $\theta_{\text{pre}}$ — the same formal optimization as training from scratch, but starting from weights that already encode language, which is what makes $n$ small and the run cheap.
+- **Parameter-efficient and preference-based stages** sit between: adapter/LoRA tuning updates a low-dimensional slice of $\theta$; instruction tuning and RLHF (wei-2022-flan, ouyang-2022-instructgpt, filed in the family `_literature/`) fine-tune or reinforce on instruction and preference data — the Alignment children of this branch.
+
+The economic content of the paradigm is exactly the asymmetry: stage 1 is amortized across all tasks; stage 2 is cheap per task.
+
+**Emergence, formally.** Index models by a scale resource $c$ (parameters, compute, data) and let $q(c)$ be a smooth underlying quantity — typically the pretraining loss itself, which the scaling laws fit as a power law in $c$. An ability is scored by a task metric $m(c) = \phi\big(q(c)\big)$. The emergent-abilities claim is that $m$ is near its floor below some threshold $c^*$ and jumps above it — $m(c)$ effectively discontinuous. The mirage counter-claim is that the discontinuity sits in $\phi$, not in $f_\theta$: if $\phi$ is all-or-nothing (exact-match accuracy on a task requiring $k$ sub-steps, each improving gradually), then even perfectly smooth $q(c)$ produces a threshold-shaped $m(c)$; replacing $\phi$ by a continuous metric (per-token log-likelihood, partial credit) dissolves the jump. Both sides agree on the composition $m = \phi \circ q$; they disagree on where the sharpness lives — and that disagreement is an empirical question about each metric, which is why the debate could be productive.
+
+## In context
+
+Structurally, this node declares four relations, and each is a load-bearing wall of the branch. The paradigm **reuses** *Transfer Learning* (learning-paradigms family): pretrain-then-adapt is transfer learning's hypothesis — that representations learned in one domain help in another — promoted from a research topic to the industry's default, with fine-tuning strategies and domain adaptation as its inherited machinery. It is **informed by** *Pretraining* (its sibling): the practice of corpus-scale self-supervised pretraining came first, and the paradigm is the name given to what that practice turned into; the recipe-level decisions live there. It is **informed by** *Scaling Laws* (its sibling): the power-law predictability of loss is what made the paradigm's economics rational — the smooth curve under the dramatic headlines — and the emergence debate is the debate over what that curve does and does not predict. And it is **informed by** *Language Modeling* (its sibling): the whole edifice rests on one objective — predict the next token — whose strengths and pathologies are the subject of that subtree. Against the classical alternative — one dataset, one model, trained from scratch — the paradigm traded per-task architecture design for per-task *adaptation*; the costs are the homogeneity risks the report named: correlated failures, memorized training data surfacing in outputs, and a handful of training runs becoming the substrate of an industry.
+
+## Further reading
+
+The defining report (bommasani-2021-foundation) and the scaling anchors (kaplan-2020-scaling, hoffmann-2022-chinchilla, brown-2020-gpt3, radford-2019-gpt2) live in the family `_literature/`. This node's own `_literature/` holds the pipeline's origin paper (radford-2018-gpt1), the predictability-and-surprise analysis that frames the paradigm's core paradox (ganguli-2022-predictability), and the field-wide survey that retraces the whole arc from BERT to ChatGPT (zhou-2023-fmsurvey).

@@ -1,0 +1,44 @@
+---
+id: fusion-strategies
+---
+# Fusion Strategies
+
+## What it is
+
+The design space of *where* and *how* a model combines information from multiple modalities — early, late, or everywhere in between. Given an image and a sentence, do you merge them at the input (concatenate pixels and word embeddings), at the output (let separate models vote), or somewhere inside (let one stream attend to the other layer by layer)? The taxonomy of fusion strategies is the classical map of that space, and the modern answer — cross-attention — is the strategy that learned to choose its own points of contact.
+
+## The idea
+
+**Late fusion** is the statistician's answer: run one model per modality and combine their *decisions* — average the predicted probabilities, multiply them, or feed them to a small meta-learner. It is robust (each modality can be pretrained and debugged separately) and modular (a broken sensor degrades one input to the ensemble, not the whole network), but it can only share *conclusions*, never *evidence*: if the diagnosis turns on the visual coincidence of a word and a region, no per-modality pipeline ever sees the two together.
+
+**Early fusion** is the opposite: concatenate the raw or lightly-processed features of both streams into one long vector and hand it to a single model. Now all interactions are learnable, but the model must discover cross-modal correspondence from scratch at its most cluttered layer, and it inherits every modality's noise.
+
+The modern view blurs the taxonomy into a spectrum: **attention-based (hybrid) fusion** keeps the streams separate but lets tokens of one modality *query* tokens of the other at many depths — cross-attention in a transformer — so the model learns soft, position-wise points of contact on the fly. The theoretical yardstick that separates the strategies is the class of interactions they can represent: concatenation followed by a general network *can* in principle express any interaction, but the multiplicative view makes the difference vivid. The outer product of the two embeddings contains every pairwise product of a text feature with a visual feature — an explicit, enumerable basis of cross-modal correlations; low-rank factorizations make that tensor tractable; additive fusion can only reach the same interactions by carving them out of a nonlinear network with proportionally more data and luck.
+
+## Formally
+
+Let the modalities be represented by embeddings $z_1 \in \mathbb{R}^{d_1}$ (say, the sentence) and $z_2 \in \mathbb{R}^{d_2}$ (the image), extracted by modality-specific encoders.
+
+**Early fusion.** $z = [z_1; z_2] \in \mathbb{R}^{d_1 + d_2}$, and the predictor is $f_\theta(z)$. Interactions are available only as whatever $f_\theta$'s nonlinear layers carve out of the concatenated coordinates; a plain linear layer on $z$ sees only *additive* contributions $W_1 z_1 + W_2 z_2$.
+
+**Late fusion.** Each modality gives a posterior $p_m(y \mid z_m)$ over classes $y$; combination rules combine these numbers directly. The classical derivation (Kittler and colleagues) treats each modality's decision as a posterior conditioned on a feature subset and approximates the joint decision, yielding the **product rule**
+$$p(y \mid z_1, z_2) \;\propto\; \prod_{m} p_m(y \mid z_m)^{1 - \alpha_m},$$
+(with $\alpha_m$ the per-modality error probability under the naive-Bayes approximation), alongside the sum, max, median, and voting rules; a learned meta-classifier stacking the $p_m$ is the data-driven version.
+
+**Multiplicative (tensor) fusion.** The full interaction space is the outer product
+$$z^\star = [\,z_1; \mathbf{1}\,] \otimes [\,z_2; \mathbf{1}\,] \;\in\; \mathbb{R}^{(d_1+1)(d_2+1)},$$
+whose coordinates are all products $z_{1,i} z_{2,j}$ (the appended constants keep the unimodal terms too). A linear map on $z^\star$ represents *arbitrary bilinear* interaction $z_1^\top W z_2$ — exactly the score of a factorization machine. The tensor's size $O(d_1 d_2)$ is tamed by low-rank approximations (multimodal compact bilinear pooling: project each embedding with fixed random matrices and pool element-wise products, approximating $z^\star$ efficiently) or by learned low-rank scores
+$$s_a(y) = \big(U_a z_1\big)^\top \big(V_a z_2\big),$$
+one rank-1 bilinear score per answer class $a$ — the form VQA models adopted.
+
+**Cross-attention fusion.** With token sequences $Z_1 \in \mathbb{R}^{T_1 \times d}$, $Z_2 \in \mathbb{R}^{T_2 \times d}$ (queries from modality 1, keys/values from modality 2):
+$$\mathrm{CrossAttn}(Z_1, Z_2) = \mathrm{softmax}\!\left( \frac{(Z_1 W_Q)(Z_2 W_K)^\top}{\sqrt{d}} \right) Z_2 W_V,$$
+a learned, content-dependent soft alignment: every token picks its own counterparts in the other modality — fusion as a sequence of point-to-point handshakes rather than one global merge.
+
+## In context
+
+This node is the family's "how" in isolation; the children instantiate it under pressure. Visual question answering is where bilinear fusion earned its keep (the product structure is the `same-family` sibling relation — the VQA node's answer scores are literally the tensor-fusion formula with class-specific low-rank factors), and the multimodal LLM connector is the cross-attention strategy industrialized (Flamingo's gated cross-attention — see the multimodal-llm-applications node). The declared edge records that modern fusion is the attention-mechanism family's device: the transformer made "where do the streams meet?" a question the model answers itself, retiring much of the early/late vocabulary as a description of *initialization* rather than architecture. The older statistical literature (Kittler's combination rules) remains the right frame whenever the modalities arrive as *decisions* — ensembles of experts, sensor fusion, model averaging — rather than as learnable streams.
+
+## Further reading
+
+Three defining works live in `_literature/`: Kittler, Hatef, Duin and Matas' *On Combining Classifiers* (kittler-1998-combining), the Bayesian foundation of late-fusion rules; Zadeh and colleagues' Tensor Fusion Network (kim-2017-tfn), the explicit outer-product view of multimodal interaction; and Tsai and colleagues' Multimodal Transformer (tsai-2019-mfn), cross-attention fusion for unaligned sequences. Baltrušaitis and colleagues' survey (filed with the family root) situates all of it in the representation–translation–alignment–fusion taxonomy.

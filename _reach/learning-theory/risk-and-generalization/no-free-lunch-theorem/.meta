@@ -1,0 +1,46 @@
+---
+id: no-free-lunch-theorem
+---
+# The No Free Lunch Theorem
+
+## What it is
+
+The no free lunch theorem says that, averaged over *all possible* learning problems, every learning algorithm performs exactly as well as every other — and exactly as well as random guessing. No learner, however clever, can win everywhere: whatever advantage it gains on some problems it loses, in equal measure, on others. The theorem is the mathematical confirmation of the field's deepest working principle: learning requires assumptions. There is no universally superior algorithm, and any claim that one method is "better" is implicitly a claim about which kinds of problems the world actually contains.
+
+## The idea
+
+Suppose a self-styled master learner brags that its algorithm beats the competition. A skeptic can always construct its downfall, and the theorem shows the construction is systematic. Take any problem where the algorithm wins; because the algorithm's behavior is fixed, one can *permute the world* — reassign the correct outputs over inputs — into another problem, equally legitimate a priori, on which the algorithm now loses exactly as much as it won before. Averaged over all ways the world could assign outputs, its predictions on the unseen cases are right exactly as often as a coin flip. Learning is possible *locally* — on worlds with structure the algorithm is built to exploit — only because it is impossible *globally*: being good is always being good *for a particular kind of world*, which is precisely what the field calls an inductive bias.
+
+The theorem thus closes the loop this branch opened: the leap from training error to future error is justified by nothing except an assumption about the distribution of worlds — and the theorem proves no assumption can be escaped. Schaffer had stated the same conservation law for generalization performance slightly earlier; Wolpert gave it the general framework, the famous name (the term is due to Haussler), and the extensions to search and optimization.
+
+A caution belongs in the opening breath, because the theorem is often oversold: it says nothing against algorithms that win on the *structured* worlds we care about — its average is uniform over all worlds, most of which look like static noise. The theorem is not a counsel of despair but a demand for honesty: every algorithmic advantage is a bet, and the bet's odds should be understood, not hidden.
+
+## Formally
+
+The statement below is the supervised-learning version in Wolpert's off-training-set form (1996, in the family library; the fully general statements and the search/optimization versions are in the filed works below). Fix finite input and output spaces $\mathcal{X}$, $\mathcal{Y}$, with $|\mathcal{X}| = m$, and consider deterministic targets $f : \mathcal{X} \to \mathcal{Y}$ — every way the world could assign outputs to inputs is one of the $|\mathcal{Y}|^{m}$ possible $f$.
+
+**The learning game.** A **training set** is a sample $D$ of $n < m$ labeled input–output pairs consistent with $f$. A **learning algorithm** $\mathcal{A}$ is any map from training sets to hypotheses — deterministic functions used to predict labels; the theorem needs no restriction on $\mathcal{A}$ whatsoever: it may be ERM, Bayes, backprop, or divine revelation. Performance is scored **off the training set**, on the $m - n$ inputs not in $D$: the **off-training-set (OTS) risk** of hypothesis $h$ under target $f$ is the fraction of *unseen* inputs it mislabels. Averaging only off-training-set is the honest accounting: including the training inputs would let an algorithm that memorizes look artificially good, and memorization is not generalization.
+
+**The theorem (uniform-averaging form).** For any two learning algorithms $\mathcal{A}$ and $\mathcal{B}$, any $n < m$, and any training-set distribution, summing the expected OTS risk uniformly over all targets:
+$$\sum_{f} \mathbb{E}_{D}\bigl[\, R_{\mathrm{ots}}(\mathcal{A}(D), f) \,\bigr]
+\;=\;
+\sum_{f} \mathbb{E}_{D}\bigl[\, R_{\mathrm{ots}}(\mathcal{B}(D), f) \,\bigr]
+\;=\;
+|\mathcal{Y}|^{m}\, \frac{|\mathcal{Y}| - 1}{|\mathcal{Y}|},$$
+the last expression being the total OTS error of uniform random guessing, summed over all $|\mathcal{Y}|^{m}$ possible worlds — each of which has expected unseen-input error exactly $\tfrac{|\mathcal{Y}|-1}{|\mathcal{Y}|}$, the chance level. Every pair of algorithms — however sophisticated — has identical uniformly-averaged future performance.
+
+**Proof sketch.** Fix the training set $D$ and look at a single unseen input $x$. Across all targets $f$ consistent with $D$ (there are $|\mathcal{Y}|^{m-n}$ of them), the correct labels at $x$ are uniformly distributed over $\mathcal{Y}$. Whatever fixed label the algorithm's hypothesis assigns to $x$, it is right on exactly a $1/|\mathcal{Y}|$ fraction of those worlds. The algorithm's prediction cannot depend on $f$'s value at unseen points — it saw only $D$ — so its hit rate on unseen inputs is locked at chance, *independent of the algorithm*. Summing over $f$, $D$, and the unseen inputs gives the claim. The elegant alternative argument (Wolpert's pairing, made explicit by Rao, Gordon and Spears' analysis, filed below) matches every target on which $\mathcal{A}$ beats $\mathcal{B}$ with a permuted partner on which the roles reverse, pairing up the winnings exactly. In Schaffer's phrasing: positive performance here is conserved against negative performance elsewhere — a conservation law for generalization.
+
+**The uniform average is the whole assumption.** Every input distribution and target distribution other than uniform concentrates the average on structured worlds, and any algorithm *matched* to that structure wins there — an advantage exactly offset (the theorem) on the off-structure worlds it was not built for. This is the precise sense in which inductive bias is not a philosophical luxury but the entire source of learning: bias defines the subset of worlds where the algorithm's bet pays. It also disciplines practice: comparative claims between algorithms are meaningful only relative to stated problem classes — the standpoint of meta-learning and of honest benchmarking.
+
+**No free lunch for search.** The companion result of Wolpert and Macready (filed with the foundations' inductive-bias library) proves the same conservation for *optimization*: over objective functions with no assumption connecting values at different points, any two search procedures that never revisit points visit sequences with identically distributed objective values. Visit-new-points-only is the search analogue of scoring off-training-set; with revisits allowed, the statement weakens. The practical reading is identical: search succeeds by assuming the landscape has structure — continuity, convexity, smoothness — never by raw cleverness.
+
+**Where the theorem stops.** Three honest limits. First, the average is over *all* functions — a prior genuinely weighting the world (fewer than all targets, or non-uniformly) voids the conclusion, and that is exactly the Bayesian's move: state the prior, then dominate on the worlds it covers. Second, it concerns *worst-or-average-case over worlds*, not a fixed world: nothing prevents an algorithm from dominating on the actual, single, structured world in which it is deployed. Third, it is distribution-free in the wrong direction for some settings: with performance measured on all inputs (not just unseen ones), or under restricted target classes (targets known to lie in a small family), provable differences between algorithms return — this is the entire content of the PAC and VC branch. The theorem's irreplaceable role is as the impossibility backdrop: it is the reason every guarantee in this encyclopedia begins with an assumption.
+
+## In context
+
+The theorem is the mathematical charter of the foundations node *Inductive Bias*, and the two should be read together: bias is not optional because no learner wins uniformly. Historically, Schaffer's conservation law (1994) and Wolpert's general framework (1995–1997) crystallized a recognition going back to Hume's problem of induction — that projecting past regularities onto the future is never deductively justified — and Wolpert's edited volume (filed below) collects the framework's own view of it. Within this branch, the theorem bounds what ERM could ever promise without assumptions; it explains why model selection cannot rest on a priori rankings (hence cross-validation and the empirical estimation of risk); and it underwrites the meta-learning stance of treating the bias itself as something to be learned across tasks. The Bayesian answer — declare the subset of worlds via a prior — is developed in the probabilistic-ML branch, and the philosophical reconstruction of exactly what the theorems do and do not show is in the literature the volume below points to.
+
+## Further reading
+
+The defining works live in `_literature/`: Schaffer's conservation law, Wolpert's collected framework volume, and the Rao–Gordon–Spears analysis. Wolpert's 1996 theorem statement and the Wolpert–Macready optimization version are filed at the family level and with the inductive-bias library, respectively.

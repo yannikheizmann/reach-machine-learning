@@ -1,0 +1,179 @@
+---
+id: multidimensional-scaling
+---
+# Multidimensional Scaling
+
+## What it is
+
+Multidimensional Scaling (MDS) is the family of methods that work from a
+*distance table* instead of a data matrix: given only the dissimilarities
+$\delta_{ij}$ between every pair of $n$ objects — no coordinates, no
+features, just "how far apart is each pair" — it finds a configuration of
+points $z_1, \dots, z_n$ in a low-dimensional space whose mutual distances
+reproduce the table. If you have ever seen a map of European cities built
+from nothing but railway travel times, you have seen MDS: the map is
+invented so that the drawn distances match the measured ones. MDS was born
+in psychometrics exactly for such coordinate-free data, where human
+subjects rate how similar pairs of sounds, colors or words feel, and the
+goal is to discover the hidden geometric space the ratings imply. It is
+also the pivot on which the whole dimensionality-reduction branch turns:
+with the right choice of distance table it *is* PCA, and with a smarter
+table — geodesics along a data manifold — it becomes the manifold-learning
+branch.
+
+## The idea
+
+The founding observation (Young & Householder, 1938; Torgerson, 1952) is
+that squared Euclidean distances secretly encode inner products. If a
+configuration exists whose distances match the table, then the table
+determines that configuration's Gram matrix — the matrix of inner products
+$\langle x_i, x_j \rangle$ — up to translation and rotation. And a Gram
+matrix can be *factored* to recover the points themselves: inner products
+are the coordinates' shadow, and eigendecomposing them lifts the shadow
+back into points. This procedure — turn squared distances into inner
+products by **double centering**, then take the top eigenvectors — is
+**classical MDS** (classical scaling). It is a closed-form, spectral
+algorithm, and when the table holds honest Euclidean distances it returns
+exactly the PCA embedding: MDS from distances and PCA from coordinates are
+two doors into the same room.
+
+Real tables, however, are rarely that honest. Subjects' similarity ratings
+are ordinal at best, and even measured distances can be non-Euclidean —
+some triples violate the triangle inequality, and the centered matrix
+acquires negative eigenvalues, the algebra's way of saying "no such
+configuration exists". **Metric MDS** then gives up closed form and fits
+the configuration by minimizing a **stress** function: keep adjusting the
+points until their distances are as close as possible to the table's
+dissimilarities. **Nonmetric MDS** (Shepard, 1962; Kruskal, 1964) goes one
+step further and trusts only the *ordering* of the dissimilarities: the
+embedding must place $z_i$ farther from $z_k$ than from $z_j$ whenever
+$\delta_{ij} < \delta_{ik}$, but the numeric values may be any monotone
+transformation of the data. This robustness made MDS the workhorse of
+perception science for decades and remains the right tool whenever the
+dissimilarity data carry no units worth preserving.
+
+## Formally
+
+**Input.** A symmetric matrix of dissimilarities
+$\Delta = (\delta_{ij}) \in \mathbb{R}^{n \times n}$ with
+$\delta_{ij} = \delta_{ji} \geq 0$, $\delta_{ii} = 0$. The symbol $\delta$
+for dissimilarities (and $d$ for the embedding's induced distances)
+follows the subfield's established usage. An *embedding* is a
+configuration $z_1, \dots, z_n \in \mathbb{R}^m$; write
+$d_{ij}(Z) = \|z_i - z_j\|$.
+
+**Classical scaling.** Define the centering matrix
+$J = I_n - \frac{1}{n} \mathbf{1}\mathbf{1}^\top$ and form the **doubly
+centered matrix of squared dissimilarities**:
+$$
+B \;=\; -\tfrac{1}{2}\, J \Delta^{(2)} J, \qquad
+\Delta^{(2)}_{ij} = \delta_{ij}^2 .
+$$
+The magic is the identity it computes. If $\delta_{ij} = \|x_i - x_j\|$
+for some configuration $X \in \mathbb{R}^{n \times d}$ with rows
+$\frac{1}{n}\sum_i x_i = 0$, then expanding
+$\|x_i - x_j\|^2 = \|x_i\|^2 + \|x_j\|^2 - 2\langle x_i, x_j\rangle$
+shows that centering kills the $\|x_i\|^2$ and $\|x_j\|^2$ terms and leaves
+$$
+B \;=\; X X^\top \;\in\; \mathbb{R}^{n \times n},
+$$
+the Gram matrix of the centered points. $B$ is symmetric positive
+semidefinite; eigendecompose it,
+$$
+B = Q \Lambda Q^\top, \qquad
+\lambda_1 \geq \lambda_2 \geq \dots \geq \lambda_n,
+$$
+and reconstruct coordinates from the top $m$ **nonnegative** eigenvalues:
+$$
+Z \;=\; Q_m \Lambda_m^{1/2} \;\in\; \mathbb{R}^{n \times m}, \qquad
+Z Z^\top = \text{best rank-}m\text{ psd approximation of } B.
+$$
+If $\lambda_{m+1} = \dots = 0$ (all remaining eigenvalues zero), the
+configuration reproduces $\Delta$ *exactly*; the row geometry is invariant
+to the orthogonal freedom in $Q_m$, so $Z$ is unique up to rotation and
+reflection — a map, not *the* map. If $\Delta$ is not Euclidean, some
+$\lambda_j$ are negative; their magnitude measures how badly the table
+contradicts any configuration, and the standard fix is simply to drop
+them and let $Z$ fit the Euclidean part of $\Delta$.
+
+**The eigenvalue relation to PCA.** When $\Delta$ holds exact Euclidean
+distances of centered data $X$, the two spectral problems coincide:
+$$
+X X^\top = (US^2 U^\top) \;\Longrightarrow\; B = US^2 U^\top, \qquad
+X^\top X = VS^2 V^\top,
+$$
+so classical scaling's eigenvalues are $\lambda_j = s_j^2 = n\cdot(\text{PCA
+eigenvalue})$ and its eigenvectors are the left singular vectors:
+$Z = U_m S_m = X V_m$ up to scaling — precisely the PCA scores. Classical
+MDS *is* PCA run through the looking glass: PCA never sees the
+coordinates, only their pairwise distances. The choice between them is a
+statement about access, not about mathematics: use PCA when you hold
+$X$, classical MDS when you hold only $\Delta$.
+
+**Metric MDS — stress minimization.** When an exact fit is impossible,
+define a loss and optimize the configuration directly. The classic is
+Kruskal's **raw stress**:
+$$
+\sigma(Z) \;=\; \Bigl( \sum_{i < j} \bigl( d_{ij}(Z) - \delta_{ij}
+\bigr)^2 \Bigr)^{1/2},
+$$
+or its normalized cousin $\sigma_1 = \sigma(Z) / \sqrt{\sum_{i<j}
+\delta_{ij}^2}$, minimized over $Z$ by iterative numerical methods
+(gradient descent, or the SMACOF majorization scheme that dominates
+software implementations). Weighted variants
+$\sum_{i<j} w_{ij} (d_{ij} - \delta_{ij})^2$ let unreliable
+dissimilarities count less. This is nonconvex in $Z$ — initialization
+matters, and the classical-scaling solution is the standard start.
+
+**Nonmetric MDS.** Shepard's insight is that perception gives ranks, not
+rulers. Nonmetric MDS introduces auxiliary variables
+$\hat d_{ij}$ — *disparities* — constrained only to be monotone in the
+dissimilarities ($\delta_{ij} < \delta_{kl} \Rightarrow \hat d_{ij} \leq
+\hat d_{kl}$) and minimizes
+$$
+\sigma_1(Z, \hat d) \;=\; \sqrt{ \frac{ \sum_{i<j} (d_{ij}(Z) - \hat
+d_{ij})^2 }{ \sum_{i<j} d_{ij}(Z)^2 } },
+$$
+alternating between fitting the disparities by isotonic regression of
+$d_{ij}$ on the $\delta_{ij}$ and improving $Z$ — Kruskal's algorithm.
+The output geometry preserves nothing but the ordinal structure of the
+table, which is exactly the part of perception data that is trustworthy.
+
+**Choosing the dimension.** As with PCA, the eigenvalue spectrum of
+classical scaling doubles as a dimensionality diagnostic: count how many
+eigenvalues are large and positive relative to the rest, or watch the
+stress of metric/nonmetric fits decrease as $m$ grows and stop at the
+elbow. Convention adds a random-noise baseline: recompute the embedding
+on permuted tables to see which dimensions exceed chance.
+
+## In context
+
+MDS is the second-oldest method of this branch (after PCA) and the
+psychometric sibling of the engineering tradition. Its classical form
+belongs to the same linear bet as PCA — the two are provably the same
+embedding, one fed coordinates, the other fed distances — and Gower's
+1966 paper is the standard reference for the latent-root connections to
+PCA and canonical variates. Its lasting contributions are two: the
+distance-table *interface* to dimensionality reduction, which lets any
+field that can produce pairwise dissimilarities embed its objects without
+ever defining features; and the stress-minimization *template* — declare
+a mismatch penalty between the embedding's geometry and the data's,
+then optimize — which t-SNE and UMAP inherit directly, with stress
+replaced by a probabilistic divergence. The manifold sub-branch is
+reached through MDS's front door: Isomap is exactly classical MDS with
+the Euclidean distance table swapped for geodesic distances estimated on
+a neighborhood graph, and landmark MDS scales the computation to
+millions of points. Kernel PCA is the same object from the other
+direction — Williams (2002) showed that kernel PCA with a distance-derived
+kernel *is* classical MDS — and that paper is filed in the Kernel PCA
+library. Torgerson's foundational 1952 paper, which first combined
+Young–Householder factorization with the psychometric application, is
+filed in the Euclidean Distance library.
+
+## Further reading
+
+The defining works live in `_literature/`: Young & Householder's 1938
+factorization of a distance matrix, Shepard's 1962 analysis of
+proximities that founded the nonmetric theory, Kruskal's 1964 algorithm
+and stress function, Gower's 1966 unification of the latent-root
+methods, and the modern textbook treatment by Borg & Groenen.

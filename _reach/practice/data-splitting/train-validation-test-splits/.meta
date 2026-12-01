@@ -1,0 +1,45 @@
+---
+id: train-validation-test-splits
+---
+# Train, Validation, and Test Splits
+
+## What it is
+
+The train/validation/test split is machine learning's most basic honesty contract: divide the dataset $D = \{(x_i, y_i)\}_{i=1}^n$ into three disjoint portions, each with one permitted use. The **training set** $D_{\text{tr}}$ is the only data the model's parameters may be fitted on. The **validation set** $D_{\text{val}}$ is the consultation room: scores on it steer choices — model family, hyperparameters, which epoch to stop at, which features to keep — but its labels never enter a gradient. The **test set** $D_{\text{te}}$ is the sealed archive: measured once, at the end, by a procedure that was fully frozen beforehand, because its job is to simulate data from the future that no decision has ever seen. A score is meaningful exactly to the degree that this separation was respected.
+
+## The idea
+
+Why three portions, when one boundary (train vs. holdout) would seem to suffice? Because there are two distinct activities that both need "unseen" data, and they cannot share it. Model *development* consumes holdout data — every time you look at a validation score and change something, information from the validation set flows into the final system. A model chosen because it looked best on some holdout has, in a small way, overfit to that holdout. If the same holdout is then also used to report performance, the report flatters the model by exactly that overfit. The fix is role specialization: let the validation set absorb all the adaptive contamination of development, and keep a second, never-touched portion to measure the result. The rule of thumb is one line long: *the test set is not a validation set — use it once* (Salzberg, salzberg-1997-comparing).
+
+The second idea is the size tradeoff. Every row given to training is a row taken from measurement, and vice versa. A model trained on too little data is a worse model (its score is pessimistically biased); a test set that is too small makes the measured score a noisy guess (its confidence interval is wide). There is no free lunch — only an allocation.
+
+## Formally
+
+Let the data be partitioned into $D_{\text{tr}}$, $D_{\text{val}}$, $D_{\text{te}}$ of sizes $n_{\text{tr}}, n_{\text{val}}, n_{\text{te}}$ with $n_{\text{tr}} + n_{\text{val}} + n_{\text{te}} = n$. The fitted model $\hat f = A(D_{\text{tr}})$ — the output of learning algorithm $A$ applied to the training portion — has empirical error on the test set
+
+$$
+\hat e_{\text{te}} \;=\; \frac{1}{n_{\text{te}}} \sum_{i \in D_{\text{te}}} \ell\big(\hat f(x_i),\, y_i\big),
+$$
+
+for a per-example loss $\ell$ (e.g. the 0–1 loss for classification). Under independent draws, $\hat e_{\text{te}}$ is a binomial proportion, so the standard two-sided $1 - \alpha$ interval for the true error rate is
+
+$$
+\hat e_{\text{te}} \;\pm\; z_{1-\alpha/2} \sqrt{\tfrac{\hat e_{\text{te}}(1 - \hat e_{\text{te}})}{n_{\text{te}}}},
+$$
+
+with $z_{1-\alpha/2} \approx 1.96$ at the conventional $\alpha = 0.05$. The interval is the size allocation made visible: at $\hat e_{\text{te}} = 0.10$, a test set of $n_{\text{te}} = 100$ carries a half-width of $\pm 5.9$ percentage points — useless for detecting a 2-point improvement — while $n_{\text{te}} = 2{,}500$ carries $\pm 1.2$. Conversely, moving rows from training into test shrinks the interval while raising the error of the model being measured: training on 90% instead of 80% of a fixed $n$ makes $\hat f$ better and the estimate less certain at the same time. The classical heuristic ratios (70/15/15, or 80/10/10) are compromises for the small-data regime; with large $n$ both portions can be absolutely large, and the asymptotic practice of 98/1/1 in large-scale vision reflects that the *interval*, not the ratio, is what matters.
+
+**The single-split variance problem.** A single partition is one random draw, and the resulting score has variance from two sources: which rows happened to land in the test set, and which rows happened to land in training. Dietterich's study of statistical comparison protocols (dietterich-1998-approximate) quantified the uncomfortable consequence — the variance of a single-split score is so high that small but real improvements between two algorithms are often invisible, and the paired tests built on single splits are underpowered. Two remedies refine the three-set scheme without abandoning it:
+
+- **Repeated random subsampling (Monte Carlo cross-validation).** Draw $R$ random train/test partitions, fit and measure on each, and average: $\bar e = \frac{1}{R}\sum_{r=1}^{R} \hat e^{(r)}$, with the spread across repetitions displayed as an interval (Xu and Liang, xu-2001-montecarlo). Averaging over partitions removes the luck of any single draw — the same motivation as $k$-fold cross-validation, but with resampling *with* replacement of the split, so points appear in test sets an irregular number of times.
+- **Progressive validation.** For online or streaming settings where a held-out set is a luxury: predict on each new example *before* training on it, in a single pass. Every example is thus tested against a model that never saw it, while almost all data still ends up trained on — the "holdout that learns as it goes," with sample-size guarantees comparable to cross-validation (Blum, Kalai and Langford, blum-1999-beating).
+
+**End-of-project practice.** Once all choices are frozen, the validation set has no further role; the standard last move is to retrain the final model on $D_{\text{tr}} \cup D_{\text{val}}$ before the single test measurement, so the deployed model sees as much data as the honest contract allows. The test score is then a measurement of a *procedure*, and reporting it together with its interval (and, in the modern discipline, with variance across seeds — the *Reproducibility and Variance* node's subject) is the minimum honest format.
+
+## In context
+
+This node is the entry point of the *Data Splitting and Resampling* group — the coarsest estimator in a family that grows more refined from here: *Cross-Validation* and its children spend the data budget more thoroughly when one split's variance is intolerable, and the *Bootstrap* turns resampling into an uncertainty engine. It supplies the working surface for *Hyperparameter Optimization* (declared `informs`: every search algorithm in that group consumes validation scores, and the validation set exists precisely to serve it) and for *Early Stopping* in the training-and-optimization family (the epoch choice is a validation-score decision). Its rules are enforced negatively by the *Data Leakage* sibling, which catalogs what a broken contract looks like — test-set reuse above all (Salzberg's pitfall list) — and its statistical limits are owned by the *Statistical Methodology* group, whose tests decide whether the measured difference between two single-split scores means anything.
+
+## Further reading
+
+The defining works live in `_literature/`: Blum, Kalai and Langford's *Beating the Hold-Out* (blum-1999-beating), which bounds what single splits can promise and champions progressive validation; Xu and Liang's *Monte Carlo Cross Validation* (xu-2001-montecarlo), the systematic study of repeated random splits; and Bouckaert and Frank's *Evaluating the Replicability of Significance Tests for Comparing Learning Algorithms* (bouckaert-2004-replicability), which measures how many splits and repetitions a stable comparison actually needs. Salzberg's classic statement of the test-set-use-once discipline (salzberg-1997-comparing) is filed with the *Baselines and Ablations* sibling's library in the statistical-methodology group, as is Dietterich's single-split variance study (dietterich-1998-approximate, with the paired-significance-tests sibling) — both are load-bearing for this node's rules. The comparison of this scheme against its family rivals — cross-validation and the bootstrap — is anchored at the parent group's library (Molinaro and colleagues' resampling comparison; Efron's synthesis), with Kohavi's study at the family level.

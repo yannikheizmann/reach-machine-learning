@@ -1,0 +1,58 @@
+---
+id: the-mpnn-framework
+---
+# The MPNN Framework
+
+## What it is
+
+In 2017, Justin Gilmer and colleagues noticed that the year's crop of graph neural networks — graph convolutional networks, gated graph networks, attention networks, the molecular models of computational chemistry — were all secretly the same machine wearing different clothes. The **MPNN framework** (Message Passing Neural Network) is that machine written down once: a *message function* computes a vector-valued message for every edge from the states of its two endpoints; an *aggregation* pools the unordered pile of messages arriving at each vertex into one summary; an *update* combines that summary with the vertex's old state into a new state; and after $T$ rounds a *readout* function turns the vertex states into the prediction. "A GNN architecture" then stops being a monolith: it is a choice of three small functions plus a readout, and the framework's value is that this choice space is small enough to reason about and rich enough to recover every existing model from.
+
+## The idea
+
+The picture is gossip. Every vertex of the graph holds a *state* — a vector summarizing what it knows. Each round, every vertex composes a message for each of its neighbors (from its own state, optionally the receiver's state, and whatever the connecting edge knows, such as a bond type), sends them all, and waits. When the mail arrives, each vertex faces two questions: how do I compress this unordered stack of letters into one vector, and how do I merge that summary with what I already knew? The first question has a hard mathematical constraint — the stack must be read the same way no matter the order in which the neighbors are listed (the subject of the sibling *Aggregation and Update Functions* node); the second is an ordinary neural-network design decision. After $T$ rounds, each vertex's state encodes everything within $T$ hops of it (the subject of the sibling *k-Hop Receptive Fields* node), and a readout distills the states into an output.
+
+The same loop admits two readings. **Unrolled:** fix $T$ and the computation is a feedforward network whose wiring is given by the graph — the graph provides the architecture, the learned functions provide the weights, and one set of weights is shared across every vertex, which is why the same trained model runs on graphs of any size and shape. **Recurrent:** share the functions across rounds as well, and the loop becomes a recurrent network whose "time" axis is the round counter — the historical form of the idea, in which states were iterated all the way to a fixed point.
+
+The framework's origin is a unification paper, not an invention. Gilmer and colleagues re-derived a zoo of published models as instances of the same three functions, then re-ran the zoo under controlled conditions on quantum-chemistry benchmarks — and the unified view immediately suggested a better instance (a gated update borrowed from the gated graph networks) that topped the comparison. The lesson the field took from it: most differences between "architectures" are differences in the message function, and progress comes from designing that one function well.
+
+## Formally
+
+Notation follows the graph-learning convention: a graph $g = (\mathcal{V}, \mathcal{E})$ with vertex set $\mathcal{V}$ and edge set $\mathcal{E}$ (a stated departure from this encyclopedia's table, which reserves $v$ for the entire vertex set — the subfield universally writes individual vertices as $u, v$). Each vertex $v$ carries an input feature $x_v \in \mathbb{R}^{d}$; each directed edge $u \to v$ may carry a feature $e_{uv} \in \mathbb{R}^{d_e}$ (a bond type, a relation label); and $\mathcal{N}(v) = \{u : (u,v) \in \mathcal{E}\}$ denotes the in-neighborhood. Initialize the states by $h_v^{(0)} = \mathrm{enc}(x_v)$ with an encoder network; $h_v^{(t)} \in \mathbb{R}^{d_h}$ is the state of vertex $v$ after round $t$.
+
+**The two phases.** Each round $t = 1, \dots, T$ runs in two phases over all vertices in parallel. The *message phase* computes, for every edge into $v$, a message
+
+$$m_{uv}^{(t)} = M_t\!\big(h_u^{(t-1)},\, h_v^{(t-1)},\, e_{uv}\big) \in \mathbb{R}^{d_m}$$
+
+and pools the incoming messages with a permutation-invariant aggregation (Gilmer and colleagues take summation as the default):
+
+$$m_v^{(t)} \;=\; \mathrm{AGG}\big(\big\{ m_{uv}^{(t)} : u \in \mathcal{N}(v) \big\}\big) \;=\; \sum_{u \in \mathcal{N}(v)} m_{uv}^{(t)}.$$
+
+The *vertex update phase* then sets
+
+$$h_v^{(t)} = U_t\!\big(h_v^{(t-1)},\, m_v^{(t)}\big).$$
+
+![One round of message passing at vertex v: messages along incoming edges, a permutation-invariant sum, and the update of the vertex state](diagram-message-passing-round.svg)
+
+*One round seen from vertex $v$: each neighbor sends a message $m_{uv}$, the unordered messages are summed into $m_v^{(t)}$, and $U_t$ merges that summary with the old state $h_v^{(t-1)}$ into the new state $h_v^{(t)}$.*
+
+The framework's entire design space is the choice of $M_t$ (what to say), $\mathrm{AGG}$ (how to combine), $U_t$ (how to absorb), $T$ (how long), and whether these functions are shared across rounds. Each named architecture fixes them in its own way. In the graph convolutional network of Kipf and Welling, $M_t$ is a fixed linear map $W h_u$ rescaled by the endpoint degrees and the aggregation is a normalized average — a learned message with an unlearned, diffusion-like pooling. In graph attention networks, the message is $W h_u$ reweighted by attention coefficients computed from the two endpoint states: the attention mechanism installed as the message function. In GraphSAGE, the neighbor summary is concatenated with the vertex's own state and passed through an MLP. In the graph isomorphism network, the message is the raw neighbor state and the update is an MLP applied to an $\epsilon$-perturbed sum — chosen so that the whole round is injective on neighborhoods.
+
+**The readout.** For a *vertex-level* task, the prediction is $\hat{y}_v = f_\theta(h_v^{(T)})$ — a classifier on a single state, no graph-wide pooling needed. For an *edge-level* task, $\hat{y}_{uv} = f_\theta\big(h_u^{(T)}, h_v^{(T)}, e_{uv}\big)$. For a *graph-level* task — one output for an entire molecule, say — the readout must compress the vertex states into one vector, facing the same permutation-invariance constraint as the aggregation, now over the set of vertices instead of the set of neighbors:
+
+$$\hat{y} \;=\; R\big(\big\{ h_v^{(T)} : v \in \mathcal{V} \big\}\big).$$
+
+Simple choices (a sum or mean of states followed by an MLP) already work; learned, hierarchical readouts that coarsen the graph step by step are the subject of *Graph Pooling*.
+
+**The unrolled computational view.** Fix $T$ and draw the computation DAG of one vertex's final state $h_v^{(T)}$: it fans out through $v$'s neighbors, their neighbors, and so on, exactly $T$ levels deep. The graph supplies the wiring, so the architecture varies from input to input while the parameters $\theta$ of $M_t, U_t, R$ stay shared over every vertex, every edge, and (if desired) every round. Training is ordinary backpropagation through the unrolled graph: the loss $\mathcal{L}(\theta)$ on the outputs is differentiated, and the gradients flow backwards along precisely the edges the messages flowed forwards along. Choosing $T$ is therefore choosing the network's depth — and, by the sibling node's accounting, the radius of its receptive field.
+
+**The recurrent view.** If a single pair $M, U$ is shared across all rounds ($M_t \equiv M$, $U_t \equiv U$), the loop is a recurrent network run for $T$ steps: each vertex keeps a hidden state, receives an "input" $m_v^{(t)}$ at each step, and updates it with the same cell. The original graph neural network of Scarselli and colleagues (2009) pushed this to its limit — iterating until $h_v$ reached a fixed point, making the effective depth infinite — while the gated graph networks of Li and colleagues (2016) ran a fixed number of GRU steps. The framework accommodates both as the choice of whether $M_t, U_t$ depend on $t$.
+
+**Edge features.** The $e_{uv}$ argument is what makes the framework native to attributed graphs: in quantum chemistry the message function reads the bond (single, double, aromatic), and across the models Gilmer unified, edge-conditioned message functions were the main axis of variation. How a message may depend on an edge — from one learned weight matrix per edge type to message weights *generated* by a small network from a continuous edge feature — is the design space covered in the sibling node *Aggregation and Update Functions*.
+
+## In context
+
+The framework's lineage runs through the precursors it unified: Duvenaud and colleagues' learned molecular fingerprints (2015), a differentiable version of the chemists' circular fingerprints; Dai and colleagues' structure2vec (2016), which ran graphical-model inference as feature extraction; Kearnes and colleagues' molecular graph convolutions (2016), which gave edges their own hidden states; Battaglia and colleagues' interaction networks (2016), which phrased message passing as learnable object–relation physics; Li and colleagues' gated graph networks (2016), which contributed the gated update; and, behind them all, Scarselli's original recurrent formulation. Gilmer and colleagues' unification paper itself is filed with the graph-learning family's `_literature/`; the precursors live in this node's `_literature/`. Its declared relation to the wider encyclopedia: the framework *reuses* the attention mechanism — a GAT layer is an MPNN round whose pooling weights are attention coefficients computed from endpoint states, exactly the query–key compatibility logic of the sequence world. What builds on it: the sibling group *Convolutional GNNs* holds the named instances (the parent group declares the `informs` edge); the family's expressive-power theory analyzes exactly what this loop can and cannot distinguish; and the pathology nodes — over-smoothing, over-squashing — describe what happens when $T$ grows. What competes with it: the graph transformer abandons the loop entirely, every vertex reading every vertex in one attention round, trading the hop-by-hop receptive field for global reach at quadratic cost — the boundary marked by the parent node's declared `limits` edge.
+
+## Further reading
+
+Gilmer and colleagues' *Neural Message Passing for Quantum Chemistry* (2017) is the defining paper, filed with the graph-learning family's `_literature/`; the precursors it unified — interaction networks, neural fingerprints, and molecular graph convolutions — live in this node's `_literature/`.

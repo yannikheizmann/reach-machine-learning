@@ -1,0 +1,202 @@
+---
+id: game-playing-showcases
+---
+# Game-Playing Showcases
+
+## What it is
+
+The showcase progression of reinforcement learning: the series of
+game-playing systems that made the field famous, each one removing a
+"only humans can do this" assumption the last one still needed.
+TD-Gammon learned backgammon to master level by playing itself
+(1992–1994); DQN learned dozens of Atari games from raw pixels with one
+architecture (2015); AlphaGo beat the world's best Go players
+(2016) and AlphaZero then deleted the human data entirely (2017);
+DeepStack and Libratus beat poker professionals in the imperfect-
+information game of heads-up no-limit hold'em (2017–2018); OpenAI Five
+beat the reigning world champions of Dota 2 (2019) and AlphaStar
+reached Grandmaster rank in StarCraft II (2019). Behind the headlines is
+one common structure — **self-play + search + scale** — and one shared
+reason the whole progression happened in games and not, say, in
+healthcare: games are the only large problems where evaluation is
+perfect and data is infinite.
+
+## The idea
+
+**Why games, precisely.** RL's two chronic weaknesses are that (a) the
+reward signal is usually a *proxy* for what is actually wanted, and the
+optimizer will find the proxy's cracks, and (b) experience is expensive.
+Games neutralize both at once. The win/loss outcome is not a proxy for
+quality of play — it *is* the quality of play, measured against an
+adversary actively trying to falsify it; and the game's rules are a
+simulator, so unlimited experience costs nothing but compute. Elo
+ratings add a public, continuous scale. Nowhere else does RL get
+conditions this favorable, which is exactly why games were the proving
+ground: what survives transfer to harder conditions is the machinery,
+not the scoreboard.
+
+**The two prehistories.** Samuel's checkers player (1959, cited in
+prose from the foundations library) was the first serious attempt to
+*learn* game play, decades before the algorithms could support it.
+Deep Blue's chess victory (1997; Campbell, Hoane and Hsu's account is
+in this node's library) went the opposite route — hand-crafted
+evaluation, hand-tuned search, no learning — and it established the
+wrong lesson: that games would fall to engineered knowledge plus brute
+force. Go's branching factor and evaluation-resistant positions made
+that route hopeless, which is why RL eventually got its chance there.
+
+**The progression.** TD-Gammon (Tesauro 1992–1994; the founding paper
+is in this node's library, the later Communications of the ACM
+retrospective in the learning-paradigms library) trained a small network
+by temporal-difference learning on self-play only, with the dice as
+built-in randomization, and reached master level — the first proof that
+learning from self-generated experience could produce world-class play.
+DQN (2015) made the second proof, *generality*: one network, reading
+84×84 greyscale pixels, frames stacked, no game-specific features,
+reaching human-level play on 29 of 49 Atari games (the DQN node owns
+the algorithm). AlphaGo (2016) fused deep networks with Monte-Carlo tree
+search and beat Lee Sedol 4–1; AlphaGo Zero and AlphaZero (2017) then
+dropped the human game records and learned Go, chess and shogi from
+self-play plus search alone — the AlphaGo-family node owns that lineage
+in detail. Poker changed the mathematics rather than the scale:
+heads-up no-limit hold'em is a game of *hidden information*, where no
+per-state value function exists independent of the opponent's private
+cards, so the search-plus-value recipe collapses and the target becomes
+a game-theoretic equilibrium — DeepStack (2017) and Libratus (2018)
+reached it by regret-minimization methods (the formal note below).
+The final step left the turn-taking board behind: OpenAI Five played
+Dota 2 in real time — huge action space, thousand-times-longer
+episodes, partial observability, team coordination — with plain PPO,
+mass-scale self-play, and no search at all, losing an exhibition to the
+world-champion team OG in 2018 and beating OG two games to nil in April
+2019; AlphaStar reached StarCraft II Grandmaster with a *league* of
+agents — main agents plus exploiter specialists — because naive
+self-play cycles. The pattern across the whole arc: **as hidden
+information and real-time complexity grow, search fades out and scale
+compensates**, but self-play is constant.
+
+## Formally
+
+Reinforcement-learning notation is used throughout, per the field's
+convention (a departure from this encyclopedia's generic letters):
+states $s$, actions $a$, policy $\pi$, discount $\gamma$, simulator
+transition kernel $T$.
+
+**1. Games as MDPs, and why evaluation is perfect.** A two-player
+zero-sum game is an MDP $(\mathcal{S}, \mathcal{A}, T, r, \gamma)$ whose
+transition kernel $T$ is *known* (the rules) and whose reward is
+terminal and exact: $r_T = +1$ for a win, $-1$ for a loss. The important
+property is not the game but the *loss being optimized*: the return
+$G = \sum_t \gamma^t r_t$ coincides with the true objective — there is
+no reward misspecification, hence nothing to Goodhart. Training
+minimizes expected loss against an adversary whose job is to make that
+loss as large as possible; passing such a test is the strongest
+evaluation any learning system gets.
+
+**2. Self-play as the policy-improvement operator.** At iteration $k$
+the agent plays against a pool $\mathcal{O}_k$ of past selves (or a
+league of current variants), generating its own data. The AlphaZero
+instantiation makes the improvement step explicit: the search, guided by
+the current policy network $\pi_{\theta_k}$ and value network
+$v_{\theta_k}$, produces from each sampled state $s$ an *improved
+distribution* $\pi_{\text{search}}(\cdot \mid s)$ — its visit-count
+distribution over actions — plus an outcome estimate $z$. The networks
+then distill the search:
+
+$$
+\mathcal{L}(\theta) \;=\; \mathbb{E}_{s}\Big[
+\mathrm{KL}\big(\pi_{\text{search}}(\cdot \mid s)\,\big\|\,\pi_\theta(\cdot \mid s)\big)
+\;+\;\big(v_\theta(s) - z\big)^2\Big],
+$$
+
+a cross-entropy on the search distribution plus value regression. The
+point of the construction is that $\pi_{\text{search}}$ is *stronger
+than the network that guided it* — search computes beyond what the
+networks know — so distilling it improves $\pi_\theta$ even though no
+external teacher ever labeled a move. Self-play supplies the data,
+search supplies the improvement, and the loop is closed without a
+single human game.
+
+**3. Search turns depth into accuracy.** Exact minimax to depth $d$
+with branching factor $b$ costs $O(b^d)$ — hopeless beyond small games.
+Monte-Carlo tree search with $n$ simulations instead *estimates* the
+root's value, with the estimation error of the value estimate shrinking
+on the order of $1/\sqrt{n}$ (the multi-armed-bandit analysis that the
+Monte-Carlo tree search node develops). Selection within the tree
+balances the learned prior against empirical value, AlphaZero-style:
+
+$$
+a^* \;=\; \arg\max_{a}\Big[\, Q(s,a) \;+\; c\, P(s,a)\,
+\frac{\sqrt{\sum_{b'} N(s,b')}}{1 + N(s,a)} \Big],
+$$
+
+where $N(s,a)$ are visit counts, $P = \pi_\theta(\cdot\mid s)$ the
+network prior, $Q$ the action value, and $c$ an exploration constant:
+the network proposes, the counts dispose.
+
+**4. Where the machinery breaks: hidden information.** Poker is the
+caveat that keeps the recipe honest. With opponent cards unobserved,
+per-state values $V(s)$ do not exist independent of beliefs about the
+opponent's private information and strategy; the right solution concept
+is a Nash equilibrium of the matrix (sequence-form) game, and the right
+algorithm family is *regret minimization*. The founding result
+(Zinkevich, Johanson, Bowling and Piccione, 2007, in this node's
+library) decomposes the problem into per-information-set counterfactual
+regret, whose minimization guarantees that the average strategy
+converges to an equilibrium at rate $O(1/\sqrt{T})$ in self-play.
+Libratus (Brown and Sandholm, 2018) combined a cheap MCCFR-trained
+*blueprint* strategy with real-time nested subgame re-solving of the
+remaining game, beating four top specialists over 120,000 hands;
+DeepStack (Moravčík and colleagues, 2017) reached the same end by
+*continual re-solving* with a deep value function over information
+sets. The RL techniques survive — learning, self-play, regret
+minimization — but search-as-value-propagation is replaced by
+game-theoretic reasoning under a belief.
+
+**5. Scale, the third constant.** Where search vanishes (Dota,
+StarCraft), compute takes over: OpenAI Five ran PPO (the inner
+optimizer; the PPO node owns it) on 128,000 CPU cores and 256 GPUs for
+months of self-play; AlphaStar ran a league — main agents, main
+exploiters and league exploiters, a PSRO-flavored population — to
+prevent the cycling that plain self-play exhibits in long, transitive-
+looking games. The showcase lesson is not "PPO wins games" but that the
+*recipe's* components are substitutable: when the game stopped
+supporting tree search, population-scale self-play filled the
+improvement role, and when naive self-play cycled, population shape
+restored progress.
+
+## In context
+
+Structurally, this node is the *user* of the algorithm branches, and
+its declared `reuses` edges record the four debts: to the **DQN** node
+(the Atari showcase — the proof of generality from pixels), to the
+**AlphaGo family** node (the Go/chess/shogi/Atari lineage — search plus
+learning, then self-play only), to the **self-play** node (the
+opponent-generation mechanism shared by every system above, and the
+place where AlphaStar and the OpenAI Five tech report are filed), and
+to the **Monte-Carlo tree search** node (the search half of the
+recipe). In prose: the applications tree's game-playing family carries
+the same history organized by era — from the pre-deep era of Samuel and
+Deep Blue through the board-game results to real-time and
+imperfect-information games — and the declared `same-family` edge to it
+marks the kinship: that family owns the per-domain accounts, this one
+the common RL structure across them. Tesauro's TD-Gammon retrospective
+is filed at the reinforcement-learning paradigm node, where it serves
+as the paradigm's founding demonstration; the honest limit of the whole
+showcase enterprise is the mirror of its strength — perfect evaluation
+and infinite data are precisely what real-world tasks lack (the
+grouping node's library carries that counterweight) — and the credibility
+these showcases created funded everything downstream: PPO's
+game-proven robustness is a large part of why the language-model
+world adopted it next, which is the sibling node's story.
+
+## Further reading
+
+The defining works of the showcase progression live in `_literature/`:
+Tesauro's original TD-Gammon paper, Campbell, Hoane and Hsu's Deep Blue
+account, Zinkevich and colleagues' counterfactual regret minimization,
+DeepStack and Libratus (both in Science), and Yannakakis and Togelius's
+book-length survey of AI in games. The other showcases' papers are
+filed at their algorithm homes: DQN at the DQN node, the AlphaGo and
+AlphaZero papers at the AlphaGo family, the OpenAI Five tech report and
+AlphaStar's Nature paper at the self-play node.

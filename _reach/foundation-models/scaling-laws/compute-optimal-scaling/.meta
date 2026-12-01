@@ -1,0 +1,66 @@
+---
+id: compute-optimal-scaling
+---
+# Compute-Optimal Scaling
+
+## What it is
+
+Once you know the scaling laws, a sharper question becomes answerable: given a *fixed* training budget, what is the best model you can buy with it? Compute-optimal scaling is the constrained-optimization answer — the rule for splitting a compute budget between model size and training data so that no dollar is wasted on either side. The question sounds dry, but its answers have redirected the industry twice. Kaplan et al.'s original analysis said: spend on parameters, train briefly. Hoffmann et al.'s Chinchilla study (2022) reversed it: the field's giants were significantly undertrained, and parameters and tokens should grow *together*, roughly twenty tokens per parameter — a revision that made a 70B model trained on 1.4 trillion tokens beat a 280B model trained on 300 billion, at identical compute. The third revision is happening now: when a model's cost includes *serving* it for years, the optimum slides again, toward small models deliberately overtrained far beyond twenty tokens per parameter — the Llama-era recipe.
+
+## The idea
+
+The intuition is a see-saw governed by diminishing returns on both ends. A bigger model has lower *achievable* loss but needs more data to reach it; more data helps any model, but a small one saturates early. For a given budget you can afford some combination $(N, D)$ with $C \approx 6ND$; the loss surface over that hyperbola has one lowest point, and the scaling laws let you solve for it on paper instead of finding it by trial. The answer depends on the loss model's exponents — and that is exactly where the two landmark studies disagreed: Kaplan's joint fit implies parameters are the better buy (the optimal model grows like $C^{0.73}$, with data growing only like $C^{0.27}$); Chinchilla's additive fit, fitted with far more small-model data and, crucially, accounting for how much of a giant model's compute is spent before it has seen enough data to matter, gives nearly equal growth ($\approx C^{0.5}$ each) — hence tokens per parameter roughly constant at twenty.
+
+The Chinchilla test was the beautiful part: rather than argue about fits, Hoffmann et al. *predicted* the compute-optimal model for Gopher's budget (70B parameters, 1.4T tokens), trained it, and showed it beating Gopher (280B, 300B), GPT-3 (175B), Jurassic-1 (178B), and Megatron-Turing NLG (530B) across evaluations — compute-matched re-runs as the referee. A small model given four times more data beats the giant.
+
+## Formally
+
+Take Hoffmann et al.'s additive loss law (see the Scaling Laws sibling for the fit) and pose the allocation problem: choose $(N, D)$ to
+
+$$\min_{N, D}\; L(N, D) = E + \frac{A}{N^{\alpha}} + \frac{B}{D^{\beta}}
+\qquad \text{subject to} \qquad C = 6ND,$$
+
+where $N$ is the non-embedding parameter count, $D$ the training tokens, and $C$ the compute budget. Introduce the Lagrange multiplier $\lambda$ for the constraint:
+
+$$\mathcal{F}(N, D) = E + A N^{-\alpha} + B D^{-\beta} + \lambda\,(6ND - C).$$
+
+First-order conditions:
+
+$$\frac{\partial \mathcal{F}}{\partial N} = -\alpha A N^{-\alpha-1} + 6\lambda D = 0,
+\qquad
+\frac{\partial \mathcal{F}}{\partial D} = -\beta B D^{-\beta-1} + 6\lambda N = 0.$$
+
+Eliminating $\lambda$ (divide the first equation by $D$, the second by $N$, and equate):
+
+$$\alpha A\, N^{-\alpha} = \beta B\, D^{-\beta},$$
+
+the *balanced-frontier condition*: at the optimum, the marginal loss reduction per unit of compute is equal on the two axes. Substituting $D = (B\beta / A\alpha)^{1/\beta} N^{\alpha/\beta}$ into $C = 6ND$ gives the compute-optimal frontier in closed form:
+
+$$N^{*}(C) \propto C^{\beta/(\alpha+\beta)}, \qquad
+D^{*}(C) \propto C^{\alpha/(\alpha+\beta)},$$
+
+with the fitted $\alpha \approx 0.34$, $\beta \approx 0.28$ giving $N^{*} \propto C^{0.45}$, $D^{*} \propto C^{0.55}$ — nearly equal, which is the entire revolution. The tokens-per-parameter ratio along the frontier,
+
+$$\frac{D^{*}}{N^{*}} \propto N^{\alpha/\beta - 1},$$
+
+is *weakly increasing* in scale (since $\alpha > \beta$), but over the measured range it sits near twenty tokens per parameter — the Chinchilla rule of thumb.
+
+**The Kaplan contrast.** The same exercise on Kaplan et al.'s joint law yields $N^{*}(C) \propto C^{0.73}$, $D^{*}(C) \propto C^{0.27}$: train very large models on modest data and stop significantly before convergence. Kaplan's fits measured loss at a *fixed early-stopping horizon*, and the small-model data available then let large-model runs dominate the fit; the practical advice ("prefer parameters") shaped 2020–2022 training — GPT-3's 300B tokens for 175B parameters is only 1.7 tokens/param — before the re-measurement reversed it.
+
+**Beyond Chinchilla I: inference in the ledger.** Training compute is $6ND$, but a *deployed* model also costs inference: roughly $2N$ FLOPs per generated token (plus attention terms; see the KV-cache node for the memory side of that bill). If the deployment will serve $Q$ tokens over its lifetime, the honest objective is
+
+$$C_{\text{total}}(N, D) = 6ND + 2NQ,$$
+
+and minimizing $L$ subject to *this* budget pushes the optimum toward smaller $N$ and larger $D$: every parameter is bought once for training but paid again on every served token, so expensive parameters are disfavored the longer you serve. Sardana and Frankle (2024) worked this through: under realistic inference demand, the optimal token/parameter ratio moves far beyond twenty — small models, overtrained, become compute-optimal overall. The Chinchilla point is not refuted; it is the special case $Q \to 0$.
+
+**Beyond Chinchilla II: the Llama settlement.** The open-weight Llama runs made the new regime public practice: Llama-1 7B was trained on 1T tokens (≈143 tokens/param) and Llama-2 7B on 2T tokens (≈286 tokens/param) — deliberately past the training-only optimum, buying cheaper serving, smaller KV caches, and hardware-friendly sizes with tokens, because tokens are the cheaper resource once you serve for years.
+
+**Beyond Chinchilla III: data limits.** If unique data is scarce, repetition replaces fresh tokens with diminishing returns: Muennighoff et al. (2023) find that repeating a corpus for up to about four epochs is nearly as good as fresh data, with returns decaying toward zero beyond that — capping the *effective* dataset size and re-steepening the data axis of the frontier.
+
+## In context
+
+This node is the budget-allocation child of the Scaling group: it consumes the Scaling Laws sibling's fitted curves and hands its answer to practice — the twenty-tokens-per-parameter rule (and its overtrained revision) is the headline recipe decision of every frontier run, which is why the Pretraining node and the training-recipes node in the training family both cite it. The re-run methodology (predict, then train the prediction, then compare) is the scaling-law instrument used at its most persuasive. The inference-aware extension connects across the family to the serving side: the KV-cache and serving-systems nodes own the cost model that makes $Q$ real, and the open-weight ecosystem node carries the release culture that spread the overtrained-small-model recipe. Kaplan's and Hoffmann's papers are filed with the family `_literature/`; Porian et al.'s study of optimal training *durations* beyond fixed budgets is filed with the cosine-decay node in the training family (schedules and budgets interact: how long you train is part of how you spend).
+
+## Further reading
+
+Hoffmann et al.'s *Training Compute-Optimal Large Language Models* (hoffmann-2022-chinchilla) and Kaplan et al.'s *Scaling Laws for Neural Language Models* (kaplan-2020-scaling) live in the family `_literature/`, as does the Llama-1 paper (touvron-2023-llama). This node's own library adds the inference-aware scaling analysis (sardana-2024-beyond) and the data-constrained study (muennighoff-2023-scalingdata). The Llama-2 release (touvron-2023-llama2), whose budgets made overtraining the open recipe, is filed at the instruction-tuning branch's instructgpt-and-chat-templates node and is cited here in prose.

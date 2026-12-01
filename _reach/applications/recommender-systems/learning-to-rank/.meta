@@ -1,0 +1,190 @@
+---
+id: learning-to-rank
+---
+# Learning to Rank
+
+## What it is
+
+Learning to rank (LTR) is the discipline that appears the moment a
+model's output must be an **ordering**, not a number. Search
+engines, feed rankers, and ad auctions do not want a predicted
+score per item in isolation; they want the *best sequence*, with
+the good items early. LTR is the body of loss functions that
+turns "produce a good ranking" — a non-differentiable, list-wide
+quality judgment — into something gradient descent can optimize.
+Its three reductions (pointwise, pairwise, listwise) and its
+recommender-native instantiation, Bayesian personalized ranking,
+are the vocabulary every ranking paper since the mid-2000s is
+written in.
+
+## The idea
+
+The core problem: the metrics that define a good ranking —
+NDCG, MAP, reciprocal rank (they live in the practice family's
+ranking-metrics node; the declared edge records the import) —
+count items at positions, with position discounts, and are
+piecewise-constant in the model's scores: they change value only
+when two items swap places, so their gradient is zero almost
+everywhere. You cannot descend that. LTR's contribution is
+*differentiable surrogates* organized by how much of the list
+structure they keep:
+
+- **Pointwise** — ignore the list entirely: predict each item's
+  relevance grade with an ordinary regression or classification
+  loss. Simple, but blind to the fact that only relative order
+  matters, and mis-calibrated across queries (a 3 in one query
+  is not a 3 in another).
+- **Pairwise** — the workhorse: the training unit is a *pair* of
+  items, one more relevant than the other, and the loss is a
+  classification of "is $i$ above $j$?" — smooth in the score
+  difference. This localizes the objective to exactly what
+  ranking cares about.
+- **Listwise** — treat the whole list as one outcome: a
+  probability distribution over permutations or over the top
+  positions, and a loss between it and the ideal ranking.
+  Closest to the metrics, hardest to optimize.
+
+Recommender systems add a twist that search does not have:
+relevance is not *given*, it must be *constructed* from implicit
+feedback. There are no graded judgments, only "user $u$
+interacted with $i$ and not with $j$" — and that asymmetry,
+turned into a pairwise loss, is Bayesian personalized ranking
+(BPR), the recsys-native member of the family.
+
+## Formally
+
+Let a query (or user) $u$ have candidate items with features
+$x_i$ and relevance grades $y_i$. A model
+$f_\theta$ (in practice: the CTR architectures of this family,
+or gradient-boosted trees) produces scores
+$\hat y_i = f_\theta(x_i)$, and the system sorts by score. Let
+$y_i \succ y_j$ denote "$i$ should rank above $j$".
+
+**Pointwise.** Train per-item with, e.g., the logistic loss on
+binarized grades or squared error on graded ones — a standard
+supervised problem $\min_\theta \sum \ell(f_\theta(x_i), y_i)$.
+
+**Pairwise — RankNet.** With pair $(i, j)$ where $y_i \succ y_j$,
+the predicted *preference probability* is the sigmoid of the
+score gap,
+
+$$
+P_{ij} \;=\; \sigma\bigl(\hat y_i - \hat y_j\bigr),
+\qquad
+\mathcal{L}_{ij} \;=\; -\log P_{ij}
+\;=\; \log\!\Bigl(1 + e^{-(\hat y_i - \hat y_j)}\Bigr),
+$$
+
+a cross-entropy on the "i-before-j" classification. Its gradient
+factorizes neatly:
+$\nabla_\theta \mathcal{L}_{ij} =
+-(1 - P_{ij})\,\bigl(\nabla_\theta \hat y_i
+- \nabla_\theta \hat y_j\bigr)$ — the rarer the pair is already
+ordered correctly, the less it pushes.
+
+**LambdaRank / LambdaMART — the metric-aware fix.** RankNet
+treats every misordered pair equally; NDCG does not — swapping
+the top two items costs far more than swapping positions 50 and
+51. The LambdaMART construction (Burges, 2010 — the overview is
+filed with the ranking-metrics node) rescales each pair's
+gradient by the *change in the metric* that fixing that pair
+would cause, defining per-pair weights
+$\lambda_{ij} \propto |\Delta_{\text{NDCG}}(i, j)|$ and skipping
+the explicit loss entirely: it is gradient boosting over trees
+(the classical-models family's method) fitted to these
+lambda-gradients. This remains the strongest classical baseline
+of web search ranking.
+
+**Listwise.** ListNet (Cao and colleagues, below) defines a
+permutation-probability surrogate; its tractable top-one
+reduction puts a softmax over the entire list's scores,
+$P(i \text{ first}) = e^{\hat y_i} / \sum_{k} e^{\hat y_k}$, and
+minimizes cross-entropy with the ideal distribution —
+structured, but quadratic in list handling and sensitive to how
+the training list is sampled.
+
+**Bayesian personalized ranking (BPR) — the recsys pairwise
+loss.** With implicit feedback there are no grades. For each
+user $u$, let $I_u^+ = \{i : (u,i) \in K\}$ (observed items) and
+$I_u^- = I \setminus I_u^+$ (unobserved). The training set is
+triples $D_S = \{(u, i, j) : i \in I_u^+,\ j \in I_u^-\}$,
+encoding the assumption — a *partial ordering* per user — that
+observed items should outrank unobserved ones. With a smooth
+model assigning scores $\hat x_{ui}(\theta)$ (any scorer: inner
+products $q_i^{\!\top} p_u$, an FM, an MLP), BPR maximizes the
+posterior over parameters,
+
+$$
+\max_\theta\;
+\prod_{(u,i,j) \in D_S} \sigma\bigl(\hat x_{ui} - \hat x_{uj}\bigr)
+\;\cdot\; p(\theta),
+$$
+
+whose MAP reduction (Gaussian prior $\Leftrightarrow$ L2
+regularizer) gives the pairwise logistic loss
+
+$$
+\mathcal{L}_{\text{BPR}} \;=\;
+-\sum_{(u,i,j) \in D_S}
+\log \sigma\bigl(\hat x_{ui} - \hat x_{uj}\bigr)
+\;+\; \lambda \|\theta\|^2 .
+$$
+
+Per triple, the gradient is
+$\nabla_\theta \bigl[-\log\sigma(\hat x_{ui} - \hat x_{uj})\bigr]
+= -(1 - \sigma(\hat x_{ui} - \hat x_{uj}))
+\bigl(\nabla_\theta \hat x_{ui} - \nabla_\theta \hat x_{uj}\bigr)$,
+the same RankNet algebra with users in place of queries.
+
+**Sampling.** $D_S$ is far too large to enumerate
+($|I_u^+| \times |I_u^-|$ per user), so it is *sampled*: draw $u$
+from the interaction logs (frequency-proportional is fine);
+draw $i$ uniformly from $I_u^+$; draw $j$ from $I_u^+$'s
+complement — uniformly, or popularity-weighted to emphasize
+hard, plausible negatives over obscure ones. The choice of $j$'s
+distribution is one of the highest-leverage design decisions in
+implicit-feedback recommendation: uniform negatives make an easy
+problem whose best solution is close to a popularity prior,
+while in-batch negatives (other users' positives, reused) skew
+toward the head of the popularity distribution — the two-tower
+literature corrects for exactly this skew. The same
+sampled-softmax machinery reappears in the sequential node
+(next-item softmaxes) and the two-stage node (sampled retrieval
+objectives).
+
+**Position bias and the unbiased turn.** Trained on logged
+clicks, pairwise losses inherit the logging policy's exposure
+pattern — items shown often get clicked often, regardless of
+relevance. The unbiased LTR line (Joachims and colleagues, 2017
+— filed with the ranking-metrics node) corrects this with
+inverse propensity weighting, reweighting each pair by the
+inverse probability that its items were *examined*; the
+exposure-bias node of this family collects the recommender-side
+story.
+
+## In context
+
+Within the family, LTR is the objective layer: the CTR models
+supply scorers, LTR supplies the losses those scorers train on
+when the output is an ordering, and BPR is the bridge that
+connects it to collaborative filtering (BPR-trained matrix
+factorization was, for years, *the* implicit-feedback baseline).
+The field grew up in web search — the declared edge to
+information retrieval — and its algorithms are the classical-
+models family's regression and boosting machinery pointed at a
+non-smooth target. Its metrics and its position-bias corrections
+live in the practice family's ranking-metrics node, which this
+node deliberately imports rather than duplicates.
+
+## Further reading
+
+The defining works live in `_literature/`: Rendle, Freudenthaler,
+Gantner and Schmidt-Thieme's BPR (rendle-2009-bpr), the
+recommender-native pairwise loss and its sampling scheme;
+Burges and colleagues' RankNet (burges-2005-ranknet), the
+pairwise sigmoid loss; Cao, Qin, Liu, Tsai and Li's listwise
+approach (cao-2007-listwise); and Joachims' click-through
+optimization (joachims-2002-clickthrough), the founding use of
+click logs as preference data. Burges' RankNet-to-LambdaMART
+overview and Liu's LTR survey are filed with the ranking-metrics
+node of the practice family.

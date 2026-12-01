@@ -1,0 +1,116 @@
+---
+id: temporal-difference-learning
+---
+# Temporal-Difference Learning
+
+## What it is
+
+Temporal-difference (TD) learning is the family of reinforcement-learning
+algorithms that learn from experience *without waiting for the final
+outcome*. Instead of playing out a whole game and only then asking
+"was that move good?", a TD learner adjusts its predictions after every
+single step, comparing what just happened with what it expected to
+happen. This one trick — updating a guess toward another guess instead
+of toward an observed final answer — is called **bootstrapping**, and it
+is the signature idea of reinforcement learning. The family includes
+the prediction algorithm TD(0), the control algorithms SARSA and
+Q-learning, and their multi-step generalization, eligibility traces.
+
+## The idea
+
+To see why TD learning exists, consider the two alternatives that came
+before it. Dynamic programming learns exact values, but needs a
+complete model of the environment's dynamics — it plans from
+knowledge, not experience. Monte-Carlo methods learn from experience,
+but only from *complete* episodes: they must wait until the final
+reward is in, form the actual return, and adjust the value of every
+visited state toward it. For a never-ending task (a robot that runs
+forever, a controller that never terminates) there is no "final
+outcome" to wait for; for a long task, waiting is wasteful, and every
+prediction has to absorb all the randomness of the whole remaining
+episode.
+
+TD learning removes both restrictions at once. At every time step the
+agent sees a state $s$, predicts its long-term value $V(s)$, takes an
+action, receives one reward $r$, and lands in the next state $s'$.
+Then it moves its prediction *for the older state* a small step toward
+$r + \gamma V(s')$ — the reward it actually got, plus its *current
+prediction* for the new state. The prediction for the new state acts
+as a stand-in for everything the future might bring. No model of the
+environment is needed (the data comes from real experience), and no
+episode has to end: the difference between the one-step lookahead and
+the old prediction — the **TD error** — is a complete learning signal
+available after every step. The idea's intellectual roots are older
+than the algorithms: Sutton and Barto's 1981 "adaptive networks"
+program framed learning as driven by differences between successive
+predictions, itself inspired by Harry Klopf's conviction that
+neurons learn from changes in their inputs and rewards rather than
+static pairings — the psychological lineage the TD error node picks
+up.
+
+What belongs in this family, and why: the children split along one
+axis — what the update is *about*. **The TD error** is the atom:
+the surprise signal that every algorithm in the family is built from,
+and the bridge to the dopamine neurons that appear to broadcast
+exactly this quantity in the brain. **SARSA** and **Q-learning** are
+the two control algorithms that turn TD prediction into acting; they
+differ in one symbol — whether the update targets the value of the
+action *actually taken next* (SARSA, on-policy) or of the *best*
+action available (Q-learning, off-policy) — and that one symbol
+changes everything about the algorithm's character. The **on-policy
+versus off-policy** node makes the axis itself the subject: which
+policy is being learned about, and which one is generating the data.
+**Eligibility traces** (TD($\lambda$)) generalize the one-step
+update to a continuum between one-step TD and Monte-Carlo returns,
+solving the credit-assignment problem with a fading memory of recent
+states.
+
+Like every learning method in this book's reinforcement-learning
+branch, TD methods obey the pattern Sutton and Barto call
+**generalized policy iteration** (the node in the dynamic-programming
+family): an estimate of the current policy's values is repeatedly
+improved upon, and the policy is repeatedly made greedy with respect
+to the new values. TD's contribution is to make the value-estimation
+half work from raw experience, sample by sample, with no model and no
+completed episodes — the declared `reuses` edge to that node records
+this debt.
+
+## In context
+
+The methods of this family sit between the two families they descend
+from. From **dynamic programming** they inherit bootstrapping —
+basing updates on other estimates — but replace the model with real
+transitions. From **Monte-Carlo methods** they inherit learning from
+sampled experience — but they do not wait for returns; the declared
+`limits` edge to the Monte-Carlo node marks the boundary: wherever
+episodes are long, continuing, or never terminate, the sample-return
+approach stops being applicable and the TD approach takes over. The
+first dramatic demonstration was TD-Gammon (Tesauro, 1992): a TD
+learner playing backgammon against itself reached near-champion
+strength, and its 1992 paper — filed in this node's library —
+remains the classic showcase of what bootstrapping from experience
+alone can do.
+
+Everything downstream in value-based deep RL is built here:
+Q-learning's update, stabilized by the tricks of the deep-learning
+era, became DQN and its many refinements; SARSA's on-policy form
+became the critic inside actor-critic methods; the TD error became
+the quantity that both actors and critics consume. The formal
+convergence story — why a guess moving toward a guess can be trusted
+at all — is the contraction-mapping theorem treated in the TD error
+node; its book-length treatment is Bertsekas and Tsitsiklis's
+*Neuro-Dynamic Programming* (1996), which is filed with the
+generalized-policy-iteration node's library. The defining paper of
+the family — Sutton's 1988 "Learning to predict by the methods of
+temporal differences" — and the Q-learning, REINFORCE, and textbook
+references live in the reinforcement-learning branch library, one
+level up.
+
+## Further reading
+
+The ancestors — Sutton and Barto's 1981 adaptive-networks paper,
+Klopf's 1988 neuronal model of conditioning, and Tesauro's 1992
+TD-Gammon paper — live in this node's `_literature/`; the branch's
+founding works (Sutton 1988, Watkins 1992, Sutton and Barto's
+textbook) live in the reinforcement-learning family library, one
+level up.

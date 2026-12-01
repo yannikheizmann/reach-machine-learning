@@ -1,0 +1,136 @@
+---
+id: dyna-and-planning
+---
+# Dyna and Planning
+
+## What it is
+
+Dyna is Richard Sutton's name for the observation that **planning and
+learning are not two subjects but one**: an agent that learns to predict its
+environment can *simulate* new experience, and anything it can learn from
+real experience it can equally learn from simulated experience. A Dyna agent
+runs a single loop — act in the world, learn from what happens, update the
+model of what happens, and then run extra *planning* updates on transitions
+the model invents. Since the same learning update consumes both kinds of
+transitions, "planning" stops being a separate computation and becomes
+simply more learning, on cheaper data. The architecture, introduced by
+Sutton in 1990–91, is the conceptual skeleton underneath most of modern
+model-based RL — every system that trains against imagined rollouts is a
+Dyna agent with a fancier model.
+
+## The idea
+
+The classical division of labor put a hard wall between **planning** — the
+search through a known model that dynamic programming does — and
+**learning** — the model-free adjustment of behavior from real experience.
+Sutton's move was to notice that a Q-learning update cannot tell where its
+transition came from. Feed it a real transition, it improves the policy
+using the world; feed it a simulated one, it improves the policy using the
+model — and improving the policy using the model is exactly what planning
+was supposed to mean. So the agent learns a model as a side effect of
+ordinary experience (in the tabular case: just remember what happened after
+each state–action pair), and then, between real actions, hallucinates
+transitions and learns from them too. Real experience is scarce and
+ground-truth; simulated experience is unlimited and only as good as the
+model. Dyna's practical effect is that a handful of real steps can be
+amplified into arbitrarily many learning updates — the sample-efficiency
+promise of model-based RL in its purest form.
+
+Tabular Dyna also exposes a fact that the deep-RL era rediscovered: an
+agent that stores its transitions and replays them verbatim is *already* a
+Dyna agent — the "model" is the memory itself, and planning degenerates
+into rehearsing the past. The experience-replay buffers of value-based deep
+RL are this degenerate Dyna, the kinship declared in `.edges`; the
+non-degenerate versions (imagining *new* state–action pairs the buffer
+never contained) are what the learned-dynamics and world-model nodes
+develop.
+
+## Formally
+
+Let the MDP be $\langle \mathcal{S}, \mathcal{A}, p, r, \gamma \rangle$ as
+in the sibling nodes. A Dyna agent maintains two data structures: an
+action-value estimate $Q(s, a)$ and a **model**
+$\hat{p}(s' \mid s, a), \hat{r}(s, a)$ of the transition and reward
+distributions.
+
+**Model learning (tabular).** After observing a real transition
+$(s, a, r, s')$, the tabular model simply records it:
+$\hat{p}(s' \mid s, a) = 1$ and $\hat{r}(s, a) = r$ for the most recent
+observation (the *deterministic-estimate* model), or maintains empirical
+frequencies $\hat{p}(s' \mid s, a) = \frac{n(s,a,s')}{\sum_{s''}
+n(s,a,s'')}$ and sample-mean rewards. Model learning is supervised
+counting — the full difficulty of model learning begins when states must
+be *represented* rather than enumerated, which is the learned-dynamics
+node's subject.
+
+**One-step Q-planning.** The common update, applied identically to real and
+simulated transitions, is the Q-learning backup
+$$Q(s, a) \;\leftarrow\; Q(s, a) + \alpha \Bigl[\, r + \gamma \max_{a'} Q(s', a') - Q(s, a) \Bigr],$$
+with $(s, a, r, s')$ either a real transition or a triple drawn from the
+model: pick a previously experienced pair $(s, a)$, predict
+$\hat{r}(s,a)$ and sample $\hat{s}' \sim \hat{p}(\cdot \mid s, a)$. Sutton
+calls the second use *Q-planning*: it is Q-learning where the environment
+is the model.
+
+**The Dyna-Q loop.** Per real time step:
+
+1. observe $s_t$; take $a_t$ (e.g. $\varepsilon$-greedy in $Q$);
+2. observe $r_t, s_{t+1}$; apply the one-step Q update to the *real*
+   transition; update the model with the real transition;
+3. repeat $k$ times: sample a previously seen $(s, a)$ uniformly, generate
+   a simulated transition from the model, apply the *same* Q update.
+
+The hyperparameter $k$ trades computation for data efficiency: $k = 0$ is
+plain Q-learning; larger $k$ amortizes each real transition into more
+learning. Because simulated backups have the same conditional expectation
+as real ones in the tabular case (the model is exact in the limit of full
+visits), the convergence theory of Q-learning carries over: with
+sufficient exploration and standard step-size conditions, $Q \to Q_*$.
+What the model *cannot* do is inform the agent about state–action pairs it
+has never seen — planning amplifies experience, it does not create
+information.
+
+**Prioritized sweeping.** Uniform sampling of simulated pairs wastes the
+$k$ updates on irrelevant pairs. Moore and Atkeson's prioritized sweeping
+replaces step 3's uniform choice with a priority queue keyed by the
+expected magnitude of the update: a pair $(s, a)$ whose last backup
+produced TD error $\delta$ is re-queued with priority
+$|\delta| \cdot \sum_{\text{predecessors } (\tilde s, \tilde a,\ s)}
+\; \hat{p}(s \mid \tilde s, \tilde a)$, so that the arrival of new
+information at one state cascades backward through its predecessors in
+order of expected impact. Peng and Williams' variant interleaves these
+prioritized planning backups with real experience in the same spirit — the
+first of many *where-to-plan* policies; the Monte-Carlo tree search node is
+the sampling-based extreme of the same question.
+
+**Dyna-2.** Sutton, with Silver and Müller, later split the agent's value
+estimates into two memories: a *permanent* one trained over the whole
+lifetime, and a *transient* one trained only during search-time simulation
+from the current position, reset each episode. Search then sharpens the
+agent's values precisely where they matter right now — the pattern the
+AlphaGo family scales to entire learned policies.
+
+## In context
+
+Dyna's place is as the integration point of the whole model-based branch:
+it inherits its update from temporal-difference learning (the declared
+`reuses` edge — the planning update is the TD control backup, transition
+source aside), inherits its target from dynamic programming (planning to a
+greedy fixed point), and hands its problem down to learned dynamics models
+(what to do when the model cannot be a table) and its search policy to
+Monte-Carlo tree search (what to do when the model *can* be queried but the
+action space is too large for value sweeps). Its degenerate form — remember
+and replay — is the experience-replay mechanism that stabilized deep
+value learning, declared `same-family`; its non-degenerate descendants are
+the world-model agents that plan in latent imagination. The founding papers
+— Sutton's 1990 ICML architecture and the 1991 SIGART note, Moore and
+Atkeson's and Peng and Williams' 1993 refinements, and the Dyna-2 paper —
+are in `_literature/`; the textbook treatment, which made the
+planning-as-learning view canonical, is Sutton and Barto's *Reinforcement
+Learning: An Introduction*, filed in the family library one level up.
+
+## Further reading
+
+The architecture's founding papers and its first refinements live in
+`_literature/`; the canonical modern treatment is Chapter 8 of Sutton and
+Barto's textbook, in the reinforcement-learning family library.

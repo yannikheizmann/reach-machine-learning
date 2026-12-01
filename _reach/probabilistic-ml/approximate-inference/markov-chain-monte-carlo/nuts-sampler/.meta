@@ -1,0 +1,153 @@
+---
+id: nuts-sampler
+---
+# NUTS
+
+## What it is
+
+**NUTS — the No-U-Turn Sampler** — is Hamiltonian Monte Carlo with its
+last two hand-tuned parameters taken away. Classic HMC needs a step size
+and a trajectory length, and both must be right for *the specific
+posterior at hand*: set them wrong and the sampler either random-walks
+pointlessly or wastes its gradient budget circling back on itself. NUTS
+(Hoffman & Gelman, 2014) makes both decisions itself: it grows each
+trajectory *until the path starts to turn around* — the no-U-turn
+criterion, so the length matches the posterior's own geometry — and it
+adapts the step size during warmup by a stochastic-optimization routine
+that homes in on a target acceptance rate. The result is a
+*self-configuring* HMC that needs no tuning expertise, and it is the
+default sampler of the probabilistic-programming ecosystem: Stan, PyMC,
+NumPyro and their kin run NUTS whenever a user asks for "the sampler".
+
+## The idea
+
+Why is trajectory length so hard to set? The ideal trajectory explores the
+posterior's *typical set* — the thin, curved sheet where its probability
+mass lives — and then stops, before dynamics and curvature bend the path
+back toward where it began. The length at which this happens differs by
+orders of magnitude between models; a fixed $L$ cannot serve all of them.
+NUTS's move is to stop treating the trajectory length as a number to
+choose and start treating it as an *event to detect*: simulate the
+trajectory and watch the endpoints; when the two ends of the path start
+moving *toward* each other instead of away — when the momentum at the far
+end points back at the start — the path is turning around and any further
+simulation is waste. The length becomes whatever the geometry says.
+
+To find the U-turn without simulating wastefully one step at a time, NUTS
+uses *doubling*: each iteration doubles the trajectory's length, growing
+the path exponentially fast in simulation cost — a trajectory of $2^j$
+steps costs $\mathcal{O}(2^j)$ gradient evaluations, not
+$\mathcal{O}(4^j)$ — while a carefully designed recursive rule picks,
+from all the states the doubling visited, a final draw that is provably
+(asymptotically) uniform over the trajectory. Step size is then handled
+separately: during a warmup phase, dual averaging — a stochastic
+optimization method designed for online convex optimization — adjusts
+$\varepsilon$ so the empirical acceptance rate settles at a chosen target
+($0.8$ by default), after which it is frozen. What the user hands the
+sampler is just a model and data; what comes out is tuned HMC.
+
+## Formally
+
+Throughout, the state is the Hamiltonian pair $(z, p)$ with Hamiltonian
+$H(z,p) = U(z) + \tfrac12 p^\top M^{-1} p$ as in the Hamiltonian Monte
+Carlo node, $U(z) = -\log p(x \mid z) - \log p(z)$.
+
+**The U-turn criterion.** Let $z^-, z^+$ be the two ends of the current
+trajectory and $p^-, p^+$ their momenta. The trajectory is stopped —
+it has begun to turn around — when the ends are no longer separating:
+$$\big(z^+ - z^-\big) \cdot p^- \;<\; 0
+\qquad\text{or}\qquad
+\big(z^+ - z^-\big) \cdot p^+ \;<\; 0,$$
+i.e. the end-to-end displacement opposes the momentum at either end. If
+neither holds, the trajectory has not yet wrapped, and doubling continues.
+A second, numerical stopping rule guards the discretization: if any
+simulated step shows an energy error $\Delta H > 1000$, the trajectory has
+*diverged* (the step size exceeds what the local curvature tolerates), the
+offending subtree is rejected, and the divergence is recorded — a
+per-iteration diagnostic of harmful posterior geometry, as the MCMC
+Diagnostics node relates.
+
+**The doubling procedure.** From $(z_0, p_0)$, simulate one leapfrog step
+forward. Then repeatedly: choose a direction (forward or backward) with a
+fair coin, and from the chosen end of the current trajectory simulate as
+many leapfrog steps as the whole trajectory currently contains — producing
+a new subtree of the same size, so the full candidate trajectory doubles in
+length each round. Each doubling must pass a *merge* test: the union of
+the old and new subtrees is abandoned if it satisfies the U-turn criterion
+at its merged endpoints (including cross-checks between each subtree's
+ends, so that internal U-turns inside the combined path are caught, not
+just the outermost ones). Doubling terminates at the first failed merge
+test, a divergence, or a cap on tree depth.
+
+**Choosing the final state.** A long trajectory visited many states; the
+iteration must return one of them in a way that keeps the target
+invariant. The original NUTS formulation uses an auxiliary *slice
+variable*: draw $u \sim \mathrm{Uniform}(0, \exp(-H(z_0, p_0)))$ and call
+a state admissible if $u \le \exp(-H(z,p))$. During doubling, a candidate
+point proposed from the new subtree is accepted with probability
+$\min\{1,\, n'/n\}$ where $n$ and $n'$ count admissible states in the old
+and new subtrees — progressive sampling that (absent the early-stopping
+rules) would make the final draw uniform over the admissible part of the
+trajectory. Stan's modern implementation replaces the slice variable with
+*multinomial sampling* among visited states weighted by $\exp(-H)$, a
+refinement that reduces the bias the early-stopping rules introduce and
+simplifies the recursion; the practical samplers called "NUTS" in
+practice are this multinomial variant.
+
+**Warmup and step-size adaptation.** The doubling rule fixes trajectory
+length per iteration; the step size $\varepsilon$ is adapted only during
+warmup. NUTS runs the iterations of the warmup phase with $\varepsilon$
+under *dual averaging* — Nesterov's stochastic optimization method for
+online convex objectives — on the quantity $\log \alpha$ (log acceptance
+probability), with a step-size schedule that shrinks adaptively; the
+target acceptance rate $\delta$ (default $0.8$) sets the equilibrium. At
+the end of warmup, $\varepsilon$ is frozen so that the sampling phase is a
+time-homogeneous (valid) Markov chain — adaptation must not continue into
+sampling, or the Markov guarantee would be broken. The mass matrix $M$ is
+likewise estimated during warmup in widening-then-shrinking windows: the
+sample covariance of warmup draws gives a Euclidean metric matched to
+the posterior's global scale, completing the self-configuration. The full
+warmup phase is thus threefold: reach the typical set, tune the metric,
+tune the step size — and its draws are all discarded.
+
+**What the guarantee looks like.** Under the HMC conditions, the
+per-iteration selection with the U-turn stopping rule leaves the target
+invariant; the original paper proves asymptotic correctness of the ideal
+scheme and bounds the bias introduced by early stopping, with experiments
+showing it near-negligible. The cost profile: each iteration costs one
+gradient evaluation per simulated leapfrog step, so the number of doublings
+— the depth of the binary tree, typically a handful — is the practical
+price of removing the trajectory-length knob.
+
+## In context
+
+NUTS is the direct amendment of Hamiltonian Monte Carlo: it keeps the HMC
+kernel and replaces the two quantities a practitioner cannot be trusted to
+guess. Its defining paper — Hoffman & Gelman (2014), filed in the
+probabilistic-ml family library — is also the source of the
+dual-averaging step-size adaptation now standard across HMC
+implementations. The node's declared relation to *Probabilistic
+Programming*, one branch over, is the reason NUTS matters beyond MCMC
+circles: Stan is built around NUTS as its default sampler (the Stan
+paper, also in the family library), PyMC and NumPyro ship it as the
+gradient-based default, and a decade of applied Bayesian workflow now
+assumes it — the rank-normalized convergence diagnostics of the
+MCMC Diagnostics node were developed by the same community, partly
+because NUTS's scale made routine auditing necessary. The successor
+refinements — multinomial sampling, improved stopping rules, mass-matrix
+windowing — are documented in Betancourt's conceptual introduction (filed
+with the Hamiltonian Monte Carlo node's library) and the Stan
+documentation rather than in a single successor paper. Limitations
+remain those of HMC itself: differentiable continuous targets only
+(discrete unknowns must be summed out or given a Metropolis step inside
+a Gibbs loop), and divergences in funnel-like geometry — softened but
+not removed by adaptation.
+
+## Further reading
+
+The defining work — Hoffman & Gelman's *The No-U-Turn Sampler* (2014) —
+lives in the probabilistic-ml family library, alongside the Stan paper;
+this node's `_literature/` files the two major open-source ecosystems
+built on NUTS (PyMC and NumPyro). Betancourt's conceptual introduction
+to the underlying dynamics is filed with the Hamiltonian Monte Carlo
+node.

@@ -1,0 +1,188 @@
+---
+id: the-autoencoder
+---
+# The Autoencoder
+
+## What it is
+
+An autoencoder is a neural network whose job is to copy its input to
+its output — but only through a narrow passage. A first half, the
+*encoder*, squeezes the input into a small code; a second half, the
+*decoder*, re-inflates that code into an approximate copy of the
+input. It is trained without labels: the input itself serves as the
+target. That self-imposed copying task forces the network to discover
+the structure of the data on its own. Once trained, the encoder is
+used as a compressor and feature extractor, and the reconstruction
+error doubles as a measure of how unusual an input is.
+
+## The idea
+
+Copying sounds trivial — and it is, unless the copy must pass through
+a bottleneck narrower than the input. To push a $28\times 28$ image
+through a code of, say, 32 numbers and still reconstruct it, the
+network cannot relay pixels one by one: it must find which
+combinations of pixels matter (strokes, edges, object parts) and
+which are redundant. Copying under pressure is understanding —
+compression forces the network to separate the essential from the
+incidental.
+
+The two halves do complementary work. The encoder $e$ *analyses* the
+input — what is present? The decoder $d$ *synthesizes* — how do you
+rebuild the input from its description? After training, most uses
+keep only the encoder: its code is fed to a classifier, used as a
+compressed representation, or inspected as learned features.
+
+The central pitfall: give the network enough capacity and it learns
+the *identity function* — relaying the input through the code
+unchanged, with zero reconstruction error and zero understanding. The
+entire autoencoder story — bottleneck widths, sparse codes, denoising
+— exists to defeat this collapse. And the classical payoff for
+constraining it right: with linear encoder and decoder, the
+autoencoder's optimum *is* principal component analysis, which makes
+the autoencoder PCA's nonlinear generalization.
+
+## Formally
+
+Let $D = \{(x_i, y_i)\}_{i=1}^n$ be the dataset; autoencoders ignore
+the labels $y_i$ and train on the inputs $\{x_i\}_{i=1}^n$ alone,
+with $x \in \mathbb{R}^d$. *Notation departure:* the autoencoder
+literature reserves $z$ for the learned code and $\hat{x}$ for the
+reconstruction; we follow the subfield, so here $z$ is the code, not
+a pre-activation.
+
+The architecture is the composition of an encoder and a decoder:
+$$z = e(x), \qquad \hat{x} = d(z).$$
+A one-hidden-layer instantiation, with an elementwise nonlinearity
+$\sigma$ (sigmoid, ReLU), weights $W$, biases $b$, and code dimension
+$k$:
+$$z = e(x) = \sigma(W_e x + b_e) \in \mathbb{R}^k,
+   \qquad
+   \hat{x} = d(z) = W_d z + b_d \in \mathbb{R}^d,$$
+where $W_e \in \mathbb{R}^{k \times d}$, $W_d \in \mathbb{R}^{d
+\times k}$, and $\theta = (W_e, b_e, W_d, b_d)$ collects all
+parameters.
+
+Training minimizes a reconstruction loss over the dataset,
+$$\mathcal{L}(\theta) = \frac{1}{n} \sum_{i=1}^n
+   \ell\bigl(x_i,\; d(e(x_i))\bigr),$$
+with two standard choices for the per-example loss $\ell$:
+
+**Squared error**, for real-valued inputs,
+$$\ell(x, \hat{x}) = \|x - \hat{x}\|_2^2 = \sum_{j=1}^d
+   (x_j - \hat{x}_j)^2,$$
+which is (up to constants) the negative log-likelihood that a decoder
+modeling each component as an independent Gaussian of fixed variance
+assigns to $x$.
+
+**Bernoulli cross-entropy**, for inputs in $[0,1]$ such as pixel
+intensities, with a sigmoid decoder so each $\hat{x}_j \in (0,1)$ is
+a probability:
+$$\ell(x, \hat{x}) = -\sum_{j=1}^d \bigl[
+   x_j \log \hat{x}_j + (1 - x_j)\log(1 - \hat{x}_j)
+   \bigr],$$
+the negative log-likelihood of $x$ under a factorized Bernoulli
+decoder. Both losses are minimized by plain gradient descent with
+backpropagation — exactly the supervised machinery, except the target
+is the input $x$ itself.
+
+**Identity-function collapse.** Suppose the code is *overcomplete*,
+$k \ge d$, and $e$ and $d$ have enough capacity that $d \circ e$ can
+represent any map, including bijections of $\mathbb{R}^d$. Then the
+global optimum of $\mathcal{L}$ is zero, attained whenever $d = e^{-1}$:
+the code carries the input through unchanged and the pair has learned
+nothing about the data. The raw reconstruction objective is only
+informative under constraints. The three classical fixes:
+
+1. *Bottleneck.* Choose $k < d$. The code cannot carry all of $x$, so
+   low loss forces the pair to keep the directions along which the
+   data actually varies.
+2. *Sparsity.* Allow even $k \ge d$, but penalize the code: add
+   $\lambda \sum_j |z_j|$ to the loss (an $L_1$ penalty), or a
+   KL-term $\sum_j \mathrm{KL}(\rho \,\|\, \hat{\rho}_j)$ that pushes
+   each code unit's average activation $\hat{\rho}_j$ on the batch
+   toward a small target $\rho$, with
+   $\mathrm{KL}(\rho \,\|\, \hat{\rho}_j) = \rho \log(\rho/\hat{\rho}_j)
+   + (1-\rho)\log\bigl((1-\rho)/(1-\hat{\rho}_j)\bigr)$.
+   The code must be mostly zeros, so a few features must explain each
+   input — the neural descendant of sparse coding in vision
+   (Olshausen–Field, filed in the representation-learning branch).
+3. *Denoising.* Change the task itself: reconstruct the clean input
+   from a corrupted copy, so copying is impossible by construction —
+   the subject of the child node on denoising autoencoders.
+
+Weight decay and contractive (Jacobian-norm) penalties play the same
+role by other means.
+
+**The linear autoencoder equals PCA.** Let encoder and decoder be
+purely affine, $\hat{x} = W_d W_e x$ (absorb biases by centering the
+data), and let $\Sigma = \frac{1}{n}\sum_i x_i x_i^\top$ be the
+covariance of the centered data.
+
+- Step 1: among all linear maps of rank $\le k$, the one minimizing
+  $\mathbb{E}\|x - Mx\|^2$ is the orthogonal projection $P_S$ onto a
+  $k$-dimensional subspace $S$ — any other map with range in $S$
+  moves points away from their closest reconstruction.
+- Step 2: for such a projection,
+  $\mathbb{E}\|x - P_S x\|^2 = \operatorname{tr}(\Sigma) -
+  \operatorname{tr}(P_S \Sigma)$,
+  so the best $S$ maximizes the captured variance
+  $\operatorname{tr}(P_S \Sigma)$ — precisely PCA's principal
+  subspace, the span of the top-$k$ eigenvectors of $\Sigma$.
+
+Hence the linear autoencoder's global optimum reproduces PCA exactly:
+same subspace, same reconstructions. Bourlard and Kamp (1988) showed
+that for auto-association the nonlinearities are useless and the
+optimal parameters follow from an SVD; Baldi and Hornik (1989) proved
+the full error landscape — a unique minimum at the principal subspace
+and only saddle points elsewhere — so gradient descent is not trapped
+by local minima on the way there. The parameters themselves are
+determined only up to a change of basis of the subspace
+($W_e \mapsto A W_e$, $W_d \mapsto W_d A^{-1}$ for any invertible
+$k \times k$ matrix $A$); with *tied* weights $W_d = W_e^\top$, the
+optimum converges to orthonormal loadings along the actual principal
+directions. With a nonlinear $\sigma$, the same objective bends the
+principal subspace into a curved manifold — Kramer's 1991
+"nonlinear PCA" — which is the real reason the autoencoder is
+interesting: it is PCA's learned, nonlinear generalization.
+
+## In context
+
+The autoencoder appears already in Rumelhart, Hinton and Williams's
+1986 backpropagation paper (filed in the neural-networks family
+library) as one of the first things backprop could train. The
+1988–1989 analyses pinned down the linear case (Bourlard–Kamp,
+Baldi–Hornik); Kramer (1991) made the bottleneck explicit for process
+engineering; Hinton and Zemel (1994) re-read the objective through
+minimum description length; and Hinton and Salakhutdinov's 2006
+Science paper on deep autoencoders (filed in the history family's
+library) showed nonlinear compression far beyond PCA and helped
+launch the deep-learning era.
+
+In the graph: the reconstruction-through-a-bottleneck objective is
+representation learning's archetypal instance (edge to
+@representation-learning); the linear case collapses to PCA (edge to
+@principal-component-analysis). Re-read probabilistically — encoder
+as approximate posterior, decoder as likelihood — the same
+architecture becomes the variational autoencoder (edge to
+@variational-autoencoders), which lives in the generative-models
+family because it answers a different question: sampling, not
+compression. The sparse variant is today's standard interpretability
+probe (edge to @sparse-autoencoders). Corrupting the input rather
+than constraining the code yields the denoising autoencoder — the
+child node here — whose masked descendant became modern
+self-supervised learning.
+
+Practical uses of a trained autoencoder: the encoder's code as
+features for a downstream classifier; nonlinear dimensionality
+reduction for visualization; and reconstruction error as an anomaly
+score — inputs unlike the training distribution reconstruct badly,
+the deep descendant of one-class thinking (see the edge arriving from
+@one-class-svm).
+
+## Further reading
+
+The defining works live in `_literature/`: the linear analyses
+(Bourlard–Kamp 1988, Baldi–Hornik 1989), the bottleneck made explicit
+(Kramer 1991), the minimum-description-length view (Hinton–Zemel
+1994), the sparse autoencoder (Ng 2011), and winner-take-all
+autoencoders (Makhzani–Frey 2015).

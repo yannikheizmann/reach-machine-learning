@@ -1,0 +1,116 @@
+---
+id: drug-discovery
+---
+# Drug Discovery
+
+## What it is
+
+Machine learning on the path from biology to medicine that runs *upstream* of
+the clinic: finding a molecule that binds a disease-relevant target, is
+absorbed by the body, is not toxic, and can actually be synthesized. The
+pipeline — target identification, hit discovery, lead optimization, preclinical
+and clinical testing — takes ten to fifteen years and fails more often than it
+succeeds; ML's role is to make the search cheaper by predicting, with silicon
+instead of wet labs, which candidate molecules are worth making and testing.
+
+## The idea
+
+Drug discovery is a search problem in a space so large it can never be
+enumerated — the set of drug-like small molecules is estimated around
+$10^{60}$. Every step is a filter: a virtual screen discards molecules
+predicted not to bind; a property model discards molecules predicted to be
+insoluble or toxic; a synthetic-accessibility model discards molecules no
+chemist can make. ML entered the pipeline exactly where prediction is cheaper
+than an assay: high-throughput data accumulates in private and public sets
+(giving the molecular-machine-learning family its benchmarks), and a model
+that ranks a billion-molecule library overnight beats a robotic lab that
+tests a million a day.
+
+The modern inflection points, in order. *Quantitative structure–activity
+relationships* — the older name for exactly this endeavor — became deep when
+molecules became graphs: a neural network that reads the molecular graph
+itself (atoms as vertices, bonds as edges) instead of a hand-designed
+fingerprint. *Structure-based* models moved from the ligand to the complex:
+3D-convolutional and equivariant networks score the geometry of a molecule
+docked into a protein pocket. *AlphaFold* (Jumper et al. 2021 — the entry
+`jumper-2021-alphafold` is filed at the applications-family level) removed
+the bottleneck of experimental protein structures, so pocket models can now
+be built for essentially any target. *Generative design* closed the loop:
+instead of ranking an existing library, a model *designs* new molecules —
+sequence models over molecular strings, graph generators, and reinforcement
+learning pushing a chemical-world model toward multi-objective desirability.
+
+The discipline's defining honesty: the only currency is prospective
+validation. Retrospective benchmark numbers are notoriously easy; a
+generated molecule that survives synthesis and an assay is news. Halicin, an
+antibiotic discovered by training on existing antibiotic data and screening
+for molecules unlike any of them (Stokes et al. 2020 — the entry
+`stokes-2020-antibiotic` is filed with the molecular-machine-learning node),
+was validated in mice. GENTRL designed DDR1 kinase inhibitors validated in
+vitro and in mice, end to end, in 21 days (Zhavoronkov et al. 2019). Both are
+the field's proof that the pipeline can close; neither is yet a drug.
+
+## Formally
+
+**Property prediction (ligand-based).** A molecule is a graph $g = (v, E)$
+with vertex features (atom type, charge, valence) and edge features (bond
+type). A graph-level model $f_\theta: g \mapsto \hat{y}$ — the message-
+passing machinery of the graph-learning family — predicts affinity
+(classically $\hat{y} = \widehat{\mathrm{pIC}}_{50} = -\log_{10}
+\widehat{\mathrm{IC}}_{50}$), solubility, or toxicity. One round of message
+passing updates each atom's embedding by aggregating its neighbors,
+$h_u^{(k)} = \mathrm{UPDATE}\big(h_u^{(k-1)},\ \mathrm{AGG}\{h_w^{(k-1)} : w \in
+\mathcal{N}(u)\}\big)$, and a readout pools atom embeddings into $\hat{y}$;
+the full mechanics and benchmarks live in the graph-level-tasks and
+molecular-machine-learning nodes.
+
+**Structure-based affinity.** Given a protein–ligand complex as 3D data,
+models predict the absolute binding affinity $\Delta g$ (e.g. K$_{\mathrm{DEEP}}$,
+a 3D-CNN over the voxellized pocket; or equivariant graph networks over the
+complex's atoms, which respect rotation invariance — see the
+equivariant-geometric-GNNs node). Virtual screening ranks a library by
+$\widehat{\mathrm{pIC}}_{50}$ and takes the top $k$ under a diversity
+constraint — typically Tanimoto similarity on fingerprints,
+$T(A, B) = \frac{|A \cap B|}{|A \cup B|}$, below a cutoff so the selected
+set is not a thousand near-copies of one scaffold.
+
+**Generative design.** Search chemical space directly. Parametrize candidate
+structures $x$ (a molecular graph, or a SMILES string) and optimize the
+composite desirability
+$$\max_{x \in \mathcal{X}_{\mathrm{valid}}}\ u(x) = s_{\mathrm{aff}}(x) - \lambda\, c_{\mathrm{logP}}(x) - \mu\, c_{\mathrm{tox}}(x),$$
+where $s_{\mathrm{aff}}$ is a predicted affinity score, the $c$ terms penalize
+predicted lipophilicity and toxicity problems, $\lambda, \mu \ge 0$ trade off
+objectives, and $\mathcal{X}_{\mathrm{valid}}$ restricts to chemically valid,
+synthesizable structures. The optimizer is policy gradient over a string
+generator (REINVENT: Popova et al. 2018), a graph generative model, a genetic
+algorithm, or a molecule-world world model. The optimizer-vs-generator
+precaution is the same as in all of ML: the surrogate $u$ is a model, and
+designer molecules exploit its errors (*activity cliffs* — near-identical
+molecules with different activity — are the standing reminder that the
+surrogate is wrong exactly where it matters).
+
+**Target identification.** Upstream of all of this, ML links targets to
+disease: genetic association, expression, and literature mining score
+candidate proteins; AlphaFold supplies their structures; docking and affinity
+models then decide which are *druggable*. Clinical-trial design and
+pharmacovigilance — the ML of the *clinical* stages — belong to the
+healthcare side of the house rather than to this node.
+
+## In context
+
+This node is the pipeline-level view of a stack of machinery that lives in
+the graph-learning family: it reuses molecular-machine-learning (the
+representation-and-benchmark canon), graph-level-tasks (graph classification
+and regression), and equivariant-geometric-GNNs (the 3D, rotation-respecting
+side). It borders the healthcare family's clinical members only at the trial
+stage; its data conditions are the field's hardest — few labels per target,
+assay noise, and distributional shift that is not statistical quibble but the
+actual phenomenon of drug discovery (new target = new distribution). Its
+defining review canon is Chen et al. (2018), Vamathevan et al. (2019), and
+Paul et al. (2021); the honest close is the attrition rate itself: ~90% of
+clinical candidates still fail, and no published model has yet moved that
+number by a measurable amount.
+
+## Further reading
+
+The defining works live in `_literature/`.

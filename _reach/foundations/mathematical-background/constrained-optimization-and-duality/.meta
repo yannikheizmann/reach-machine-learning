@@ -1,0 +1,92 @@
+---
+id: constrained-optimization-and-duality
+---
+# Constrained Optimization and Duality
+
+## What it is
+
+Most things worth optimizing come with rules attached: a plan must fit a budget, a portfolio must not exceed a risk cap, a robot must not exceed a torque limit, a model must satisfy a fairness constraint. Constrained optimization is the mathematical theory of such problems — minimize (or maximize) one quantity while other quantities are kept within bounds — and its central discovery, **duality**, is that every such problem casts a shadow: a second optimization problem, built out of *prices* for the constraints (the Lagrange multipliers), whose solution certifies and often *computes* the solution of the original. For machine learning this is not a sidebar: support vector machines are solved in their dual, trust-region policy optimization is a constrained program whose dual produces the natural-gradient update, safe reinforcement learning is constraint satisfaction in an environment, and the KKT optimality conditions are the stopping certificates solvers check in training loops everywhere.
+
+## The idea
+
+The unconstrained toolkit — follow the gradient — fails the moment constraints matter: the best point is typically *on the boundary* of the allowed region, where the gradient of the objective points right out of the feasible set. The classical fix for equality constraints ("stay on this surface") is Lagrange's: add the constraint to the objective with a multiplier, and choose the multiplier so that, at the optimum, the gradient of the combination points nowhere — the pull of the objective is exactly absorbed by the constraint's push. For inequalities ("stay on this side") the same trick works with one extra rule: a constraint that is not *tight* at the optimum — one you are comfortably away from — gets multiplier zero, while a constraint that binds gets a positive multiplier. This is **complementary slackness**, and it is the economic heart of the subject: multipliers are prices. A positive price is attached only to a scarce resource; the price measures exactly how much the optimum would improve if the constraint were relaxed by one unit.
+
+Duality is the systematic exploitation of that idea. For any choice of nonnegative multipliers, minimizing the price-augmented objective over *everything* (ignoring constraints) gives a number that can never exceed the true optimum — each multiplier choice yields a certified lower bound. The **dual problem** asks for the best such bound: optimize the multipliers. Weak duality (bound ≤ optimum) holds always, for any problem. For convex problems with a mild regularity condition (Slater's: some strictly feasible point exists), **strong duality** — bound equals optimum — holds, and the multipliers solving the dual are exactly the prices at the primal optimum. The dual is also always convex, whatever the primal: dualization is free convexification, and in ML it converts a hard primal into a friendlier dual more often than luck should allow — most famously in the SVM, where the dual is where the kernel trick, the support vectors, and the QP solvers all live.
+
+## Formally
+
+*Notation:* in this subfield the abstract decision variable is written $x \in \mathbb{R}^p$ — the subfield's own convention (Lagrange, Kuhn–Tucker, Boyd–Vandenberghe); it is not a data point. When the decision variable is a model's weights, the project's $W$, $b$, $\theta$ notation returns (as in the SVM below).
+
+**The primal problem.**
+
+$$
+p^{*} \;=\; \min_{x \in \mathbb{R}^p} \; f_0(x)
+\qquad \text{s.t.} \quad
+f_i(x) \leq 0, \; i = 1, \dots, m,
+\qquad
+h_j(x) = 0, \; j = 1, \dots, r .
+$$
+
+Assume $f_0, f_1, \dots, f_m$ convex, $h_j$ affine, until stated otherwise. Write the feasible set $\mathcal{X}$.
+
+**The Lagrangian and the dual function.** Introduce multipliers (dual variables) $\lambda \in \mathbb{R}^m_{\geq 0}$ for the inequalities and $\nu \in \mathbb{R}^r$ for the equalities, and define
+
+$$
+\mathcal{L}(x, \lambda, \nu) \;=\; f_0(x) \;+\; \sum_{i=1}^m \lambda_i f_i(x) \;+\; \sum_{j=1}^r \nu_j h_j(x) .
+$$
+
+The **dual function** minimizes the price-augmented objective without any constraint:
+
+$$
+g(\lambda, \nu) \;=\; \inf_{x \in \mathbb{R}^p}\, \mathcal{L}(x, \lambda, \nu) .
+$$
+
+*Weak duality:* for any $\lambda \geq 0$, any feasible $x$, and any $y$ whatever, $\mathcal{L}(x, \lambda, \nu) \leq f_0(x)$ (the added terms are $\leq 0$ and $= 0$); taking the inf over $y$ and the min over feasible $x$ gives $g(\lambda, \nu) \leq p^{*}$. Every multiplier setting is a certified lower bound; this holds for nonconvex problems too. The **dual problem** maximizes the bound:
+
+$$
+d^{*} \;=\; \max_{\lambda \geq 0,\; \nu}\; g(\lambda, \nu),
+\qquad
+d^{*} \leq p^{*},
+$$
+
+with $g$ always concave (pointwise infimum of affine functions of $(\lambda, \nu)$), so the dual of *any* problem is convex. **Strong duality** ($d^{*} = p^{*}$) requires convexity plus regularity: **Slater's condition** (Slater, 1950) asks for a strictly feasible point, $f_i(x) < 0$ for all $i$, and guarantees $d^{*} = p^{*}$ with dual optimum attained.
+
+**The KKT conditions.** Suppose strong duality holds and everything is differentiable. Then $x^{*}$, $(\lambda^{*}, \nu^{*})$ are primal–dual optimal if and only if
+
+$$
+\begin{aligned}
+\nabla f_0(x^{*}) + \sum_i \lambda_i^{*}\, \nabla f_i(x^{*}) + \sum_j \nu_j^{*}\, \nabla h_j(x^{*}) &= 0 && \text{(stationarity)}\\
+f_i(x^{*}) \leq 0, \quad h_j(x^{*}) = 0 &&& \text{(primal feasibility)}\\
+\lambda_i^{*} \geq 0 &&& \text{(dual feasibility)}\\
+\lambda_i^{*}\, f_i(x^{*}) &= 0 \quad \text{for all } i && \text{(complementary slackness)}
+\end{aligned}
+$$
+
+The Kuhn–Tucker paper (1951) established these for nonlinear programming (Karush had written the conditions in a 1939 Chicago master's thesis that went unread — the history is the K in KKT). **Complementary slackness is the interpretable core:** a slack constraint ($f_i(x^{*}) < 0$) forces $\lambda_i^{*} = 0$ — you pay only for what binds — and a positive multiplier forces tightness. Economically, the multipliers are *shadow prices*:
+
+$$
+\lambda_i^{*} \;=\; -\, \frac{\partial\, p^{*}}{\partial\, c_i}
+$$
+
+when the constraint is perturbed to $f_i(x) \leq c_i$: one extra unit of resource $i$ is worth exactly $\lambda_i^{*}$ units of objective.
+
+**The SVM dual.** The hard-margin support vector machine — minimize $\tfrac{1}{2}\lVert W \rVert_2^2$ subject to $y_i\,(W^\top x_i + b) \geq 1$ for every example $(x_i, y_i)$ of $D = \{(x_i, y_i)\}_{i=1}^n$ — becomes, with multipliers $\alpha_i \geq 0$ on the margin constraints,
+
+$$
+\max_{\alpha \geq 0}\;\; \sum_{i=1}^n \alpha_i \;-\; \tfrac{1}{2} \sum_{i=1}^n\sum_{k=1}^n \alpha_i \alpha_k\, y_i y_k\, x_i^\top x_k
+\qquad \text{s.t.} \quad \sum_{i=1}^n \alpha_i y_i = 0 .
+$$
+
+Three SVM signatures drop straight out of duality. Complementary slackness, $\alpha_i \,(1 - y_i (W^\top x_i + b)) = 0$, says only points *on* the margin can have $\alpha_i > 0$: the **support vectors**, the data the solution actually touches. Stationarity, $W = \sum_i \alpha_i y_i x_i$, writes the weight vector as a combination of data points. And the dual objective *touches the data only through inner products* $x_i^\top x_k$ — which is exactly the hole the kernel trick plugs. Strong duality holds because the problem is a convex QP with a strictly feasible point.
+
+**Constrained reinforcement learning.** A constrained Markov decision process (Altman, 1999) maximizes expected return subject to expected-cost budgets: $\max_\pi\, \mathbb{E}_\pi[R]$ subject to $\mathbb{E}_\pi[C_\ell] \leq c_\ell$, $\ell = 1, \dots, L$. **Lagrangian relaxation** converts it to an unconstrained problem in a priced reward, $\max_\pi \mathbb{E}_\pi\bigl[R - \sum_\ell \lambda_\ell C_\ell\bigr]$, solved by alternating policy optimization and gradient *ascent on the prices*, $\lambda_\ell \leftarrow \bigl[\lambda_\ell + \eta\,(\mathbb{E}[C_\ell] - c_\ell)\bigr]^{+}$ — a price rises exactly when its constraint is violated, the KKT complementarity logic run as a dynamical system (the `informs` edge to the constrained-MDPs node). TRPO plays the same pattern in one step: maximize the expected advantage subject to a trust region $\mathbb{E}[\mathrm{KL}(\pi_{\mathrm{old}} \,\|\, \pi_\theta)] \leq \delta$; solving the dual for the KL multiplier turns the constrained step into the natural-gradient update — the `informs` edge to the TRPO node.
+
+**Solvers.** Interior-point methods solve the KKT system directly, replacing complementarity $\lambda_i f_i = 0$ with a smoothed $\lambda_i f_i = \mu$ and driving $\mu \to 0$ by Newton steps — the primal–dual methods of Wright (1997) and the chapters of Boyd and Vandenberghe (2004) and Nocedal and Wright (2006), the latter two filed with the calculus-essentials node. Dual decomposition exploits additivity: when the (price-augmented) objective separates across blocks of variables, the inf over $x$ splits into independent subproblems coordinated only through the multipliers — message passing and structured prediction built on exactly this (dual-coordinate solvers for large-scale linear models are its industrial form). And a caution from the lasso branch: with nondifferentiable pieces (an $\ell_1$ penalty), the KKT stationarity condition becomes a *subgradient* inclusion — the lasso node's entry/exit conditions for features are exactly the KKT system of its program, in subgradient dress.
+
+## In context
+
+This node is the mathematical-background group's pillar for optimization *with side conditions*: calculus-essentials covers the gradient and convexity, and this node adds the machinery that handles boundaries, budgets, and prices. Its declared `informs` edges record the four ML encounters developed above — the SVM dual (with the kernel trick riding the dual's inner products), the constrained MDPs and safety branch of reinforcement learning, TRPO's trust region, and the optimization–ML interface at large. The Newton-side algorithmics live with the optimization branch; the saddle-point and minimax forms this theory shares with game theory reappear in adversarial training, and the Lagrangian's role in penalized objectives is the common ancestor the regularization family calls its own — a penalty term is what a Lagrange multiplier leaves behind when the constraint is relaxed into the objective. The canonical texts are filed with the sibling calculus node (Boyd–Vandenberghe 2004; Rockafellar 1970; Nocedal–Wright 2006); this node's library holds the primary sources: Karush's thesis, Kuhn–Tucker's paper, Slater's condition, the interior-point monograph, Bertsekas' nonlinear-programming treatment, and Altman's constrained-MDP book.
+
+## Further reading
+
+The defining works live in `_literature/`: Karush (1939), Kuhn and Tucker (1951), Slater (1950), Wright (1997), Bertsekas (1999), Altman (1999). Boyd and Vandenberghe's *Convex Optimization* (2004), Rockafellar's *Convex Analysis* (1970), and Nocedal and Wright's *Numerical Optimization* (2006) are filed with the calculus-essentials sibling node's library; the SVM's defining paper (Cortes and Vapnik, 1995) and TRPO (Schulman et al., 2015) with their home nodes on the branches they define.

@@ -1,0 +1,40 @@
+---
+id: cyclic-and-one-cycle
+---
+# Cyclic and One-Cycle Schedules
+
+## What it is
+
+**Cyclical learning rates** — Leslie Smith's 2017 proposal and the family it spawned — abandon the assumption that the learning rate should shrink monotonically over training. Instead the learning rate oscillates back and forth between a low bound $\eta_{\min}$ and a high bound $\eta_{\max}$: repeatedly rise to explore fast, fall to refine, rise again. Two things grew with the idea and are inseparable from it: the **LR range test**, a cheap single run that measures where those bounds should be, and the **one-cycle (1cycle) policy**, a single rise-and-fall excursion to very high learning rates whose striking consequence — **super-convergence**, near-accurate models in a fraction of the usual training time — made the family famous. Together they turned learning-rate setting from a grid search into a measurement.
+
+## The idea
+
+The starting observation is that no single learning rate is best throughout training: a small rate is safe but wasteful in the middle of training, a large one makes rapid early progress but never lets the model settle. Monotone schedules resolve the tension once, in one direction; Smith's alternative was to *cycle*, so that training repeatedly alternates between the two regimes — rapid exploration of the loss surface at high rates, careful refinement at low ones — without ever committing to a final descent until the very end.
+
+The bounds are not guesswork. The **LR range test** finds them in one short run: start training with a tiny learning rate and raise it exponentially every step, then plot validation loss against learning rate. The curve dives while the rate is useful, flattens, turns ragged, and finally diverges; the maximum usable rate is read off just before the descent stalls, and the minimum is set an order of magnitude below. What would otherwise be the most expensive hyperparameter in deep learning is measured directly, in minutes, and the whole method becomes self-tuning rather than searched — which is also why it feeds naturally into the practice of hyperparameter optimization.
+
+**Super-convergence.** Combining a range-tested high learning rate with the right annealing produced Smith's most cited result: with the 1cycle policy, residual networks on CIFAR-10 reached well over $94\%$ accuracy in roughly 15 epochs, where the step-decay recipes of the era needed hundreds; the same paper's ImageNet runs trained ResNet-50 in 20 epochs instead of 100. The mechanism, on the account the papers give: a large learning rate is itself a regularizer — it kicks the iterate out of sharp minima and forces it to keep moving until it settles in wide, flat regions that generalize better — so once the learning rate carries part of the regularization load, the other regularizers (weight decay, augmentation strength, batch-size effects) must be turned down to keep the total budget balanced. The 1cycle policy is the disciplined form of that idea: one big cycle — warm up from $\eta_{\max}/25$ to a range-tested $\eta_{\max}$, then anneal all the way down to a rate orders of magnitude smaller — with the momentum cycled in the opposite direction, since at the high-learning-rate phase fresh gradients deserve more weight relative to the accumulated direction.
+
+## Formally
+
+**The triangular policy.** Fix bounds $\eta_{\min}, \eta_{\max}$ and a **stepsize** $s$, the number of iterations in half a cycle. With $t$ the iteration counter,
+
+$$\text{cycle} = \left\lfloor 1 + \frac{t}{2s} \right\rfloor, \qquad x = \left| \frac{t}{s} - 2\,\text{cycle} + 1 \right|, \qquad \eta_t = \eta_{\min} + (\eta_{\max} - \eta_{\min})\,\max(0,\, 1 - x):$$
+
+a sawtooth that ramps up for $s$ steps, down for $s$ steps, and repeats. Named variants shrink the amplitude over time — **triangular2** halves $\eta_{\max} - \eta_{\min}$ at each new cycle (so late cycles refine near where earlier ones explored), and **exp_range** multiplies the amplitude by $\gamma^{\text{cycle}}$.
+
+**The 1cycle policy.** One cycle, two phases: the learning rate rises from $\eta_{\max}/\text{div\_factor}$ (div\_factor $\approx 25$) to $\eta_{\max}$ over the first fraction of the run (about a quarter), then anneals to $\eta_{\max}/(\text{div\_factor} \cdot \text{final\_div\_factor})$ with final\_div_factor on the order of $10^4$ — a floor far below even the starting point. In the original paper's recipe the cycling minimum is a tenth of the maximum, with the final anneal carrying the model the rest of the way. With SGD+momentum, momentum moves inversely to the rate, between $\mu_{\max} = 0.95$ and $\mu_{\min} = 0.85$:
+
+$$\text{while } \eta \text{ rises: } \mu: 0.95 \to 0.85; \qquad \text{while } \eta \text{ falls: } \mu: 0.85 \to 0.95.$$
+
+**The range test.** Train while increasing $\eta_t = \eta_0\, b^{t}$ geometrically ($b \approx 1.002$ per iteration); read $\eta_{\max}$ off the loss-versus-rate curve at the last point of sustained improvement, and set $\eta_{\min} = \eta_{\max}/10$.
+
+**A slanted relative.** Howard and Ruder's slanted triangular learning rates (2018), built for fine-tuning language models, reshape the triangle — short linear increase (about $10\%$ of iterations), long linear decay — on the observation that fine-tuning wants to reach a good region fast and then spend most of its budget refining; it is the same philosophy as 1cycle in transfer-learning clothes.
+
+## In context
+
+Within this family, the cyclic schedules are the branch that rejects monotonicity — and the boundary with the cosine sibling is genuinely thin, since SGDR's warm restarts are cyclic annealing with a cosine waveform and snapshot ensembles harvest cycle bottoms of either shape. Downstream, the family's fingerprint is everywhere in practice: the fast.ai `fit_one_cycle` method made 1cycle a default entry point for practitioners (the `informs` edge to training-recipes), and the range test became a standard first move that black-box hyperparameter search does not need to rediscover (the `informs` edge to hyperparameter-optimization). The super-convergence claims travel with honest asterisks — the headline numbers were earned mostly on CIFAR-scale vision with SGD+momentum, and the large-learning-rate-as-regularizer mechanism trades against every other regularizer in the recipe — but the two durable ideas (measure the learning rate rather than guess it; let the rate be large on purpose) have been absorbed into the mainstream even where the specific sawtooth is not used. Stochastic weight averaging, which rides cyclic or high-constant rates and averages what they visit, is the averaging-based cousin — see the schedule-free sibling for the averaging story.
+
+## Further reading
+
+The defining works live in `_literature/`: the cyclical paper and range test (Smith, 2017), super-convergence (Smith & Topin, 2018), the disciplined hyperparameter recipe (Smith, 2018), and the slanted triangular variant for NLP fine-tuning (Howard & Ruder, 2018).

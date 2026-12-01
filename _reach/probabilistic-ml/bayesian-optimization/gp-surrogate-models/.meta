@@ -1,0 +1,58 @@
+---
+id: gp-surrogate-models
+---
+# GP Surrogate Models
+
+## What it is
+
+Every loop of Bayesian optimization stands on a stand-in: a cheap probabilistic model that replaces the expensive black-box objective between evaluations. The default and dominant choice is a **Gaussian process (GP)** — a probability distribution over functions that, having seen a handful of observations, returns for every candidate input both a predicted value and an honest statement of how uncertain that prediction is. This node explains what the surrogate must do, why the GP's particular blend of closed-form predictions and calibrated uncertainty fits the job, how its knobs (kernel, hyperparameters, noise model) are set in practice, what guarantees it underwrites, and where it breaks — at which point one reaches for alternative surrogates or for the high-dimensional repairs of the sibling node.
+
+## The idea
+
+Optimizing by model-building asks two different questions that a plain regression model cannot answer. First: *where is the function high?* — a point prediction suffices. Second: *where do we not know enough to say?* — and for that the model must represent its own ignorance. A GP delivers both from one mechanism: it is a prior over functions that interpolates — near an observed point the posterior variance collapses (we know the value there), far from all observations it returns to the prior variance (we know nothing there beyond smoothness beliefs). The posterior mean is a smooth interpolation of the data; the posterior variance is a confidence band around it. The acquisition functions of the sibling node are built from exactly these two quantities, so the surrogate's calibration *is* the optimizer's judgment: an underestimated variance makes the loop over-exploit (it never doubts its guesses), an overestimated one makes it wander.
+
+## Formally
+
+**The surrogate as posterior.** The unknown objective is written as a function $f$ (a departure from the project's $f_\theta$ convention: here $f$ is not a fitted model but the *unknown* quantity of interest — standard Bayesian-optimization notation). A GP prior places
+
+$$
+f \sim \mathcal{GP}\bigl(m, k\bigr),
+$$
+
+with mean function $m$ (usually zero after centering the data) and kernel $k(x, x')$ encoding smoothness: the squared-exponential kernel believes in infinitely differentiable surfaces, the Matérn family with roughness $\nu$ in $\nu$-times-differentiable ones. Observations carry noise,
+
+$$
+y_i = f(x_i) + \varepsilon_i, \qquad \varepsilon_i \sim \mathcal{N}(0, \sigma_{\text{noise}}^2), \qquad D_n = \{(x_i, y_i)\}_{i=1}^{n},
+$$
+
+and conditioning — the entire surrogate, in closed form — gives the posterior belief at any candidate $x$ as Gaussian with
+
+$$
+\mu_n(x) = k_*^{\top}\bigl(K + \sigma_{\text{noise}}^2 I\bigr)^{-1} y, 
+\qquad
+\sigma_n^2(x) = k(x, x) - k_*^{\top}\bigl(K + \sigma_{\text{noise}}^2 I\bigr)^{-1} k_*,
+$$
+
+where $K = [k(x_i, x_j)]_{i,j=1}^n$ is the Gram matrix of the observed inputs and $k_* = [k(x, x_i)]_{i=1}^n$ couples the candidate to them. The cost is $O(n^3)$ per full update (dominated by solving the $n \times n$ system) and $O(n)$ per prediction — the budget bottleneck when evaluations number in the thousands, which is why the *Sparse Gaussian Processes* machinery exists, though in Bayesian optimization budgets are usually small enough that the exact GP is affordable.
+
+**Choices that decide whether the loop works.**
+
+*Kernel and input warping.* The kernel's lengthscales set how far an observation's influence reaches in each dimension; a misspecified kernel yields a surrogate that is confidently wrong. Categorical or integer inputs (hyperparameters!) get specialized kernels; monotonicity beliefs or periodicity can be encoded when the application warrants them. For badly skewed objectives (losses spanning orders of magnitude), transforming the output — e.g. $\log y$ — is routine and often more consequential than any kernel choice.
+
+*Hyperparameters: optimize or marginalize?* The kernel's own parameters (lengthscales, signal variance, noise level) can be point-estimated by maximizing the marginal likelihood (an empirical-Bayes compromise; the *Marginal Likelihood* node explains why this objective trades off fit against complexity), or treated fully Bayesian: placing a prior on them and integrating them out of the posterior mean and variance. Snoek et al. (2012, filed in the Practice family library) showed that the fully Bayesian version — slicing over hyperparameters — measurably improves the optimization of machine-learning objectives, precisely where the data is too sparse to trust a point estimate of a lengthscale.
+
+*Noise.* Real objectives — validation accuracy, physical experiments — are noisy, so the observation model above matters: the GP then models the *latent* $f$, and the acquisition must reason about the latent optimum rather than the best *observed* value. Robust variants replace Gaussian noise with Student-$t$ likelihoods for outlier-heavy experiments, at the price of losing closed forms (the posterior becomes approximate, sampled).
+
+*Acquisition optimization — the irony.* The surrogate is cheap, but maximizing an acquisition function $\alpha(x)$ over a $D$-dimensional box is itself a *global* optimization problem — now on a function that is cheap, multimodal, and available in closed form. Standard practice: multi-start gradient ascent (L-BFGS from random initializations), or derivative-free global searchers such as DIRECT or CMA-ES. The surrogate merely relocates the difficulty of global optimization; it does not delete it.
+
+**What the surrogate guarantees.** With the model fixed, the loop inherits theory. Vazquez & Bect (2010) proved that expected improvement over a fixed-kernel GP generates a *dense* sequence of evaluation points — the algorithm will eventually explore everywhere — for every objective in the kernel's reproducing-kernel Hilbert space (and almost surely for all continuous objectives); Bull (2011) turned density into rates: for Matérn kernels of smoothness $\nu$, expected improvement finds the optimum of $f$ up to an error of order $n^{-\nu/(2D)+\epsilon}$ after $n$ evaluations — and he showed no estimator-driven method can be dramatically faster for the same prior, while also exhibiting the Gaussian kernel's pathology: for squared-exponential kernels there exist smooth objectives on which EI fails to converge. These are guarantees about the *pair* (kernel, acquisition), which is why kernel choice is not decoration.
+
+**When the GP is not the right surrogate.** The GP's virtues (closed form, calibrated variance) degrade when inputs are mostly categorical and high-cardinality — random forests, as used by SMAC (Hutter, Hoos & Leyton-Brown, 2011), handle such spaces natively, sacrificing smooth uncertainty for empirical quantile estimates; tree-structured Parzen estimators split the data instead of the input space. These alternatives forfeit most of the closed-form acquisition theory, which is why the GP remains the default wherever the inputs are at least partly continuous and the evaluation budget small enough for its cubic scaling.
+
+## In context
+
+This node is the modeling half of the *Bayesian Optimization* loop; the decision half is the sibling *Acquisition Functions*, and every formula there consumes $\mu_n$ and $\sigma_n$ from here. The declared `reuses` edge names the source of the machinery: *Gaussian Process Regression*, in the Bayesian Nonparametrics branch — this node is that regression machinery interpreted as a belief state for optimization, with the observation-noise model, hyperparameter marginalization, and kernels all inherited from it (Rasmussen & Williams's textbook, filed in the family library, is the reference). The scaling ceiling ($O(n^3)$) is the domain of *Sparse Gaussian Processes*; the dimensionality ceiling (kernels in hundreds of dimensions stop concentrating around anything) is the domain of the sibling *High-Dimensional Bayesian Optimization*, whose additive kernels, sparse priors, and trust regions are all, at bottom, ways of repairing *this* model. In the Practice family, the HPO node inherits these choices wholesale — the Student-$t$ output models, hyperparameter marginalization, and random-forest surrogates mentioned above are the exact toolkit of production HPO systems.
+
+## Further reading
+
+The convergence theory (Vazquez & Bect, 2010; Bull, 2011) and the random-forest surrogate alternative (Hutter et al., 2011) live in `_literature/`; the GP foundations live in the Gaussian Process Regression node's library, and the HPO deployments (Snoek et al., 2012) in the Practice family library.

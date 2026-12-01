@@ -1,0 +1,78 @@
+---
+id: acquisition-functions
+---
+# Acquisition Functions
+
+## What it is
+
+The surrogate model of Bayesian optimization tells you what it believes about the expensive black-box function — a predicted mean $\mu(x)$ and an uncertainty $\sigma(x)$ everywhere. The **acquisition function** is the decision rule that turns those beliefs into an action: a scalar score $\alpha(x)$, cheap to evaluate, such that the next expensive evaluation is spent at $\arg\max_x \alpha(x)$. Every acquisition is a specific, explicit answer to one question — "how much is an evaluation *here* worth to me?" — and the different answers (probability of improvement, expected improvement, upper-confidence bounds, information gain, posterior sampling) are the different explore–exploit philosophies of the field written as formulas. The design of $\alpha$ is where Bayesian optimization earns its keep: a good acquisition extracts near-optimal values from the budget; a bad one wastes evaluations on points that are already known.
+
+## The idea
+
+Two forces pull in opposite directions. Near the current best point, the surrogate predicts high values — evaluating there *exploits* what is already believed. Far from all observations, the surrogate is uncertain — evaluating there *explores*, because a surprise could change the whole picture. An acquisition function is a principled arbitration between the two, and the principledness is genuine: each rule below is either the exact expectation of a utility (decision theory: Chaloner & Verdinelli's Bayesian experimental design is the ancestral framework — choose the experiment maximizing expected utility under the posterior) or the limit of a provable exploration policy. What the rules share is cheapness: all are computed from the surrogate's $\mu_n(x)$ and $\sigma_n(x)$ in closed form, so the inner maximization of $\alpha$ spends compute, not precious evaluations.
+
+## Formally
+
+Write the current data as $D_n = \{(x_i, y_i)\}_{i=1}^n$ and the GP posterior (the sibling *GP Surrogate Models* node's output) at candidate $x$ as
+
+$$
+f(x) \mid D_n \;\sim\; \mathcal{N}\!\bigl(\mu_n(x),\, \sigma_n^2(x)\bigr),
+$$
+
+with $\varphi$ and $\Phi$ the standard normal density and CDF, and let $f^{+} = \max_i f(x_i)$ denote the best *latent* value observed so far (for noiseless objectives: the best observation).
+
+**Probability of improvement** (Kushner, 1964). The first acquisition ever: score $x$ by the probability that evaluating it beats the incumbent,
+
+$$
+\alpha_{\mathrm{PI}}(x) \;=\; \mathbb{P}\bigl(f(x) > f^{+} \mid D_n\bigr) \;=\; \Phi(Z), \qquad Z \;=\; \frac{\mu_n(x) - f^{+}}{\sigma_n(x)} .
+$$
+
+Its blind spot is structural: PI ignores *by how much* — a point with 51% chance of a $10^{-9}$ improvement outscores one with 50% chance of a huge gain. Kushner already patched this with an exploration knob (improve by at least $\xi$), and the modern consensus is that PI is the crude member of the family.
+
+**Expected improvement** (Mockus, Tiesis & Žilinskas, 1978; Jones, Schonlau & Welch, 1998). Score by the expected amount of improvement: with improvement $I(x) = \max(f(x) - f^{+}, 0)$, the Gaussian predictive distribution makes the expectation a closed form,
+
+$$
+\alpha_{\mathrm{EI}}(x) \;=\; \mathbb{E}[I(x)] \;=\; \bigl(\mu_n(x) - f^{+}\bigr)\,\Phi(Z) \;+\; \sigma_n(x)\,\varphi(Z), \qquad Z = \frac{\mu_n(x) - f^{+}}{\sigma_n(x)} .
+$$
+
+The two terms *are* exploitation and exploration: the first counts the predicted margin weighted by the chance it materializes; the second vanishes as $\sigma_n \to 0$ and rewards pure uncertainty — EI is positive wherever uncertainty remains, so it never fully stops exploring. EI made Bayesian optimization practical (Jones et al.'s *Efficient Global Optimization* welded it to the GP surrogate), and it remains the field's default. Under noise it needs repair — observed maxima are unreliable, unobserved points get no variance reduction credit — which is where modern variants (noisy EI, knowledge-gradient approximations, Monte-Carlo batch extensions such as qEI) take over.
+
+**GP upper confidence bound** (Srinivas, Krause, Kakade & Seeger, 2010). Collapse exploration into a single tunable:
+
+$$
+\alpha_{\mathrm{UCB}}(x) \;=\; \mu_n(x) + \sqrt{\beta_t}\; \sigma_n(x),
+$$
+
+an optimism bonus for uncertainty, with $\beta_t$ set by the theory. The result that makes this more than a heuristic is the **regret bound**: for cumulative regret $R_T = \sum_{t=1}^{T} \bigl(f(x^{*}) - f(x_t)\bigr)$ against the maximizer $x^{*}$, GP-UCB achieves
+
+$$
+\mathbb{E}[R_T] \;=\; O\!\bigl(\sqrt{T\, \beta_T\, \gamma_T}\bigr),
+$$
+
+in expectation sublinear in $T$ — hence eventual near-optimality — where $\gamma_T$, the *maximum information gain* of the GP prior after $T$ observations, measures the statistical size of the function class (logarithmic-to-linear in $T$ for common kernels, growing with dimension $D$, which is the formal face of the curse the sibling high-dimensional node fights). The analysis is imported whole cloth from the bandit literature: GP-UCB is the UCB1 policy of stochastic bandits run over a GP-posterior belief, and the declared `reuses` edges record both that debt and the next one — this is the formal bridge by which Bayesian optimization is also "a bandit problem with infinitely many correlated arms."
+
+**Entropy-based acquisition** — buy information, not values. The information-theoretic family asks a different question: where should I evaluate to learn most about the *optimum*? Let $x^{*} = \arg\max f$ be the (unknown) location of the global maximizer. Entropy search (Hennig & Schuler, 2012) maximizes the expected reduction in the entropy of the belief $p(x^{*} \mid D_n)$,
+
+$$
+\alpha_{\mathrm{ES}}(x) \;=\; H\bigl[p(x^{*} \mid D_n)\bigr] - \mathbb{E}_{y}\Bigl[ H\bigl[p(x^{*} \mid D_n \cup (x, y))\bigr]\Bigr],
+$$
+
+the mutual information $I\bigl((x,y);\, x^{*}\bigr)$ between the prospective observation and the argmax. Both entropies involve the belief over the *whole search space* — expensive. Predictive entropy search (Hernández-Lobato, Hoffman & Ghahramani, 2014) exploits a symmetry of mutual information — $I((x,y);\, x^{*}) = H[p(y \mid x, D_n)] - \mathbb{E}_{x^{*}}\bigl[H\bigl[p(y \mid x, D_n, x^{*})\bigr]\bigr]$, with the expectation over argmax samples drawn once from the *current* posterior — to replace the difficult posterior-update entropy by a cheap expectation of one-dimensional predictive entropies under argmax-sampled GPs, at the price of expectation-propagation approximations. Max-value entropy search (Wang & Jegelka, 2017) replaces the high-dimensional object $x^{*}$ by the scalar maximum *value* $f^{*} = f(x^{*})$:
+
+$$
+\alpha_{\mathrm{MES}}(x) \;=\; I\bigl((x,y);\, f^{*}\bigr) \;=\; H\bigl[p(y \mid x, D_n)\bigr] - \mathbb{E}_{f^{*}}\Bigl[ H\bigl[p(y \mid x, D_n, f^{*})\bigr] \Bigr],
+$$
+
+where sampling the one-dimensional $f^{*}$ from the posterior of a GP maximum is routine, leaving only one-dimensional entropies to estimate — an order of magnitude cheaper than PES with comparable performance, and it carries a regret bound of its own. The whole family descends from Bayesian experimental design (Chaloner & Verdinelli, 1995), where the expected-information utility is the classical norm.
+
+**Thompson sampling as an implicit acquisition.** Draw a sample function $f_t \sim p(f \mid D_n)$ from the GP posterior and evaluate wherever $f_t$ is maximal. This is *no explicit $\alpha$ at all* — the randomized argmax over posterior samples induces exactly the right exploration probability (an arm is sampled proportional to posterior belief it can win), which is the same one-posterior-sample principle as the bandit world's *Thompson Sampling* (Thompson, 1933, filed with the Reinforcement Learning family). Its virtues here: no exploration constant, natural batching (draw $q$ samples, get $q$ diverse candidates), and it inherits asymptotic consistency arguments; its cost: a random walk through the belief rather than an explicit expected-utility calculation.
+
+**The shared limitation: one-step myopia.** Every acquisition above is optimal for a *single* next evaluation — the greedy one-step expected utility. The genuinely optimal policy would plan over the whole remaining budget (a dynamic program over beliefs), which is intractable; the field's pragmatics — trust regions, batches, lookahead heuristics — are all amortized answers to that myopia, addressed where they arise in the sibling nodes.
+
+## In context
+
+This node is the decision half of the *Bayesian Optimization* loop, consuming the sibling *GP Surrogate Models* beliefs and producing the next evaluation. Its declared `reuses` edges give the two debts: the UCB policy and the regret analysis come from *Stochastic Bandits and UCB* (and the exploration–exploitation vocabulary with them — GP-UCB is formally a bandit algorithm), while the sampling principle of the last subsection is *Thompson Sampling*, both in the Reinforcement Learning family's bandit branch; the information-theoretic acquisitions descend from Bayesian experimental design, whose survey anchors the library here. Across the family fence, the same expected-utility-of-a-query logic powers *Active Learning* — the acquisition function is that field's query strategy under another name. Practical modern practice: EI remains the robust default; UCB and MES dominate where theory or high dimension demand; parallel and constrained variants extend everything above; and the Practice family's HPO systems choose among exactly these rules as hyperparameters of the tuning stack.
+
+## Further reading
+
+The founding rules — probability of improvement (Kushner, 1964), expected improvement (Mockus et al., 1978; Jones et al., 1998) — the bandit bridge and its regret bound (Srinivas et al., 2010), the information-theoretic family (Hennig & Schuler, 2012; Hernández-Lobato et al., 2014; Wang & Jegelka, 2017), and the decision-theoretic ancestor (Chaloner & Verdinelli, 1995) live in `_literature/`.

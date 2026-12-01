@@ -1,0 +1,50 @@
+---
+id: vq-vae
+---
+# VQ-VAE
+
+## What it is
+
+The VQ-VAE (van den Oord, Vinyals and Kavukcuoglu, NeurIPS 2017) is the variational autoencoder re-engineered around a **discrete** code: the encoder's continuous output is snapped, dimension by dimension, to the nearest vector in a small learned **codebook**, and the decoder reconstructs from those codebook entries. Each image becomes a tiny grid of discrete tokens — an image rendered in its own private vocabulary — and because the code is a hard, discrete bottleneck rather than a KL-regularized Gaussian, the model escapes both of the plain VAE's signature weaknesses at once: the smoothing of Gaussian decoders and posterior collapse. What it gives up is the probabilistic part: the VQ-VAE objective learns an encoder–decoder pair but *no distribution over codes*, so it cannot generate on its own — a separate prior model over the token grid (an autoregressive network) must be trained afterwards. That encoder–decoder-plus-prior pattern became the template for a decade of latent-space generative models.
+
+## The idea
+
+The encoder produces, for each spatial position of a downsampled latent grid, a continuous vector. Vector quantization — the classical signal-processing trick of representing vectors by the nearest entry of a fixed codebook (the K-means idea in code form) — then replaces each vector with its nearest **embedding** $e_k$ from a learned table of $K$ codes. The decoder sees only codebook entries. This is an image compressed into discrete tokens: the codebook plays the role of a learned vocabulary of recurring local patterns, and the latent grid is a sentence written in it. Two engineering problems and one conceptual shift follow. First, the snap is non-differentiable, so gradients from the decoder cannot reach the encoder; the straight-through estimator patches this by simply copying them across. Second, the encoder output and the codebook entry can drift apart on their different learning signals, so the loss adds asymmetric terms — one that pulls codebook vectors toward encoder outputs, one that makes the encoder commit to the code it chose. Third and most important: unlike the Gaussian posterior of a VAE, the quantized posterior is a deterministic map, and there is no KL-to-prior pressure at all. That absence is deliberate — it is why a powerful decoder cannot route around the code (no "posterior collapse shortcut" of matching the prior), and it is also why nothing in the objective says which token grids are likely. The prior over codes has to be learned separately, by an autoregressive model such as PixelCNN over the latent grid — one of the declared reuses below.
+
+## Formally
+
+**Setup.** Unlabeled data $D = \{x_i\}_{i=1}^n$ (images, no labels — the one departure from the project's dataset notation). Encoder $E_\phi$ with parameters $\phi$, decoder $p_\theta(x \mid \cdot)$ with parameters $\theta$; the codebook $\{e_k\}_{k=1}^{K} \subset \mathbb{R}^{D}$; the code $z$ denotes the quantized latent, per the latent-variable convention of this family.
+
+**Latent pixels and quantization.** The encoder maps an image to a *latent grid*: $z_e(x) \in \mathbb{R}^{H' \times W' \times D}$, one $D$-dimensional vector per latent pixel — typically $H', W'$ are small (a factor of 4–8 downsampled), so the latent is a tiny image. At every position independently, the vector is snapped to its nearest codebook entry:
+
+$$q(z \mid x) \;=\; e_k,
+\qquad
+k \;=\; \operatorname*{arg\,min}_{j \in \{1,\dots,K\}} \big\| z_e(x) - e_j \big\|_2,$$
+
+and the decoder sees the resulting grid of codebook vectors, $p_\theta\!\big(x \mid q(z \mid x)\big)$ — in practice a Gaussian likelihood on the decoder's mean, i.e. a squared-error reconstruction. Since each latent pixel chooses from the same $K$ codes, the model is a discrete latent-variable model whose support is $K^{H' W'}$ — astronomically large, but with strong shared structure.
+
+**The loss: three terms, two stop-gradients.** With $\operatorname{sg}[\cdot]$ the stop-gradient operator and $\beta$ the commitment weight (the paper uses $\beta = 0.25$),
+
+$$\boxed{\;\mathcal{L}(\theta, \phi) \;=\; \underbrace{-\,\log p_\theta\big(x \mid z_q\big)}_{\text{reconstruction}}
+\;+\;
+\underbrace{\big\| \operatorname{sg}\big[z_e(x)\big] - e_k \big\|_2^2}_{\text{codebook (VQ) term}}
+\;+\;
+\underbrace{\beta\, \big\| z_e(x) - \operatorname{sg}\big[e_k\big] \big\|_2^2}_{\text{commitment term}}\;}$$
+
+where $z_q = q(z \mid x)$ is the quantized grid. The **codebook term** moves the chosen embedding $e_k$ toward the encoder output (with the encoder side stopped) — it is the K-means centroid update happening by gradient descent; the **commitment term** moves the encoder output toward its embedding (with the codebook side stopped) so that outputs do not wander between codes, which would leave the codebook chasing a moving target. The stop-gradients are asymmetric by design: if both sides moved symmetrically, the codebook term could shrink to zero by collapsing the encoder outputs to the codebook's mean — a degenerate co-adaptation — and the scale of each learning signal needs its own control. The objective is *not* a variational bound (there is no KL term over $q$; the paper frames it as a VAE with a deterministic non-factorial posterior, and the quantized posterior's log-probability contributes only constants to the loss), which is precisely why the decoder is never rewarded for ignoring the code.
+
+**The straight-through estimator.** The argmin snap has no derivative, so the reconstruction gradient is passed to the encoder as if quantization were the identity in the backward pass:
+
+$$\frac{\partial \mathcal{L}}{\partial z_e(x)} \;:=\; \frac{\partial \mathcal{L}}{\partial z_q},$$
+
+(copy gradients from the decoder's input to the encoder's output), while the codebook and commitment terms carry the true gradients for $e_k$ and (scaled by $\beta$) for $z_e$. The estimator is biased — it pretends a discontinuous map is locally constant — but works well in practice, and its variance properties differ from the alternative route to discrete latents: the **Gumbel-softmax relaxation** (Jang, Gu and Poole, 2017 — in this node's library) replaces the hard sample with a differentiable approximation to the categorical draw, smoothing the discrete decision instead of jumping it. The codebook also has a known practical ailment — *codebook collapse*, where only a few embeddings ever get used — for which the follow-up literature introduced resets and exhaustion heuristics.
+
+**Why it needs a prior model.** The three-term loss trains an encoder, a codebook, and a decoder — but no distribution over which token grids occur. To generate, a second model is trained over the discrete latent grid: an autoregressive prior $p_\psi(z)$ (for images, a PixelCNN — the declared `reuses` edge — operating on one-hot or embedding tokens instead of pixels; for audio, a WaveNet-class model). Sampling then runs in two stages: draw a token grid from the prior, then decode it into data. The hierarchy is the point: the expensive autoregressive model works on a grid tens of times smaller than the pixel grid, so both its training and its sampling are cheap — the VQ-VAE's compression does the heavy lifting of local image structure, and the prior only has to model the global arrangement of tokens. The multi-scale follow-up (VQ-VAE-2, Razavi et al. 2019) stacked two levels of this to rival contemporary GANs' fidelity with GAN-free diversity; and the same token vocabulary plus a transformer prior over it became the recipe of the discrete text-to-image line (DALL-E, Ramesh et al. 2021) — both filed in this node's library.
+
+## In context
+
+VQ-VAE is the second child of the variational-autoencoder node, and its answer to the parent's central weakness is structural rather than scalar: where β-VAE reweights the information pressure, VQ-VAE changes the code's *kind* — discrete, bottlenecked, KL-free — and thereby removes the collapse mechanism entirely (the paper's own headline claim; the parent node's posterior-collapse papers give the diagnosis it responds to). Its closest generative-sibling idea is Glow's exact-encoder-plus-latent-manipulation pattern, and its descendant shape — compress with one model, model the compressed space with another — is the architecture the latent-diffusion sibling (in the diffusion family) carried to its extreme. The declared `reuses` edge to the PixelCNN node records that the prior model is a direct application of that autoregressive architecture; the Gumbel-softmax alternative connects this node to the categorical-reparameterization line filed under activation functions. Within representation learning, the discrete codes made VQ-VAE a standard unsupervised pretraining substrate and put vector quantization — a signal-processing classic — inside the differentiable-programming toolbox.
+
+## Further reading
+
+The defining paper (van den Oord, Vinyals and Kavukcuoglu, NeurIPS 2017) lives in `_literature/`, together with the Gumbel-softmax alternative for discrete latents (Jang, Gu and Poole), the large-scale follow-up (Razavi, van den Oord and Vinyals), and the token-vocabulary line's text-to-image culmination (Ramesh et al.). The prior-model architecture itself (PixelCNN) is filed with its own node in the autoregressive family.

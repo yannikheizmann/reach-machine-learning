@@ -1,0 +1,44 @@
+---
+id: hyperparameter-optimization
+---
+# Hyperparameter Optimization
+
+The outer loop around training: the search for good configurations — the settings a practitioner sets *before* learning starts, and which learning itself never touches.
+
+## What it is
+
+Training a model means solving an inner problem: given data $D = \{(x_i, y_i)\}_{i=1}^n$ and a setting of the *hyperparameters*, find the parameters $\theta$ of a model $f_\theta$ that minimize a loss $\mathcal{L}(\theta)$. The learning rate, the network depth, the number of trees, the regularization strength, the batch size — these are not learned from the data; they are chosen, and the choice is made *outside* the training loop. Hyperparameter optimization (HPO) is that outer loop: it wraps training in a search that tries configurations, measures what each one achieves on held-out data, and returns the best — a search over a black-box, expensive objective, formalized below.
+
+The stakes are not cosmetic: on modern models the difference between a careless and a well-tuned configuration routinely exceeds the difference between competing model families. And the loop has a statistical trap of its own — optimize long enough against one validation split and the search starts to overfit that split, so honest evaluation of the *whole procedure* requires nested resampling.
+
+## The idea
+
+Every method in this family answers two questions. **Where does the next configuration come from?** — blind (drawn from a declared space, ignoring everything seen so far) or guided (a model of the response surface decides). **When does a configuration get its budget?** — fixed in advance, adapted to how promising the configuration looks mid-training, or never even fixed because the configuration itself changes *during* training. The children line up along these axes:
+
+- **Grid and Random Search** — the blind baselines. Grid search enumerates a Cartesian product of values per dimension; random search draws configurations independently. The founding surprise of the field is that the naive baseline is genuinely competitive: in high-dimensional spaces with low *effective* dimensionality, random search allocates exponentially more of its budget to the dimensions that matter than a grid does.
+- **Bayesian Optimization for HPO** — the guided alternative when trials are expensive. Keep a probabilistic surrogate of $V(\lambda)$ from all finished trials, score every candidate configuration by an acquisition function (expected improvement or a density ratio), evaluate the winner, repeat. Tens of trials, not thousands.
+- **Hyperband and Successive Halving** — the budget-adaptive alternative when partial training is informative. Frame the problem as a bandit game with infinitely many arms and a finite budget: start many configurations cheaply, keep the best fraction, multiply their resources, discard the rest — and hedge over how aggressive to be.
+- **Population-Based Training** — the strategy that refuses the premise that hyperparameters are constants at all: a population of models trains simultaneously, and each member periodically copies weights from better members and perturbs its own hyperparameters, so the *schedule* of every hyperparameter evolves during training.
+- **HPO Tooling** — the systems layer that makes all of the above usable in practice: declaring (possibly conditional) search spaces, running asynchronous trials at cluster scale, pruning losers early, and orchestrating the bookkeeping.
+
+What belongs here, and why: these are all *search procedures over training configurations* — they are defined by how they spend a budget of training runs or training resources, and they are model-agnostic (the same procedures tune a random forest, a ResNet, or a GAN). What does not belong: searching over the *structure* of the model itself — neural architecture search and full AutoML pipelines — lives in the automl family; choosing and preparing the data that configurations are scored on belongs to the data-splitting and dataset-construction branches; and the regularization methods whose strengths get tuned are catalogued under training-and-optimization.
+
+## Formally
+
+Given data $D = \{(x_i, y_i)\}_{i=1}^n$ and a configuration space $\Lambda$, training under a configuration $\lambda \in \Lambda$ solves the inner problem
+
+$$\theta(\lambda) \;=\; \arg\min_{\theta}\; \mathcal{L}\big(\theta;\, \lambda, D\big),$$
+
+and HPO is the outer minimization of the validation loss over configurations,
+
+$$\lambda^\star \;=\; \arg\min_{\lambda \in \Lambda}\; V(\lambda), \qquad V(\lambda) \;=\; \text{validation loss of } \theta(\lambda).$$
+
+One evaluation of $V$ is an entire training run — possibly hours or days — and $V$ has no available gradients, is noisy, and may be non-differentiable and conditional in its inputs ($\lambda$ can switch whole training sub-procedures on and off): a black-box objective whose queries are expensive and whose structure must be assumed rather than read. Nested resampling is the honest-evaluation counterpart: re-estimate the whole procedure, search included, on held-out data, or the search overfits its single validation split.
+
+## In context
+
+HPO is model selection lifted one level up: instead of selecting among a handful of candidate models by validation score, it selects among the infinitely (or combinatorially) many models *induced* by a configuration space — and inherits model selection's central caution, that a long enough search against one validation split will overfit it, which is why the outer loop reuses nested cross-validation for honest estimates and the capacity-control view of selection. Its methods are importers: Bayesian HPO borrows the Gaussian-process and acquisition machinery of the probabilistic-ML family; Hyperband imports best-arm identification from the multi-armed bandits; population-based training imports selection-and-perturbation from evolutionary methods. The automl family consumes this one wholesale — AutoML is HPO (plus architecture and pipeline search) packaged end-to-end — and the tooling child is the bridge that made that packaging practical. Within the practice family, HPO sits alongside the evaluation procedures it depends on: data splitting supplies the validation sets it optimizes against, and evaluation-metrics supplies the quantities worth optimizing.
+
+## Further reading
+
+The modern survey anchor — Bischl et al.'s *Hyperparameter optimization: Foundations, algorithms, best practices, and open challenges* (`bischl-2023-hyperparameter`) — is filed in this node's `_literature/`; the field's defining works (Bergstra and Bengio's random-search paper, Snoek et al.'s practical Bayesian optimization, the Hyperband and Population-Based Training papers, Optuna) live in the practice family library, and each child node carries the specific works of its method.

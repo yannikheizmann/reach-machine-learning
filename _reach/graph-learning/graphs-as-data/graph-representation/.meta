@@ -1,0 +1,54 @@
+---
+id: graph-representation
+---
+# Representing Graphs
+
+## What it is
+
+A graph in the abstract is just vertices and edges, but a computer needs numbers: which matrices and arrays encode the structure, and what feature vectors ride along on top of it. This node is the complete catalogue — the dense adjacency matrix, the sparse formats that real systems actually use, the incidence matrix, and the node, edge, and graph-level features that turn a bare structure into a learning-ready datum. The single most consequential fact in it: a graph's natural matrix has $|v|^2$ entries while the graph itself has only $|e|$ edges, and since real graphs are sparse, choosing the wrong representation turns a gigabyte dataset into an exabyte matrix.
+
+## The idea
+
+There are three ways to say "these vertices are connected," and each buys something different.
+
+The **dense adjacency matrix** is the mathematically clean one: an $n \times n$ table $A$ with $A_{ij} = 1$ exactly when vertex $i$ and vertex $j$ are joined by an edge. It makes the whole apparatus of linear algebra available — eigenvalues, matrix products, the spectral machinery of this family's next chapter — and it is the representation in which every theorem is stated. Its price is quadratic: storing a social network of a billion people this way needs $10^{18}$ entries, essentially all of them zero, because a typical person has hundreds of acquaintances, not billions.
+
+The **sparse formats** store only what is there. An **edge list** records the edges as pairs; an **adjacency list** records, for each vertex, its neighbors; the compressed formats used inside numerical libraries (CSR and its relatives) pack the same information into three flat arrays. Storage becomes $O(n + m)$ — linear in what the graph actually contains — and the operations that matter later in this family (gather every neighbor's feature, sum them up) are exactly what these formats were built to make fast.
+
+The **incidence matrix** records the same information a third way — vertices against *edges* — and turns out to be the bridge between structure and operator: the Laplacian, the star of the spectral primer, is nothing but its product with its transpose. On top of the structure sit the **features**: a feature vector per vertex (age and interests of a user, element and charge of an atom), optional features per edge (bond type, friendship date), and attributes of whole graphs. Weighted graphs store strengths in place of ones; directed graphs drop the symmetry; **heterogeneous** graphs let vertices and edges carry *types* — users, products, ratings, citations — which the heterogeneous-graph branch of this family takes up in earnest.
+
+## Formally
+
+**The object.** A graph is $g = (v, e)$ with vertex set $v$, $n = |v|$, and edge set $e \subseteq \binom{v}{2}$, $m = |e|$ (the edge-set symbol $e$ is this branch's one stated extension of the project's notation, which fixes $g$ and $v$). Edges are unordered and unweighted unless stated; an edge between $i$ and $j$ is written $(i,j)$.
+
+**Adjacency.** The adjacency matrix is $A \in \{0,1\}^{n \times n}$ with $A_{ij} = 1$ if $(i,j) \in e$, else $0$; for a weighted graph, $A_{ij} = w_{ij} \in \mathbb{R}$, and for a directed graph $A_{ij} = 1$ only for the directed edge $i \to j$, so $A$ need not be symmetric. The **degree** of vertex $i$ is
+$$
+d_i \;=\; \sum_{j=1}^{n} A_{ij},
+$$
+and the **degree matrix** $D = \operatorname{diag}(d_1, \dots, d_n)$ (a stated departure from the project's dataset symbol $D$: throughout the graph-learning family, $D$ is the diagonal degree matrix, per the subfield's established notation).
+
+**The size problem.** Dense storage and most dense linear algebra cost $\Theta(n^2)$ memory even though $m \ll n^2$ for every real graph: social networks have average degree in the hundreds ($m \sim 10^{11}$ edges at $n \sim 10^9$), molecules have average degree below four. The dense matrix of that social network holds $\sim 10^{18}$ cells — an exabyte of mostly zeros; the edges themselves fit in a few gigabytes. Sparsity is not an optimization detail; it is the difference between possible and impossible.
+
+**Sparse formats.** An *edge list* (COO format) stores the graph as an integer matrix $I \in \mathbb{N}^{2 \times m}$ whose column $k$ is the endpoint pair of edge $k$. *Compressed sparse row* (CSR) stores three arrays: the concatenated neighbor lists $\textit{col} \in \mathbb{N}^{m}$, their positions' cumulative counts $\textit{ptr} \in \mathbb{N}^{n+1}$, and the values $\textit{val} \in \mathbb{R}^{m}$, so that the neighbors of vertex $i$ occupy $\textit{col}[\textit{ptr}[i] \,..\, \textit{ptr}[i{+}1]-1]$; total storage $\Theta(n + m)$. Matrix-vector products $y = Ax$ then cost $\Theta(m)$: for each edge, add one term. Every sparse eigenvalue iteration and every neighborhood aggregation in later chapters is built on such products.
+
+**Incidence.** Orient each edge arbitrarily, from a head to a tail. The incidence matrix $B \in \{-1, 0, 1\}^{n \times m}$ has $B_{ik} = -1$ if vertex $i$ is the head of edge $k$, $B_{ik} = +1$ if it is the tail, and $0$ otherwise. Then
+$$
+B B^{\top} \;=\; D - A \;=\; L,
+$$
+independent of the chosen orientation — $L$ being the **graph Laplacian**, defined and dissected in its own node. The identity is worth remembering: the Laplacian is the incidence matrix squared, which is why $L$ inherits its sparsity ($\Theta(n + m)$ nonzeros) and why it measures differences across edges.
+
+**Features and attributes.** A datum for learning is rarely the bare structure. Node features form $X \in \mathbb{R}^{n \times d_x}$ (row $i$: the feature vector $x_i$ of vertex $i$); edge features form $E \in \mathbb{R}^{m \times d_e}$ aligned with the edge list; graph-level attributes may be attached to $g$ as a whole. A graph with feature matrices is an **attributed graph**. In a **heterogeneous graph**, a type map $\tau : v \to \mathcal{T}_v$ and edge types $\rho : e \to \mathcal{T}_e$ partition the structure, and features may live per type; knowledge graphs are the extreme case, storing relational triples (head, relation, tail). If $X$ is absent — a "plain" graph — the structure alone must supply the signal, which is why the statistics of the next node matter so much.
+
+**Relabeling.** A vertex labeling is arbitrary. Renaming via a permutation matrix $P$ sends
+$$
+A \;\mapsto\; P A P^{\top}, \qquad X \;\mapsto\; P X, \qquad B \;\mapsto\; P B
+$$
+— the same graph, differently indexed. Representations that ignore this fact secretly depend on the labeling; the formal consequences (invariance and equivariance) are the subject of the sibling node *Why Graphs Are Different*. Batching several graphs exploits the same operation in reverse: the *disjoint union* of graphs $g_1, \dots, g_k$ is their block-diagonal adjacency $\operatorname{diag}(A_1, \dots, A_k)$ with stacked features — the standard trick by which graph-learning libraries (PyTorch Geometric materializes exactly the COO form above) fit many variable-size graphs in one tensor.
+
+## In context
+
+Everything in this family consumes these representations: the statistics node reads them off $A$; the spectral primer diagonalizes $L$; every graph neural network is, at the systems level, sparse-matrix operations on the formats above. The node's mathematics is the general linear-algebra toolkit of the foundations family — matrices, eigendecompositions, matrix products are the entire formal interface, which is the declared `reuses` edge to *Linear Algebra Essentials*. The scaling consequences (what fits on a GPU, how sampling replaces full neighborhoods) are taken up by the *Training and Scaling GNNs* branch, and the typed-graph machinery by the *Heterogeneous Graph Learning* branch. In practice, the formats live in libraries — NetworkX for exploration, PyTorch Geometric for learning — whose papers this node's library holds.
+
+## Further reading
+
+The defining works live in `_literature/`: the algorithm-textbook treatment of adjacency and sparse representations (Cormen et al.), the web-scale view that made sparsity the operative constraint (Leskovec, Rajaraman & Ullman), the numerical-library treatment of the sparse formats themselves (Saad), and the two software papers that put these representations in every practitioner's hands (NetworkX, PyTorch Geometric).

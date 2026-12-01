@@ -1,0 +1,58 @@
+---
+id: gaussian-process-regression
+---
+# GP Regression
+
+## What it is
+
+Gaussian process regression (GPR, often just "Gaussian processes") is the Bayesian solution to the regression problem $D = \{(x_i, y_i)\}_{i=1}^n$ that refuses to choose a function class: it puts a Gaussian process prior over all candidate functions and, after seeing the data, returns a posterior over functions **in closed form** — a posterior mean $\hat{y} = f(x)$ that is the best prediction at any new input, plus a posterior variance that is an honest, calibrated error bar. Training is one linear solve on the $n \times n$ Gram matrix of kernel values; the same solve yields the **marginal likelihood** (the evidence), a closed-form score by which the kernel and its hyperparameters select themselves, replacing cross-validation. It is the fully Bayesian twin of kernel ridge regression: the two methods share the same predictor, and GPR adds everything the frequentist version lacks — uncertainties and a principled model-selection criterion.
+
+## The idea
+
+A Gaussian process is defined by agreeing that the function values at *any* finite set of inputs are jointly Gaussian. Such a prior is entirely specified by a mean function (usually taken to be zero, since the mean plays almost no role once data arrive) and a covariance function $k(x, x')$ that says how strongly the values at $x$ and $x'$ believe in each other. Since covariance functions are the same object as the kernels of the classical kernel-methods branch, choosing a GP prior *is* choosing a kernel — but read as a *probabilistic* statement: the squared-exponential kernel with length-scale $\ell$ is the claim "the unknown function varies on scale $\ell$"; a periodic kernel is the claim "it repeats with this period." Before any data, samples from the prior are wild wiggly curves; as data arrive, conditioning — the ordinary linear-algebra conditioning of a joint Gaussian — carves the posterior: curves that pass near the points and oscillate only where the kernel allows.
+
+Two derivations reach the same closed form, and both matter. The **function-space view** (this node's centerpiece) treats the finite set of values $f = (f(x_1), \dots, f(x_n))$ jointly with the training targets and conditions — two matrix blocks, done. The **weight-space view** starts from ordinary Bayesian linear regression in some feature space with a Gaussian prior on the weights, and observes that its predictive distribution depends on the features only through inner products $\phi(x)^\top \Sigma_p \phi(x')$ — a kernel — so one may send the number of features (and the prior covariance) to infinity and keep a well-defined limit. This equivalence is why the GP is the Bayesian limit of infinitely wide neural networks, and why GPR's mean coincides with kernel ridge regression: same kernel, same matrix identity, one closed form with two philosophical readings.
+
+## Formally
+
+*(Notation departure: this branch's established convention names the unknown $f$ — a random function — rather than $f_\theta$ with a parameter vector; there are no parameters to name until hyperparameters appear.)*
+
+**Definition.** $f \sim \mathcal{GP}(m(\cdot), k(\cdot, \cdot'))$ means: for any $x_1, \dots, x_n$, the vector $f = (f(x_1), \dots, f(x_n))$ is Gaussian with mean $(m(x_i))$ and covariance $K$ with $K_{ij} = k(x_i, x_j)$. The kernel must be positive semidefinite; every positive semidefinite kernel is admissible.
+
+**Weight space → function space.** Let $f(x) = \phi(x)^\top w$ with $w \sim \mathcal{N}(0, \Sigma_p)$, and suppose (for now) noiseless observations. Then $f$ is a GP with covariance $k(x, x') = \phi(x)^\top \Sigma_p \phi(x')$. With Gaussian likelihood $y \mid f \sim \mathcal{N}(f, \sigma_n^2 I)$, the posterior over weights is Gaussian with precision $A = \sigma_n^{-2} \Phi^\top \Phi + \Sigma_p^{-1}$ ($\Phi$ stacking the $\phi(x_i)$), and the predictive mean at $x$ is
+$$
+\mathbb{E}[f(x) \mid D] = \phi(x)^\top A^{-1} \Phi^\top y\, /\, \sigma_n^2 = k_x^\top (K + \sigma_n^2 I)^{-1} y,
+$$
+where the right side is written purely in kernel evaluations $k_x = (k(x, x_i))_i$ — the matrix-identity equivalence that survives the limit of infinitely many features and *is* the bridge to kernel ridge regression (the KRR predictor with ridge $\lambda = \sigma_n^2$). The kernel trick and the GP prior are the same move: replace features by inner products.
+
+**The noise model and the posterior.** Model $y_i = f(x_i) + \varepsilon_i$ with $\varepsilon_i \stackrel{\text{iid}}{\sim} \mathcal{N}(0, \sigma_n^2)$ — the noise level $\sigma_n^2$ is part of the model, and it is what distinguishes "passing through the data" from "interpolating the data." Jointly, training latent values $f$ and a test value $f_* = f(x_*)$ are Gaussian,
+$$
+\begin{pmatrix} y \\ f_* \end{pmatrix} \sim \mathcal{N}\!\left( 0,\; \begin{pmatrix} K + \sigma_n^2 I & k_* \\ k_*^\top & k(x_*, x_*) \end{pmatrix} \right),
+$$
+and Gaussian conditioning gives the closed-form posterior at a single test point:
+$$
+f_* \mid D \;\sim\; \mathcal{N}\bigl( \bar{f}_*,\; \mathbb{V}[f_*] \bigr),
+\qquad
+\bar{f}_* = k_*^\top (K + \sigma_n^2 I)^{-1} y,
+\qquad
+\mathbb{V}[f_*] = k(x_*, x_*) - k_*^\top (K + \sigma_n^2 I)^{-1} k_*,
+$$
+(the noisy predictive variance adds $\sigma_n^2$). Reading the variance: it is the prior variance $k(x_*, x_*)$ minus a *reduction* quantifying how much the training points near $x_*$ pin the function down; far from all data the posterior relaxes back to the prior. Training cost: the Cholesky factorization of $K + \sigma_n^2 I$, i.e. $O(n^3)$ time and $O(n^2)$ memory; prediction reuses it at $O(n)$ (mean) per test point — the scaling that the sparse-GP sibling exists to break.
+
+**Model selection by marginal likelihood.** Integrating the likelihood against the GP prior gives, in closed form,
+$$
+\log p(y \mid X) = -\tfrac{1}{2}\, y^\top (K + \sigma_n^2 I)^{-1} y \;-\; \tfrac{1}{2} \log \lvert K + \sigma_n^2 I \rvert \;-\; \tfrac{n}{2} \log 2\pi .
+$$
+This single number is the model's evidence, and its two competing terms are Bayes visible to the naked eye: the quadratic term rewards data fit, the log-determinant penalizes complexity (a kernel that could explain anything occupies a large volume and pays for it). Maximizing the evidence over kernel hyperparameters — length-scales, amplitudes, $\sigma_n^2$, and any automatic-relevance-determination weights that switch off useless input dimensions — is gradient ascent on a scalar with closed-form derivatives, an alternative to cross-validation that uses every data point for both fit and assessment; the marginal-likelihood node of the Bayesian-inference branch develops the general principle. Different kernels, or the same kernel at different length-scales, are *different models*, and the evidence is the closed-form score that ranks them.
+
+**Kernels as inductive statements.** The kernel menu is the classical kernel zoo, every entry read semantically: squared-exponential ($\exp(-\lVert x - x' \rVert^2 / 2\ell^2)$, infinite smoothness, one length-scale per dimension under ARD), Matérn (finite differentiability — a roughness dial $\nu$ that spatial statistics and modern theory both prefer), periodic ($\exp(-2\sin^2(\pi \lvert x - x' \rvert / p) / \ell^2)$ — a period you can name), linear and polynomial, and sums and products of the above (adding kernels adds capacities; multiplying gives dimension-wise structure). Kernels can even be learned or composed from data — the kernel-functions node of the classical branch carries the zoo and its RKHS theory.
+
+**Beyond Gaussian likelihoods.** For classification or counts the likelihood is non-Gaussian (e.g. Bernoulli via a sigmoid of $f$) and the posterior is no longer closed-form; the standard moves are the Laplace approximation, expectation propagation, or the variational and sampling machinery of the Approximate Inference branch — the same GP prior, approximated conditioning.
+
+## In context
+
+GPR is the load-bearing child of the Gaussian-processes branch: the closed-form posterior and the evidence are what every downstream use of GPs — the Bayesian-optimization branch's surrogate models, the sparse-GP sibling, spatio-temporal kriging — is built from. Across families it stands in exact correspondence with kernel ridge regression of the classical kernel-methods branch: identical mean function, with GPR additionally carrying the posterior variance and the marginal likelihood that the frequentist method cross-validates for. The weight-space derivation makes it the Bayesian limit of linear regression, and — pushing the feature map to the infinite one of a wide neural network — of neural networks themselves: a single hidden layer with infinitely many units and a Gaussian prior on weights is a GP, so GPR is both the zeroth and the infinite member of the model-size ladder. Within the branch, its $O(n^3)$/$O(n^2)$ cost profile is the standing question the sparse-GP node answers. Historically the pipeline runs from O'Hagan's Bayesian curve-fitting through the Williams–Rasmussen paper that brought GPs into mainstream machine learning to the Rasmussen–Williams monograph (filed at the family level); MacKay's and Williams's tutorial chapters in this node's library remain the most-cited introductions.
+
+## Further reading
+
+The defining works live in `_literature/`.

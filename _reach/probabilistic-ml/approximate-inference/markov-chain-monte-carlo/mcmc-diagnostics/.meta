@@ -1,0 +1,178 @@
+---
+id: mcmc-diagnostics
+---
+# MCMC Diagnostics
+
+## What it is
+
+**MCMC diagnostics** is the toolkit for the one question every Markov Chain
+Monte Carlo run leaves open: *are these draws actually from the posterior?*
+MCMC's guarantee is asymptotic — the walk converges to the true posterior
+given infinite time — but the practitioner has a finite chain, and a chain
+run too long has not sampled the posterior; it has sampled its own
+transient, contaminated by wherever it was initialized. Diagnostics are the
+instruments that interrogate a finite run for symptoms of that failure:
+plots of the chains wandering, comparisons of independent chains with each
+other, and estimates of how many *effective* draws a run of $N$ correlated
+states really contains. Their charter is honest about its own limits: these
+tools can *falsify* convergence — demonstrate a bad run — but can never
+*verify* it. A clean diagnostic report means no evidence of failure was
+found, not that failure is impossible.
+
+## The idea
+
+Two facts force the discipline. First, the chain starts where you start it
+— perhaps far from the posterior's mass — and the early stretch of the walk
+is biased by that choice; it must be discarded (*burn-in*), and how long
+the transient lasts is unknown. Second, consecutive draws are correlated —
+that is the price of a Markov chain — so the *information* in a run is much
+less than its draw count; estimating "how much less" is half the toolkit.
+
+The instruments turn these two facts into measurements. The oldest is
+simply *looking*: a trace plot (draw index versus value) shows a healthy
+chain as a fat, stationary band and a sick one as drifts, freezes, or
+chains disagreeing with each other. The deepest idea is *running multiple
+chains from overdispersed starting points*: if the chains all found the
+same distribution, the variation *within* chains should match the variation
+*between* them; Gelman and Rubin's $\hat{R}$ (1992) turned this into the
+field's single most-used number. And the autocorrelation of the chain,
+estimated from the draws themselves, converts a raw draw count into an
+*effective sample size* — the number of independent draws worth of
+information — which, divided into the posterior variance, gives the
+Monte Carlo standard error of whatever quantity is being reported. The
+modern synthesis (Vehtari and colleagues, 2021) makes the recipes
+robust — rank-based versions of $\hat{R}$ that catch heavy-tailed failure,
+per-tail effective sizes — and ships them as the standard output of every
+serious implementation.
+
+## Formally
+
+**Warmup, burn-in, and thinning.** Three distinct disposal practices must
+be kept apart. *Warmup* is the initial phase of adaptive samplers (NUTS,
+adaptive Metropolis) in which tuning parameters — step size, mass matrix,
+proposal scales — are still being adjusted: those draws are discarded both
+because the chain may not yet be in the typical set *and* because
+adaptation breaks the time-homogeneity that the Markov chain theorems
+require. *Burn-in* is the older, narrower practice of discarding early
+draws of a non-adaptive chain to let the initialization transient decay;
+with a good warmup there is often nothing further to discard, and the
+question "how much burn-in is enough" has no data-free answer — the
+transient length (mixing time) depends on the target's geometry. 
+*Thinning* — keeping only every $k$-th draw — is sometimes mistaken for a
+convergence remedy; it is not. Thinning reduces autocorrelation per kept
+draw but, for a fixed computational budget, *reduces* the effective sample
+size: it discards information without improving the estimates (Geyer,
+1992). Its only legitimate use is storage and memory management.
+
+**Trace and rank plots.** For each reported quantity, a trace plot
+displays the chains' draws against iteration: the signs of trouble are
+within-chain trend (the transient), long flat stretches (the chain
+stalling, as an over-large step size causes), and disagreement between
+chains. Vehtari and colleagues (2021) showed trace plots fail badly on
+heavy-tailed quantities and proposed *rank plots* instead: pool the draws
+of all chains, replace each draw by its rank, and histogram the ranks per
+chain; healthy chains give roughly uniform histograms, and systematic
+deviations are far easier to see. Rank plots are now the default
+recommendation.
+
+**Potential scale reduction ($\hat{R}$).** Run $m$ chains (after warmup)
+of $n$ draws each, $z_{j}^{(t)}$ for chain $j$; let $\bar z_j$ be chain
+means, $s_j^2$ chain variances, $\bar z$ the grand mean. Between-chain
+variance and within-chain variance are
+$$B \;=\; \frac{n}{m-1} \sum_{j=1}^{m} \left(\bar z_j - \bar z\right)^2,
+\qquad
+W \;=\; \frac{1}{m} \sum_{j=1}^{m} s_j^2,$$
+and the pooled posterior-variance estimate is
+$\widehat{\operatorname{var}}^+ = \frac{n-1}{n} W + \frac{1}{n} B$. The
+potential scale reduction factor is
+$$\hat{R} \;=\; \sqrt{\frac{\widehat{\operatorname{var}}^+}{W}} \;\ge\; 1,$$
+with equality exactly when all chains share mean and variance: any
+chain-to-chain inconsistency inflates the between-chain term. Two
+refinements make it trustworthy. *Splitting* each chain in half (so $m$
+chains become $2m$) converts within-chain trends into between-half
+disagreement, catching a slow drift that full chains hide. *Rank
+normalization* applies $\hat{R}$ to the rank-transformed draws (and, via
+*folding* $z \mapsto |z - \text{median}(z)|$, to tail-sensitive reflected
+draws), taking the maximum of the bulk and tail versions: the resulting
+quantity is insensitive to heavy tails and scale, which defeated the
+original formulation. Thresholds: the classical recommendation was
+$\hat{R} < 1.1$; modern practice with the rank-normalized version asks
+$\hat{R} < 1.01$. Older single-chain tools — Geweke's window-comparison
+z-score, Heidelberger–Welch stationarity tests, Raftery–Lewis run-length
+tables — survive as historical and comparative material (see Cowles &
+Carlin, 1996); the multiple-chain statistics have largely displaced them.
+
+**Effective sample size and the autocorrelation time.** For a stationary
+chain, the variance of the sample mean is inflated by autocorrelation:
+for draws with autocorrelations $\rho_t$ at lag $t$,
+$$\operatorname{Var}\!\left(\bar z\right)
+= \frac{\sigma^2}{n}\left(1 + 2\sum_{t=1}^{\infty} \rho_t\right)
+= \frac{\sigma^2 \tau}{n},$$
+defining the *integrated autocorrelation time*
+$$\tau = 1 + 2\sum_{t=1}^{\infty} \rho_t.$$
+The *effective sample size* is $\mathrm{ESS} = n / \tau$ (summed over
+chains: $\mathrm{ESS} = mn/\tau$): the number of independent draws that
+would carry the same information. In practice $\rho_t$ is estimated from
+the draws (combined across chains via $W$ and
+$\widehat{\operatorname{var}}^+$) and the sum is truncated with Geyer's
+*initial monotone positive sequence*: sum consecutive pairs
+$P_{t'} = \rho_{2t'} + \rho_{2t'+1}$, which are positive for a reversible
+chain, stop at the first negative pair, and enforce monotone decrease —
+a rule that makes the estimator finite and conservative. The *Monte Carlo
+standard error* of the reported posterior mean is then
+$\operatorname{MCSE} = \sqrt{\widehat{\operatorname{var}}^+ / \mathrm{ESS}}$:
+the honest error bar on the *computation* itself, to be reported alongside
+the posterior summaries. ESS is not one number per fit: it is computed
+per quantity of interest, and the rank-normalized framework reports
+separate *bulk-ESS* (for the distribution's body) and *tail-ESS* (for
+the 1% and 99% quantiles), because tails mix slower than centers.
+
+**The honest limits.** Every statistic above is a necessary condition, not
+a sufficient one. $\hat{R}$ compares chains with each other — if all
+chains wander into the same wrong place (a metastable mode, a
+funnel-limited region) they agree, and agreement reads as convergence;
+modes the sampler never reached are invisible to any diagnostic computed
+from its own output. $\hat{R}$ and ESS are themselves Monte Carlo
+estimates, noisy in exactly the regime where they are most needed.
+Divergences (NUTS's internal signal that the discretization fails, e.g. in
+funnel geometry) are informative failures to be investigated, not
+annoyances to be tuned away. The mature practice: run multiple chains
+from overdispersed starts, use the rank-normalized $\hat{R}$ and both ESS
+measures on every reported quantity, read the rank plots, treat any
+divergence as a geometry problem in the model — and accept that
+convergence, in the sense of *proof*, is never established, only
+provisionally survived. Simulation-based calibration (Talts and
+colleagues, filed with the Posterior Predictive Checks library) extends
+the audit from one run to the whole pipeline: a correct sampler
+implemented correctly must recover known truth on data simulated from the
+model itself. Diagnosing the *computation* and criticizing the *model* are
+the two audits of the Bayesian workflow, and they are complements: the
+posterior predictive check is meaningless until the diagnostics have
+earned trust in the draws being fed to it.
+
+## In context
+
+This node closes the Markov Chain Monte Carlo branch — its declared
+relation `limits` says precisely how: the sampling route's warranty is
+asymptotic, and these are the finite-run instruments that can mark where
+the warranty fails, never extend it. The tools arose with the method —
+Gelman & Rubin (1992) for multiple-chain comparison, Geyer (1992) against
+over-reliance on thinning and for honest Monte Carlo error, Geweke (1992)
+for single-chain moment checks, Cowles & Carlin (1996) for the grand
+comparative review, Vehtari and colleagues (2021) for the modern
+rank-normalized synthesis that Stan, ArviZ, and posterior descend from.
+The *Bayesian Data Analysis* chapters (family library) are the textbook
+treatment; the *Bayesian Workflow* paper (filed with the Posterior
+Predictive Checks library) places diagnostics in the full modeling cycle.
+The rank-normalized paper and the workflow it belongs to are the reason
+diagnostic output today is standardized across every implementation of
+the samplers this branch documents.
+
+## Further reading
+
+The defining works live in `_literature/`: Gelman & Rubin (1992), Geweke
+(1992), Geyer (1992), Cowles & Carlin's comparative review, Brooks &
+Gelman's generalizations, and Vehtari and colleagues' rank-normalized
+synthesis. The workflow-level treatments are filed with the Posterior
+Predictive Checks library one branch over, and the textbook chapters with
+the probabilistic-ml family library.

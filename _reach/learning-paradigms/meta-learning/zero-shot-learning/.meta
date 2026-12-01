@@ -1,0 +1,83 @@
+---
+id: zero-shot-learning
+---
+# Zero-Shot Learning
+
+## What it is
+
+Zero-shot learning is classification **with no training examples at all for some of the classes** — recognizing a "zebra" without ever seeing a single labeled zebra. It sounds impossible, and within the ordinary learning setup it is: nothing in the training data distinguishes a zebra from any other invented name. Zero-shot learning escapes the impossibility by adding **side information**: a *description* of every class, seen and unseen, written in a shared language — human-annotated attributes ("striped", "horse-like", "four-legged"), or the class name's vector in a learned word-embedding space. The knowledge that lets the model handle the unseen class arrives through the description, not through examples. The term was coined by Palatucci and colleagues (2009, this node's library) — a take-off on "one-shot", in the spirit of the NLP line then called *dataless classification* — and the setting became a major computer-vision research area through Lampert and colleagues' attribute-transfer work.
+
+## The idea
+
+**The semantic bridge.** Seen and unseen classes are all described in the same **semantic space**. Train on the seen classes, learning how *visual appearance* relates to *semantic description*; then for an unseen class, whose description is available even though its images are not, transfer across the bridge: match the image's predicted semantics to the candidate class descriptions. Generalization is then a claim about the *complementarity* of the two descriptions — the unseen class must be distinguishable in the semantic space from everything else, and the image-to-semantics mapping learned on seen classes must extend to it. That is also the honest warning: zero-shot learning is transfer learning with no target data at all, so the whole bet rests on how well the seen classes' visual-semantic relation carries over — the bet fails when an unseen class's appearance is not expressible in the chosen semantic vocabulary.
+
+**Three classic mechanisms.** The literature grew three overlapping ways to build the bridge:
+
+- **Attribute prediction.** Learn, for each attribute, a detector that predicts it from an image (does this image show "striped"?); then classify an unseen class by the match between the predicted attributes and its attribute signature. This line (Lampert et al., 2014, this node's library, in its DAP/CAP forms) is interpretable — the attributes are a human-readable middle layer — but the vocabulary must be designed and annotated by hand.
+- **Learned compatibility of embeddings.** Replace the hand-built attribute vector with a *continuous word embedding* of the class name and learn a compatibility score between image features and label embeddings directly (DeViSE, Frome et al., 2013, this node's library, built on word2vec). The semantic space can now be learned from web-scale text, which removed the annotation bottleneck and let the unseen-label vocabulary grow to tens of thousands of entries.
+- **Semantic output codes.** The founding formalization of Palatucci and colleagues: treat the label set as vectors ("semantic output codes") and study conditions under which a classifier can predict labels never seen in training — with early case studies as remarkable as decoding the *word a person is thinking of* from brain imaging.
+
+**Generalized zero-shot learning — the honest test.** Deployed systems meet both seen and unseen classes, so the realistic evaluation, **generalized zero-shot learning (GZSL)**, searches over seen *and* unseen classes at test time. Naively trained zero-shot models collapse here: their scores are calibrated toward seen classes (they were trained on them), so unseen classes almost never win. The field's benchmark paper (Xian et al., 2019, this node's library) unified protocols and exposed exactly this bias, and much of the modern literature is calibration and generative synthesis — learning to *imagine* visual features for unseen classes from their descriptions and then training an ordinary classifier on the union (surveyed by Pourpanah et al., 2023, this node's library).
+
+## Formally
+
+**The setting.** Let $\mathcal Y_s$ be seen classes with a labeled dataset $D = \{(x_i, y_i)\}_{i=1}^n$, and $\mathcal Y_u$ the unseen classes, disjoint: $\mathcal Y_s \cap \mathcal Y_u = \emptyset$. Every class — seen or unseen — has a **semantic description**
+
+$$
+\psi(y) \;\in\; \mathbb R^{d}, \qquad y \in \mathcal Y_s \cup \mathcal Y_u,
+$$
+
+an attribute vector (binary or real-valued) or the embedding of the class name. Crucially, $\psi$ is known for unseen classes *in advance*: it is the side information that replaces examples. The goal is a classifier $\hat{y} = f_\theta(x) \in \mathcal Y_u$ (or $\mathcal Y_s \cup \mathcal Y_u$ in the generalized setting) that never saw a labeled example of any class in $\mathcal Y_u$.
+
+**Attribute prediction (direct attribute transfer).** For each semantic dimension $m = 1, \dots, d$, train an attribute predictor $p_m(x) = p(\psi(y)_m = 1 \mid x)$ on the seen classes (each seen image's attribute signature is the annotation of its label). Prediction for unseen classes is then a maximum-likelihood match between the predicted attributes and the candidate class signatures:
+
+$$
+\hat y
+\;=\;
+\arg\max_{y \in \mathcal Y_u}\;
+\sum_{m=1}^{d}
+\Bigl[\, \psi(y)_m \log p_m(x)
+\;+\; \bigl(1 - \psi(y)_m\bigr) \log\bigl(1 - p_m(x)\bigr) \Bigr],
+$$
+
+i.e. the class whose signature maximizes the probability of the attributes the image actually shows. The learned part — the $d$ attribute predictors — never depends on unseen-class data; the unseen class enters only through its signature $\psi(y)$, which is precisely the "transfer across classes" the method's full name promises. A weakness is visible in the formula: every dimension counts equally, and errors in attribute prediction propagate uncorrected (attribute *correlation* is ignored), which motivated the embedding-based line.
+
+**Compatibility learning (DeViSE).** Learn a **compatibility function** between images and class descriptions, linear in both:
+
+$$
+F(x, y) \;=\; f_\theta(x)^{\top} W\, \psi(y),
+$$
+
+with $W$ a learned alignment between the visual space and the semantic space. DeViSE trains $f_\theta$ and $W$ jointly on seen classes with a *margin ranking* loss — the true label must outscore wrong labels by more than a margin $\Delta$:
+
+$$
+\mathcal L(\theta, W)
+\;=\;
+\sum_{i=1}^{n} \sum_{y' \neq y_i}
+\max\Bigl( 0,\; \Delta
+\;+\; f_\theta(x_i)^{\top} W \psi(y')
+\;-\; f_\theta(x_i)^{\top} W \psi(y_i) \Bigr).
+$$
+
+Zero-shot prediction maximizes compatibility over the unseen vocabulary: $\hat y = \arg\max_{y \in \mathcal Y_u} F(x, y)$ — the same argmax as ordinary classification, with $\psi(y)$ standing in for learned class weights. Romera-Paredes and Torr (2015, this node's library) showed that even a *regularized least-squares* fit of the same linear map — minimize $\sum_i \lVert \psi(y_i) - W^{\top} f_\theta(x_i) \rVert_2^2 + \lambda \lVert W \rVert_F^2$, whose solution is the ridge-regression closed form $W^{*} = (X^{\top} X + \lambda I)^{-1} X^{\top} \Psi$ for feature matrix $X$ and signature matrix $\Psi$ — beats many sophisticated objectives: the "embarrassingly simple" result that the mapping, not the loss, is where the signal is.
+
+**Generalized zero-shot learning and its bias.** In GZSL the argmax ranges over $\mathcal Y_s \cup \mathcal Y_u$. Because $F$ was fit only on seen classes, seen-class scores are systematically inflated and unseen classes rarely win — the model trades unseen-class recall for seen-class accuracy. The standard correctives: score calibration that shrinks seen-class scores by a factor $\gamma$ (calibrated stacking), and generative approaches that learn $p(\text{features} \mid \psi(y))$ — e.g. with conditional VAEs or GANs — synthesize features for unseen classes, and train a plain classifier on the balanced union; evaluation uses the harmonic mean of seen/unseen accuracies, which is zero if either collapses. A second structural hazard deserves a name: **hubness**. Classifying by nearest neighbor in a high-dimensional semantic space is fragile — a few description vectors happen to lie near a disproportionate share of all queries and dominate predictions, so the embedding geometry, not the visual evidence, decides the outcome.
+
+**The modern form: prompts as descriptions.** Vision-language pretraining collapses the two stages into one learned model (the CLIP result of Radford et al., 2021, filed in the applications library): a text encoder and an image encoder are trained jointly on web-scale image–caption pairs so that each image embedding aligns with its caption's text embedding. Zero-shot classification is then literally the compatibility argmax above with *learned* encoders and *no* task-specific training:
+
+$$
+\hat y \;=\; \arg\max_{y \in \mathcal Y_u}\;
+\operatorname{sim}\bigl( E_{\mathrm{img}}(x),\; E_{\mathrm{text}}(\text{``a photo of a } y \text{''}) \bigr),
+$$
+
+where the prompt is built from the class name alone. What was a special method became a native capability of the pretrained model — the same trajectory zero-shot classification took in language, where instruction tuning ("Finetuned Language Models Are Zero-Shot Learners", Wei et al., 2022, filed in the foundation-models library) makes task descriptions alone, with no examples, specify the task.
+
+## In context
+
+This node is the $K = 0$ sibling of **Few-Shot Learning** under the meta-learning branch: the same question — where does knowledge about a new class come from when examples cannot — with the support set replaced entirely by a description. That is also its structural difference from the rest of the branch: classic zero-shot learning is usually *not* episodic; there is no adaptation step to meta-learn, so the field is best read as transfer learning *across classes through shared semantics*, a fact its founders stated outright ("between-class attribute transfer").
+
+Its outward connections map its ingredients. The semantic space is **reused from word embeddings** (@word-embeddings): DeViSE's bridge is built on word2vec vectors, and every continuous-semantics method inherits the geometry — and the biases — of the underlying text embedding. The problem itself is the classification face of **open-world learning** (@open-world-learning): any deployed recognizer meets classes absent from its training set, and zero-shot learning is the discipline of preparing for them in advance through descriptions. The modern resolution — classify by matching images to text prompts — is the foundation-models branch's native zero-shot (@zero-and-few-shot-prompting; @in-context-learning-fm), where a task or class specified only in words, with zero examples, is the purest form of instruction-following; the machinery that makes it work at web scale is **vision-language pretraining** (@vision-language-pretraining), whose joint image–text spaces are the semantic bridge industrialized.
+
+## Further reading
+
+The defining works live in `_literature/` here: Palatucci and colleagues' semantic output codes (the term's origin and its theoretical guarantees), Lampert and colleagues' attribute-based classification (DAP/CAP and the attribute-transfer formulation), Frome and colleagues' DeViSE (the word-embedding bridge), Romera-Paredes and Torr's embarrassingly simple approach (the linear-map result), Xian and colleagues' comprehensive evaluation (the GZSL benchmark and the bias diagnosis), and Pourpanah and colleagues' review (the modern GZSL synthesis, generative and calibration-based).

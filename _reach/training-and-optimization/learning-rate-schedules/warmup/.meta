@@ -1,0 +1,42 @@
+---
+id: warmup
+---
+# Warmup
+
+## What it is
+
+**Warmup** is a learning-rate schedule with a counterintuitive shape: at the very start of training, when the loss is highest and one would most want fast progress, the learning rate is deliberately held *small* — then ramped up linearly over the first few hundred or thousand steps to its intended value, after which the rest of the schedule (usually a decay) takes over. It is standard practice precisely in the settings where early training is most fragile: large-batch training and, since 2017, essentially all transformer training. The reason is that the first steps of training are qualitatively unlike all later steps — the parameters are at a random initialization, the optimizer's internal statistics are empty, and the network's response to a large update is at its most unpredictable. Warmup is the acknowledged safety rail for that regime.
+
+## The idea
+
+Three complementary accounts explain why the beginning of training is dangerous; they are layers of one story rather than rivals.
+
+**The Adam second-moment account.** Adaptive optimizers (see the sibling node on Adam and AdamW) scale each parameter's step by an estimate of that parameter's gradient variance: the step is $\eta/\sqrt{\hat v}$, where $\hat v$ is a running average of squared gradients. That average must be *learned* from the stream of gradients — and in the first steps it has seen almost none. Initialized at zero and averaging only a handful of samples, $\hat v$ badly underestimates the true variance early on, so the *effective* per-coordinate step $\eta/\sqrt{\hat v}$ is far too large and, worse, has enormous variance itself: small changes in the first few gradients swing the step size wildly. RAdam (Liu et al., 2020) made this precise — the variance of $\sqrt{\hat v}$ at step $t$ is a computable quantity that starts huge and shrinks as samples accumulate — and proposed to "rectify" the adaptive step by that factor, an analytic substitute for warmup. Plain warmup does the same job more bluntly: shrink $\eta$ while $\hat v$ is statistically meaningless.
+
+**The architecture account.** Deep networks at initialization respond to parameter updates in ways unlike anything later in training. The post-LN transformer is the canonical example: Xiong et al. (2020, filed with @the-transformer) showed that with layer normalization placed *after* the residual addition, the expected gradient norm at initialization *explodes with depth*, so the first large steps are taken at gradient magnitudes unrepresentative of anything the training loop will see again; moving the normalization *before* the residual addition (Pre-LN) bounds the gradients and, as a direct consequence, removes most of the need for warmup. The companion diagnosis of Liu et al. (2020, also filed with @the-transformer) locates the early instability in the attention module, whose randomly initialized softmax concentrates and then shatters in the first updates. The general moral: warmup is often compensating for an architectural fragility, and the placement question that eliminates it is the subject of @layer-normalization.
+
+**The residual-stream amplification account.** In any residual network — and the transformer is one — each block *adds* its output to a running residual stream rather than replacing it. A large early update changes the parameters of every block at once, and every downstream block consumes the perturbed stream: the perturbation compounds through depth, so the network's output can move far more than a local quadratic picture of the loss surface would predict. Early in training the network is a chain of amplifiers with no learned damping; warmup keeps the first updates inside the regime where this compounding stays mild, until the network has itself learned to absorb updates gracefully.
+
+**The large-batch account.** Scaling to large minibatches multiplies the learning rate (the "linear scaling rule" of Goyal et al., 2017), which makes an unstable start lethal — a diverged run cannot recover. The ImageNet-in-one-hour recipe therefore ramps the learning rate up over roughly the first five epochs, the deployment that made warmup a household name. Warmup is not logically necessary even here: Huo et al. (2020) show that a layer-wise rescaling of the learning rate — treating each layer's parameters in proportion to their own gradient statistics — stabilizes large-batch training with no warmup at all, supporting the view that warmup is a patch for statistical blind spots, some of which can be fixed more surgically.
+
+## Formally
+
+Write the stochastic update with a time-varying learning rate $\eta_t$:
+
+$$\theta_{t+1} = \theta_t - \eta_t \, \hat\nabla \mathcal{L}(\theta_t),$$
+
+where $\hat\nabla \mathcal{L}(\theta_t)$ is the mini-batch gradient estimate. A **linear warmup** of length $T_w$ sets
+
+$$\eta_t = \frac{t}{T_w}\,\eta_{\max} \quad (1 \le t \le T_w), \qquad \eta_t = \eta_{\max} \ \text{(or the subsequent decay schedule)} \quad (t > T_w).$$
+
+**Why the Adam estimate is unreliable at small $t$.** Adam maintains exponential moving averages $m_t = \beta_1 m_{t-1} + (1-\beta_1) g_t$ and $v_t = \beta_2 v_{t-1} + (1-\beta_2) g_t^2$ of the gradient $g_t$ and its square, initialized at $m_0 = v_0 = 0$, and steps with $\eta_t\, m_t /(\sqrt{\hat v_t} + \varepsilon)$ where $\hat v_t = v_t/(1 - \beta_2^t)$ is the bias-corrected second moment. With $\beta_2 = 0.999$ the correction factor $1-\beta_2^t$ stays far from 1 until $t$ reaches the hundreds, and more fundamentally $\hat v_t$ averages only $t$ draws of the squared gradient, so its relative standard deviation is on the order of $1/\sqrt{t}$. The quantity that governs stability is the *effective* step $\eta_t/\sqrt{\hat v_t}$, which at small $t$ is (i) systematically too large — $\hat v_t$ has not yet seen the rare large gradients that set the true scale — and (ii) wildly variable, because its denominator is a high-variance estimate. RAdam quantifies (ii): the variance of $\sqrt{\hat v_t}$ defines a rectification factor $\rho_t \in (0,1]$, computable in closed form, with $\rho_t$ near zero for small $t$ and $\rho_t \to 1$ as $t \to \infty$; multiplying the adaptive step by $\rho_t$ reproduces warmup's stabilizing effect without touching $\eta_t$.
+
+**Warmup as variance control.** In the noise-ball picture of the parent node, the parameters oscillate in a ball of radius proportional to $\eta_t \sigma_t$, where $\sigma_t$ is the gradient-noise scale. Early in training $\sigma_t$ is at its peak — the loss is far from any stationary point and the initialization is statistically unlike anything the model will later represent — so a learning rate that is *safe* late, when $\sigma_t$ has fallen, is unsafe exactly at the start. Warmup enforces the time-varying safety constraint $\eta_t \lesssim c/\sigma_t$ in its crudest linear form, for the window where $\sigma_t$ is largest and least predictable.
+
+## In context
+
+Warmup is a component, not a schedule: every famous recipe that uses it uses it as a *prefix*. The original transformer ramps the learning rate for 4{,}000 steps and then decays it (Vaswani et al., 2017, filed with the transformer node); BERT warms up for the first 10{,}000 of a million steps before a linear decay (Devlin et al., 2019, filed with the neural-networks family library); the GPT-3-era recipe warms up and then anneals by cosine. The declared edges record the structure: warmup `reuses` the machinery and diagnosis of the Adam/AdamW node; it `informs` the transformer node, whose training history cannot be told without it, and the layer-normalization node, whose Pre-LN/Post-LN placement question is the architectural fix; and it `informs` large-batch training, whose linear-scaling recipes depend on it. The honest caveat mirrors its popularity: warmup treats symptoms whose causes — empty optimizer statistics, fragile architecture, amplifying depth — are increasingly fixed at the source, and each of Pre-LN placement, rectified adaptive steps, and layer-wise scaling removes a piece of the need.
+
+## Further reading
+
+The defining works live in `_literature/`: the large-batch origin (Goyal et al., 2017), the Adam-variance formalization (Liu et al., 2020), and the warmup-free counterpoint (Huo et al., 2020).

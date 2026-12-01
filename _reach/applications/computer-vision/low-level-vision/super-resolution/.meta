@@ -1,0 +1,40 @@
+---
+id: super-resolution
+---
+# Super-Resolution
+
+## What it is
+
+Super-resolution (SR) reconstructs a high-resolution image from a low-resolution one — recovering detail the sensor never captured. It is the low-level-vision task where the field's central applied lesson was learned most publicly: **fidelity and perception are different objectives, and you must choose**. A regressor averaging over plausible details yields a blurry but pixel-faithful image that scores well on PSNR; a generator committed to one plausible interpretation yields a crisp, photo-realistic image that "invents" detail. The field spent a decade navigating exactly that tradeoff, and SR is where the perception–distortion formalization (blau-2018-perception) and its metrics entered everyday practice.
+
+## The idea
+
+**The regression era.** SRCNN (dong-2016-srcnn) was the proof that learned beats engineered interpolation: a three-layer CNN mapping bicubic-upsampled input to the high-resolution target, end-to-end, already competitive with sparse-coding methods hand-built for a decade. ESPCN (shi-2016-espcn) added the deployment insight — do the upsampling *inside* the network with sub-pixel convolution (predict extra channels, then shuffle them into pixels), so expensive convolutions run at low resolution and the model runs in real time. EDSR (lim-2017-edsr) showed that at scale, SR is just regression done carefully: strip batch normalization from the residual blocks that @resnet introduced, go deep, win benchmarks by large margins on PSNR/SSIM.
+
+**The perceptual turn.** The uncomfortable truth behind those wins: PSNR's optimum is the posterior mean, which is *blurry* — so the best-scoring models produced the least convincing images. SRGAN (ledig-2017-srgan) reframed the objective: an adversarial loss to push outputs onto the manifold of natural images, plus a perceptual (feature-space) loss, accepting a fraction of a dB of PSNR for images humans prefer. ESRGAN (wang-2018-esrgan) tuned the recipe (deeper discriminator, relativistic GAN loss, better perceptual features) and became the era's reference implementation.
+
+**The diffusion era.** SR3 (saharia-2022-sr3) recast SR as conditional diffusion: iteratively denoise from pure noise, conditioned on the low-resolution input — inheriting @diffusion-models' ability to sample *diverse* plausible high-resolution images from one input rather than committing to a single mean. That diversity is the honest end-state of the story: the task is fundamentally ill-posed, every method hallucinates, and the field finally built machinery that admits it — sampling interpretation, not recovering ground truth.
+
+## Formally
+
+**The degradation model.** Low-resolution observation $y$ from high-resolution $x$:
+
+$$y = (x \otimes k)\,\downarrow_s + \eta,$$
+
+with blur kernel $k$ (often bicubic), downsample factor $s$, noise $\eta$; SR learns $f_\theta: y \mapsto \hat{x} \approx x$. **The metrics.** PSNR is a log-scaled root-mean-square error,
+
+$$\mathrm{PSNR} = 10 \log_{10}\!\Big(\frac{\mathrm{MAX}^2}{\mathrm{MSE}}\Big),$$
+
+which is pure $L_2$ fidelity — its optimum over the data distribution is the posterior mean $\mathbb{E}[x \mid y]$, hence the blur. SSIM (wang-2004-ssim) replaces pointwise error with a structural comparison over local windows — luminance, contrast, and structure terms, each a normalized covariance — capturing what $L_2$ misses but still not human preference. **The regression objective** is $\mathcal{L}(\theta) = \frac{1}{n}\sum_i \| f_\theta(y_i) - x_i \|_2^2$; the adversarial objective replaces part of it with $\mathcal{L}_{adv} = \mathbb{E}[\log(1 - D(f_\theta(y)))]$ plus a perceptual term $\| \phi(f_\theta(y)) - \phi(x) \|^2$ for pretrained feature extractor $\phi$ — SRGAN's recipe. **Sub-pixel convolution** (ESPCN) predicts $s^2$ channels at low resolution and periodically shuffles them into an $s\times$ larger grid — upsampling as a learned layer with no transposed-convolution checkerboard artifacts. **The perception–distortion tradeoff** (blau-2018-perception, filed at @low-level-vision) makes the choice explicit: for any estimator $\hat{x}$,
+
+$$D(\hat{x}) \geq \frac{1}{1 + \mathrm{P}(f_\theta)}\,\mathbb{E}[\mathrm{var}(x \mid y)] \quad \text{up to constants},$$
+
+i.e., distortion is lower-bounded once perceptual quality is constrained — the blurry mean or the plausible guess, never both.
+
+## In context
+
+This node is @low-level-vision's metrics home — PSNR and SSIM are defined here in full and referenced from @denoising-and-restoration. Its GAN-era machinery is @generative-adversarial-networks applied to reconstruction (SRGAN/ESRGAN are conditional GANs in exactly the family's sense), and its diffusion era is @diffusion-models applied conditionally (SR3 follows the recipe of ho-2020-ddpm (filed with @diffusion-models). The perceptual loss it popularized was invented for it (johnson-2016-perceptual) and shares an author and an era with @neural-style-transfer — the two nodes are one idea (match features, not pixels) pointed at two goals. The perception–distortion tradeoff is the low-level-vision family's formal signature, filed at the grouping and lived out here.
+
+## Further reading
+
+The defining works live in `_literature/`: SSIM (wang-2004-ssim), SRCNN (dong-2016-srcnn), ESPCN (shi-2016-espcn), EDSR (lim-2017-edsr), SRGAN (ledig-2017-srgan), ESRGAN (wang-2018-esrgan), and SR3 (saharia-2022-sr3). The perception–distortion formalization is filed at @low-level-vision's home (blau-2018-perception); the perceptual-loss original is in @neural-style-transfer's literature (johnson-2016-perceptual) — both referenced in prose above.

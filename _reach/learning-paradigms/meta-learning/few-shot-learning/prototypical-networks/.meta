@@ -1,0 +1,61 @@
+---
+id: prototypical-networks
+---
+# Prototypical Networks
+
+## What it is
+
+Prototypical networks — **ProtoNets**, Snell, Swersky and Zemel, 2017 — are the cleanest of the few-shot learning methods: to classify into classes you have never seen before, *summarize each class by its mean* in a learned embedding space, and classify a new input by which mean it lands nearest to. One learned encoder $f_\theta$, one distance, one averaging operation — that is the entire method. The subtlety is what is learned and how: the encoder is trained *episode by episode* (the parent node's episodic protocol), with the class means sitting *inside the loss*, so that the network is optimized to make class averages of a handful of examples maximally discriminative. Underneath the simplicity sits a precise statistical identity — the classifier is exactly the posterior of a Gaussian mixture with shared, isotropic covariances — which explains both when prototypical classification is the right thing to do and how it degrades (multimodal classes, miscalibrated confidences) and which its successors fixed.
+
+## The idea
+
+A naive few-shot classifier that memorizes the support examples and compares a query to each of them (one-shot nearest neighbor) has an obvious statistical defect: with one example per class, the single sample is both the class's only information *and* pure noise. The nearest-mean idea attacks the noise: averaging is variance reduction, so a class summary built from $K$ examples is $\sqrt{K}$ times more stable than any single one. That is only true, however, if averaging *means something* — in the raw input space, the mean of five jaguar photographs is a gray smear; classes need to live somewhere where their means are representative. So the whole of the method is: learn a representation in which classes are tight, roughly spherical clusters, then do the obvious thing — average, and match by distance.
+
+Training makes this requirement the objective rather than an afterthought. Each training episode assembles new classes from a *different* random partition of the base data; the encoder must produce, over and over, embeddings in which arbitrary class means separate the classes — an explicit demand for *reusable geometry* rather than class-specific features. The result is metric learning with class-mean anchors: the sibling of the siamese one-shot line (`follows` edge below), but averaging where that line compared pairwise, and softmax-trained where classical nearest-class-mean used a fixed metric.
+
+## Formally
+
+**The classifier.** Following the parent node's formalism: $N$ episode classes, $K$ support examples each, support subset $S_n$ for class $n$, embedder $f_\theta$, and prototype
+
+$$
+c_n \;=\; \frac{1}{K} \sum_{(x_i,\, y_i) \in S_n} f_\theta(x_i).
+$$
+
+Prediction is a softmax over *negative squared Euclidean distances* to the prototypes,
+
+$$
+p_\theta(y = n \mid x)
+\;=\;
+\frac{\exp\!\bigl(-\lVert f_\theta(x) - c_n \rVert_2^2\bigr)}
+     {\sum_{n'=1}^{N} \exp\!\bigl(-\lVert f_\theta(x) - c_{n'} \rVert_2^2\bigr)},
+$$
+
+with episode loss $\mathcal{L}_\tau(\theta) = -\frac{1}{|Q_\tau|} \sum_{(x, y) \in Q_\tau} \log p_\theta(y \mid x)$, minimized by gradient descent *through* the prototypes — the gradient flows through $c_n$ into the support examples' embeddings, which is what trains the geometry.
+
+**The mixture-model identity.** Compare with the posterior of a mixture of $N$ equal-prior Gaussians with means $c_n$ and *shared isotropic* covariance $\sigma^2 I$:
+
+$$
+p(y = n \mid z)
+\;=\;
+\frac{\exp\!\bigl(-\lVert z - c_n \rVert_2^2 / 2\sigma^2\bigr)}
+     {\sum_{n'} \exp\!\bigl(-\lVert z - c_{n'} \rVert_2^2 / 2\sigma^2\bigr)}
+\;\Big|_{\, 2\sigma^2 = 1}
+\;=\; p_\theta(y = n \mid x) \quad \text{with } z = f_\theta(x).
+$$
+
+ProtoNets are exactly this classifier (`reuses` edge to the mixture-model family): the softmax temperature plays the role of the class covariance, squared distance is the Gaussian log-likelihood up to constants, and classification by nearest prototype is classification by maximum Gaussian posterior — the *nearest-class-mean* rule of classical discriminant analysis, performed in a learned space instead of the raw one. Two consequences follow immediately:
+
+- **$K = 1$ degeneracy and the few-shot curve.** With $K = 1$ the prototype is the single example and the rule is nearest-neighbor; with $K > 1$ the prototype is a sample mean whose embedding-space standard error scales like $\sigma/\sqrt{K}$ (with $\sigma$ the within-class spread). Few-shot learning is literally a variance-reduction story, and the improvement from 1-shot to 5-shot is the sample-mean's error bar shrinking.
+- **The isotropy demand.** The shared-spherical-covariance posterior is only Bayes-optimal when embedded classes really are isotropic and similarly spread. The learned embedding must absorb all other class geometry (correlations, differing scales, multimodality) — or the assumptions break, which is precisely where the extensions below begin. A Mahalanobis or learned metric distance makes the model a richer mixture posterior; Sung and colleagues' relation networks (2018, filed with the parent) go all the way and learn the comparison function itself.
+
+**Extensions.** Three assumptions get repaired in turn. *Multimodal classes*: one mean per class cannot represent a shape with several modes; Allen, Shelhamer, Nakayama and Tenenbaum's **infinite mixture prototypes** (2019) let each class own several prototypes, assigning support examples to sub-prototypes by a Dirichlet-process-style soft clustering — the mixture-model identity upgraded to a mixture *within* each class (the SoftTriple loss filed with the proxy-based-losses node is the metric-learning-side relative: several proxies per class, trained as classification anchors). *Task-dependence*: Oreshkin, Rodríguez López and Lacoste's **TADAM** (2018) conditions the embedding itself on the episode's statistics and scales the logits for a task-adaptive metric. *Representation*: Wertheimer, Tang and Hariharan's **feature-map reconstruction** (2019) shows the distance-to-prototype rule works better still against richer per-example features, reconstructing feature maps around the prototypes.
+
+**Zero-shot and calibration.** Snell and colleagues' own zero-shot variant replaces support *examples* by class *descriptions*: class attributes or text vectors $\psi_n$ are mapped through a learned function $\tilde{c}_n = g_\phi(\psi_n)$, and classification runs identically against these semantic prototypes — the same machinery at $K = 0$ (`informs` edge to the zero-shot-learning node). On the reliability side, the exponential-in-distance softmax inherits and amplifies the calibration problems of deep classifiers: distance differences enter the logit scale *quadratically and unnormalized*, and small prototype errors ($K$-shot noise) translate directly into overconfident posteriors — the few-shot setting compounds the standard deep-net miscalibration documented by Guo and colleagues (2017, filed in the practice family library) with the extra variance of estimated prototypes; temperature scaling on the distance logits is the standard first remedy.
+
+## In context
+
+Within few-shot learning, this node and its sibling **Model-Agnostic Meta-Learning** (the `same-family` edge is declared from that side) are the metric-based and optimization-based canonical pair: the same episodic training loop, with adaptation done once by averaging (no inner gradient steps at all — adaptation is $O(KN)$ arithmetic at deployment). Upstream, the `follows` edge to the siamese-networks node records the lineage — pairwise one-shot scoring generalized to class-level summary — and the parent node's `reuses` edge to metric learning says where the embedding objective comes from; matching networks (Vinyals et al., 2016, filed with the parent) are the intermediate step, replacing hard prototype voting by an attention-weighted average over support examples. Downstream, the prototype idea outlives few-shot benchmarks: class-mean classifiers over frozen pretrained embeddings are the standard evaluation of representation quality across self-supervised and foundation-model research; prototypes as learnable class anchors carry into the proxy-based losses of the metric-learning family; and the Gaussian-mixture identity makes the nearest-class-mean rule a recurring baseline in open-set and out-of-distribution detection, where distance to the mean of known classes is the outlier signal. The defining paper (Snell, Swersky and Zemel, 2017) lives in the learning-paradigms family library; this node's `_literature/` holds the mixture-prototype, task-adaptive, and reconstruction extensions.
+
+## Further reading
+
+The defining paper — Snell, Swersky and Zemel (2017) — is filed in the learning-paradigms family library and referenced in prose, as are matching networks and the relation-network extension (with the parent node). This node's `_literature/` holds the multimodal-class repair (Allen et al. 2019), the task-conditioned metric (Oreshkin et al. 2018), and the feature-map reconstruction line (Wertheimer et al. 2019); the calibration and mixture-model background is referenced in prose to Guo et al. (2017, practice library) and the Gaussian-mixture family.

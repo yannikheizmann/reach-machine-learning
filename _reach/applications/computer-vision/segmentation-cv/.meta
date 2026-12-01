@@ -1,0 +1,29 @@
+---
+id: segmentation-cv
+---
+# Segmentation
+
+Labeling every pixel.
+
+## What it is
+
+Segmentation is detection taken to its logical extreme: instead of a box around the pedestrian, the *exact pixels* that belong to the pedestrian — and to the road, the sky, the storefront, every object and surface in the image, all at once. It is the densest form of visual understanding, the task where the label of the output is as spatially structured as the input, and it is the primitive that autonomous driving, medical imaging, photo editing, and remote sensing all reduce to when a bounding box is too crude. As a family here it owns the task landscape — semantic, instance, panoptic, and the modern promptable varieties — the benchmark history (PASCAL VOC's early segmentations, Cityscapes' driving scenes, COCO's object masks, ADE20K's scene parsing), and the dense-evaluation culture of mean intersection-over-union.
+
+## The idea
+
+The family's structure is a progression of questions about *what kind of thing a pixel label is*:
+
+- **Semantic segmentation** asks only *what* each pixel is — road vs. car vs. person — with no notion of *which* car. Once a CNN could produce per-pixel class scores (the fully convolutional idea of @fully-convolutional-networks), this became image classification transplanted to the pixel level, and it powers the dense-perception layers of driving and medical systems today.
+- **Instance segmentation** adds the identity question: *which* car, with each object getting its own mask — detection and segmentation fused, the line that runs from Mask R-CNN (see @two-stage-detectors) through DETR-with-mask-heads.
+- **Panoptic segmentation** unified the two by naming an old split: the world divides into **stuff** (amorphous regions — road, sky, grass, where "which road?" is meaningless) and **things** (countable objects — cars, people), and a complete scene description needs *both*, labeled consistently in one image. The panoptic formulation (Kirillov et al., filed with @dense-prediction-metrics' library) and its PQ metric made that completeness measurable.
+- **Promptable segmentation** (SAM) inverted the whole enterprise: instead of one model trained on a fixed label set for a fixed benchmark, one model that segments *whatever you point at* — click, box, or text — with zero-shot transfer to images it never saw. This is the foundation-model turn applied to the task, and it moved segmentation out of the benchmark era entirely.
+
+Two shared themes organize all of it. First, **dense output needs an hourglass**: encoders shrink images to semantic features, decoders bring spatial detail back — the U-Net / dilated-convolution machinery (whose architecture homes are @u-net, @fully-convolutional-networks, and @deeplab) that every variant shares. Second, the **annotation economics**: a classification label costs seconds, a pixel-accurate mask costs minutes — which is why segmentation datasets are an order of magnitude smaller than classification ones, why Cityscapes has five thousand finely labeled frames and COCO had to budget its mask quality, and why SAM's billion-mask data engine (model-annotates, human-corrects, repeat) was as much a solution to an economics problem as a modeling one.
+
+## In context
+
+The family's architectures live in the **neural-networks** side — @fully-convolutional-networks, @u-net, and @deeplab are the three load-bearing imports — and its metrics (mean IoU, mask AP, PQ) live at @dense-prediction-metrics in the **practice** family, which is the structural reason every child below declares an edge there. It consumes detection (instance segmentation is detection plus masks), supplies masks to everything from @ocr-and-document-ai's layout analysis to the **healthcare-machine-learning** family's lesion measurements, and its promptable branch feeds the mask annotators that now build the next generation of every dataset in this encyclopedia. The children carry the detail: @semantic-segmentation, @instance-and-panoptic-segmentation, and @promptable-segmentation.
+
+## Further reading
+
+The family anchors live in `_literature/`: the Cityscapes driving-segmentation benchmark (cordts-2016-cityscapes) and the ADE20K scene-parsing dataset with its IJCV treatment (zhou-2019-ade20k). The architecture papers (FCN, U-Net, DeepLab, SegFormer) are filed with the **dense-prediction-networks** library in the **neural-networks** family; the metrics and panoptic formulation with @dense-prediction-metrics' library; SAM with the applications-family library — all referenced in prose throughout the children.

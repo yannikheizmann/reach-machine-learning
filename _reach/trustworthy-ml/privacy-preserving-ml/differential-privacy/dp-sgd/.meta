@@ -1,0 +1,44 @@
+---
+id: dp-sgd
+---
+# DP-SGD
+
+## What it is
+
+Differential privacy tells you what a private release must satisfy; **DP-SGD** is how you train a neural network that satisfies it. Introduced by Abadi, Chu, Goodfellow, McMahan, Talwar and Zhang (2016 — *Deep Learning with Differential Privacy*, filed at the trustworthy-ML family level, abadi-2016-dpsgd), the algorithm is a two-line modification of minibatch stochastic gradient descent: clip every *individual example's* gradient to a fixed norm (bounding any one person's influence — the sensitivity the DP definition needs), then add Gaussian noise to the *average* of the clipped gradients. From those two modifications flows a whole accounting discipline — the moments accountant — that converts a training run into a formal $(\epsilon, \delta)$ claim about every example it touched, and a whole engineering discipline around the privacy-utility arithmetic: what the noise costs in accuracy, and how the batch size, clipping norm, and training length trade against the budget. DP-SGD is the branch's workhorse in practice: the training algorithm behind Apple's and Google's deployed privacy claims, the US Census's record-level protections, and every "differentially private model" checkpoint on public model hubs.
+
+## The idea
+
+The parent node's Gaussian mechanism privatizes a statistic by adding noise scaled to its $\ell_2$-sensitivity. For a *gradient step*, the "statistic" is the minibatch gradient — and one person's influence on it is their own per-example gradient, which can be arbitrarily large (one wild data point can dominate the batch). So the first modification: compute the gradient **per example**, clip each to norm $C$ — now any single person can move the batch gradient by at most $C/q$ (their contribution divided by the batch), and the sensitivity is bounded *by construction*, not by assumption. The second: add calibrated Gaussian noise, so the released update satisfies the parent's probability-ratio bound for each person. Repeat for every step of training; sum the privacy costs with the composition theorems; at the end, the *entire training procedure* is one big $(\epsilon, \delta)$-differentially private mechanism, and by the post-processing property, the resulting model inherits the guarantee — whatever it learned, it learned privately.
+
+The 2016 paper's second contribution was making the arithmetic usable. Naive composition of $T$ steps is ruinous: $T$ thousands of steps at $\epsilon_t$ each exhausts any honest budget. The **moments accountant** tracks the log-probability-ratio (the privacy loss random variable of the parent node) across steps, composes its moments exactly — as later formalized via Rényi differential privacy (mironov-2017-renyi, filed with the parent) — and returns a final $(\epsilon, \delta)$ far tighter than the naive or even advanced composition bounds: in the paper's numbers, a CIFAR-10 model trained for many epochs still fits a budget like $\epsilon \approx 7$ rather than the astronomically large numbers naive accounting demands. The same subsampled-batch structure amplifies privacy for free (each example is in most batches not at all, and subsampling amplifies DP — the amplification-by-subsampling lemma).
+
+The honest engineering is the privacy-utility arithmetic. Noise at scale $\sigma C$ per step both blunts learning and interacts with everything else: larger batches average the noise down (fixed noise, more signal per update), more training steps spend more budget, the clipping norm $C$ trades bias (clipping genuinely large gradients) against noise scale (everything is multiplied by $C$), and hyperparameter tuning itself leaks if done on the data without care. The empirical regularities — large batches, fewer well-chosen epochs, and pretraining on *public* data followed by private fine-tuning (the "public-private" pattern; McMahan and colleagues' DP-FedAvg brought it to language models, mcmahan-2018-dpfedavg) — are how modern DP deep learning closes much of the accuracy gap: the theory fixes the exchange rate, the pipeline engineering finds slack in it.
+
+## Formally
+
+Let $\mathcal{L}_i(\theta)$ be the per-example loss on data point $i$ of $D = \{(x_i, y_i)\}_{i=1}^n$, and $g_i(\theta) = \nabla_\theta \mathcal{L}_i(\theta)$ its gradient.
+
+**The algorithm** (one step, with sampling probability $q$, batch $B_t$, clipping norm $C$, noise multiplier $\sigma$):
+
+1. **Per-example gradient clipping:**
+$$\bar g_i(\theta) = g_i(\theta) \,/\, \max\!\Big(1, \tfrac{\|g_i(\theta)\|_2}{C}\Big) \qquad \text{so } \|\bar g_i\|_2 \le C \text{ always.}$$
+2. **Noisy batch average:**
+$$\tilde g_t(\theta) = \frac{1}{|B_t|}\Big(\sum_{i \in B_t} \bar g_i(\theta) + \mathcal{N}\big(0,\; \sigma^2 C^2 I\big)\Big),$$
+3. **Update:** $\theta_{t+1} = \theta_t - \eta_t\, \tilde g_t(\theta_t)$ — ordinary SGD on the privatized gradient.
+
+**Why it is DP.** Replacing one individual's data changes at most one $\bar g_i$ by at most $C$ in $\ell_2$ norm, so the summed statistic has sensitivity $\Delta_2 = C$; the Gaussian mechanism bound (parent node) makes the single step $(\epsilon_0, \delta_0)$-DP for $\sigma \ge \sqrt{2 \ln(1.25/\delta_0)}\,/\epsilon_0$. Each example appears in expectation in a $q$-fraction of steps, and subsampling **amplifies**: a mechanism that touches each record with probability $q$ is roughly $(\epsilon' , \delta') \approx (O(q\epsilon), O(q\delta))$-DP (the amplification-by-subsampling principle; Balle, Barthe and Gaboardi's tight analyses via Rényi DP are the modern form).
+
+**The accountant.** Define the per-step privacy loss $\ell(o) = \log \frac{\Pr[\text{output} = o \mid D]}{\Pr[\text{output} = o \mid D']}$ for adjacent $D \sim D'$. The moments accountant tracks $\mathbb{E}[\exp(\alpha \ell)]$ — the $\alpha$-Rényi divergence — for a grid of orders $\alpha$; subsampled Gaussian steps compose additively in each $\alpha$, and at the end, with $\mathrm{RDP}_\alpha$ denoting the whole run's total $\alpha$-Rényi divergence,
+$$\epsilon(\delta) \;=\; \min_{\alpha > 1}\; \Big(\mathrm{RDP}_\alpha + \tfrac{\log(1/\delta)}{\alpha - 1}\Big)$$
+yields the run's final $(\epsilon, \delta)$. The whole training procedure is the adaptive composition of $T$ subsampled Gaussian mechanisms; post-processing (all downstream use of $\theta$) is free.
+
+**The utility arithmetic.** With $T$ steps at noise $\sigma C$ each, the injected noise per unit of signal scales as $\sigma \sqrt{T}\,/\sqrt{q n}$-like quantities (via amplification and composition); the minimax side of the ledger is the parent node's excess-error rate $\Theta(\sqrt{d \log(1/\delta) / n\epsilon})$ — deep models' huge $d$ is why pretraining on public data (which spends no private budget) is the single most effective mitigation in practice.
+
+## In context
+
+This node is the training-time child of **Differential Privacy**: its declared edges record that it **reuses** the training-and-optimization family's **stochastic-gradient-descent** node (it *is* SGD, modified) and **gradient-clipping** node (the stability technique promoted to a privacy primitive — the clip is not for exploding gradients here but for bounding individual influence). It is the natural meeting point with the **federated-learning** sibling: DP applied to the client updates of FedAvg (DP-FedAvg, mcmahan-2018-dpfedavg; the parent node's accountants apply verbatim) is the standard way to give federation an actual guarantee against the gradient-inversion attacks that node documents — the two defenses are complements, one architectural, one statistical. The branch's attacks siblings are its audit: the **membership-inference** node's first-principles attacks measure precisely what a given $(\epsilon, \delta)$ training run leaks, and the empirical finding that well-trained large models at honest $\epsilon$ resist them is the defense's success criterion. The theory ties run to the learning-theory family's generalization questions — clipping and noise are accidental regularizers, and the noisy-training line connects to the stability-to-privacy equivalences — but the node's most load-bearing external relation is regulatory: the **responsible-deployment** sibling's instruments quote $\epsilon$'s, and this algorithm is what produces them.
+
+## Further reading
+
+The defining paper (abadi-2016-dpsgd) is filed at the trustworthy-ML family level. The works not already filed live in `_literature/`: the private-ERM theory that set the utility bounds (bassily-2014-private, filed with the parent; chaudhuri-2011-dperm there too), the subsampled-Gaussian amplification analysis (balle-2018-amplification), the differentially private SGD precursor (song-2013-dpsgd), and the DP language-model application (mcmahan-2018-dpfedavg).

@@ -1,0 +1,154 @@
+---
+id: shortcut-learning
+---
+# Shortcut Learning
+
+## What it is
+
+A shortcut is a feature that lets a model *appear* to solve the task: a
+cue that predicts the label reliably in the training distribution but is
+not the *reason* for the label — the water behind a waterbird, the
+hospital's scanner signature behind a diagnosis, the texture behind an
+object, the location tag behind an animal species. Models seize such cues
+with enthusiasm, because from the optimizer's point of view there is
+nothing wrong with them: they lower training loss, they hold on the
+validation set, they *are* the Bayes-optimal solution of the training
+distribution as given. Shortcut learning is thus an optimization *success*
+and a deployment *failure* at once — and it is the single best explanation
+of why models break so badly under dataset shift: the shift does not
+break the model's real knowledge, it breaks the shortcut the model was
+actually using. Geirhos and colleagues named the phenomenon (their
+*Shortcut Learning in Deep Neural Networks*, the defining survey, is
+filed in this family's shared practice bundle); the older, more colorful
+name is **Clever Hans** — the horse that "did arithmetic" by reading
+involuntary cues in its handler, and borrowed by Lapuschkin and
+colleagues as the name for predictors that pass the test by reading the
+experimenter's leaks.
+
+## The idea
+
+The waterbird example is the field's cleanest demonstration. In the
+classic bird-classification dataset constructed by Sagawa and colleagues
+(group DRO — filed under distribution-shift-robustness in trustworthy-ml),
+birds are photographed in two backgrounds: waterbirds mostly on water,
+landbirds mostly on land. A standard classifier, examined closely, has
+not primarily learned *beak and wing* — it has learned *background*.
+Waterbird photos shot on land are misclassified as landbirds, and cows
+photoshopped onto beaches are called sheep or... the model fails on
+exactly the images whose shortcut disagrees with the label. The shortcut
+worked on the benchmark because the benchmark's correlation was nearly
+perfect; it fails the moment the world's correlation is looser — which is
+to say, the moment the world is not the benchmark.
+
+Why does the optimizer do this? Because nothing in the objective
+distinguishes causal features from correlated ones. Empirical risk
+minimization on $D = \{(x_i, y_i)\}_{i=1}^n$ rewards *any* feature with
+mutual information about the label, and a shortcut is often *easier* to
+extract than the true signal: background color is a simpler function of
+the pixels than bird anatomy, so a finite-capacity model reaches it
+first, and the training loss can even end *lower* than a shortcut-free
+model's would — the shortcut is a better fit to the training
+distribution, just a worse answer to the question. Deep networks, being
+excellent at picking up low-hanging statistical fruit, are *more* prone
+to shortcuts than the linear models of old, not less; texture bias
+instead of shape (Geirhos and colleagues' ICLR study, filed below),
+hospital-of-origin instead of pathology (Zech and colleagues' radiology
+study, filed below), location instead of species (the camera-trap
+benchmark in this family's natural-shift-benchmarks node) — one
+confirmed shortcut per domain, with a new one found every year.
+
+## Formally
+
+Suppose each training point carries, besides the input $x$, a *spurious
+attribute* $s$ — background, hospital, location, watermark — and the
+*true* causal features. Write the joint factorization with the label $y$
+depending on the causal features, while $s$ is merely *correlated* with
+$y$ in the source distribution:
+
+$$P_S(y \mid x, s) = P_S(y \mid x) \quad\text{(s carries no label
+information beyond }x\text{)}, \qquad
+P_S(s \mid y) \neq P_S(s) \quad\text{(but s and y co-occur).}$$
+
+The shortcut condition is the co-occurrence being *strong and
+concentrated*: in the waterbird data, $P_S(s = \text{water} \mid y =
+\text{waterbird}) \approx 0.9$ while $P_S(y = \text{waterbird})$ is
+small — a rare class is nearly always photographed on water. A model
+$h \in \mathcal{H}$ that maps $x$'s shortcut component through $s$ to
+$y$ attains low source risk
+
+$$R_S(h) = \mathbb{E}_{P_S}\left[\ell(h(x), y)\right]$$
+
+without learning the causal features at all. The failure is invisible in
+$R_S$ and erupts in the target risk: under the shift that defines
+deployment — the natural generalization of the photographer's
+convenience — $P_T(s \mid y)$ differs (birds photographed wherever they
+happen to be), and the shortcut-based predictor's error becomes
+
+$$R_T(h) - R_S(h) \;\approx\; \mathbb{E}_{P_T}\left[\ell(h(x), y)\right]
+- \mathbb{E}_{P_S}\left[\ell(h(x), y)\right] \;>\; 0,$$
+
+concentrated exactly on the group where the co-occurrence is broken:
+waterbirds on land. This motivates the *detection* instrument —
+group-conditional evaluation. Partition the data by the spurious
+attribute and the label, $g = (y, s)$, and report
+
+$$R_g(h) = \mathbb{E}_{P_S}\left[\ell(h(x), y) \mid g\right], \qquad
+R_{\text{worst}}(h) = \max_g R_g(h).$$
+
+A shortcut-free model has all $R_g$ comparable; a shortcut model shows the
+signature *group gap* — near-zero error on the majority combination
+(waterbird-on-water), terrible error on the minority combination
+(waterbird-on-land). The pooled error $R_S(h)$ averages the gap away.
+This is why worst-group evaluation (and its training counterpart, group
+distributionally robust optimization — Sagawa et al., owned by
+trustworthy-ml) is the *test* for shortcuts: the shortcut is invisible in
+every aggregate number and loud in the group table.
+
+Detection without group annotations is the diagnostic side: probe the
+model's *reasons* rather than its errors — attribution maps that show the
+model "looking at" the background (the Clever Hans unmasking workflow of
+Lapuschkin and colleagues), texture-vs-shape transfer experiments,
+checks on counterfactually edited inputs (the cow on the beach), and
+cross-environment evaluation (deploy to a new camera and see what
+breaks). Each confirmed shortcut is then a data problem with data
+solutions: re-collect to break the co-occurrence (augment or re-weight so
+that waterbirds appear on land), or annotate groups and train against the
+worst one.
+
+## In context
+
+Shortcut learning is the *mechanism* node of this family: the taxonomy
+says which factor of the distribution moved; benchmarks measure the
+damage; shortcuts explain *why the damage was so large* — the model never
+held the robust feature in the first place. The treatment side lives
+elsewhere, and this node points to it: the robustness-trained models
+(group DRO, correlation-robust learning, the group-robustness methods
+collected at **distribution-shift-robustness** and the phenomenon's
+theoretical home at its **spurious-correlations** child in
+trustworthy-ml), the *data-side* repairs (breaking the co-occurrence by
+re-collection and augmentation, collecting group annotations — the
+**data-centric-ai** toolkit of dataset construction), and **domain
+adaptation**, whose environment-adversarial machinery is one route to
+learning features that survive environment change. The phenomenon also
+explains a chunk of the fairness literature's substrate: a shortcut on a
+demographic attribute is a disparity in exactly the worst-group sense
+above. What shortcut learning adds to all of those homes is the honest
+framing that the villain is not the optimizer — the model did exactly
+what the data licensed. A shortcut is a *true fact about the training
+distribution*, learned faithfully; the fix is never to tell the model to
+be stupider about it, but to change what the data makes true.
+
+## Further reading
+
+The defining works live in `_literature/`: Geirhos and colleagues'
+*ImageNet-Trained CNNs Are Biased Towards Texture* (geirhos-2019-imagenet),
+the texture-vs-shape demonstration; Lapuschkin and colleagues' *Unmasking
+Clever Hans Predictors and Assessing What Machines Really Learn*
+(lapuschkin-2019-unmasking), the attribution-based detection workflow
+behind the Clever Hans framing; and Zech and colleagues' *Variable
+Generalization Performance of a Deep Learning Model to Detect Pneumonia in
+Chest Radiographs* (zech-2018-variable), the hospital-specific-shortcut
+finding in medical imaging. The phenomenon's defining survey — Geirhos et
+al.'s *Shortcut Learning in Deep Neural Networks* (geirhos-2020-shortcut)
+— and the waterbird/group-DRO study (sagawa-2020-groupdro) live in the
+practice family's and trustworthy-ml's shared bundles respectively.

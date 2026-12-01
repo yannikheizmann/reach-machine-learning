@@ -1,0 +1,144 @@
+---
+id: natural-shift-benchmarks
+---
+# Natural-Shift Benchmarks
+
+## What it is
+
+A natural-shift benchmark is a testbed built from *real* distribution
+shift — new environments, new hospitals, new camera locations, new
+geographies, new years — rather than from synthetic perturbations applied
+to a fixed test set. The design answers a question the ordinary held-out
+test set cannot: not "does the model fit this sample?" but "does the
+model survive the world?" Their construction is a direct reaction to two
+uncomfortable findings: that classic test sets were quietly exhausted
+(the models had, in effect, overfit them — the test-set-refresh studies
+of Recht and colleagues, filed under benchmark-overfitting), and that
+synthetic corruptions — blur, noise, simulated weather — measure a
+robustness that does not transfer to the shifts that actually happen in
+deployment.
+
+## The idea
+
+The design pattern has two moves. First, *collect naturally occurring
+heterogeneity*: the same underlying task, but sampled from genuinely
+different populations — camera traps at different locations, patients at
+different hospitals, questions from different corpora, images from a new
+year's crawl. Second, *structure the evaluation by population*: train on
+some environments, test on held-out ones, and report the performance per
+environment instead of the pooled average. The natural world supplies
+the grouping for free; the benchmark's job is to respect it.
+
+What "natural" buys over synthetic corruptions (ImageNet-C and its
+relatives — the synthetic-corruption benchmarks are covered at the
+distribution-shift-robustness home in the trustworthy-ml family, which
+owns the robustness-training literature) is *ecological validity*: the
+shifts are the ones that actually occur, with their true causal texture —
+correlated nuisance factors, changing base rates, missing subpopulations
+— not a designer's guess at what noise looks like. The empirical verdict
+is sobering: Taori and colleagues evaluated 204 ImageNet models across
+213 test conditions spanning both synthetic and natural shifts and found
+*little to no transfer* — training against synthetic perturbations does
+not buy robustness to naturally occurring ones, while the one lever that
+does move natural robustness is simply more diverse training data.
+Robustness measured on synthetic corruptions is, mostly, robustness to
+synthetic corruptions.
+
+## Formally
+
+Let a dataset be structured by environments $e \in \mathcal{E}$, each with
+its own distribution $P_e(x, y)$ over the same task — different
+hospitals, locations, time periods, or instruments. Training uses some
+subset of environments; the benchmark testbed reports, for a model
+$f_\theta$ with risk
+
+$$R_e(f) = \mathbb{E}_{(x,y) \sim P_e}\left[\ell(f_\theta(x), y)\right],$$
+
+the *per-environment* risks $\{R_e\}_{e \in \mathcal{E}}$ and their
+worst-case value
+
+$$R_{\max}(f) = \max_{e \in \mathcal{E}} R_e(f).$$
+
+The point of reporting $R_{\max}$ rather than the pooled risk
+$\bar{R} = \sum_e \pi_e R_e$ (with environment proportions $\pi_e$) is
+the pooled average's central flaw: mass-weighting lets large, easy
+environments subsidize small, hard ones — a model can *gain* pooled
+accuracy while collapsing on a minority environment, and the aggregate
+number never shows it. This is the same group-structure discipline that
+group-aware evaluation enforces elsewhere (its splitting methodology is
+covered by the group-and-time-aware-splits node), here instantiated by
+*nature's own groups*. The worst-environment quantity is deliberately
+pessimistic — it is the deployment guarantee: a model shipped to all
+environments is only as good as its worst one.
+
+Two landmark measurement designs give the pattern concrete form:
+
+- **Camera traps** (Beery and colleagues): images harvested from twenty
+  fixed camera locations. State-of-the-art detectors and classifiers
+  excel *at the locations they were trained on* and generalize poorly to
+  held-out locations — for classification, error roughly doubles —
+  because the background is nearly constant per location and the model
+  had quietly learned *location*, not *animal*. Location is the
+  environment; the environment is a shortcut. This dataset is the direct
+  ancestor of WILDS' iWildCam environment.
+- **Temporal frames** (Shankar and colleagues, *Do Image Classifiers
+  Generalize Across Time?*): perceptually similar nearby video frames of
+  the same object — natural perturbations at their smallest dose — cost
+  pretrained classifiers a median drop of 16 points. If a model cannot
+  survive a third of a second of camera motion, its benchmark accuracy
+  is measuring something narrower than "recognition."
+
+The WILDS benchmark (Koh and colleagues — its entry is filed under
+distribution-shift-robustness in trustworthy-ml, whose bundle also
+carries the group-distributionally-robust training response) is the
+systematization: one interface, ten real-world datasets (camera traps by
+location, wildlife counts across continents, poverty mapping across
+countries, toxicity across identity groups, hospital data across
+institutions), each with train/test environments and a worst-group metric
+— heterogeneous natural populations, standardized. The companion
+evaluation rule matters as much as the data: robustness must be judged
+against the *in-distribution vs out-of-distribution* pair — model
+families lie almost on a line when out-of-distribution accuracy is
+plotted against in-distribution accuracy, so a model is only credibly
+"robust" if it beats the line, not merely if its shifted-set number looks
+high in absolute terms.
+
+## In context
+
+This node is the measurement bridge between two families: it *reuses*
+the benchmark-overfitting critique (the Recht et al. test-set-refresh
+studies — new CIFAR and ImageNet test sets assembled by the original
+protocols, on which accuracies drop by ten-plus points — live under
+benchmark-overfitting in statistical methodology, and the natural-shift
+program is their continuation: if the *original* test set was part of the
+training race, only genuinely fresh populations measure anything), and it
+*reuses* the group-and-time-aware-splits discipline (an environment-
+structured benchmark is exactly a grouped split, discovered rather than
+imposed). Upstream, the robustness-training literature that competes on
+these benchmarks — group DRO, invariant-risk minimization, correlation
+robustness, DomainBed's evaluation of domain generalization — is owned by
+the **distribution-shift-robustness** and **domain-generalization**
+homes, and its worst-group objective is where this evaluation philosophy
+becomes a training philosophy. A group-robustness evaluation also carries
+an unavoidable fairness edge: "worst environment" and "worst demographic
+group" are the same computation on different groupings, which is why
+the fairness family's slice-based reporting reads like monitoring
+literature — the connection is drawn in prose here, and the group-fairness
+formalization belongs to that family. What this branch deliberately
+excludes: synthetic and adversarial perturbation benchmarks, whose
+findings — per the transfer results above — do not license claims about
+natural robustness in either direction.
+
+## Further reading
+
+The defining works live in `_literature/`: Beery, Van Horn and Perona's
+*Recognition in Terra Incognita* (beery-2018-recognition), the camera-trap
+benchmark that made location a first-class environment; Taori and
+colleagues' *Measuring Robustness to Natural Distribution Shifts in Image
+Classification* (taori-2020-measuring), the 204-model, 213-condition audit
+that separated natural from synthetic robustness; and Shankar and
+colleagues' *Do Image Classifiers Generalize Across Time?*
+(shankar-2021-time), natural perturbations at video frame rate. The WILDS
+benchmark entry (koh-2021-wilds) and the group-DRO training response
+(sagawa-2020-groupdro) are filed under trustworthy-ml; the Recht et al.
+refresh studies are filed under benchmark-overfitting.

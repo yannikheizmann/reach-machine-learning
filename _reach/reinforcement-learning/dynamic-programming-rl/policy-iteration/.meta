@@ -1,0 +1,56 @@
+---
+id: policy-iteration
+---
+# Policy Iteration
+
+## What it is
+
+**Policy iteration (PI)** is the exact dynamic-programming algorithm that finds an optimal policy of a known Markov decision process by *directly searching the space of policies* — and doing so with a guarantee: every iteration produces a policy at least as good as the last, the values strictly improve until they cannot, and the procedure halts, in finitely many steps, at a provably optimal policy. No other classical solver has this all-or-nothing convergence character: it never wanders, never oscillates, never merely approaches the answer — it lands on it and stops.
+
+It is the conceptual heart of reinforcement learning in a precise sense: its two-step rhythm — *evaluate* a policy, then *improve* it — is the pattern that, generalized and approximated, becomes nearly every learning algorithm in the field.
+
+## The idea
+
+Take any policy — even a terrible one, even random. Ask a simpler question than "what is the best policy": *how good is this one?* That question has an exact answer computable from the model, because a fixed policy turns the MDP into an ordinary Markov chain with rewards, and the values of its states satisfy a system of linear equations (the Bellman expectation equation). Solve it, and you know precisely what the policy is worth in every state.
+
+Then make the policy *greedy with respect to what you just learned*: in each state, switch to the action that looks best given the current values. Here is the theorem that makes the whole thing work: **acting greedily with respect to a policy's own true values can never produce a worse policy, and produces a strictly better one wherever improvement is possible.** The intuition: greediness changes behavior only in states where a better action exists, and the new action's one-step lookahead already accounts for everything that follows — evaluated, moreover, with the *old* policy's values, which are a lower bound on the new policy's. So the values ratchet upward.
+
+Repeat: evaluate the improved policy exactly, improve again. Values can only rise, and in a finite MDP there are only finitely many policies, so the ladder must end — and it can only end where no action anywhere looks better than what the policy already does, which is exactly the statement of Bellman optimality. The algorithm was introduced in Ronald Howard's 1960 monograph and is still, in its exact form, the reference solver for small MDPs.
+
+## Formally
+
+**Setting.** A finite discounted MDP $\langle \mathcal{S}, \mathcal{A}, p, r, \gamma \rangle$ with state set $\mathcal{S}$, action set $\mathcal{A}$, transition kernel $p(s' \mid s, a)$, expected one-step reward $r(s, a) = \mathbb{E}[R_{t+1} \mid S_t = s, A_t = a]$, and discount factor $\gamma \in [0, 1)$. (Notation note: in RL $a$ is an action; the project's table reserves $a$ for activations, a departure the RL family keeps because it is the field's established notation.) A stationary policy $\pi$ maps each state to a distribution over actions, $\pi(a \mid s)$. The state-value function $v_\pi : \mathcal{S} \to \mathbb{R}$ is the expected discounted return under $\pi$. Write $P_\pi$ for the $|\mathcal{S}| \times |\mathcal{S}|$ matrix with entries $[P_\pi]_{ss'} = \sum_{a} \pi(a \mid s)\, p(s' \mid s, a)$ and $r_\pi$ for the vector $[r_\pi]_s = \sum_a \pi(a \mid s)\, r(s, a)$.
+
+**The algorithm.** Start from an arbitrary deterministic policy $\pi_0$; each iteration consists of two steps.
+
+*Evaluation step.* Compute $v_{\pi_k}$ exactly. By the Bellman expectation equation, $v_{\pi_k}$ is the unique solution of the linear system
+$$v_{\pi_k} \;=\; r_{\pi_k} + \gamma\, P_{\pi_k}\, v_{\pi_k}, \qquad\text{i.e.}\qquad (I - \gamma P_{\pi_k})\, v_{\pi_k} = r_{\pi_k},$$
+where $I$ is the identity matrix — $|\mathcal{S}|$ linear equations in $|\mathcal{S}|$ unknowns, solvable in $O(|\mathcal{S}|^3)$ by Gaussian elimination. ($I - \gamma P_{\pi_k}$ is invertible because $\gamma < 1$: the spectral radius of $\gamma P_{\pi_k}$ is at most $\gamma < 1$.) Alternatively, run *iterative* evaluation: starting from any $v^{(0)}$,
+$$v^{(i+1)} = r_{\pi_k} + \gamma P_{\pi_k}\, v^{(i)}$$
+converges geometrically to $v_{\pi_k}$, since the map is a $\gamma$-contraction in the sup-norm $\|u\|_\infty = \max_s |u(s)|$.
+
+*Improvement step.* Define the improved policy by acting greedily with respect to $v_{\pi_k}$:
+$$\pi_{k+1}(s) \in \arg\max_{a \in \mathcal{A}} \Bigl[\, r(s, a) + \gamma \sum_{s'} p(s' \mid s, a)\, v_{\pi_k}(s') \Bigr] \;=\; \arg\max_a q_{\pi_k}(s, a),$$
+where $q_\pi(s, a)$ is the action-value function of $\pi$. Ties are broken toward $\pi_k$ when possible (this keeps the policy stable at convergence).
+
+**The policy-improvement theorem (the strict-improvement argument).** For any policies $\pi$ and $\pi'$ such that $\pi'$ is greedy with respect to $v_\pi$ — i.e. $q_\pi(s, \pi'(s)) \ge v_\pi(s)$ for all $s$ — we have $v_{\pi'}(s) \ge v_\pi(s)$ for all $s$. The proof unrolls the greediness inequality through time. Greediness gives, for every state $s$,
+$$v_\pi(s) \;\le\; \mathbb{E}_{\pi'}\bigl[\, R_{t+1} + \gamma\, v_\pi(S_{t+1}) \mid S_t = s \,\bigr],$$
+where the expectation is over transitions generated by $\pi'$. Now apply the same inequality inside the expectation, at the next state $S_{t+1}$, and repeat. After $h$ unrollings,
+$$v_\pi(s) \;\le\; \mathbb{E}_{\pi'}\Bigl[\, \sum_{i=1}^{h} \gamma^{i-1} R_{t+i} \;+\; \gamma^{h}\, v_\pi(S_{t+h}) \,\Bigm|\, S_t = s \Bigr].$$
+As $h \to \infty$ the reward sum converges to $v_{\pi'}(s)$ and the tail $\gamma^{h} v_\pi(S_{t+h})$ vanishes ($\gamma < 1$ and $v_\pi$ is bounded), so $v_\pi(s) \le v_{\pi'}(s)$: **improvement can never decrease the value of any state.** **Strictness:** if $q_\pi(s, \pi'(s)) > v_\pi(s)$ for even one state $s$, then the first inequality is strict at that $s$, hence strict at every finite horizon $h$, hence strict in the limit: $v_{\pi'}(s) > v_\pi(s)$. So whenever an improving action exists anywhere, the values strictly increase — and the algorithm can never revisit a policy it has left.
+
+**Termination at optimality.** Since every iteration either strictly increases $v_{\pi_k}$ (at some state, componentwise, with no decrease anywhere) or leaves it unchanged, and the values are drawn from the finitely many value functions of the finitely many deterministic policies (at most $|\mathcal{A}|^{|\mathcal{S}|}$ of them), the algorithm cannot loop: it terminates after at most $|\mathcal{A}|^{|\mathcal{S}|}$ iterations. When it terminates, no greedy action strictly improves on the current policy, so for all $s$ and $a$:
+$$q_{\pi}(s, a) \;\le\; v_{\pi}(s) = q_{\pi}(s, \pi(s)),$$
+which is precisely the Bellman optimality equation; therefore $v_\pi = v_*$ and $\pi$ is optimal. This is the *exactness* claim: PI halts at a certificate of optimality, not an approximation of one.
+
+**How many iterations, really?** The $|\mathcal{A}|^{|\mathcal{S}|}$ bound is astronomically loose in practice — PI on typical problems converges in a handful of iterations, which is its great practical virtue. The theory closed in two steps: Puterman and Brumelle (1979) identified PI as **Newton's method** applied to the Bellman equation (explaining the fast, superlinear local convergence), and Ye (2011) proved that for a *fixed* discount rate PI is **strongly polynomial** — its iteration count is bounded by a polynomial in $|\mathcal{S}|$ and $|\mathcal{A}|$ independent of the numeric data, the same bound shared by the simplex method with Dantzig's rule, whose pivoting steps PI's iterations mirror one-to-one.
+
+**Cost per iteration.** An iteration costs either $O(|\mathcal{S}|^3)$ (exact evaluation via matrix solve) plus $O(|\mathcal{S}|^2 |\mathcal{A}|)$ (the improvement sweep), or the price of a few iterative evaluation sweeps. This tradeoff — many cheap sweep-based updates versus few full evaluation solves — is the axis along which PI and its sibling value iteration sit at opposite ends; truncating the evaluation step to $m$ sweeps interpolates between them (*modified policy iteration*, Puterman and Shin 1978, treated under the sibling).
+
+## In context
+
+Policy iteration is one of the two exact solvers of the dynamic-programming group, the *policy-space* one: it walks through concrete, fully evaluated policies toward the optimum, where value iteration searches value-function space and extracts a policy only at the end. The reuses declared in `.edges` say it structurally: evaluation is an exact solve of the Bellman expectation equation, improvement one application of the Bellman optimality backup, and the object being iterated is a policy in the sense of the sibling node on policies. The comparison with value iteration is the classic tradeoff of the family — PI takes few, heavy, information-rich iterations (each policy is exactly evaluated, so improvement steps are maximally informed), VI many light ones — and the modified-policy-iteration spectrum dissolves the dichotomy. Downstream, PI's evaluate/improve rhythm is the single most load-bearing pattern in RL: with exact evaluation replaced by sampled temporal-difference estimates it becomes the actor-critic family, and the general frame is the sibling node on generalized policy iteration. Because each iteration demands a full solve, exact PI is confined to small, model-known MDPs; the sibling branch on function approximation exists precisely because the tables and the solves stop being affordable there.
+
+## Further reading
+
+Howard's founding monograph, the Newton-method analysis of Puterman and Brumelle, and Ye's strongly-polynomial complexity result live in `_literature/`; the comprehensive textbook treatments are in the family library (Bellman; Bertsekas; Puterman; Sutton & Barto).

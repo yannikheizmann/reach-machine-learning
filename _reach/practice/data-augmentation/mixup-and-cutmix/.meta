@@ -1,0 +1,56 @@
+---
+id: mixup-and-cutmix
+---
+# MixUp and CutMix
+
+## What it is
+
+Ordinary augmentation transforms *one* example: flip it, crop it, recolor it. **MixUp** (Zhang et al., filed in the family library) takes the idea to its logical conclusion and blends *two*: the training input is the convex combination of two images, and the training target is the *same* convex combination of their labels — a bit of cat ($\lambda$) plus a bit of dog ($1-\lambda$). The network is trained to output probabilities in the ratio of the blend, which forces it to behave linearly *between* examples, not just correctly at them. **CutMix** (Yun et al.) keeps the blended-label idea but swaps the mechanism: instead of dissolving the whole image into a blur, cut a rectangle out of one image and paste it into another, labeling the composite with the area-weighted mix of the two labels. The paste keeps both images' pixels locally intact, and the network learns where things are, not just what they are.
+
+## The idea
+
+Why would anyone train on a 70% cat / 30% dog? Because the training signal is no longer "this is a cat" but "this is 70% cat" — a soft, graded target that encodes a *smoothness prior* on the model: its output should vary gently along the path connecting two examples, rather than snap from class to class. Hard labels give the model no supervision anywhere except exactly at the data points; blended examples fill the space *between* the points with supervision, and a model trained that way has flatter, better-behaved decision boundaries, is robust to corrupted labels, and — a favorite of practitioners — needs only two lines of code.
+
+MixUp arrived with a principled story: it is the practical instantiation of **vicinal risk minimization**, the idea that one should minimize risk not just at the training points but throughout each point's *vicinity* — with mixup choosing an unusually aggressive vicinity: the straight line to a completely different example. CutMix arrived with a different diagnosis: dissolving the entire image destroys the local pixel statistics that natural images (and convolutional networks) are built on, and it destroys *spatial* information — nothing in a blend tells the model *where* the cat evidence came from. Cutting and pasting preserves both, and as a bonus the area-proportional label forces the model to justify its probabilities by image regions, which is why CutMix-trained classifiers localize objects better and transfer better to detection.
+
+## Formally
+
+**Mixup as vicinal risk minimimization.** Empirical risk minimization (ERM) minimizes the average loss at the data points, $\frac{1}{n}\sum_i \ell(f_\theta(x_i), y_i)$. Vicinal risk minimimization (Chapelle, Weston and Vapnik's framework, which mixup imports) instead minimizes the expected loss over a *vicinity distribution* $\nu(\tilde x, \tilde y \mid x_i, y_i)$ around each example: $\frac{1}{n}\sum_i \mathbb{E}_{\nu}\,[\ell(f_\theta(\tilde x), \tilde y)]$. Mixup's choice of vicinity is the line segment to a randomly drawn *other* example $(x_j, y_j)$:
+$$
+\tilde{x} \;=\; \lambda\, x_i + (1-\lambda)\, x_j, \qquad
+\tilde{y} \;=\; \lambda\, y_i + (1-\lambda)\, y_j,
+$$
+with the pair $(i,j)$ drawn uniformly and the mixing coefficient
+$$
+\lambda \;\sim\; \operatorname{Beta}(\alpha, \alpha), \qquad \alpha \in (0, \infty).
+$$
+The single hyperparameter $\alpha$ controls the shape of the vicinity: as $\alpha \to 0$ the Beta distribution concentrates at $\{0,1\}$ and mixup degenerates to ERM (each "mixture" is just one of the two originals); growing $\alpha$ concentrates $\lambda$ around $1/2$, where the blended targets are maximally soft. Typical ImageNet-scale settings are $\alpha \in [0.2, 1.0]$. Training uses the soft-target cross-entropy
+$$
+\mathcal{L}(\theta) \;=\; -\;\tilde{y}^{\top} \log f_\theta(\tilde{x}),
+$$
+and in practice one mixed pair per batch suffices: shuffle the batch, mix each example with its shuffled counterpart, and the quadratic number of possible pairs is sampled almost for free.
+
+**The label-smoothing effect.** Since $\tilde y$ is a convex combination of two one-hot labels, the mass assigned to the "true" class of $x_i$ is at most $\max(\lambda, 1-\lambda)$, and for symmetric $\operatorname{Beta}(\alpha,\alpha)$ the expected true-class mass of the blend is $\mathbb{E}[\lambda] = 1/2$. Mixup is thus a *data-dependent label smoothing*: instead of spreading $\epsilon$ of probability mass uniformly over all wrong classes (what *Label Smoothing* does, and whose mechanism mixup reuses), it concentrates the off-target mass on one *specific, plausible* neighbor class — an informative smoothing, since the borrowed mass belongs to a real class co-present in the input. The two regularizers are related but not interchangeable, and they can interfere: Müller et al. (filed at *Label Smoothing*) found that explicit smoothing can blunt mixup's benefits in transfer settings.
+
+**CutMix.** Keep the blended-label principle, replace the input blend by region replacement. With a binary mask $M \in \{0,1\}^{H \times W}$ ($1$ where image $i$ shows through):
+$$
+\tilde{x} \;=\; M \odot x_i + (1 - M) \odot x_j, \qquad
+\tilde{y} \;=\; \lambda\, y_i + (1-\lambda)\, y_j,
+$$
+where $\lambda$ is exactly the *area fraction* of the mask ($\lambda = \frac{\|M\|_1}{H W}$), sampled by drawing $1 - \lambda$ from $\operatorname{Beta}(\alpha, \alpha)$ ($\alpha = 1$ in the paper) and cutting a box whose side cut-ratios are drawn uniformly from $[0, \sqrt{1-\lambda}]$ so that the box occupies a $1-\lambda$ area fraction. Every pixel of $\tilde x$ is a real, locally unmodified pixel of one of the two sources — no blurred superposition — while the target still encodes exactly how much of each class is present. This is the descendant of regional dropout and Cutout (DeVries and Taylor, devries-2017-cutout), which zeroed patches and so *discarded* pixels and information; CutMix recycles them into a second labeled example, and the model must learn *where* the evidence lies to justify the blended target — which is why CutMix-trained networks produce sharper class-activation maps and win at weakly-supervised localization, and why the trick transfers well to detection and captioning backbones.
+
+**Manifold mixup.** The same principle applies one level deeper: interpolate *hidden states* rather than inputs,
+$$
+\tilde{z} \;=\; \lambda\, z_i^{(\ell)} + (1-\lambda)\, z_j^{(\ell)}
+$$
+for pre-activations $z^{(\ell)}$ at a chosen layer $\ell$ (Verma et al.). Because $z^{(\ell)}$ is a learned representation, the interpolation happens on the data manifold instead of in raw pixel space, the resulting smoothness is *semantic*, and the learned class representations come out flatter — with fewer directions of variance — improving generalization and even single-step adversarial robustness at negligible cost.
+
+**Calibration effects.** The blended targets lower the average confidence the network is asked to output, which reads as a regularizer against overconfidence; in practice, however, the calibration story is mixed and setting-dependent: strong mixing has been reported both to improve and to degrade reliability diagrams and expected calibration error depending on $\alpha$, dataset, and whether the evaluation point is in- or out-of-distribution, and mixup-trained models often need the standard post-hoc fix (temperature scaling, Guo et al., filed in the family library) just like their unmixed counterparts. The honest summary: mixup shapes *training* behavior reliably (flat minima, label-noise robustness, linear invariances); its effect on *probability quality* is a side effect to be measured, not assumed.
+
+## In context
+
+Mixup and CutMix are the modality-agnostic child of the augmentation family — no geometric or photometric semantics needed, only vectorial inputs and labels, which is why the pair appears in speech, tabular, and graph pipelines as readily as in vision. Within the family they generalize the invariance view: single-example augmentation declares directions in input space along which the label is constant; mixing declares a *prior along the segments between examples*, which is strictly more ambitious. Their lineage runs from regional dropout and Cutout (occlusion as regularization) to CutMix, and from mixup to manifold mixup and the consistency-based semi-supervised methods (MixMatch and its descendants, which borrow mixup as one of their three mechanisms). In the working practice of the field they long ago stopped being optional: the standard ImageNet recipes in the training-recipes node (he-2019-bagoftricks, filed there) schedule mixup and CutMix as core components alongside weight decay and label smoothing, with mixing probabilities and $\alpha$ as tuned hyperparameters rather than principles.
+
+## Further reading
+
+CutMix (yun-2019-cutmix) and manifold mixup (verma-2019-manifold) live in `_literature/`; the mixup paper itself (zhang-2018-mixup) is filed in the family library one level up, and the label-smoothing literature at *Label Smoothing*.

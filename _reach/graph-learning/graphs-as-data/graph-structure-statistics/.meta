@@ -1,0 +1,76 @@
+---
+id: graph-structure-statistics
+---
+# Graph Structure Statistics
+
+## What it is
+
+Long before anyone trained a neural network on a graph, network science measured what real graphs actually look like — and the answers were so consistent across social networks, the web, proteins, and the power grid that they became the field's founding empirical facts. This node is the catalogue: **degree distributions** and their heavy tails, the **clustering coefficient** (do my friends know each other?), **path-length statistics** and the small-world finding (everyone is a few steps from everyone), **assortativity** (do hubs link to hubs?), the **centrality** family (which vertex matters most — including PageRank, the algorithm behind Google, in full), and **motifs** (which small wiring patterns recur far more often than chance). These statistics are doubly important for learning: they were the hand-crafted features of the pre-neural era, and they are the empirical regularities any graph-learning architecture must respect.
+
+## The idea
+
+One graph, many summaries. A billion-edge graph cannot be understood by looking at it, so network science compressed it into scalar answers to simple questions.
+
+*How connected is each vertex?* The **degree** — the number of edges at a vertex — has a distribution, and in real networks that distribution is heavily skewed: a few vertices have enormous degree (hubs) while the vast majority have very few. Degrees follow a **power law** rather than the bell curve of a random graph, which is why the web has Google and Facebook has celebrities.
+
+*Are neighborhoods clique-like?* In social networks, yes: the **clustering coefficient** measures the probability that two of my friends are themselves friends. A pure random graph almost never achieves this, yet real networks do it while *also* having short paths.
+
+*How far apart are vertices?* The famous answer: not far. Milgram's chain-letter experiments suggested about six intermediaries between arbitrary Americans — "six degrees of separation" — and Watts and Strogatz's small-world model reconciled this with clustering: a few random long-range rewirings collapse path lengths while barely denting local clustering.
+
+*Who is important?* Degree is one answer but a crude one. **Betweenness centrality** counts how many shortest paths pass through a vertex: the bridges and brokers. **Eigenvector centrality** scores a vertex by the scores of its neighbors — important people know important people. **PageRank** is the robust, damped version of that idea that made web search work: importance literally flows along edges, and the flow's fixed point is found by the same power iteration used for eigenvectors.
+
+*Which wiring patterns recur?* Count small subgraphs — triangles, feedforward loops — and compare against a randomized null: certain **motifs** appear orders of magnitude more often than chance, and the over-represented motifs differ meaningfully between transcription networks, food webs, and the web graph, hinting at reusable circuit functions.
+
+## Formally
+
+Fix a graph $g = (v, e)$ with adjacency matrix $A$, $n = |v|$ vertices, $m = |e|$ edges, degree $d_i = \sum_j A_{ij}$, and degree matrix $D = \operatorname{diag}(d_i)$ (as in the representation node: $D$ is the degree matrix throughout this family, a stated departure from the dataset symbol).
+
+**Degree distributions and power laws.** The degree distribution is the fraction $P(k) = \frac{1}{n}\,|\{ i : d_i = k \}|$ of vertices of degree $k$. In the classical **Erdős–Rényi random graph** $g(n, p)$ — each of the $\binom{n}{2}$ edges present independently with probability $p$ — degrees follow a binomial, well-approximated by a Poisson around the mean $\bar{d} = (n-1)p$; the distribution has an exponential tail. Real networks instead show a **power law** (scale-free) tail
+$$
+P(k) \;\propto\; k^{-\gamma}, \qquad \gamma \in (2, 3) \ \text{typically},
+$$
+with no characteristic scale: the ratio of ten-million-follower accounts to million-follower accounts mirrors the ratio of million-follower to hundred-thousand-follower accounts. Barabási and Albert explained the shape by growth plus **preferential attachment** — new edges preferentially land on high-degree vertices ("the rich get richer"), which yields $\gamma = 3$ in their model. Heavy tails matter to learning: mean degree is uninformative, hubs dominate neighborhoods, and sampling must be degree-aware.
+
+**Clustering.** Let $t_i$ be the number of triangles containing vertex $i$. The local **clustering coefficient** is
+$$
+C_i \;=\; \frac{2\, t_i}{d_i\,(d_i - 1)},
+$$
+the fraction of pairs of $i$'s neighbors that are themselves adjacent (the denominator counts the pairs; $C_i \in [0, 1]$). The global version, **transitivity**, is $3 \times (\text{triangles}) / (\text{connected triples of edges})$. Social networks routinely have $C_i$ in the tens of percent; $g(n,p)$ at the same density has $C_i \approx p \approx \bar{d}/n$ — vanishing.
+
+**Path-length statistics and the small world.** Let $\ell(i, j)$ be the length (edge count) of a shortest path between $i$ and $j$ and $\sigma_{st}$ the number of shortest $s$–$t$ paths (shared notation with betweenness below). The characteristic path length is the mean $\bar{\ell} = \frac{2}{n(n-1)} \sum_{i < j} \ell(i, j)$, and the **diameter** is $\max_{i,j} \ell(i, j)$. In $g(n, p)$ with mean degree $\bar{d}$, $\bar{\ell} \sim \frac{\log n}{\log \bar{d}}$ — logarithmic in size: doubling a network adds one step. A ring lattice with purely local edges has $\bar{\ell} \sim n$ *and* high clustering; rewiring even a small fraction $q$ of its edges uniformly at random (the Watts–Strogatz model) drops $\bar{\ell}$ to near-random almost immediately while leaving $C_i$ nearly at its lattice value. That co-occurrence — high clustering with short paths — is the **small-world property**, and it is the empirical reason deep, narrow message passing can reach the whole graph quickly.
+
+**Assortativity.** **Degree assortativity** is the Pearson correlation coefficient $r \in [-1, 1]$ of the degrees $(d_i, d_j)$ across all edges: $r > 0$ means hubs prefer hubs (social networks, $r \approx 0.2$–$0.5$), $r < 0$ means hubs attach to low-degree vertices (technological and biological networks, often $r < -0.1$). The same construction with any vertex attribute in place of degree measures assortative **mixing** by that attribute. The sign of $r$ changes what a GNN's neighborhood aggregation smooths over: assortative graphs mix like with like, disassortative ones couple hubs to peripheries.
+
+**Centrality.** The families, in increasing sophistication:
+- *Degree centrality:* $d_i$ itself.
+- *Betweenness* (Freeman 1977): let $\sigma_{st}$ be the number of shortest $s$–$t$ paths and $\sigma_{st}(i)$ those passing through $i$; then
+  $$
+  b_i \;=\; \sum_{s \neq i \neq t} \frac{\sigma_{st}(i)}{\sigma_{st}}.
+  $$
+  Vertices with large $b_i$ are the graph's brokers and bridges — removing them fragments communication.
+- *Eigenvector centrality:* the dominant eigenvector of $A$, $c = \lambda_{\max}^{-1} A\, c$, so a vertex is central to the extent its neighbors are.
+- *HITS* (Kleinberg 1999): splits the idea into **authority** and **hub** scores, two mutually reinforcing eigenvectors $a \propto A^{\top} h$, $h \propto A\, a$ — the roots of link-analysis ranking.
+- *PageRank* (Brin & Page 1998): replace "follow every link" by a **damped random walk**: with probability $\alpha$ walk to a random out-neighbor, with probability $1-\alpha$ teleport to a uniformly random vertex ($\alpha = 0.85$ standard). Writing $W = A D^{-1}$ for the column-stochastic transition matrix (rows/columns of pure sinks padded with $1/n$), the walk's stationary distribution is the dominant eigenvector of the **Google matrix**
+  $$
+  G \;=\; \alpha\, W \;+\; (1 - \alpha)\, \frac{\mathbf{1}\mathbf{1}^{\top}}{n},
+  $$
+  and it is computed by the **power iteration**
+  $$
+  r^{(k+1)} \;=\; \alpha\, W\, r^{(k)} \;+\; (1-\alpha)\,\frac{\mathbf{1}}{n},
+  \qquad r^{(0)} = \frac{\mathbf{1}}{n},
+  $$
+  iterated to the fixed point $r = G\, r$, $\|r\|_1 = 1$. Each pass is one sparse matrix–vector product, $O(m)$; the damping both guarantees a unique positive stationary distribution (the chain becomes ergodic) and is what makes ranking robust to link farms. PageRank is, literally, an eigenvector of the graph — the first trillion-dollar application of spectral graph theory.
+
+**Motifs.** For a pattern graph $p$ on $k$ vertices (a triangle, a feedforward loop, a bi-fan), let $N_p(g)$ be the number of (unlabeled) copies of $p$ in $g$. The **motif z-score** compares against degree-preserving randomized nulls $\mathcal{R}$:
+$$
+z_p \;=\; \frac{N_p(g) - \operatorname{mean}_{\mathcal{R}} N_p}{\operatorname{std}_{\mathcal{R}} N_p},
+$$
+and a family of over-represented patterns ($z_p \gg 0$) is the network's **motif profile**. Milo and colleagues showed the profiles are specific to function: transcription regulation networks share one profile, food webs another — evidence that local wiring encodes local computation. Motif counts also foreshadow the expressive-power question of this family: counting subgraphs is exactly what message-passing architectures turn out to be able (and unable) to do, and subgraph counts are what the Weisfeiler–Leman hierarchy measures.
+
+## In context
+
+These statistics are the *features* of classical graph machine learning — the pre-neural pipeline was "compute degree, clustering, centralities, motifs, then run a standard classifier" — which is why this node declares an `informs` edge to the *Classical Graph Machine Learning* branch. For modern graph learning they play three further roles: they are the empirical facts (heavy tails, small world, assortativity) that architectures and sampling schemes must survive; their matrix forms reappear as normalization ingredients (PageRank is the stationary distribution of the random walk whose operator is the normalized Laplacian of this family's spectral primer); and centrality-style quantities are the ancestors of the learned, attention-weighted importances in graph attention networks. The web-ranking branch of this story (HITS, PageRank) is simultaneously foundational to link analysis in the applications family.
+
+## Further reading
+
+The defining works live in `_literature/`: the random-graph baseline (Erdős & Rényi), the two papers that established heavy tails and the small world (Barabási & Albert; Watts & Strogatz), the survey that organized the whole field (Newman 2003), the classic centrality papers (Freeman; Kleinberg; Brin & Page), assortativity (Newman 2002), motifs (Milo et al.), and the original six-degrees experiment (Milgram).

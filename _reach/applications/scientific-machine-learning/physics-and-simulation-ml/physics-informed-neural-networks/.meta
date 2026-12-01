@@ -1,0 +1,54 @@
+---
+id: physics-informed-neural-networks
+---
+# Physics-Informed Neural Networks
+
+## What it is
+
+A **physics-informed neural network** (PINN) is a network that is trained to obey the laws of physics — not by being shown many examples, but by being *penalized for breaking the equations*. The trick is almost embarrassingly simple: define the network as the candidate solution $u_\theta(x, t)$ of a differential equation, and add to the loss the measured violation of the equation, computed wherever you like by differentiating the network with automatic differentiation. The result is a solver that needs no mesh, needs no data at all if the equations are trusted, and — the use case that made the method famous — solves *inverse* problems: from sparse, noisy observations plus the physics, recover the hidden quantities (a diffusion coefficient, a boundary condition, a pressure field) that classical methods struggle to touch. Introduced and named by Raissi, Perdikaris and Karniadakis (raissi-2019-pinn, filed with the *Application Domains* family library), PINNs became the face of the scientific machine learning family — and, more recently, the subject of an unusually honest reckoning about *when they actually work*.
+
+## The idea
+
+A physical law is a *constraint*, usually a differential equation: the heat equation says the temperature's rate of change equals its curvature; the Navier–Stokes equations say how a fluid's velocity and pressure must co-vary. Classical numerical solvers respect the constraint *by construction* — the discretization is built around it — but each new scenario means a fresh, expensive solve. The PINN bet is to enforce it *statistically*: sample random points (collocation points) in space and time, evaluate how badly the network violates the equation at each, and let gradient descent sort it out. Because automatic differentiation differentiates the network with respect to its *inputs* $x, t$, the equation's derivatives — including high-order ones — cost nothing special to evaluate.
+
+Three regimes fall out of the same loss:
+
+- **Pure forward solving**: no data, only equations and boundary conditions — the network *becomes* the solution.
+- **Data-driven correction**: partial observations where the equations are right but the boundary conditions are unknown or complicated — the network fits the data while remaining physical.
+- **Inverse problems**, the killer application: measurements are sparse, the equation is known but a coefficient or a forcing inside it is *not* — declare the unknown as extra trainable parameters (or a second network) and recover it jointly with the solution. Classical solvers cannot do this without an outer loop of repeated forward solves.
+
+What made PINNs popular is exactly this meshfree, data-plus-physics flexibility — awkward geometries, scarce sensors, and unknown physics-side parameters, not to mention differentiability of the resulting solution. What has kept the field honest is a wave of evidence that the simple formulation *often fails to train*, discussed below — the method's fine print that took several years and a neural-tangent-kernel lens to understand.
+
+## Formally
+
+Notation: the model is $u_\theta : \mathbb{R}^d \times [0, T] \to \mathbb{R}$ (a departure from the table's generic $f_\theta$, standard here; the same mathematics covers systems where $u$ is vector-valued). Let a PDE with initial and boundary conditions be given on a domain $\Omega \times [0, T]$:
+
+$$\frac{\partial u}{\partial t} + \mathcal{N}[u] = 0 \quad \text{in } \Omega, \qquad u = g \text{ on } \partial\Omega, \qquad u(\cdot, 0) = h,$$
+
+where $\mathcal{N}$ is a (possibly nonlinear) spatial differential operator. The **residual** of the network is
+
+$$r_\theta(x, t) = \frac{\partial u_\theta}{\partial t}(x, t) + \mathcal{N}[u_\theta](x, t),$$
+
+with every derivative evaluated by automatic differentiation of $u_\theta$ with respect to its inputs. Training data are of two kinds: labeled points $D_d = \{(x_i^d, t_i^d, u_i^d)\}_{i=1}^{n_d}$ (observations and/or boundary and initial-condition samples) and $n_c$ **collocation points** $\{(x_i^c, t_i^c)\}_{i=1}^{n_c}$ sampled in the domain (uniformly, or by Sobol sequences for better coverage). The PINN objective is the sum of data and residual terms,
+
+$$\mathcal{L}(\theta) = \frac{1}{n_d}\sum_{i=1}^{n_d} \big| u_\theta(x_i^d, t_i^d) - u_i^d \big|^2 \;+\; \lambda \cdot \frac{1}{n_c}\sum_{i=1}^{n_c} \big| r_\theta(x_i^c, t_i^c) \big|^2,$$
+
+with $\lambda$ a balancing weight (adaptively tuned in later work). **Hard-constraint** variants remove the boundary term entirely by reparameterizing — e.g. multiplying the network by a distance-to-boundary function so boundary conditions hold by construction, and the loss then carries only the residual.
+
+**Inverse problems.** If the equation contains an unknown field, say $\mathcal{N}[u; m]$ with $m(x)$ a hidden coefficient, model $m$ as a second network $m_\psi$ (or trainable constants) and minimize the *same* loss over $(\theta, \psi)$: the residual forces the pair $(u_\theta, m_\psi)$ to satisfy the physics, while the sparse data pin down which solution of the physics is the right one. No repeated forward solves appear anywhere — the comparison to classical inversion is dramatic.
+
+**The training pathologies — and their diagnosis.** The fine print, discovered as practitioners scaled the method, is that the joint loss is nasty to optimize:
+
+- **Spectral bias / frequency pathology.** Networks trained by gradient descent fit *low frequencies first*. A solution with sharp fronts or multi-scale structure (common in hyperbolic problems) has its fast components learned last or never; the residual term emphasizes exactly these hard frequencies (wang-2022-pinns-fail).
+- **Loss imbalance.** The gradient of $\mathcal{L}$ can be dominated by one term, and the two terms' gradient flows through the network differently; learning-rate schedules, per-term weights, and per-point weights (later: gradient-pathology and self-adaptive-weight methods) mitigate it (wang-2022-pinns-fail).
+- **The neural tangent kernel explanation.** In the lazy-training regime, the PINN's training dynamics are governed by its neural tangent kernel, and the failure modes become statements about that kernel: convergence fails when the NTK's eigensystem is ill-conditioned, when the kernel of the residual term has small eigenvalues in the directions the solution needs to move, or when data and residual kernels misalign. This analysis — NTK theory (the same object as the *Neural Tangent Kernel* entry) applied to a physics loss — explains *when* and *why* the simple recipe stalls (wang-2022-pinns-fail).
+- **Causality failure.** PINNs trained on time-dependent problems can ignore time-ordering: the residual at $t$ near $T$ is minimized regardless of whether the solution is already correct at earlier times — and the *cause* (earlier states) is what determines the *effect*. On even the simple convection equation, a standard PINN can fail *with zero noise*, purely because the optimization problem is badly posed in this causal sense; reweighting collocation points in time-order (a causal curriculum) fixes it (krishnapriyan-2021-characterizing). The failures are optimization, not expressivity: the network *could* represent the solution.
+- **Versus classical numerics, honestly.** On the plain forward problem, a head-to-head study on benchmark PDEs finds that a well-implemented finite element method beats a PINN in accuracy *per unit compute* — FEM's convergence rates and mature machinery win outright (grossmann-2024-pinns-vs-fem). The practical value of the PINN is not as a forward solver replacement; it lies in inverse problems, in coupling sparse data with physics, in meshfree inference on complicated geometries, and in giving a *differentiable* solution. That assessment, too, is part of the method's modern definition.
+
+## In context
+
+Structurally this node declares two `reuses` edges: on **automatic differentiation** (input-space autodiff is what turns an ordinary network into a physics-informed one — it is the entire mechanism by which the residual exists) and on the **neural tangent kernel** (the leading diagnosis of PINN training failure is that entry's theory pointed at a physics loss). Within the group, the two siblings are the complementary strategies for the same differential equations: **operator learning** learns the solution map offline from data and amortizes it, while the PINN enforces the law online with no dataset; the two even hybridize (physics-informed DeepONets). Across the family, the *Symbolic Regression* sibling is the mirror image in knowledge: a PINN *encodes* the known law into training; symbolic regression *recovers* the law from data. The trust question — a physical solution whose error is unknown is only half a scientific result — is this family's standing `asks` on uncertainty quantification. Defining and diagnostic works in `_literature/` below: the NTK failure analysis (wang-2022-pinns-fail), the causality failure study (krishnapriyan-2021-characterizing), and the PINN-vs-FEM audit (grossmann-2024-pinns-vs-fem). The founding paper (raissi-2019-pinn), the field review (karniadakis-2021-physics), and the where-we-are survey (cuomo-2022-scientific-ml) are filed with the family and group libraries.
+
+## Further reading
+
+The diagnostic works are filed in `_literature/`: Wang, Yu and Perdikaris' *When and why PINNs fail to train: A neural tangent kernel perspective* (wang-2022-pinns-fail), the NTK analysis that explains the spectral-bias and loss-imbalance pathologies; Krishnapriyan and colleagues' *Characterizing possible failure modes in physics-informed neural networks* (krishnapriyan-2021-characterizing), the causality-failure study and its curriculum fix; and Grossmann and colleagues' *Can physics-informed neural networks beat the finite element method?* (grossmann-2024-pinns-vs-fem), the honest head-to-head audit against classical numerics. The founding paper (raissi-2019-pinn), the field review (karniadakis-2021-physics), and the where-we-are survey (cuomo-2022-scientific-ml) are filed with the family and group libraries.

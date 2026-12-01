@@ -1,0 +1,53 @@
+---
+id: approximate-bayesian-computation
+---
+# Approximate Bayesian Computation
+
+## What it is
+
+**Approximate Bayesian computation (ABC)** is the classical likelihood-free recipe: Bayesian inference for models you can simulate but cannot write a likelihood for, done by the most direct logic imaginable. To learn what parameters could have produced your observed data, just *try some*: draw a candidate from the prior, run the simulator, and keep the candidate if the synthetic data it produced resembles the observed data closely enough. Repeat many times; the kept candidates form a sample from an approximate posterior. No likelihood is ever evaluated — only the simulator is used — which is exactly what "approximate Bayesian computation" means: the *computation* is by simulation, the approximation is in the "resembles closely enough." ABC was born in population genetics, where genealogical models have no tractable likelihood, and it remains the reference method across genetics, epidemiology, ecology, and systems biology.
+
+## The idea
+
+The founding observation is that Bayes' rule can be restated as pure rejection. If synthetic data must *exactly* equal the observed data to be accepted, the accepted parameters are exact posterior samples: accepting $\theta$ when $\text{simulate}(\theta) = x_{\mathrm{obs}}$ weights each parameter exactly by its likelihood, because each successful simulation is a draw from $p(x \mid \theta)$ that happened to land on $x_{\mathrm{obs}}$. This is exact and utterly useless — for continuous data the acceptance probability is zero.
+
+So ABC relaxes "equal" to "close". Fix a distance between datasets and a tolerance $\epsilon > 0$; accept anything within $\epsilon$. Now the sampler works — but the posterior it samples is *not* yours: it is the posterior conditioned on the event "the data lie within an $\epsilon$-ball of the observation," a different and coarser question. The tension that organizes the whole field is the **tolerance trade-off**: small $\epsilon$ approaches the true posterior at vanishing acceptance rates (computation explodes); large $\epsilon$ is cheap but answers a sloppy question. Everything else in classical ABC is machinery for escaping this squeeze — better distances, smarter proposals that stop guessing blindly from the prior, and above all **regression adjustment**, the trick of correcting accepted samples for the known offset between their simulated statistics and the observed ones.
+
+## Formally
+
+Let $\theta$ be the parameter vector with prior $p(\theta)$, let $x_{\mathrm{obs}}$ be the observed dataset, and let the simulator deliver $x \sim p(x \mid \theta)$ — an implicit likelihood, never evaluated (the parent node's setting). Following the likelihood-free literature, $x$ denotes a simulated dataset and $s$ a vector of summary statistics; the project's dataset notation $D = \{(x_i, y_i)\}_{i=1}^n$ corresponds to the special case where the simulator's output is such a set.
+
+**The rejection sampler.** Draw $\theta^{(i)} \sim p(\theta)$; simulate $x^{(i)} \sim p(\cdot \mid \theta^{(i)})$; accept $\theta^{(i)}$ if $d(s(x^{(i)}), s(x_{\mathrm{obs}})) \le \epsilon$, where $s(\cdot)$ reduces a dataset to summary statistics and $d$ is a distance. Accepted draws are i.i.d. from
+
+$$
+p_{\epsilon}(\theta \mid x_{\mathrm{obs}}) \;\propto\; p(\theta)\, \Pr\big( d\big(s(x), s(x_{\mathrm{obs}})\big) \le \epsilon \,\big|\, \theta \big),
+$$
+
+the posterior under the *ABC likelihood* $\Pr(d \le \epsilon \mid \theta)$ — the probability that the simulator produces data that close, which converges to the true likelihood as $\epsilon \to 0$ (Pritchard and colleagues, 1999, ran exactly this on human Y-chromosome microsatellites). The sampler's acceptance rate decays like the $\epsilon$-ball volume — catastrophically in any dimension — which is why naive rejection only ever worked with the strongest summaries and generous tolerances.
+
+**Summary statistics.** Comparing raw datasets is hopeless, so everything passes through $s$. The catch: the ABC posterior is really $p(\theta \mid s(x_{\mathrm{obs}}))$ — exact only if $s$ is *sufficient* for $\theta$, and in complicated simulators exact sufficiency never holds. Choosing $s$ is thus the modeling act of the whole method: enough statistics to identify the parameters, few enough that the $\epsilon$-ball has mass (the curse of dimensionality is the binding constraint — acceptance rates die exponentially in the number of statistics). The standard compromise uses a moderate set of informative summaries (moments, quantiles, autocorrelations, domain knowledge), possibly compressed further by projection or weighting toward the directions the parameters actually move (partial least squares, or the classification-based distances of Gutmann and colleagues surveyed by Lintusaari and colleagues, 2017).
+
+**Regression adjustment.** Beaumont, Zhang and Balding (2002) supplied the escape from the tolerance trade-off. Accepted pairs $(\theta^{(i)}, s^{(i)})$ have simulated statistics scattered within the $\epsilon$-ball of $s_{\mathrm{obs}}$; the parameter values are correspondingly scattered around the parameters that "should" have produced $s_{\mathrm{obs}}$. Fit a local linear regression of parameters on statistics across the accepted cloud,
+
+$$
+\theta^{(i)} = \alpha + B\, \big(s^{(i)} - s_{\mathrm{obs}}\big) + \eta^{(i)},
+$$
+
+and *correct* each accepted draw to the observed point: $\theta^{(i)\,\ast} = \theta^{(i)} - B(s^{(i)} - s_{\mathrm{obs}})$. This removes the first-order slop induced by the finite tolerance, so a large $\epsilon$ can deliver the accuracy of a small one — order-of-magnitude efficiency gains. Blum (2010) generalized the correction (quadratic adjustments, nonparametric regression, transformations of the statistics that make the regression homoscedastic) and derived the asymptotic bias of the adjusted estimators, putting adjustment on a footing rather than a hunch.
+
+**Sampler upgrades.** Rejection squanders simulations on prior regions the data will reject; two borrowed engines fix this:
+
+- **ABC-MCMC** (Marjoram and colleagues, 2003): a Metropolis–Hastings chain whose acceptance ratio $\min\{1, p(\theta')p(\theta)^{-1} \cdot \mathbb{1}[d \le \epsilon]\}$ needs no likelihood — the indicator replaces it. Random-walk exploration concentrates simulations near the posterior; the price is the usual MCMC one (sticking near tolerance boundaries, mixing pathologies).
+- **ABC-SMC** (Sisson and colleagues' formulation; Toni and colleagues, 2009): an SMC sampler whose target sequence is a *schedule of shrinking tolerances* $\epsilon_1 > \epsilon_2 > \dots > \epsilon_K$. Each generation resamples the survivors of the previous tolerance and perturbs them, so the population tracks the posterior while $\epsilon$ falls — the sequential-Monte-Carlo machinery imported wholesale, and the practical default for hard problems.
+
+**Synthetic likelihood.** A parallel parametric move replaces the $\epsilon$-ball with a Gaussian model of the summaries: simulate $m$ replicates at $\theta$, estimate $\mu_\theta, \Sigma_\theta$ of $s \sim p(\cdot \mid \theta)$, and define $p_{\mathrm{syn}}(s_{\mathrm{obs}} \mid \theta) = \mathcal{N}(s_{\mathrm{obs}}; \mu_\theta, \Sigma_\theta)$ — then run any standard likelihood-based method on $p_{\mathrm{syn}}$ (Wood, 2010, built this for near-chaotic ecological dynamics where the raw-data likelihood is useless). Synthetic likelihood replaces the acceptance-knob bias with a moment-matching Gaussianity assumption, and the two families — rejection-style ABC and synthetic likelihood — bracket the classical toolbox.
+
+**What can go wrong.** Beyond the tolerance trade-off and the curse of dimensionality: the summaries may identify parameters well but *rank models badly* (model-choice ABC needs summaries informative about the discrimination, not the fit); the prior-proposal mismatch makes rejection costs explode for small data-discrepant priors; and the simulated and observed data may be so differently generated that "close" is meaningless — the misspecification problem that neural methods inherit in a subtler form (Frazier and colleagues' critique, surveyed in the handbooks below). ABC posteriors should always be reported with their $(s, d, \epsilon)$ choices: the approximation is defined by them.
+
+## In context
+
+This node is the classical child of the likelihood-free-inference grouping: rejection logic, explicit tolerance, hand-designed summaries — the era before learned density estimators. Its declared relations record where its machinery comes from: the samplers are borrowed wholesale from the MCMC branch (ABC-MCMC is Metropolis–Hastings with an indicator for a likelihood ratio) and from sequential Monte Carlo (ABC-SMC is an SMC sampler on a tolerance ladder), and everything it computes is still a posterior in the sense of the bayesian-inference family — Bayes' rule with a stand-in likelihood. Its own child-relation is recorded at the neural-simulation-based-inference node, which was born directly from ABC's failure modes: the $\epsilon$-ball, the summary-statistics curse, and the cost of rejection are precisely what amortized conditional density estimation replaces — a lineage the benchmark of Lueckmann and colleagues (2021, filed there) makes quantitative. On the applied side, the method's home disciplines — population genetics (Beaumont's survey, 2010), epidemiology, ecology (Csilléry and colleagues, 2010), systems biology — are where its software ecosystems (the `abc` and `pyabc` packages) and its review literature (Marin, Pudlo, Robert and Ryder, 2012; the Sisson–Fan–Beaumont handbook, 2018; Lintusaari and colleagues, 2017) live.
+
+## Further reading
+
+The population-genetics origin (Pritchard and colleagues 1999), the regression-adjustment breakthrough (Beaumont, Zhang and Balding 2002), likelihood-free MCMC (Marjoram and colleagues 2003), ABC-SMC for dynamical systems (Toni and colleagues 2009), the nonparametric theory of adjustment (Blum 2010), the synthetic likelihood (Wood 2010), and the survey literature (Csilléry 2010; Marin 2012; Lintusaari 2017; the Sisson–Fan–Beaumont handbook 2018) all live in `_literature/`. Rubin's 1984 rejection sampler — the conceptual ancestor, showing that conditioning on acceptance *is* Bayesian — is filed with the posterior-predictive-checks library.

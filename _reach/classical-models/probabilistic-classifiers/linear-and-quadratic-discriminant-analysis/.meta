@@ -1,0 +1,78 @@
+---
+id: linear-and-quadratic-discriminant-analysis
+---
+# Linear and Quadratic Discriminant Analysis
+
+## What it is
+
+Discriminant analysis is the oldest classifier in machine learning: model each class's data cloud as a Gaussian bell in feature space, then assign every new point to the class whose bell makes it most plausible, weighted by how common that class is. **Linear discriminant analysis (LDA)** assumes all class bells have the same shape and orientation — one shared covariance — and the result is geometry at its cleanest: the decision boundaries between classes are straight lines (planes), and each point is classified essentially by which class center it lies closest to, measured in a distance that accounts for how the data spreads. **Quadratic discriminant analysis (QDA)** lets every class have its own bell shape, and the boundaries become curved — quadratic surfaces that can wrap around elongated or differently oriented clusters. Born in R. A. Fisher's 1936 iris-measurement study and C. R. Rao's 1948 work on multiple measurements, LDA/QDA is the Gaussian-generative twin of logistic regression: it computes class probabilities by modeling the classes and inverting Bayes' rule, and it can be solved by arithmetic on the data's means and covariances — no iterative optimization at all.
+
+## The idea
+
+Suppose the training points of each class form a single, roughly elliptical cloud — the shape a multivariate Gaussian draws. Then the natural statistical model of the world is: nature picks a class $c$ with some probability, then draws a feature vector $x$ from that class's Gaussian. That is a *generative* story — it explains how the data arises — and Bayes' rule runs it backwards to answer the classification question: given $x$, which class most likely produced it? Plugging in the observed class frequencies, class means, and class covariances (each a one-line formula) yields the classifier. This "plug-in" strategy is exactly the one the naive-Bayes sibling uses; the difference is only the shape assumption — a full correlated Gaussian per class here, an independence-factorized product there. A special case shows how close the siblings are: restrict the Gaussian to a *diagonal* covariance (features uncorrelated) and QDA degenerates into Gaussian naive Bayes.
+
+Why two variants? With a **shared** covariance, every class bell is the same ellipsoid translated to a different center, and when comparing two classes' log-densities at the same point $x$, the quadratic part — the part that measures how $x$ sits inside the ellipsoid — is identical on both sides and cancels. What survives the cancellation is linear in $x$: boundaries are hyperplanes, and prediction reduces to "which class center is nearest, in the correlation-corrected Mahalanobis distance, plus a bonus for classes with higher prior probability." With **per-class** covariances nothing cancels: each class measures the point with its own ellipsoid ruler and its own volume correction (a tightly concentrated class should demand a closer approach than a diffuse one), and the boundary curves to accommodate shapes. The shared-covariance version has $d(d+1)/2$ covariance parameters in total; the per-class version needs that many *per class*, which is why QDA overfits when data is scarce — and why the modern practice of covariance shrinkage, regularizing the estimated bells toward better-conditioned shapes, is an inseparable part of the QDA story.
+
+## Formally
+
+**Setup.** As in the naive-Bayes sibling, write $\pi_c = \mathbb{P}(y = c)$ for the class priors (established subfield notation, not $3.14\dots$), and let $D = \{(x_i, y_i)\}_{i=1}^n$ with $x_i \in \mathbb{R}^d$, $y_i \in \{1, \dots, K\}$. The Gaussian generative model is
+
+$$y \sim \mathrm{Categorical}(\pi_1, \dots, \pi_K), \qquad x \mid y = c \;\sim\; \mathcal{N}(\mu_c, \Sigma_c),$$
+
+with class means $\mu_c \in \mathbb{R}^d$ and class covariance matrices $\Sigma_c \in \mathbb{R}^{d \times d}$. All parameters have closed-form maximum-likelihood estimates — this is the plug-in Bayes classifier of the parent family, with $\hat\pi_c = n_c/n$, $\hat\mu_c = \frac{1}{n_c}\sum_{y_i = c} x_i$ the class sample means, and either a shared pooled covariance $\hat\Sigma = \frac{1}{n}\sum_{i=1}^{n} (x_i - \hat\mu_{y_i})(x_i - \hat\mu_{y_i})^\top$ (LDA) or per-class sample covariances $\hat\Sigma_c$ (QDA).
+
+**The discriminant functions.** For an input $x$, the log of the Gaussian density of class $c$ at $x$ is $-\frac{d}{2}\log 2\pi - \frac{1}{2}\log|\Sigma_c| - \frac{1}{2}(x-\mu_c)^\top \Sigma_c^{-1} (x - \mu_c)$. Dropping the class-independent constant and adding the log prior gives the **discriminant function**
+
+$$
+\delta_c(x) \;=\; \log \pi_c \;-\; \tfrac{1}{2}\log|\Sigma_c| \;-\; \tfrac{1}{2}\,(x - \mu_c)^\top \Sigma_c^{-1} (x - \mu_c),
+$$
+
+and the **QDA rule** predicts $\hat{y}(x) = \arg\max_c \delta_c(x)$, with the full posterior recovered by the softmax $p(c \mid x) = e^{\delta_c(x)} \big/ \sum_{c'} e^{\delta_{c'}(x)}$ — this is where the classifier's probability output comes from. The three terms have exact meanings: $\log \pi_c$ favors common classes; $-\frac{1}{2}\log|\Sigma_c|$ penalizes diffuse classes (a volume correction — being 3 units from the center means much more in a tight cluster than in a spread-out one); and the last term is the squared **Mahalanobis distance** from $x$ to the class mean under that class's covariance — distance measured in units of how the class itself spreads.
+
+**LDA: the shared-covariance linear rule.** If $\Sigma_c = \Sigma$ for all $c$, the term $-\frac{1}{2}x^\top \Sigma^{-1} x$ appears in every $\delta_c$ and cancels in every comparison. Expanding what remains:
+
+$$
+\delta_c(x) \;=\; w_c^\top x + b_c,
+\qquad
+w_c = \Sigma^{-1} \mu_c,
+\qquad
+b_c = -\tfrac{1}{2}\, \mu_c^\top \Sigma^{-1} \mu_c + \log \pi_c,
+$$
+
+linear in $x$ — hence **linear** discriminant analysis. Every pairwise boundary $\{x : \delta_c(x) = \delta_{c'}(x)\}$ is a hyperplane $(w_c - w_{c'})^\top x + (b_c - b_{c'}) = 0$. With equal priors the rule says: assign $x$ to the class minimizing the Mahalanobis distance $(x-\mu_c)^\top \Sigma^{-1}(x-\mu_c)$ — nearest class center, measured with the correlation-corrected metric.
+
+**Fisher's criterion.** Fisher's 1936 derivation (filed with the classification node) needs no Gaussian assumption at all. For two classes, seek the single direction $w$ along which the projected class means, $w^\top\mu_1$ and $w^\top\mu_2$, are as far apart as possible relative to how much each class's projections scatter within itself. With the within-class scatter matrix $S_W = \sum_{c}\sum_{y_i = c} (x_i - \mu_c)(x_i - \mu_c)^\top$ and between-class scatter $S_B = (\mu_1 - \mu_2)(\mu_1 - \mu_2)^\top$, maximize the Rayleigh quotient
+
+$$
+J(w) \;=\; \frac{w^\top S_B\, w}{w^\top S_W\, w}
+\quad\Longrightarrow\quad
+w \;\propto\; S_W^{-1} (\mu_1 - \mu_2),
+$$
+
+which is exactly the LDA direction. Fisher's separation criterion is thus the inductive content; the Gaussian model is one derivation of it — and the resulting direction, $w \propto \Sigma^{-1}(\mu_1 - \mu_2)$, is the same Mahalanobis whitening that defines the Bayes rule.
+
+**LDA as supervised dimension reduction.** For $K$ classes, the $K$ score vectors $\{w_c\}$ cannot be linearly independent — they satisfy one affine relation, because the posteriors sum to one — and all comparisons involve only differences $w_c - w_{c'}$. Consequently the classifier depends on $x$ solely through its projection onto the **discriminant subspace** spanned by $\Sigma^{-1}(\mu_1 - \mu_K), \dots, \Sigma^{-1}(\mu_{K-1} - \mu_K)$: a subspace of dimension at most $K - 1$, learned from the labels. This is LDA's second life: before classification, a supervised projection of high-dimensional data to a handful of discriminant coordinates — the ancestor of every "learn a low-dimensional embedding with the labels" idea in the field.
+
+**The least-squares connection.** LDA is what ordinary least-squares regression computes when the labels are one-hot coded. Encode each label as the indicator target $t_i \in \{0,1\}^K$ (a 1 in position $y_i$), and fit the multivariate linear model $\hat{t}(x) = W^\top x + v$ by least squares, minimizing $\sum_i \|t_i - \hat{t}(x_i)\|^2$. Then: the span of the fitted class-slope vectors (the columns of $W$, equivalently the differences between them) coincides with the LDA discriminant subspace above, and classifying a new point by the *nearest* fitted target vector — the least-squares classification rule — produces the same separating hyperplanes as LDA. Classification by regression, a folk method older than the theorem that explains it, is LDA in disguise.
+
+**The logistic-regression connection.** For two classes with shared covariance, the log posterior odds is exactly a linear function of $x$:
+
+$$
+\log \frac{p(c{=}1 \mid x)}{p(c{=}2 \mid x)}
+\;=\;
+\underbrace{\log \tfrac{\pi_1}{\pi_2} - \tfrac{1}{2}\bigl(\mu_1^\top\Sigma^{-1}\mu_1 - \mu_2^\top\Sigma^{-1}\mu_2\bigr)}_{\text{intercept}}
+\;+\;
+\underbrace{\Sigma^{-1}(\mu_1 - \mu_2)}_{w}{}^{\!\top} x,
+$$
+
+which is precisely the model of **logistic regression** — same hypothesis space, reached by a different route. The connection is broader than the Gaussian case: if the class conditionals belong to *any* exponential family, $p(x \mid c) = h(x)\exp\!\bigl(\eta_c^\top T(x) - A(\eta_c)\bigr)$ with a common carrier $h$ and class-dependent natural parameters $\eta_c$, then the log-odds is $(\eta_1 - \eta_2)^\top T(x) + \text{const}$ — linear in the sufficient statistics $T(x)$. The two classifiers differ only in *fitting*: LDA maximizes the joint likelihood (generative — it also models how the inputs are distributed), logistic regression maximizes the conditional likelihood (discriminative — it ignores the input marginal). Efron's classic analysis quantified the trade: when the Gaussian model is true, LDA is the more statistically efficient estimator — logistic regression can require substantially more data to reach the same accuracy — but logistic regression stays consistent under families of non-Gaussian inputs where the generative model is wrong. The same generative-versus-discriminative crossover, with naive Bayes in the generative seat, is analyzed in the naive-Bayes sibling.
+
+**Shrinkage for QDA.** QDA's Achilles heel is the number of covariance parameters: $d(d+1)/2$ per class, so with $n_c$ training points in a class, the sample covariance $\hat\Sigma_c$ is singular as soon as $d \geq n_c$, and even well before that its eigenvalues are badly biased — sample variances in high dimension are systematically spread, making the estimated ellipsoids needle-shaped in noise directions (the curse of dimensionality striking the *estimate* rather than the geometry). The repair is to shrink the covariance toward a simpler, better-conditioned target. **Friedman's regularized discriminant analysis (RDA)** introduces two cross-validated parameters: blend each class covariance toward the pooled one, $\hat\Sigma_c^{(\alpha)} = (1-\alpha)\hat\Sigma_c + \alpha\hat\Sigma$, and then shrink that toward a scaled identity, $\hat\Sigma_c^{(\alpha,\gamma)} = (1-\gamma)\hat\Sigma_c^{(\alpha)} + \gamma\,\tfrac{\mathrm{tr}(\hat\Sigma_c^{(\alpha)})}{d}\, I$ — a two-parameter path running from QDA through LDA down to the spherical metric. **Bensmail and Celeux** achieved the same family by shrinking the *eigenvalues* of the class covariance toward their mean while keeping its eigenvectors, with the variant chosen by cross-validated likelihood. **Ledoit and Wolf** removed the cross-validation: they derived, for the target $m I$ with $m = \mathrm{tr}(\hat\Sigma)/d$, the shrinkage intensity $\lambda$ minimizing the expected squared Frobenius error $\mathbb{E}\,\|\tilde\Sigma - \Sigma\|_F^2$ — and showed its optimal value has a consistent closed-form estimate from the data. Their estimator is well-conditioned whenever $d/n$ is not small, and it is what modern implementations reach for by default (scikit-learn's `shrinkage='auto'`). In the extreme $d \gg n$ regime of gene-expression data, **Dudoit, Fridlyand and Speed** found that the most shrunken variants — diagonal-covariance LDA, i.e. Gaussian naive Bayes with a common diagonal, and its nearest-centroid cousin — beat far more flexible methods on tumor classification, and **Guo, Hastie and Tibshirani** added shrunken-centroids regularization to make RDA scale to thousands of features.
+
+## In context
+
+Discriminant analysis is the Gaussian instantiation of the parent family's plug-in Bayes scheme, and the parent's relations to Bayesian updating and maximum-likelihood estimation flow through this node in closed form: prior times likelihood, inverted, with every parameter a one-line MLE. Its geometry is Mahalanobis distance — the discriminant scores are Mahalanobis distances to class means plus prior and volume corrections, and Fisher's direction is the Mahalanobis whitening of the mean difference — so the distances-and-similarities node is its natural foundation. The least-squares equivalence ties it to the linear-models family, and the log-odds calculation makes logistic regression its discriminative twin; Efron's efficiency comparison and the naive-Bayes sample-size story are the two classic quantifications of that generative/discriminative divide. Seen from the latent-variable side, QDA is exactly the known-label case of a Gaussian mixture model: per-class Gaussians with priors are a mixture, and when labels are missing the same classifier is recovered by the EM algorithm — the supervised rule here is the seed of the unsupervised one there. The shrinkage literature connects it outward to covariance estimation in the high-dimensional regime, the setting where the classical formula quietly stops working. Historically, Fisher's iris discriminant is the founding document of supervised classification itself; Rao's 1948 analysis of anthropometric measurements introduced the quadratic rule; and McLachlan's monograph is the standard synthesis of the whole statistical lineage.
+
+## Further reading
+
+The defining works live in `_literature/`: Rao's 1948 utilization of multiple measurements (the quadratic rule), Efron's efficiency comparison against logistic regression, Friedman's regularized discriminant analysis, Bensmail and Celeux's eigenvalue-decomposition regularization, Ledoit and Wolf's well-conditioned covariance estimator, McLachlan's *Discriminant Analysis and Statistical Pattern Recognition* (the standard monograph), and the gene-expression studies of Dudoit and colleagues and Guo and colleagues for the $d \gg n$ regime. Fisher's founding 1936 paper is filed with the classification node; the standard textbook treatments — Bishop (2006), Murphy (2012, 2022), Hastie, Tibshirani and Friedman (2009) — are filed with the probabilistic-ML and classical-models families.

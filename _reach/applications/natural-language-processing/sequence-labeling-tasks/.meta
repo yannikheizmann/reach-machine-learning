@@ -1,0 +1,52 @@
+---
+id: sequence-labeling-tasks
+---
+# Sequence Labeling: NER and POS
+
+## What it is
+
+Sequence labeling is the task of assigning one label to *every token* of an input: tag each word with its part of speech (noun, verb, adjective — POS tagging), mark each word as inside, outside, or beginning of a person/organization/location/entity name (named entity recognition, NER), or bracket the noun phrases (chunking). It is the workhorse task of applied NLP — the layer that turns raw text into lightly structured text that pipelines (information extraction, retrieval, dialogue slots) consume — and it is the task where the field learned the hard lesson this node's mathematics is built around: tokens are not independent, so the *label sequence* itself must be modeled, not just each label in isolation.
+
+## The idea
+
+A first attempt treats each token as an independent classification problem: given a window of words around position $t$, predict the tag. This works tolerably for POS (where local evidence is strong) and badly for NER, because entity tags have strong sequential structure — an inside-name tag (I-PER) is only legal after a beginning tag (B-PER) or another inside tag; "University of California" contains no local evidence that "of" belongs to the entity, but the surrounding labels force it. The fix is to score *whole label sequences*: give the model, on top of per-token evidence, a bonus/penalty for every tag-to-tag transition, and find the best-scoring labeling of the sentence with dynamic programming. That transition-scored sequence model is exactly a linear-chain conditional random field (CRF — its full story lives in the probabilistic-ml family), and the modern architecture is a sandwich: a neural encoder (BiLSTM, now a pretrained Transformer) computes rich per-token evidence, a CRF layer on top scores label transitions, and Viterbi decoding reads off the best path. Historically the stack beneath changed three times — hidden Markov models (the state is a *generative* label sequence), feature-engineered CRFs (hand-designed gazetteers, prefixes, capitalization), then BiLSTM-CRF (the network learns the features; the CRF survives), and finally fine-tuned encoders that mostly dispense with the CRF — but the sequence-level model never stopped mattering where boundaries are hard.
+
+Evaluation carries the field's most instructive subtlety, worth stating precisely: **NER is scored on spans, not tokens** (next section).
+
+## Formally
+
+Let $x = x_{1:T}$ be a token sequence (as produced by the tokenization node; for word-level tasks the tokens are words) and $y = y_{1:T}$ a tag sequence with $y_t$ from a tag set $\mathcal{Y}$.
+
+**The BIO encoding.** For entity types $\mathcal{E}$, the tag set is $\mathcal{Y} = \{O\} \cup \{B\text{-}e, I\text{-}e : e \in \mathcal{E}\}$ — outside, begin-of-entity, inside-entity — of size $2|\mathcal{E}| + 1$ (the chunking original used B/I/O over phrase types; encodings differ on edge cases, e.g. whether an I tag may follow O). A predicted entity is a maximal run $B\text{-}e\ (I\text{-}e)^*$, i.e. a triple (type, start, end).
+
+**Per-token objective.** A neural encoder — BiLSTM states $h_t$, or a fine-tuned Transformer's contextual states — emits logits $z_t \in \mathbb{R}^{|\mathcal{Y}|}$ and the *independent-classifier* baseline trains per-token cross-entropy
+
+$$
+\mathcal{L}(\theta) \;=\; -\sum_{t=1}^{T} \log \frac{\exp\!\big(z_{t}[y_t]\big)}{\sum_{y' \in \mathcal{Y}} \exp\!\big(z_{t}[y']\big)} .
+$$
+
+**CRF layer and sequence decoding.** The CRF layer adds transition scores $A \in \mathbb{R}^{|\mathcal{Y}| \times |\mathcal{Y}|}$ (trainable; $A[i,j]$ is the score of following tag $j$ by tag $i$) and defines a probability over whole labelings,
+
+$$
+p(y \mid x) \;=\; \frac{1}{Z(x)} \exp\!\Big( \sum_{t=1}^{T} \big( z_t[y_t] + A[y_t, y_{t-1}] \big) \Big),
+$$
+
+trained by maximum-likelihood cross-entropy over whole labelings (the partition function $Z(x)$ is computed by the forward recursion — the CRF node's matrix-product form). Decoding replaces per-token argmax with the **Viterbi algorithm**: the best labeling $y^* = \arg\max_y \sum_t (z_t[y_t] + A[y_t, y_{t-1}])$ is found by the max-product dynamic program in $O(T |\mathcal{Y}|^2)$, storing back-pointers per (position, tag) — the same recursion as HMM Viterbi with neural emissions. This is what forbids illegal transitions at prediction time even when token evidence is locally ambiguous.
+
+**Span-based evaluation (the NER subtlety).** A system is credited only for an entity whose predicted triple (type, start, end) *exactly* matches the gold annotation. With $\mathrm{TP}$ exact matches:
+
+$$
+P = \frac{|\mathrm{TP}|}{|\text{predicted spans}|}, \qquad R = \frac{|\mathrm{TP}|}{|\text{gold spans}|}, \qquad F_1 = \frac{2PR}{P + R}.
+$$
+
+The subtlety: there is **no partial credit**. A prediction off by one token — right type, wrong boundary, or right span, wrong type — scores zero, so the metric is dramatically more conservative than per-token accuracy, and a system can be excellent at finding entities yet mediocre at delimiting them. Consequences worth internalizing: token-level accuracies in the high 90s can coexist with mediocre entity-level $F_1$; small boundary fixes produce discontinuous jumps in the score; and early NER results reported token accuracy and looked far better than they were — the CoNLL-2003 shared task (the field's standard benchmark, from which the $F_1$ convention descends) locked in exact-match span scoring. Ratinov and Roth's design analysis (filed below) is the canonical audit of these pitfalls (boundary errors, consistency of annotation, why IOB1 lost to IOB2).
+
+**Where the numbers went.** POS tagging crossed useful-accuracy thresholds early (Penn Treebank taggers reached the ~97% inter-annotator ceiling around 2000 — the task is considered effectively solved); CoNLL-2003 NER went from high-70s $F_1$ (feature-engineered CRFs) through high-80s (BiLSTM-CRF era, e.g. Lample's neural architecture, filed with the CRF node) to ~92–93 (fine-tuned encoders) — a benchmark whose remaining gap is substantially annotation inconsistency rather than model failure, which is what "saturation" honestly means here.
+
+## In context
+
+This node is the structured-prediction idea at its smallest span: the output has just enough internal structure (chain dependencies among tags) that independent classification provably wastes information, which is why the CRF — the discriminative chain model whose general theory lives in the probabilistic-ml family, with HMM ancestry recorded by the declared edge — survived every architecture change beneath it. Its inputs are the token streams of the tokenization node; its outputs feed the information-extraction node directly (NER is IE's first stage) and dialogue systems (slot filling is labeling with a schema). The neural encoders it reuses (@lstm originally, @bert fine-tuning now) are the same machinery as the rest of the family. The tagset and dataset history — Penn Treebank for POS, CoNLL-2003 for NER — is filed below with the canonical design critiques; the modern evaluation conversation (what to do when the benchmark is harder than the remaining model errors) is the practice family's subject.
+
+## Further reading
+
+The defining works live in `_literature/`: the Penn Treebank, the chunking origin of BIO, the CoNLL-2003 task, Ratinov and Roth's design-challenge audit, and the neural sequence-labeling systems that ended the feature-engineering era.

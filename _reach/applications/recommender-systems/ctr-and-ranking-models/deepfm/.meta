@@ -1,0 +1,169 @@
+---
+id: deepfm
+---
+# DeepFM and Factorization Machines
+
+## What it is
+
+Factorization machines (FM) are the answer to CTR prediction's
+central dilemma: the signal lives in interactions between
+features, but with billions of sparse categorical values you
+cannot estimate a separate weight for every pair. FM borrows
+collaborative filtering's trick — give every feature value a
+small embedding vector, and let every pairwise interaction be
+the inner product of two embeddings — turning an impossible
+$O(\text{values}^2)$ parameter count into a feasible linear one.
+DeepFM is the neural consolidation of the idea: an FM (the
+memorizing second-order part) and a deep MLP (the generalizing
+high-order part) share the same embeddings and are trained
+jointly, so one model gets both.
+
+## The idea
+
+The ancestry is worth spelling out. A linear model on one-hot
+categorical features sees each feature value in isolation — it
+can learn "category=comedy is good" but not "comedy × sunday-
+afternoon is good, horror × sunday-afternoon is bad". The
+classical fix was to hand-craft *cross features* — explicit
+conjunctions with their own weights — which works but explodes
+with feature count and never generalizes to crosses never
+observed. FM's move, exactly parallel to matrix factorization
+moving from per-cell parameters to latent vectors: represent each
+feature value $v$ by a vector, and let the weight of any pair be
+their dot product. Pairs never seen together still have a
+well-estimated weight, because each side has been learned from
+its other co-occurrences. Matrix factorization is the special
+case of FM with exactly two fields, user and item — the
+declared edge records this lineage.
+
+DeepFM then resolves a tension the pure FM leaves open: FM's
+interactions are pairwise and *explicit*; a deep network's are
+high-order and *implicit* (buried in nonlinearities), which is
+more expressive but needs the embeddings trained jointly to
+avoid exactly the hand-tuning that embeddings were supposed to
+replace. Sharing embeddings between the FM layer and the deep
+tower gets both orders of interaction from one input
+representation, with no manual feature engineering anywhere.
+
+## Formally
+
+**Factorization machines.** An input impression is a sparse
+feature vector $x \in \mathbb{R}^n$ (concatenated one-hot field
+blocks: user block, item block, context blocks). Each coordinate
+$i$ (in practice each field-value) carries a weight $w_i$ and an
+embedding $v_i \in \mathbb{R}^k$. The FM score of order two is
+
+$$
+\hat y(x) \;=\;
+w_0 \;+\; \sum_{i=1}^{n} w_i\, x_i
+\;+\; \sum_{i=1}^{n}\sum_{j=i+1}^{n}
+\langle v_i, v_j\rangle\, x_i x_j .
+$$
+
+The interaction term looks quadratic in $n$, but the identity
+
+$$
+\sum_{i=1}^{n}\sum_{j=i+1}^{n} \langle v_i, v_j\rangle\, x_i x_j
+\;=\;
+\tfrac12 \sum_{f=1}^{k}
+\Bigl[
+\Bigl(\sum_{i=1}^{n} v_{i,f}\, x_i\Bigr)^{2}
+- \sum_{i=1}^{n} v_{i,f}^2\, x_i^2
+\Bigr]
+$$
+
+computes it in $O(k n)$ from two passes over the nonzeros. For
+binary $x$ (the CTR case) the regression-style loss is logistic:
+
+$$
+\mathcal{L}(\theta) \;=\;
+\sum_{(x, y) \in D}
+-\log \sigma\bigl(\hat y(x)\bigr)^{y}
+      \bigl(1 - \sigma(\hat y(x))\bigr)^{1-y} ,
+$$
+
+with $y \in \{0,1\}$ the click label — logistic regression whose
+weight matrix for pairs is constrained to rank-$k$ form
+$V V^{\!\top}$. This is precisely why FM generalizes across
+pairs, and also its ceiling: all interactions pass through a
+single $k$-dimensional bottleneck per feature value.
+
+**Field-aware FM.** The most-cited refinement (Juan and
+colleagues, below) gives each feature value a *separate*
+embedding per field, so the interaction of feature $i$ with a
+feature in field $f$ uses $v_{i,f}$ rather than a shared $v_i$:
+$\hat y(x) = w_0 + \sum_i w_i x_i +
+\sum_i \sum_j \langle v_{i,\,f_j}, v_{j,\,f_i}\rangle x_i x_j$.
+Expressiveness rises; so does parameter count and overfitting
+risk — it won RecSys 2016's CTR cup, but the shared-embedding
+variants dominate production.
+
+**DeepFM.** Guo and colleagues' model feeds the same $d$-
+dimensional field embeddings into two parallel structures:
+
+$$
+y_{\text{FM}} = \text{FM}(x) \ \ \text{(as above, second order)},
+\qquad
+y_{\text{deep}} = h^{\!\top} a_L,
+$$
+
+where the deep path is an MLP over the concatenated embeddings,
+$a_{\ell+1} = \varphi(W_\ell a_\ell + b_\ell)$, $\ell = 0 \dots
+L$, with $a_0 = [v_1; \dots; v_m]$ the stacked field vectors,
+$\varphi$ an activation such as ReLU, and $W_\ell, b_\ell$ the
+weight/bias parameters of the encyclopedia's standard notation.
+Both paths add into one sigmoid,
+
+$$
+P(\text{click} \mid x) \;=\;
+\sigma\bigl(y_{\text{FM}}(x) + y_{\text{deep}}(x)\bigr),
+$$
+
+and *all* parameters — embeddings, FM weights, MLP — train
+jointly by backpropagation on the logistic loss. The design
+constraint that makes this DeepFM rather than an arbitrary
+ensemble: **no** pre-training and **no** separate feature
+engineering; the shared embeddings are the entire input
+representation for both interaction orders.
+
+**The successor generation.** xDeepFM (Lian and colleagues,
+below) replaces the deep tower with a *compressed interaction
+network*: layer $\ell+1$ computes explicit vector-wise feature
+crosses
+$m_{\ell+1}[f] = \sum_{i,j} W_{ij}^{(\ell,f)}\,
+\bigl(m_\ell[i] \odot x_0[j]\bigr)$
+where $x_0$ is the raw embedding layer and $\odot$ the
+elementwise product — explicit, bounded-order, but
+embedding-wise rather than scalar-wise interactions, keeping
+FM's explicitness at higher orders without the pairwise-only
+ceiling. Field-aware, higher-order, and cross-network variants
+of this template constitute the modern CTR-model literature.
+
+## In context
+
+Within the family this node is one of the two neural-era CTR
+architectures; its sibling is the wide-and-deep line, and the
+declared same-family edge records how the two are routinely
+compared under identical benchmarks — DeepFM's pitch against
+Wide & Deep is exactly that it needs no cross-feature
+engineering for the wide part. Its upstream parent supplies the
+GBDT+LR baseline it had to beat; its ancestry runs back through
+matrix factorization (reuses: FM *is* MF generalized from two
+fields to all of them, and pure FM on the two-field input is
+literally a matrix-factorization model of the interaction
+matrix); and its downstream is the ranking stage of the
+two-stage architecture, where such models score retrieved
+candidates. In the wider encyclopedia, the FM trick is the
+low-rank prior applied to a weight *tensor* of interactions —
+the same idea that powers the embedding lookups of the
+neural-networks family, arrived at from the statistics side
+rather than the representation-learning side.
+
+## Further reading
+
+The defining works live in `_literature/`: Rendle's *Factorization
+Machines* (rendle-2010-fm), the founding paper; Juan and
+colleagues' field-aware FM (juan-2016-ffm), the RecSys 2016
+refinement; Guo and colleagues' *DeepFM* (guo-2017-deepfm); and
+Lian and colleagues' *xDeepFM* (lian-2018-xdeepfm), the
+higher-order explicit-interaction successor.

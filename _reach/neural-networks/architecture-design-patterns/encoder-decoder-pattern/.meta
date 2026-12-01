@@ -1,0 +1,73 @@
+---
+id: encoder-decoder-pattern
+---
+# Encoder-Decoder Architectures
+
+## What it is
+
+An encoder–decoder architecture is a neural network split into two cooperating halves. The **encoder** reads the input and compresses it into an internal summary — a fixed-size vector of numbers called the latent representation or bottleneck. The **decoder** then reads that summary and generates the output from it. This one arrangement powers machine translation (a French sentence in, an English sentence out), image segmentation (an image in, a pixel map out), speech recognition (audio in, text out), and generative models that first compress data and then learn to synthesize it. Whenever a model must transform one structured object into another, this is the pattern it most likely uses.
+
+## The idea
+
+Think of a translator working from a document they may not keep. They read the source text, distill it into mental notes — meaning, tone, intent — and then write the translation *from the notes alone*. The notes are the bottleneck: they cannot contain every word of the source, only what matters for the task. That compression is not a flaw but the design's whole point. Forcing all relevant information through a narrow channel obliges the encoder to *understand* rather than merely copy, and it gives the whole system a clean interface: the decoder never sees the raw input, only the encoder's summary.
+
+Why split at all? Because reading and writing are different skills. The encoder must aggregate over an input of arbitrary length or size into one fixed-size summary; the decoder must run the other way, expanding a small summary into an output of the required shape, one piece at a time for sequences. Two specialized modules, trained end to end, divide the labor.
+
+## Formally
+
+Let $D = \{(x_i, y_i)\}_{i=1}^n$ be a dataset of input–output pairs. An encoder–decoder model is a composition of two parametrized functions,
+
+$$
+f_\theta = d_\phi \circ e_\psi, \qquad \theta = (\psi, \phi),
+$$
+
+where the encoder $e_\psi$ maps the input $x$ to a latent representation
+
+$$
+z = e_\psi(x) \in \mathbb{R}^{d},
+$$
+
+and the decoder $d_\phi$ maps $z$ to the prediction $\hat{y} = d_\phi(z)$. (We write the bottleneck as $z$, following the information-bottleneck literature — a deliberate, stated departure from the project's table, where $z$ denotes a pre-activation; nothing here uses $z$ as a pre-activation.)
+
+**The sequence-to-sequence instantiation.** For an input sequence $x_{1:T}$ the encoder is typically a recurrent network: it maintains a state $h_t$, updated at each input position,
+
+$$
+h_t = \tanh\!\left(W_h h_{t-1} + W_x x_t + b\right), \qquad z = h_T,
+$$
+
+with weights $W_h, W_x$ and bias $b$. The final state $z$ is the summary of the whole sequence. The decoder generates the output sequence $y_{1:T'}$ autoregressively: it starts from $z$ and, at each step, consumes the token it just produced,
+
+$$
+s_t = \tanh\!\left(W_s s_{t-1} + W_y y_{t-1} + U z + b\right),
+\qquad
+P(y_t \mid y_{<t}, x) = \mathrm{softmax}\!\left(W_{\text{out}} s_t + b_{\text{out}}\right),
+$$
+
+so that the model factorizes the conditional distribution as
+
+$$
+P(y_{1:T'} \mid x) = \prod_{t=1}^{T'} P(y_t \mid y_{<t}, z).
+$$
+
+Training maximizes the log-likelihood of the target sequence — equivalently minimizes the loss $\mathcal{L}(\theta) = -\sum_i \log P(y_i \mid x_i)$ — with the decoder fed the *true* prefix during training (teacher forcing) and its own predictions during inference. Any mechanism can fill the two roles: the equations above use recurrence, but the original transformer (Vaswani et al., 2017) fills the same encoder–decoder frame with attention, and ConvS2S (Gehring et al., 2017) with convolutions. For dense outputs such as images, the decoder instead upsamples $z$ spatially until it matches the output resolution.
+
+**The bottleneck as an information constraint.** The heart of the pattern is that $z$ is a single point in a fixed $d$-dimensional space, whatever the input's length or size. The encoder is therefore solving a compression problem: $z$ must act as an (approximately) *sufficient statistic* of $x$ for predicting $y$. Formally, the data processing inequality bounds what survives the bottleneck: since $z$ is computed from $x$ and $\hat{y}$ from $z$, no information about the target can appear downstream of the bottleneck that was not passed through it,
+
+$$
+I(X; Y) \;\ge\; I(Z; Y),
+$$
+
+where $I(\cdot\,;\cdot)$ is mutual information. Whatever the encoder discards, the decoder can never recover. The dimension $d$ sets a capacity trade-off:
+
+- **$d$ too small:** the bottleneck is lossy — relevant information is discarded, and no decoder size can compensate. The earliest systematic study (Cho et al., 2014) showed translation quality degrading as source sentences exceeded the length seen in training, precisely the regime where a fixed-size $z$ cannot stretch further.
+- **$d$ too large:** information flows freely, but the compression pressure that forces abstraction disappears, and the encoder degenerates toward passing raw detail.
+
+Two refinements make the constraint explicit. The **variational autoencoder** replaces the deterministic $z$ with a stochastic latent $z \sim q_\psi(\,\cdot \mid x)$ and regularizes the bottleneck with an information-theoretic penalty (its home: @variational-autoencoders). And **attention relaxes the interface**: instead of a single vector, the decoder reads the *set* of all encoder states, retrieving what it needs when it needs it (Bahdanau et al., 2015; its home: @attention-mechanism). The U-Net answers the same concern for images with skip connections that bypass the bottleneck entirely, restoring fine spatial detail to the decoder (its home: @u-net).
+
+## In context
+
+The pattern's instances span the whole encyclopedia: the sequence-to-sequence RNN that made it famous (@seq2seq-rnns), the autoencoder in its pure form — decoder trained to reconstruct its own input (@the-autoencoder), the variational and denoising descendants (@variational-autoencoders, @denoising-autoencoders), the U-Net for dense pixel-level prediction (@u-net, within @dense-prediction-networks), the original encoder–decoder transformer and its three-way topology split into encoder-only, decoder-only, and encoder–decoder branches (@the-transformer, @encoder-and-decoder-families), speech recognition systems such as Whisper (Radford et al., 2023), and the diffusion models whose noise-predicting networks borrow the U-Net shape (@diffusion-models). Modern large language models are the pattern's most consequential amendment: @the-gpt-lineage shows that when input and output live in the same space, one stack can serve both roles — the decoder-only branch drops the encoder and reads its own text, folding the two halves back into one. Its sibling patterns under @architecture-design-patterns — @backbone-and-head and @weight-sharing-and-tying — describe what typically happens *inside* each half.
+
+## Further reading
+
+The defining works live in `_literature/`.

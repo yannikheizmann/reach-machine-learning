@@ -1,0 +1,53 @@
+---
+id: beam-search-decoding
+---
+# Beam Search
+
+## What it is
+
+Beam search is the classical decoding strategy for generating text (or any sequence) from a probabilistic model. Instead of committing immediately to the single most probable next token — greedy decoding, which cannot undo a mistake — beam search keeps $B$ competing partial generations ("beams") alive at every step, extends each of them in every direction, and retains the $B$ best-scoring continuations. It is a principled approximation to finding the single most probable sequence the model can produce, at a cost that scales linearly rather than exponentially with length. It entered neural text generation wholesale from statistical machine translation and speech recognition, where it is still the default — and it became one of the most instructive "failures" in the field when open-ended generation revealed that the most probable text is not the best text.
+
+## The idea
+
+What a trained model offers at each step is a probability for *every* next token, so the full space of generations is a tree with branching factor $|V|$ and depth $T$: finding the single highest-probability complete sequence — the exact search — costs on the order of $|V|^T$, hopeless for any real vocabulary and length. Greedy decoding ($B=1$) is the opposite extreme: always take the locally best token. It is fast but blind — one early locally-attractive choice that leads to a dead end corrupts everything after it, because there is never a second candidate to fall back on.
+
+Beam search lives between the extremes. Keep $B$ partial hypotheses. At each step, extend every hypothesis with every vocabulary token, score each extension by its probability accumulated so far, and keep only the $B$ best. Small $B$ behaves like greedy search; large $B$ approaches exact search; $B$ around 4–10 is the decades-long practical sweet spot. The heuristic is sound because language's probability mass is concentrated: good continuations of good prefixes dominate the extension table, so pruning the rest loses little.
+
+Two refinements make it usable. First, a **length penalty**: raw scores are sums of log-probabilities, which shrink monotonically as tokens are appended, so unnormalized beam search is biased toward short outputs; dividing the score by $|y|^\alpha$ with $\alpha \in [0,1]$ trades the bias away ($\alpha = 0$ recovers the raw sum, $\alpha = 1$ the average per-token log-likelihood). Second, **diversity variants** discourage the beams from collapsing into near-duplicates of one another — diverse beam search (vijayakumar-2016-diversebeam, this node's `_literature/`) clusters beams and enforces spread across clusters.
+
+The instructive failure: for translation, "highest probability" and "best output" coincide well enough that beam search remains the standard. For open-ended generation — story, dialogue, essay — the most probable continuation is bland, repetitive, and loops: high-probability text hugs the mode of the distribution, and natural language does not live at the mode. This is the likelihood trap, quantified by Holtzman and colleagues (holtzman-2020-nucleus, filed in the family `_literature/`) and analyzed theoretically by Meister and colleagues (meister-2020-beamsearch, this node's `_literature/`): the probability mass of *all* acceptable texts is collectively large but individually spread across an astronomical number of low-probability sequences, while the single highest-probability sequence is an outlier that no human would write. The remedy in the sibling node: for open-ended text, stop maximizing likelihood and sample instead.
+
+## Formally
+
+Let $f_\theta(\,\cdot \mid x_{<t})$ be the model's next-token distribution over vocabulary $V$, and let a partial generation be a token sequence $y = (y_1, \ldots, y_L)$. Its unnormalized score is the cumulative log-likelihood under the model, given the prompt $x$:
+
+$$
+s(y) \;=\; \sum_{t=1}^{L} \log f_\theta(y_t \mid x, y_{<t}).
+$$
+
+**The algorithm.** Maintain a set $\mathcal{B}$ of at most $B$ hypotheses, initialized with the empty continuation. At each step:
+
+1. **Extend.** Form all candidates $\{(y, w) : y \in \mathcal{B},\; w \in V\}$ — each hypothesis paired with every possible next token.
+2. **Score.** For each candidate $yw$, add the new term: $s(yw) = s(y) + \log f_\theta(w \mid x, y)$.
+3. **Select.** Keep the $B$ candidates with highest score, breaking ties consistently; mark any hypothesis that emits the end token as complete and remove it from further extension.
+4. **Stop** when $B$ complete hypotheses are collected (or a maximum length is hit) and return the complete hypothesis with the best score.
+
+The cost per step is $B \cdot |V|$ scoring operations plus a selection over $B \cdot |V|$ candidates — the sort operation dominates in practice, giving overall cost on the order of $T \cdot B \cdot |V| \log(B|V|)$, linear in length where exact search is exponential.
+
+**Relation to exact search.** The sequence maximizing $s(y)$ over all $y \in V^T$ is the model's *mode*; finding it exactly is intractable (and for autoregressive models the related problem of computing the mode is NP-hard in general). Greedy search is the $B=1$ special case — the mode of a per-step greedy path, not of the sequence distribution — and beam search interpolates toward the true mode as $B \to |V|^T$. Beam search is *not* guaranteed to find the mode even at moderate $B$: pruning is greedy over prefixes, so a low-probability prefix with a very high-probability future is discarded early and never recovered.
+
+**Length normalization.** Since each additional token adds a log-probability $\log f_\theta \le 0$, longer hypotheses are mechanically penalized under $s(\cdot)$. The standard fix scores a completed hypothesis of length $L$ by
+
+$$
+\tilde{s}(y) \;=\; \frac{s(y)}{L^{\alpha}}, \qquad \alpha \in [0, 1],
+$$
+
+with $\alpha$ tuned per task: the raw sum ($\alpha=0$) favors short outputs, the plain average ($\alpha=1$) is length-neutral, and intermediate values (used in the large-scale translation systems, e.g. GNMT, wu-2016-gnmt, filed with the seq2seq RNN node of the neural-networks family) were tuned on held-out BLEU.
+
+## In context
+
+This node is the deterministic half of the *Decoding Strategies* group; its stochastic counterpart (*Temperature, top-k, and top-p*) is where open-ended generation went after the likelihood trap was documented. The strategy itself **reuses** the machinery of *Statistical Machine Translation*: beam decoding with length penalties entered neural generation directly from the SMT phrase-decoder toolbox, where the same pruning-under-a-fluency-model problem had been solved decades earlier — and SMT's own node records the debt flowing the other way, to the n-gram language model that scored its hypotheses. The node's stories meet the *N-gram Language Models* ancestor at the same place: a beam search is only as good as the conditional distribution it searches, wherever that distribution comes from. Within this family, the lesson this node exports is structural: the training objective (*Next-Token Prediction*) is maximized by text that the model can generate but no human wants to read, which is precisely why decoding is a *choice* and why the alignment branches of this family exist — the model's own preferences, raw, are not the target.
+
+## Further reading
+
+The likelihood-trap reference (holtzman-2020-nucleus) is filed in the family `_literature/`. This node's own `_literature/` holds the beam-search-specific works: the "If beam search is the answer, what was the question?" analysis, which recasts beam search's behavior as a decision-theoretic search and explains its MT/open-ended split (meister-2020-beamsearch), and the diverse-beam-search extension (vijayakumar-2016-diversebeam).

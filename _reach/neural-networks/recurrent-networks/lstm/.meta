@@ -1,0 +1,158 @@
+---
+id: lstm
+---
+# LSTM
+
+## What it is
+
+The Long Short-Term Memory network (LSTM) is a recurrent network
+whose repeating unit is a *gated cell* rather than a single tanh
+step. A strip of memory — the cell state — runs through the whole
+sequence, and three learned gates decide at every step what to
+write into it, what to erase from it, and what to expose of it.
+This construction was designed to solve exactly one problem: the
+vanishing gradient of the plain recurrence, which made ordinary
+recurrent networks unable to learn dependencies spanning more
+than a few steps. It worked so well that from roughly 2013 to
+2017 the LSTM was the default architecture of speech
+recognition, machine translation, handwriting recognition, and
+language modeling.
+
+## The idea
+
+Backpropagation Through Time taught the field a hard lesson: the
+gradient that should teach step 5 about step 500 gets multiplied
+by a Jacobian at every intermediate step, and those products
+shrink to nothing. Hochreiter analyzed this in 1991, and he and
+Schmidhuber turned the analysis into an architecture in their
+1997 paper *Long Short-Term Memory*: if the multiplicative
+pathology is the problem, build a path with **no multiplication
+by a squashing function at all**. The cell state travels along
+the sequence almost untouched — added to, subtracted from, but
+never filtered through a weight matrix plus nonlinearity at each
+step. Along this path the error flows back through hundreds of
+steps without being attenuated; Hochreiter called this the
+**constant error carousel**. Around this protected lane, gates —
+small learned sigmoid switches — regulate the traffic: what to
+store, what to delete, what to reveal. A gate is not a hard
+switch but a per-dimension dial between 0 (block) and 1 (let
+through), and because the dials are learned end to end, the
+network learns *when* to remember and *when* to forget, per
+memory slot, per step.
+
+## Formally
+
+At step $t$ the cell receives the input $x_t \in \mathbb{R}^d$
+and the previous hidden state $h_{t-1} \in \mathbb{R}^m$, and
+carries forward the cell state $c_{t-1} \in \mathbb{R}^m$. The
+notation of the LSTM literature is kept here (gates $f, i, o$,
+state $c$, hidden state $h$ — a stated departure from the
+project's generic $z$/$a$ symbols). Write $[h_{t-1}; x_t]$ for
+the concatenation of the two vectors. With parameter matrices
+$W_\cdot \in \mathbb{R}^{m \times (m+d)}$ (one per gate and one
+for the candidate), biases $b_\cdot \in \mathbb{R}^m$, the
+elementwise logistic sigmoid $\sigma$, and $\odot$ the
+elementwise product, the cell computes:
+
+$$
+\begin{aligned}
+f_t &= \sigma(W_f [h_{t-1}; x_t] + b_f) && \text{forget gate}, \\
+i_t &= \sigma(W_i [h_{t-1}; x_t] + b_i) && \text{input gate}, \\
+\tilde{c}_t &= \tanh(W_c [h_{t-1}; x_t] + b_c) && \text{candidate memory}, \\
+o_t &= \sigma(W_o [h_{t-1}; x_t] + b_o) && \text{output gate},
+\end{aligned}
+$$
+
+and then updates the two carried quantities:
+
+$$
+\begin{aligned}
+c_t &= f_t \odot c_{t-1} + i_t \odot \tilde{c}_t, \\
+h_t &= o_t \odot \tanh(c_t).
+\end{aligned}
+$$
+
+Each rule has a reading. The **candidate** $\tilde c_t$ is what
+the input stream proposes to remember now. The **input gate**
+$i_t$ decides how much of that proposal to actually write. The
+**forget gate** $f_t$ decides how much of the old content
+$c_{t-1}$ survives. The **output gate** $o_t$ decides how much of
+the (bounded) cell content is exposed as the working hidden
+state $h_t$ — the cell can keep remembering something without
+showing it, which is what separates $c_t$ from $h_t$.
+
+**Why gradients survive: the constant error carousel.**
+Differentiate the cell update along the cell state:
+
+$$
+\frac{\partial c_t}{\partial c_{t-1}}
+= \mathrm{diag}(f_t) \;+\; \frac{\partial i_t}{\partial c_{t-1}} \odot \tilde c_t \;+\; i_t \odot \frac{\partial \tilde c_t}{\partial c_{t-1}} \;+\; \frac{\partial f_t}{\partial c_{t-1}} \odot c_{t-1}.
+$$
+
+The last three terms flow through the gates' own dependencies on
+$h_{t-1}$, which itself depends on $c_{t-1}$ via
+$h_{t-1} = o_{t-1} \odot \tanh(c_{t-1})$ — these are the
+"coupled" contributions. But the first term is the carousel:
+when $f_t \approx 1$ (and the coupled terms are small — the
+architecture's bias initialization encourages exactly this), the
+step is approximately the identity map,
+
+$$
+\frac{\partial c_t}{\partial c_{t-1}} \approx I,
+$$
+
+and across $t - k$ steps
+$\partial c_t / \partial c_k \approx \prod_{j=k+1}^{t} f_j$ — a
+product of *learned* quantities with no forced shrinking. This
+is the precise contrast with the vanilla recurrence, where every
+factor carries a $\tanh'$ that is strictly below one almost
+everywhere. The original 1997 cell had input and output gates
+only; the forget gate — the one that makes the product
+*controllable in both directions* — was added by Gers,
+Schmidhuber and Cummins in 2000 (who also introduced peephole
+connections, the direct cell-to-gate links, in related work).
+Its practical value is underscored by a bias trick most
+implementations use: initialize $b_f$ to a positive value so
+cells start as identity-like memories and only later learn to
+forget.
+
+**Training.** An LSTM is trained by exactly the BPTT machinery
+of this family: unroll the cell across the sequence, sum the
+losses, backpropagate. The gate structure changes nothing about
+the algorithm — only the Jacobians along the cell-state lane.
+LSTMs still explode occasionally on some tasks, and are still
+trained with gradient clipping; and Zaremba, Sutskever and
+Vinyals showed in 2014 that dropout regularizes deep LSTM
+stacks when applied only to the non-recurrent connections —
+the input and output transformations, never the state-to-state
+links, which would destroy the carousel.
+Empirically, the LSTM's success carried the whole recurrent
+program: Graves's handwriting and sequence-generation results
+demonstrated long-span memory in practice, and Sak and
+colleagues at Google showed in 2014 that LSTM acoustic models
+matched the then-dominant deep feedforward systems at a
+fraction of the parameters. Greff and colleagues' systematic
+*Search Space Odyssey* study later found that most of the LSTM's
+power comes from the forget gate and the output activation,
+and that the dozens of proposed variants — including the GRU —
+perform comparably without beating it consistently.
+
+## In context
+
+The LSTM is the direct answer to the vanishing-gradient problem
+that the BPTT analysis makes precise: it keeps the recurrence
+but rewires the state-to-state derivative so the Jacobian
+product no longer collapses. Within this family it is the pivot
+— the vanilla RNN's successor, the GRU's parent design, and
+the standard building block stacked into the bidirectional and
+encoder–decoder systems. Its period of dominance ended with the
+transformer, which trains far faster in parallel; but the cell
+survives wherever memory must run step by step — streaming
+speech, on-device recognition, and control — because a single
+LSTM cell carries a state of constant size from step to step,
+the one thing attention-based models cannot do without
+remembering the whole past explicitly.
+
+## Further reading
+
+The defining works live in `_literature/`.

@@ -1,0 +1,51 @@
+---
+id: t5
+---
+# T5
+
+## What it is
+
+T5 — the **T**ext-to-**T**ext **T**ransfer **T**ransformer, Raffel et al., 2020 — is the encoder-decoder Transformer that turned every natural-language task into the same format: *text in, text out*, and then used that uniform format to run the most systematic audit the field had seen of how pretraining for language should actually be done. Where BERT asked "can bidirectional pretraining beat the benchmarks?", T5 asked "which *combination* of objective, corpus, architecture, scale, and fine-tuning recipe is actually best?" — comparing each intervention one at a time under a fixed compute budget, then combining the winners into a state-of-the-art model. It is the founding proof that the encoder-decoder topology, pretrained as a generative denoiser, can be a universalist: translation, question answering, summarization, and classification all ride the same model. Its training corpus, C4, and its controlled-comparison methodology both outlived the model itself.
+
+## The idea
+
+By 2019, transfer learning in NLP was a zoo of incomparable choices: BERT masked single tokens on an encoder, GPT predicted next tokens on a decoder, RoBERTa retrained BERT longer, and each paper varied a dozen things at once — so nobody knew *what* was actually responsible for the gains. Raffel et al.'s response was methodological. First, a **unifying frame**: every task is cast as text→text. Translation is `translate English to German: <input> → <output>`; classification is `sst2 sentence: <sentence> → <sentiment word>`; QA, summarization, entailment likewise. One model interface for everything — no task heads, no per-task architectures — so that a single set of metrics (and a single training procedure) covers the entire design space.
+
+Second, an **audit discipline**: hold everything fixed, vary exactly one design choice — the pretraining objective, or the corpus, or the model size, or the fine-tuning method — with the *same computational budget* per comparison, and record which intervention moves the score. This scaling-intervention discipline is the paper's deepest legacy: it converts architecture debates from anecdote into controlled experiment. (Kaplan et al.'s contemporaneous scaling-law program, filed at @scaling-laws, made the budget axis itself the object of study; T5's fixed-budget comparisons were the natural complement.)
+
+Third, a **generative pretraining objective**: *span corruption*. Instead of blanking 15% of single tokens like BERT, T5 blanks contiguous *spans* of text and replaces each with a numbered sentinel token (`<extra_id_0>`, `<extra_id_1>`, …); the model's target is the dropped text, restored span by span with the sentinels echoed back. This is BERT's cloze idea rebuilt for a *decoder*: the target is generated autoregressively, so the same pretraining also teaches generation, and the model must infer *how much* is missing, not just *what*.
+
+The name "transfer" is the point of the whole exercise: every finding is a statement about what a pretrained model hands to its fine-tuned descendants, measured across dozens of downstream tasks.
+
+## Formally
+
+*Notation follows @the-transformer: $X \in \mathbb{R}^{n \times d}$ stacks $n$ token vectors; $f_\theta$ is the model.*
+
+**Architecture.** T5 is the original two-stack encoder-decoder topology — bidirectional self-attention in the encoder, causally masked self-attention plus cross-attention to the encoder output in the decoder — trained and inferred as a conditional language model: given input text $x$, the output $y = (y_1, \dots, y_m)$ is modeled as
+$$p_\theta(y \mid x) \;=\; \prod_{t=1}^{m} p_\theta\bigl(y_t \,\big|\, y_{<t},\, x\bigr).$$
+The released sizes scale the same block: Small/Base/Large/3B/11B, with the base at 220M parameters. The paper's architectural comparison — encoder-only, decoder-only, and encoder-decoder trained on matched budgets — came out in favor of encoder-decoder *in its pretrain-then-fine-tune regime*, though notably an encoder could substitute for the decoder after pretraining with only a small gap.
+
+**Span corruption objective.** Given a token sequence $x$, sample a set of non-overlapping spans $S_1, \dots, S_K$ covering approximately a 15% corruption rate, with mean span length around three tokens. Build the corrupted input $\tilde{x}$ by replacing $S_k$ with the sentinel $\langle\text{extra\_id}\_{k}\rangle$ in order of appearance, and define the target
+$$y \;=\; \langle\text{extra\_id}\_0\rangle\, S_1\, \langle\text{extra\_id}\_1\rangle\, S_2 \,\dots\, \langle\text{extra\_id}\_{K-1}\rangle\, S_K\, \langle\text{extra\_id}\_K\rangle,$$
+i.e. each dropped span, in order, bracketed by the same sentinels. The pretraining loss is token-level cross-entropy on the target under the autoregressive factorization above:
+$$\mathcal{L}(\theta) \;=\; -\,\sum_{t=1}^{m} \log p_\theta\bigl(y_t \,\big|\, y_{<t},\, \tilde{x}\bigr).$$
+Sentinels are the mechanism that let a *generative* model do *fill-in-the-blank*: the numbered blanks tell the decoder where each answer goes and how many answers there are.
+
+**The audited interventions.** Each was varied in isolation, roughly at fixed budget:
+
+- *Objective*: among autoregressive language modeling, prefix LM (causal but with the input visible), BERT-style masked LM, span corruption, and sentence deshuffling, the masked-family objectives won and deshuffling was decisively worst; span corruption edged out plain masking with shorter targets. BERT's per-token 15% rule was carried over as the corruption rate.
+- *Corpus*: C4 — the **C**olossal **C**lean **C**rawled **C**orpus, $\approx$750GB of English Common Crawl filtered by heuristics (language detection, length, punctuation, "dirty words", deduplication by line). The comparison also probed size vs. diversity, domain focus, and pretraining on task-specific corpora.
+- *Scale*: from Small to 11B under matched training budgets — larger models won, and combining all winning choices at the largest scale ("everything at 11B, trained on a trillion tokens") set the then state of the art across summarization, QA, classification, and closed-book QA.
+- *Fine-tuning approach*: per-task fine-tuning, multitask fine-tuning, and adapters — with the study feeding the later instruction-tuning program: T5 checkpoints became the substrate of T0-style prompted multitask training and Flan-T5 (its home is @instruction-tuning).
+
+Pretraining mixed a small fraction of supervised tasks into the unsupervised stream (multi-task pretraining), and the released models were fine-tuned per task with the recipes the audit selected.
+
+## In context
+
+T5 is the second child of the three-topologies grouping: it demonstrates the encoder-decoder branch at full generality, against BERT's encoder-only branch here and the GPT family's decoder-only branch (@the-gpt-lineage). Its span corruption generalizes the sibling BERT's masked objective; its architecture-vs-objective study and Wang et al.'s later BigScience comparison (filed at the parent node) bracket the field's central debate, and reached complementary verdicts — Raffel et al. found encoder-decoder best in the fine-tuning regime, the BigScience study found causal decoder-only best for zero-shot generalization after pure pretraining, which is the regime that came to define LLMs.
+
+Three lines of descent matter. The **corpus line**: C4 became a standard pretraining ingredient — and Dodge et al.'s (2021) documentation study of it became a landmark of data accountability, showing that the "cleaning" silently discarded dialects, minority voices, and much more, and that the heuristics had leaked structure downstream; the data-curation consequences live at @web-corpora-and-curation. The **objective line**: mT5 (Xue et al., 2021) ported the recipe to 101 languages, and UL2 (Tay et al., 2023) collapsed the objective zoo — span corruption, prefix LM, full LM — into a single mixture-of-denoisers, with T5's own objective as one component; the general objective taxonomy lives at @pretraining-objectives. The **unification line**: text→text as the universal interface prefigured prompting and instruction tuning — the format that decoder-only LLMs eventually made canonical — and T5 remained the preferred substrate for seq2seq applications (summarization, translation, code, speech) even after the decoder-only convergence, wherever input and output genuinely have different shapes.
+
+## Further reading
+
+The defining works live in `_literature/`: Raffel et al.'s T5 itself is filed at the family level; here are filed Dodge et al. (2021), the documentation study of C4; Xue et al.'s mT5 (2021), the multilingual port; and Tay et al.'s UL2 (2023), the objective-unifying successor.

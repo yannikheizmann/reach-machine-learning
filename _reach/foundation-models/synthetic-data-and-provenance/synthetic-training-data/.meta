@@ -1,0 +1,62 @@
+---
+id: synthetic-training-data
+---
+# Synthetic Training Data and Self-Instruct
+
+## What it is
+
+The deliberate use of a model's outputs as training data. Instead of (or alongside) human-written text, the corpus is produced by prompting a generative model — usually the model itself or a stronger one — with instructions, and keeping what it writes. The founding move was Self-Instruct (Wang and colleagues, 2022 — the paper is filed in the family `_literature/` as wang-2023-selfinstruct): a language model generates new instruction-following tasks, filters them for quality and novelty, answers them, and is retrained on its own best work. Its descendants define the technique's spread — Alpaca distilled 52K GPT-generated instructions into a fine-tuned LLaMA for a few hundred dollars; Orca trained on GPT-4's step-by-step explanation traces; Evol-Instruct (WizardLM) automatically *evolves* instructions toward higher complexity; phi-1 built a small but superb coding model largely on GPT-3.5-generated "textbook-quality" data; TinyStories generated a whole corpus of toddler-simple stories. The one-sentence version: **when labels are the bottleneck, a model can write its own curriculum — and if the teacher is stronger than the student, that curriculum is competence transfer, not just filler.**
+
+## The idea
+
+Three regimes cover the practice, and the distinctions matter because their failure modes differ.
+
+**Augmentation** — synthetic examples enlarge an existing dataset where real data is thin. This is the classical data-augmentation idea (the practice family's account) carried out by a generative model instead of a fixed transform: instead of flipping the image, paraphrase the sentence, generate the rare scenario, populate the long tail. It helps exactly where coverage is the problem — rare events, corner cases, underrepresented languages and dialects — because a model asked for "ten more examples of this failure mode" produces them on demand, with no annotation budget.
+
+**Substitution** — a synthetic corpus stands in for real data entirely. TinyStories is the clean demonstration: GPT-3.5 and GPT-4 generated millions of short stories restricted to a 4-year-old's vocabulary, and models with *10 million parameters* trained on it spoke fluent, consistent English — a capability that web-scale natural corpora only bought at billions of parameters. The claim sharpened by phi-1: quality and organization of data, not raw quantity, buy capability, and synthetic data lets you choose the quality and the organization. The augmentation-versus-substitution distinction is also the collapse boundary: substitution closes the loop, augmentation with fresh real data keeps it open (the sibling Model Collapse node owns that analysis).
+
+**Distillation** — a strong teacher transfers competence to a cheap student through generated data. Alpaca and Orca are this: GPT-4 answers the prompts, the student imitates the answers, and the student acquires a fraction of the teacher's ability at a fraction of the cost. Self-generated data (Self-Instruct proper) is the bootstrap case where teacher and student start identical, and the loop works because *filtering* does the teaching: only generations that pass quality and diversity gates enter the corpus.
+
+The hygiene is not optional. Synthetic corpora need deduplication (generated data is blander than real data and repeats itself), decontamination (the teacher may have memorized the benchmark you will evaluate on — the contamination boundary owned by the pretraining family's deduplication-and-filtering node), and now provenance bookkeeping: a synthetic corpus inherits its teacher's licenses, biases and errors, and "which model made this, trained on what, under which terms" is becoming a standard field of a training dataset's datasheet.
+
+## Formally
+
+**Distillation objective.** Let $T$ be a teacher model (a departure from the notation table — the table's $f_\theta$ is the student), and let prompts $\{x_i\}_{i=1}^n$ be drawn from a task distribution. The student $f_\theta$ is trained to match the teacher's conditional next-token distribution on those prompts:
+
+$$
+\mathcal{L}(\theta)
+\;=\;
+-\sum_{i=1}^{n} \sum_{v \in V} p_T(v \mid c_i)\, \log f_\theta(v \mid c_i),
+$$
+
+where $V$ is the vocabulary and $c_i$ is the full teacher-generated response context for prompt $x_i$ (in practice, only the teacher's sampled token sequence is kept, which reduces this to ordinary supervised fine-tuning cross-entropy on machine-generated text — the compression family's knowledge distillation with temperature 1). Training on $\hat{y} = T(x)$ instead of human $y$ is the whole technique: the student's optimal fit is the teacher's behavior, not the world's.
+
+**The self-instruct loop.** Maintain a task pool $P_t$ seeded with 175 human-written tasks. At step $t$: draw a few tasks from $P_t$ as in-context examples, sample a new instruction $x_t \sim f_\theta(\cdot \mid \text{examples})$; accept it only if it passes a quality filter $q(x_t) = 1$ (well-formed, in English, not gibberish) and a *diversity* filter — its ROUGE-L similarity to the nearest existing task is below a threshold $\tau$; generate the response and input fields, then append $(x_t, T(x_t))$ to the pool. After ~52K accepted instances, fine-tune $f_\theta$ on them. The diversity filter is the loop's load-bearing part: without it the pool collapses to the model's favorite few instructions — a miniature of the model-collapse problem, solved here by nearest-neighbor rejection.
+
+**Rejection sampling (Orca / phi-style).** Where a correctness signal $R$ exists (unit tests for code, a verifier, a judge), generate $n$ candidates per prompt and keep only the best:
+
+$$
+\hat{y}_i \;=\; \arg\max_{1 \le j \le n}\; R\big(y^{(j)}_i\big),
+\qquad y^{(j)}_i \sim T(\cdot \mid x_i),
+\qquad \text{train on } (x_i, \hat{y}_i) \text{ only if } R(\hat{y}_i) \ge \tau_R,
+$$
+
+so the corpus carries the teacher's successes without its failures — the same best-of-$n$ machinery the reasoning-model branch uses at inference time, spent once on data instead.
+
+**Augmentation versus substitution, formally.** Training on real data $D_{\text{real}}$ with per-example weights $w$ is fitting the empirical measure $\tilde{p} = \sum_i w_i \delta_{x_i}$; mixing in synthetic data from a model $f_\theta$ fits
+
+$$
+\tilde{p}
+\;=\;
+\pi\, p_{\text{real}} \;+\; (1-\pi)\, f_\theta,
+$$
+
+a corpus mixture with synthetic fraction $1 - \pi$. Synthetic data helps exactly when $\tilde{p}$ is closer to the target distribution than $p_{\text{real}}$ alone — true for long-tail augmentation, true when the teacher is more capable than the student, and (by the model-collapse analysis) false when $\pi$ drops too low in a closed recursion with a teacher no better than the student.
+
+## In context
+
+This node is where the foundation-model branch meets the data side of the craft, and its declared edges record the two debts: it **reuses** the practice family's *data-augmentation* node — synthetic augmentation is that idea generalized from hand-designed label-preserving transforms to a generative model asked to produce on-distribution variants — and it **reuses** the pretraining family's *deduplication-and-filtering* node, whose MinHash/Bloom machinery and decontamination protocols define the contamination boundary any synthetic corpus must respect (the teacher's memorization of test sets is a silent channel from benchmark to corpus). The formal backbone of the distillation regime is the compression family's knowledge distillation; the instruction-following that self-instruct data produces is analyzed in the branch's instruction-tuning children (the data-quality-over-quantity sibling shows the same lesson learned on human data: less, better-curated data wins). Against its sibling **Model Collapse** — the declared `limits` edge pointing this way — the relation is precise rather than contradictory: one round of training on a *stronger* teacher's filtered outputs is distillation and helps; recursion without fresh data or filters is collapse. The provenance side of the group (licensing, do-not-train signals) applies to synthetic data with a twist: the corpus's provenance chain now runs through a model, so its license story is the teacher's training-terms story too.
+
+## Further reading
+
+The defining works live in `_literature/`: Taori and colleagues' *Stanford Alpaca* (taori-2023-alpaca), the demonstration that GPT-3.5-generated instructions fine-tune a small open model into an assistant for the cost of a dinner; Gunasekar and colleagues' *Textbooks Are All You Need* (gunasekar-2023-phi1), the phi-1 result that synthetic textbook-quality data buys coding ability at 1.3B parameters; Eldan and Li's *TinyStories* (eldan-2023-tinystories), the synthetic-corpus substitution that made tiny models fluent; Mukherjee and colleagues' *Orca* (mukherjee-2023-orca), progressive learning from GPT-4 explanation traces; and Xu and colleagues' *WizardLM* (xu-2024-wizardlm), Evol-Instruct's automatic instruction evolution. The founding Self-Instruct paper (wang-2023-selfinstruct) is filed in the foundation-models family library, where it serves the whole branch.

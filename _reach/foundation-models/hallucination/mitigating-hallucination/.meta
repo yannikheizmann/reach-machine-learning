@@ -1,0 +1,50 @@
+---
+id: mitigating-hallucination
+---
+# Mitigation
+
+## What it is
+
+This node is what one does about hallucination: the detectors that flag it (consistency checks, entailment checkers, the model asked to evaluate itself, probes reading its internal uncertainty), the training and architecture changes that reduce it (reinforcement learning against fabrication, retrieval grounding, abstention training), and the sobering state of measurement — hallucination scores on standard benchmarks correlate poorly with the error rates users actually experience in deployment.
+
+## The idea
+
+Every countermeasure exploits one of the causes. If hallucinated facts are *sampled inconsistently* (the causes node's sampling mechanics), then sample the model several times at temperature and compare: the truth is stable across samples, fabrications wobble. That is SelfCheckGPT (Manakul and colleagues, 2023) — fact-checking a black-box model with nothing but the model itself. If hallucinations are *grounding failures* — the answer is checked against nothing — then supply the grounding: retrieval-augmented generation conditions the answer on retrieved documents, and entailment models (NLI classifiers) check each generated sentence against those documents. If hallucination is *unexpressed uncertainty* (the calibration view), then estimate the uncertainty properly: semantic entropy (Farquhar and colleagues, 2024) samples many answers, clusters those that mean the same thing, and flags questions whose answers scatter across meanings; linear probes (Azaria and Mitchell, 2023) read the model's hidden states and find that a simple classifier there separates true from false statements better than the model's own outputs do — the model "knows" more than it says.
+
+On the training side the three moves mirror the three causes. **Reward honesty**: RLHF can penalize fabrication directly — WebGPT (Nakano and colleagues, 2021) trained a question-answering model with human feedback where raters rewarded answers that cited collected evidence, an early RLHF-against-fabrication. **Ground the inputs**: Shuster and colleagues (2021) showed conversation-level hallucination rates drop when a retrieval system supplies the facts the model should use. **Train abstention**: R-Tuning (Zhang and colleagues, 2024) identifies the intersection of what the model knows and what the training questions ask, and fine-tunes the model to refuse exactly the part outside that intersection — teaching "I don't know" as a first-class output.
+
+The evaluation honesty note: careful audits (Huang and colleagues' survey, 2025, at this subtree's root) find that scores on hallucination benchmarks transfer poorly to real deployment — a model that scores well on a static true/false QA suite still fabricates freely in open-ended chat, because the benchmark measures recognition of a fixed error distribution, not the behavior under the deployment distribution. FActScore (Min and colleagues, 2023) is the constructive response: decompose long generations into atomic facts and measure the percentage supported by a knowledge source — bringing the measurement closer to deployment-style, open-ended text. And a caution from the same literature: Huang and colleagues (2024) show that LLMs asked to *self-correct* their reasoning without external feedback mostly do not — self-evaluation helps detect errors; it does not reliably fix them.
+
+## Formally
+
+**Consistency-based detection (SelfCheckGPT).** For a response $R$ with sentences $r_1, \dots, r_m$, draw $N$ independent stochastic samples $S^{(1)}, \dots, S^{(N)} \sim p_\theta(\cdot \mid x)$ at temperature. For each sentence $r_i$, an NLI (natural language inference) model — a classifier returning entailment/neutral/contradiction for a (premise, hypothesis) pair — scores contradiction against each sample, and the sentence's hallucination score averages them:
+
+$$\mathcal{S}_{\mathrm{NLI}}(i) = \frac{1}{N} \sum_{n=1}^{N} \mathbb{P}\big(\text{contradict} \,\big|\, \text{premise} = S^{(n)},\; \text{hypothesis} = r_i\big).$$
+
+Variants replace the NLI model with BERTScore similarity, generated multiple-choice questions, or an LLM prompted with "Is the sentence supported by the context?". The passage score is the sentence average. The signal's source: a fact the model *knows* recurs across samples; a fact it is *inventing* appears in few or none — the model's own inconsistency betrays it.
+
+**Uncertainty probes and semantic entropy.** Probes exploit internal state: for hidden representation $h_t = f_\theta^{\text{hidden}}(x, y_{\le t})$, train a linear head $p(\text{error} \mid h_t) = \sigma(w^\top h_t)$ on labeled data; Azaria and Mitchell report such heads separating true from false claims with high accuracy — the representation encodes truthfulness the output does not reveal. Semantic entropy scores the *question* rather than the sentence: sample answers $y^{(1)}, \dots, y^{(M)}$, cluster them into meaning-classes $c$ by bidirectional entailment (two answers in one cluster iff each entails the other), estimate $p_c = \frac{1}{M}|\{m : y^{(m)} \in c\}|$, and compute cluster-level entropy
+
+$$H_{\text{sem}}(x) = -\sum_{c} p_c \log p_c.$$
+
+High $H_{\text{sem}}$ means the model's answers scatter across distinct meanings — the signature of what Farquhar and colleagues call a *confabulation* (wrong and arbitrary: it changes with the random seed), detectable with no labels and no task knowledge.
+
+**Grounding.** Retrieval turns generation into conditional generation: with retrieved documents $d(x)$, answer from $p_\theta(y \mid x, d(x))$ and check — by the same NLI machinery — that each sentence is entailed by $d(x)$. Abstention makes the model a *selective* predictor (the UQ family's node owns the general theory): given an uncertainty estimate $u(x, y)$ (a probe score, $H_{\text{sem}}$, or the model's own stated confidence), answer only if $u < \tau$:
+
+$$\hat{y} = \begin{cases} f_\theta(x) & u(x, f_\theta(x)) < \tau \\ \text{abstain} & \text{otherwise.}\end{cases}$$
+
+R-Tuning trains the abstain branch with data relabeled so that questions outside the model's pretraining knowledge carry the refusal answer, making the threshold behavior learned rather than imposed at deployment.
+
+**Honest measurement.** FActScore decomposes a long generation $y$ into atomic facts $\mathcal{A}_y = (a_1, \dots, a_k)$ (one piece of information each) and scores factual precision against a knowledge source $\mathcal{C}$ (e.g., Wikipedia):
+
+$$\mathrm{FActScore}(y) = \frac{1}{|\mathcal{A}_y|} \sum_{a \in \mathcal{A}_y} \mathbb{1}\big[a \text{ supported by } \mathcal{C}\big],$$
+
+aggregated over prompts and reported alongside the abstention rate — precision that a model can trivially inflate by refusing everything must be read jointly with coverage. The evaluation gap this measures is the field's standing problem: static benchmark error rates and open-ended deployment error rates are different quantities, and rankings on the first transfer weakly to the second.
+
+## In context
+
+This node *reuses* the **retrieval-augmented generation** recipe (grounding), the **uncertainty quantification** family's estimators (semantic entropy is a UQ method turned into a detector; probes likewise), the *selective prediction* node's abstention theory, and **RL for language models**' preference-training machinery (rewarding evidence-cited, non-fabricated answers is RLHF with a truth-focused reward). It is the practical half of the hallucination subtree — the *Causes and Taxonomy* sibling supplies the mechanisms each countermeasure exploits — and its measurement caveats feed the **evaluating LLMs** family directly.
+
+## Further reading
+
+The defining works live in `_literature/`: Manakul and colleagues' *SelfCheckGPT* (manakul-2023-selfcheckgpt), Farquhar and colleagues' *Detecting hallucinations in large language models using semantic entropy* (farquhar-2024-semantic-entropy), Azaria and Mitchell's *The Internal State of an LLM Knows When It's Lying* (azaria-2023-internal), Shuster and colleagues' *Retrieval Augmentation Reduces Hallucination in Conversation* (shuster-2021-retrieval), Zhang and colleagues' *R-Tuning* (zhang-2024-r-tuning), Min and colleagues' *FActScore* (min-2023-factscore), and Huang and colleagues' *Large Language Models Cannot Self-Correct Reasoning Yet* (huang-2024-selfcorrect). Nakano and colleagues' *WebGPT* (nakano-2021-webgpt) — the RLHF-against-fabrication showcase cited above — is filed with the alignment unit's RLHF node.

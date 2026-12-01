@@ -1,0 +1,75 @@
+---
+id: continuous-time-dynamic-graphs
+---
+# Continuous-Time Dynamic Graphs
+
+## What it is
+
+Strip the snapshots away and record reality the way it actually happens: as a log of timestamped events. User $u$ follows user $v$ at 14:03:07; the edge exists from that instant; a transaction clears; an edge is later deleted. A **continuous-time dynamic graph** (CTDG) is exactly this stream — a temporally ordered sequence of edge insertions and deletions, with timestamps drawn from a continuum, not from a calendar of observation times. There is no $g_2$, no $g_5$, no "the graph at month three" unless one chooses to build such a summary; the raw object is the event log. Models for this regime are the ones that never look away: they consume the stream in arrival order, maintain per-node state that is updated at event time, and must answer queries — *what is the state of node $u$ right now?* — at arbitrary moments in continuous time.
+
+## The idea
+
+Working at event granularity creates three problems that the snapshot regime never has to face.
+
+**First, time itself needs an encoding.** A timestamp is an arbitrary real number, and real numbers cannot be fed to a network the way a category or a pixel can — there is no embedding table for $\mathbb{R}$, and a raw scalar forces the model to extrapolate to instants it has never seen. The answer is the *functional* time encoding, a learned map $\phi$ from a time *difference* to a feature vector, with periodic components — the same move as a transformer's positional encoding, but for a continuous coordinate: Time2Vec (kazemi-2019-time2vec) proposed the periodic form outright, and TGAT (Xu et al., xu-2020-tgat) derived one from harmonic analysis via Bochner's theorem. Once $\phi$ exists, "how long ago was this edge formed?" becomes a feature the model can weigh.
+
+**Second, node states must be maintained online.** Re-running a GNN over the whole event history at every query is hopeless — the history is millions of events long and grows constantly. The stream regime instead keeps a running **memory** per node and **updates it when events happen**, then computes query-time embeddings from memory plus the current temporal neighborhood. This is the architecture that JODIE (Kumar, Zhang and Leskovec, kumar-2019-jodie) started — coupled recurrent networks tracking user and item trajectories — and that the Temporal Graph Networks framework of Rossi and colleagues (rossi-2020-tgn, filed at the family level) turned into the field's shared vocabulary: a memory module, a message function that says what an event implies, a memory updater that folds the message in with a gated update, and an embedding module that reads memory out at query time. The subtle, load-bearing trick is the **time-difference feature**: a node's memory is only written at its last event, so at any later moment it is *stale* by some amount $\Delta t$ — and the model is told exactly how stale, through $\phi(\Delta t)$, turning staleness into signal.
+
+**Third, evaluation must respect the arrow of time to a degree the snapshot world rarely enforced.** Splits are made *in time*, never by shuffling; and because new vertices keep arriving, every benchmark runs in two protocols — **transductive**, where all nodes appear during training, and **inductive**, where test interactions involve vertices training never saw. JODIE fixed this protocol; TGN and CAW-N adopted it.
+
+A fourth strand runs alongside as a mathematical relative rather than a competitor: **temporal point processes**. Where a GNN-based model predicts *which* interactions come next, a point process models the event stream's *intensity* — the instantaneous probability that the next event arrives — with the Hawkes process as the classical self-exciting case. The neural versions (the continuous-time LSTM of Mei and Eisner's neural Hawkes process, the transformer-driven THP of Zuo and colleagues) are the sequence-modeling take on event streams, and CAW-N (Wang et al., wang-2021-caw) is the explicit bridge: its causal anonymous walks act as motif-level excitation statistics in the spirit of a multivariate Hawkes intensity, while remaining a purely predictive, encoder-side construction.
+
+## Formally
+
+**Setup.** The data is an event stream $S = \bigl(e_k = (u_k, v_k, t_k, \pm)\bigr)_{k \geq 1}$ with endpoints $u_k, v_k$ from a vertex universe and nondecreasing timestamps $t_1 \le t_2 \le \cdots$; $+$ marks an edge insertion, $-$ a deletion. The graph at time $t$ is the accumulated net effect of all events with timestamp $< t$. Each event may carry features (the text of a message, the amount of a transaction). A model must produce, for any vertex $u$ and any query time $t$, an embedding $h_u(t)$ — a function of time, not a stored vector.
+
+**Temporal neighborhoods.** The time-aware analogue of a node's neighbor set is
+$$
+\mathcal{N}_t(u) = \bigl\{ (w, t_e) : \text{an insertion added } (u,w) \text{ at } t_e \le t \text{ and no deletion removed it before } t \bigr\},
+$$
+so each neighbor arrives stamped with the time its edge became active. Everything below aggregates over $\mathcal{N}_t(u)$ with those stamps.
+
+**Functional time encoding.** A time-encoding is a map $\phi : \mathbb{R}_{\ge 0} \to \mathbb{R}^{d}$ applied to *elapsed* time. Time2Vec's periodic construction defines, for a scalar $t$,
+$$
+\phi(t)_{2i} = \sin(\omega_i t + \varphi_i), \qquad \phi(t)_{2i+1} = \omega_i t + \varphi_i,
+$$
+with learnable frequencies $\omega_i$ and phases $\varphi_i$: alternating periodic and linear components, so the representation can express both cycles (daily, weekly) and trends. TGAT derives the same shape from Bochner's theorem: a continuous, shift-invariant kernel $k(\Delta t)$ (a similarity notion for time gaps) is positive definite exactly when it is the Fourier transform of a nonnegative measure, so sampling frequencies $\omega_1, \dots, \omega_{d/2}$ from that measure yields the feature map
+$$
+\phi(\Delta t) = \sqrt{\tfrac{2}{d}}\,\bigl[\cos(\omega_1 \Delta t),\, \sin(\omega_1 \Delta t),\, \dots,\, \cos(\omega_{d/2} \Delta t),\, \sin(\omega_{d/2} \Delta t)\bigr]^\top,
+$$
+whose inner products approximate $k(\Delta t)$ — a principled positional encoding for the continuous time axis, with $\omega_i$ learnable.
+
+**The TGAT layer.** For a query $(u, t)$, form one token per temporal neighbor $(w, t_e) \in \mathcal{N}_t(u)$ by appending the time encoding to the neighbor's (recursively computed) representation, $x_w = h_w(t_e) \,\|\, \phi(t - t_e)$, and one for $u$ itself, $x_u = h_u \,\|\, \phi(0)$, with $\|$ denoting concatenation and $h_u$ a static input feature at the first layer. A multi-head self-attention over these tokens — queries $W_q x$, keys $W_k x$, values $W_v x$, with $W_q, W_k, W_v$ learnable — produces $h_u(t)$ as $u$'s attended output. Stacking $L$ layers lets $u$ see neighbors of neighbors with correctly composed time stamps, and because the output is a function of $t$ and of the event log only, a vertex that never appeared in training is embedded the moment it has its first event: the architecture is inductive by construction.
+
+**The TGN module decomposition.** The Temporal Graph Networks framework (rossi-2020-tgn) factorizes every stream model into four modules:
+
+1. **Memory.** A state vector $s_u(t) \in \mathbb{R}^{m}$ per vertex, updated only when an event touches $u$; write $t_u$ for the time of $u$'s most recent update, so between updates $s_u$ is constant and increasingly stale.
+2. **Message function.** At an event $(u, v, t)$ with event features $e(t)$, two messages are produced,
+$$
+m_u(t) = \mathrm{msg}\bigl(s_u(t^-),\, s_v(t^-),\, \phi(\Delta t_{uv}),\, e(t)\bigr), \qquad m_v(t) = \mathrm{msg}\bigl(s_v(t^-),\, s_u(t^-),\, \phi(\Delta t_{vu}),\, e(t)\bigr),
+$$
+where $s_u(t^-)$ is the memory as it stood just before the event and $\phi(\Delta t_{uv})$ encodes how long each endpoint's memory had been idle — the time-difference features.
+3. **Memory update.** The messages are aggregated ($\bar{m}_u(t) = \mathrm{sum}$ or $\mathrm{mean}$ of the messages addressed to $u$ at $t$) and folded into memory with a gated recurrent update,
+$$
+s_u(t) = \mathrm{GRU}\bigl(s_u(t^-),\, \bar{m}_u(t)\bigr),
+$$
+the same update/forget-gate equations as in the snapshot regime, now running once per event instead of once per snapshot.
+4. **Embedding module.** At query time, the model does *not* read the raw memory: it computes
+$$
+h_u(t) = \mathrm{graphmodule}\bigl(\,[\,s_u(t) \,\|\, \phi(t - t_u)\,],\ \mathcal{N}_t(u)\,\bigr),
+$$
+typically a TGAT-style attention over the temporal neighborhood seeded with the time-stamped memory — the $\phi(t - t_u)$ term again announcing exactly how stale the memory is.
+
+Training runs the stream in order over batches of events, backpropagating the prediction loss of each batch; the memory carried across batches is processed causally but treated as a constant (gradients do not flow through the stored memory) — the TGN ablations show that removing this detach both explodes memory cost and, remarkably, hurts accuracy. Prior stream models drop out of this decomposition cleanly: JODIE's coupled RNNs are memory + GRU update with a learned projection into the future; TGAT is the embedding module alone (memoryless); the framework's ablation table is essentially the family tree.
+
+**The point-process line, in prose.** A temporal point process models a stream by its conditional intensity $\lambda(t)$, the instantaneous event rate given the history; the classical Hawkes process makes events self-exciting, $\lambda(t) = \mu + \sum_{t_i < t} \alpha\, k(t - t_i)$ with a triggering kernel $k$, so a burst of past events raises the future rate — the statistical formalization of "interactions beget interactions." The neural Hawkes process (mei-2017-neural-hawkes) lets a continuous-time LSTM drive a flexible $\lambda(t)$ instead of a fixed kernel; the Transformer Hawkes process (zuo-2020-thp) replaces the LSTM with self-attention over the event history, importing the transformer's long-range reach; the Graph Hawkes Neural Network (han-2020-ghnn) lifts the construction to multi-relational event types for temporal knowledge graphs. CAW-N (wang-2021-caw) makes the contact explicit on the encoder side: it samples temporal random walks that end at the queried interaction, *anonymizes* each walk by replacing vertex identities with relative hitting counts — the number of sampled walks in which the vertex appears at the same position — which makes the representation invariant to node identity and therefore inductive, and encodes the resulting walk sets with an MLP over pooled sequences rather than attention over a neighborhood. The walk statistics behave as learned, structure-aware excitation features in the spirit of the Hawkes intensity, and empirically CAW-N set the strongest inductive numbers of its generation.
+
+**Evaluation discipline.** The stream is split chronologically: train on events with $t \le \tau_{\mathrm{tr}}$, validate on $(\tau_{\mathrm{tr}}, \tau_{\mathrm{val}}]$, test on $(\tau_{\mathrm{val}}, \tau_{\mathrm{end}}]$ — never shuffling events across the boundary, since a model that has seen a future interaction is no longer predicting it. The canonical task is future-edge prediction: at each test event $(u, v, t)$, rank the true partner $v$ against sampled negative partners using embeddings computed from the strictly-earlier stream, scored by AUC, mean reciprocal rank, or hits@$k$ — link prediction's metric machinery under a stricter split. The two protocols, fixed by JODIE and used by TGN and CAW-N alike: **transductive**, where every vertex has appeared in training and the challenge is pure temporal generalization; **inductive**, where test interactions involve vertices unseen in training and the challenge is generalizing across *identity* — the property the memoryless and anonymized architectures (TGAT, CAW-N) hold most naturally, and the one per-node memory must earn by initializing new vertices from their events alone.
+
+## In context
+
+The node reuses `positional-encodings` from the neural-networks family: a functional time encoding is a positional encoding for a continuous coordinate, with Time2Vec's periodic components and TGAT's Bochner features both descending from the sinusoidal idea, and learnable frequencies in place of a fixed harmonic ladder. Its canonical task makes it *inform* `link-prediction` — future-edge prediction is that node's task with a chronological split, inheriting its negative-sampling caveats and ranking metrics. The sibling `snapshot-models` is the same world recorded coarsely: discretizing a stream into snapshots discards exactly the intra-window ordering and exact timings this node exploits, in exchange for reusing static GNNs wholesale (and any stream can be cut into snapshots, which is how several snapshot benchmarks were built). The node's architecture line runs from JODIE through TGAT to TGN — whose entry is filed at the family level alongside this branch's other anchors — with CAW-N as the walk-based rival; its statistical lineage runs through the Hawkes-process family, whose neural members are filed here. The transformer kinship is real but partial: TGAT's neighborhood attention is a transformer block over a time-stamped neighborhood, yet the memory module is deliberately recurrent — an unrolled GRU over the event stream — because attention over the entire history is exactly what streams cannot afford. Downstream, this is the modeling substrate of interaction prediction in production: recommendation sessions, payment-network fraud, and social-feed engagement are all continuous-time interaction streams under different names.
+
+## Further reading
+
+Seven defining works live in `_literature/`: TGAT (xu-2020-tgat), the ICLR 2020 paper that gave the field its temporal attention layer and Bochner time encoding; Time2Vec (kazemi-2019-time2vec), the model-agnostic periodic representation of time; JODIE (kumar-2019-jodie), the coupled-RNN trajectory model that fixed the datasets and the transductive/inductive protocol; CAW-N (wang-2021-caw), the causal-anonymous-walk encoder; the neural Hawkes process (mei-2017-neural-hawkes) and Transformer Hawkes process (zuo-2020-thp) for the intensity-modeling lineage; and the Graph Hawkes Neural Network (han-2020-ghnn) for its multi-relational lift. The unifying TGN framework (rossi-2020-tgn) is filed in the graph-learning family `_literature/`, together with the surveys collected at the parent `temporal-graphs` node.

@@ -1,0 +1,66 @@
+---
+id: conditional-random-fields
+---
+# Conditional Random Fields
+
+## What it is
+
+A conditional random field (CRF) is a discriminative sequence model: instead of modeling how both the words and their labels are generated together (as a hidden Markov model does), it directly models the probability of the label sequence *given* the observed sequence. A CRF is essentially a hidden Markov model turned inside out — a "conditional HMM" — and the payoff is freedom: with the generative story gone, the model can use any number of rich, overlapping features of the input without ever having to explain how the input itself was produced. Linear-chain CRFs were for a decade the standard model for sequence labeling in language: part-of-speech tagging, noun-phrase chunking, and named-entity recognition.
+
+## The idea
+
+An HMM labels a sequence by scoring $p(\text{labels}, \text{observations})$ jointly, and this creates two problems. First, *label bias*: models that normalize locally at each step (HMMs per state, and their partially conditional cousins like MEMMs) prefer states with few outgoing options — a state that can emit anything gets unfairly punished relative to a state with low entropy, because probabilities must sum to one at each local step, regardless of how well the observation actually matches downstream. Second, *wasted modeling*: an HMM must assign probability to every possible observation — it must be a competent model of English text just to label it — even though we only ever care about the labels. And its strictly generative factorization forbids features that look at the whole input at once (is the word capitalized? in a gazetteer? followed by a preposition?).
+
+The CRF, introduced by Lafferty, McCallum and Pereira (2001), keeps the chain structure over labels but moves the normalization: the model is $p(y \mid x)$, a single conditional distribution over entire labelings of the sequence, scored by a log-linear combination of arbitrary features of labels and observations. Because there is exactly one global normalization — the partition function over *all* labelings — there is no per-state competition and no label bias; and because the model never generates $x$, features may overlap, depend on the entire input, and be as numerous as feature engineering can make them.
+
+The price is computational: the partition function sums over exponentially many labelings. But the same dynamic programming that powers an HMM — the forward–backward recursion, in log-linear form — computes it and its gradients exactly, in $O(T N^2)$.
+
+## Formally
+
+Let $x_{1:T}$ be an observed sequence and $y_{1:T}$ a labeling with each $y_t$ from a set of $N$ labels; a *linear-chain* CRF is
+
+$$
+p(y_{1:T} \mid x_{1:T}) \;=\; \frac{1}{Z(x_{1:T})} \exp\!\Big( \sum_{t=1}^{T} \sum_{k} \theta_k \, f_k(y_{t-1}, y_t, x_{1:T}, t) \Big),
+$$
+
+with parameters $\theta \in \mathbb{R}^d$, feature functions $f_k$ that may inspect the entire observation sequence, and the partition function
+
+$$
+Z(x_{1:T}) \;=\; \sum_{y_{1:T}} \exp\!\Big( \sum_{t=1}^{T} \sum_{k} \theta_k \, f_k(y_{t-1}, y_t, x_{1:T}, t) \Big),
+$$
+
+a sum over all $N^T$ labelings of the sequence. This is a conditional Markov random field on the label chain: adjacent labels are directly connected, and every label can depend on all of $x$.
+
+**Forward–backward for the partition function.** Define position-dependent matrices over label pairs,
+
+$$
+M_t(i, j) \;=\; \exp\!\Big( \sum_k \theta_k f_k(y_{t-1}=i, y_t=j, x_{1:T}, t) \Big),
+$$
+
+with a dummy start label. Then the partition function is the total weight of all label paths — computable by the same dynamic programming as in an HMM:
+
+$$
+Z(x_{1:T}) \;=\; \mathbf{1}^{\!\top} M_1 M_2 \cdots M_T \, \mathbf{1},
+$$
+
+i.e. a forward recursion $\alpha_t = \alpha_{t-1} M_t$ (row-vector times matrix) followed by summation, with the backward recursion supplying marginals $p(y_t = j \mid x_{1:T})$ and pairwise marginals $p(y_{t-1}=i, y_t=j \mid x_{1:T})$ exactly as in the forward–backward algorithm node — the sum-product recursion with CRF potentials instead of HMM probabilities.
+
+**Learning: the log-linear gradient.** Given labeled data $D = \{(x_i, y_i)\}_{i=1}^n$ (now fully supervised — the $y_i$ are the training labelings), maximum likelihood maximizes the conditional log-likelihood $\ell(\theta) = \sum_i \log p(y_i \mid x_i)$. Its gradient has the signature log-linear / maximum-entropy form — empirical counts minus model-expected counts:
+
+$$
+\frac{\partial \ell}{\partial \theta_k}
+\;=\; \sum_{i=1}^{n} \Big[ \sum_{t=1}^{T_i} f_k(y_{i,t-1}, y_{i,t}, x_i, t) \Big]
+\;-\; \sum_{i=1}^{n} \Big[ \sum_{t=1}^{T_i} \mathbb{E}_{p(y \mid x_i)} \, f_k(y_{t-1}, y_t, x_i, t) \Big].
+$$
+
+The expectation term is the feature functions averaged under the model's posterior over labelings — computed exactly by the forward–backward marginal probabilities of the previous paragraph. The Hessian is negative semidefinite (the log-partition function is convex in $\theta$), so the objective is concave and any local maximum is global: a CRF trains to its optimum reliably, unlike an HMM's EM. Regularization ($\ell_1$ or $\ell_2$ on $\theta$) is essential with rich feature sets.
+
+**Features and applications.** Feature engineering is where CRFs earned their keep: transition features ("previous label PER → current label ORG" matters at the start of a name), observation features (word identity, capitalization, prefixes and suffixes, digits, gazetteer membership), and conjunctions of both, all overlapping freely — impossible for an HMM, which must count every emission probability exactly once. Sha and Pereira's shallow-parsing CRF and Peng and McCallum's extraction CRF are the canonical demonstrations; the same architecture with richer cliques handles segmentation. Decoding uses the Viterbi algorithm verbatim (max over labelings instead of sum). In the neural era the CRF layer survives as the structured output head on top of BiLSTM or transformer encoders — Lample and colleagues' BiLSTM-CRF being the standard reference point — with the network supplying the features that used to be engineered by hand.
+
+## In context
+
+The CRF is the discriminative counterpart of the hidden Markov model: same chain, same dynamic programming, opposite normalization (one global conditional vs. many local generative factors), and it fixes both of the generative model's signature problems — label bias and the obligation to model the observations. It descends from maximum-entropy modeling (Berger, Della Pietra and Della Pietra's approach to classification applied to whole sequences; the CRF gradient is the maximum-entropy gradient in sequence form) and from Markov random fields — a CRF is exactly a conditional MRF, reusing the undirected-graph machinery where normalization is global by construction. It is the probabilistic workhorse of structured prediction, and the go-to answer whenever a task's output has internal structure that independent per-position classifiers would violate; its sequence-labeling home is documented across the NLP branch. Collins' perceptron-based discriminative HMM training (filed in the structured-prediction library) is its elegant non-probabilistic cousin. Sutton and McCallum's survey remains the definitive introduction; Lafferty, McCallum and Pereira's founding paper (filed in the family library) is short and very much worth reading in the original.
+
+## Further reading
+
+The defining works live in `_literature/`; Sutton and McCallum's introduction is the comprehensive tutorial, and Bishop (2006) and Murphy (2022, 2023) develop the linear-chain case with matching notation.

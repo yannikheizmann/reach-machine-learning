@@ -1,0 +1,172 @@
+---
+id: hamiltonian-monte-carlo
+---
+# Hamiltonian Monte Carlo
+
+## What it is
+
+**Hamiltonian Monte Carlo (HMC)** is MCMC for continuous targets that
+replaces the blind, diffusive random walk of basic Metropolis-Hastings with
+*deterministic motion along the shape of the posterior*. It endows the
+unknowns with a fictitious momentum and lets them glide, like a frictionless
+puck, along the level sets of the log-posterior — covering in one move the
+distance a random walk needs thousands of steps to stumble through. A
+Metropolis-Hastings acceptance step at the end repairs the small errors of
+simulating the motion on a computer, so the walk is exactly correct despite
+its long strides. The result is the sampler that made high-dimensional
+Bayesian inference routine: given gradients of the log-posterior (which
+automatic differentiation provides for free), HMC explores
+hundred-dimensional posteriors where random-walk Metropolis has effectively
+ground to a halt.
+
+## The idea
+
+A random-walk sampler in many dimensions has a fatal economy: it can only
+take small steps (larger ones are rejected), and its steps are uncorrelated,
+so it spreads out diffusively — distance traveled grows only with the
+*square root* of the number of steps. Meanwhile the posterior it must
+explore is a thin, curved, high-dimensional sheet: nearly all directions
+lead sharply downhill, and the useful directions are few and specific. HMC's
+insight is to *ask the target itself where to go*: the gradient of the
+log-posterior points along the sheet's contours, so following dynamics built
+from the gradient produces long, purposeful moves that stay inside the
+typical set.
+
+The mechanism is borrowed wholesale from physics. Treat the negative
+log-posterior as a *potential energy* surface — a marble placed on it rolls
+downhill, and its momentum carries it through valleys without stopping at
+the bottom. Add a fictitious momentum variable to the state, and simulate
+Hamiltonian dynamics: position and momentum trade energy back and forth,
+the combined state conserving total energy as it flows. Simulate the flow
+for a while, forget the momentum, and what remains is a position drawn —
+nearly — from the posterior. *Nearly*, because the flow must be
+discretized. Here HMC re-enters Metropolis-Hastings territory: the discrete
+trajectory is used as the proposal, and the acceptance test compares total
+energies before and after. Because the leapfrog discretization preserves
+certain geometric properties of the flow, the correction term is beautifully
+simple — and exact.
+
+## Formally
+
+**The augmented distribution.** Let the target be
+$\pi(z) \propto \exp(-U(z))$ for unknowns $z \in \mathbb{R}^d$, where
+$$U(z) \;=\; -\log p(x \mid z) - \log p(z)$$
+is the negative log of the unnormalized posterior (the *potential energy*).
+Augment the state with a momentum $p \in \mathbb{R}^d$ drawn from a
+Gaussian $\mathcal{N}(0, M)$ with symmetric positive-definite *mass matrix*
+$M$, and define the Hamiltonian
+$$H(z, p) \;=\; U(z) + K(p), \qquad K(p) = \tfrac{1}{2}\, p^{\top} M^{-1} p,$$
+so the augmented density is
+$\tilde\pi(z, p) \propto \exp(-H(z, p)) = \exp(-U(z))\,\exp(-K(p))$: the
+momentum factorizes out, and the $z$-marginal of $\tilde\pi$ is exactly
+$\pi$.
+
+**Hamilton's equations.** The continuous-time flow
+$$\frac{dz}{dt} = \frac{\partial H}{\partial p} = M^{-1} p,
+\qquad
+\frac{dp}{dt} = -\frac{\partial H}{\partial z} = -\nabla U(z)$$
+has three properties that make it a proposal engine:
+
+1. *Energy conservation*: $dH/dt = 0$ along the flow, so a state on a level
+   set of $H$ stays on it.
+2. *Time-reversibility*: reversing the momentum exactly retraces the path.
+3. *Volume preservation*: the flow's Jacobian has determinant $1$
+   (Liouville's theorem; the divergence of the vector field
+   $(M^{-1}p,\, -\nabla U(z))$ vanishes). Phase-space volume is neither
+   created nor destroyed.
+
+Together these imply the flow maps $\tilde\pi$ exactly to itself — no
+correction would be needed if the flow could be simulated exactly.
+
+**Leapfrog discretization.** On a computer, the flow is approximated by $L$
+steps of size $\varepsilon$:
+$$p_{t+\varepsilon/2} = p_t - \frac{\varepsilon}{2}\,\nabla U(z_t),
+\qquad
+z_{t+\varepsilon} = z_t + \varepsilon\, M^{-1} p_{t+\varepsilon/2},
+\qquad
+p_{t+\varepsilon} = p_{t+\varepsilon/2} - \frac{\varepsilon}{2}\,\nabla U(z_{t+\varepsilon}).$$
+The leapfrog integrator inherits *reversibility* (up to the sign of $p$)
+and *exact volume preservation*, but not exact energy conservation: the
+energy error $\Delta H$ over the trajectory is
+$\mathcal{O}(\varepsilon^2)$ per step and accumulates over the $L$ steps.
+
+**The Metropolis correction.** One HMC iteration: draw
+$p_0 \sim \mathcal{N}(0, M)$; run $L$ leapfrog steps from
+$(z_0, p_0)$ to a proposal $(z^*, p^*)$; accept with
+$$\alpha \;=\; \min\!\left\{1,\;
+\exp\!\big(H(z_0, p_0) - H(z^*, p^*)\big)\right\}
+\;=\; \min\!\left\{1,\, e^{-\Delta H}\right\},$$
+otherwise keep $z_0$. This is precisely the Metropolis-Hastings ratio: the
+proposal map's Jacobian determinant is $1$ by volume preservation, so it
+cancels, leaving a pure energy ratio — the normalizing constant of $\pi$
+never appears. Momentum refresh between iterations supplies the randomness
+that the deterministic map lacks. Detailed balance with respect to
+$\tilde\pi$ follows exactly as in Metropolis-Hastings; marginalizing out
+$p$ yields stationarity for $\pi$, and the chain is ergodic for standard
+targets (the momentum redraw makes it aperiodic).
+
+**Tuning: step size, trajectory length, mass matrix.** Three knobs govern
+efficiency:
+
+- *Step size $\varepsilon$.* Too large and the discretization error
+  explodes — $\Delta H$ becomes heavy-tailed, the acceptance rate
+  collapses, and trajectories *diverge*, a failure that is itself a
+  diagnostic of the posterior's hard geometry. Too small and each move
+  wastes gradient evaluations crawling. Practice targets an acceptance
+  rate around $0.65$–$0.9$; NUTS tunes $\varepsilon$ adaptively by dual
+  averaging to reach a target rate automatically.
+- *Trajectory length $L\varepsilon$.* This is the fundamental HMC
+  tradeoff: too short, and the sampler degenerates into a random walk
+  (many short trajectories ≈ jittering); too long, and trajectories
+  double back on themselves — the classic *U-turn* — spending gradients to
+  revisit where they have been. The right length depends on the
+  posterior's widest direction and differs from model to model; setting it
+  by hand is the classic HMC burden, removed by the NUTS sampler.
+- *Mass matrix $M$ (preconditioning).* With $M = I$, the dynamics treat
+  all coordinates alike and move slowly along directions in which the
+  posterior is wide. Choosing $M$ equal to (an estimate of) the posterior
+  covariance — the *Euclidean-metric* preconditioning — is equivalent to
+  running the same dynamics in a linearly rescaled coordinate system in
+  which all directions have comparable curvature, with $M$ absorbing the
+  scale. Stan estimates a diagonal or low-rank $M$ during warmup.
+  Girolami & Calderhead (2011) take the idea to its geometric conclusion:
+  a position-dependent metric from the Fisher information (*Riemannian*
+  HMC), adapting the local shape of the posterior rather than one global
+  ellipsoid.
+
+The gradient $\nabla U$ is obtained by automatic differentiation —
+HMC presumes the target is differentiable and is the reason probabilistic
+programming systems are built on autodiff stacks. Discrete unknowns break
+the dynamics and must be marginalized out or handled by Metropolis updates
+inside a larger Gibbs loop.
+
+## In context
+
+HMC entered MCMC from lattice quantum field theory as "hybrid Monte Carlo"
+(Duane and colleagues, 1987 — deterministic trajectories plus a global
+Metropolis test), and was carried into statistics and neural-network
+research by Radford Neal (his monograph on Bayesian neural networks, filed
+with the Gaussian Processes library, championed it through the 1990s). It
+is the Metropolis-Hastings recipe with the proposal engineered from the
+target's own gradient — every correctness guarantee is inherited through
+the acceptance step — and it is the platform the NUTS sampler refines into
+a self-tuning default. The kinship with momentum methods in optimization
+is real but partial: both exploit the same physical picture of persistent
+velocity, but HMC must remain a *correct sampler*, not merely descend a
+loss landscape. Downstream, the *Probabilistic Programming* branch one
+level over is largely a compiler for HMC/NUTS (Stan's paper sits in the
+family library), and Bayesian deep learning uses HMC as the gold-standard
+— if expensive — reference against faster approximate posterior methods.
+The canonical reference is Neal's chapter in the *Handbook of Markov Chain
+Monte Carlo* (family library); Betancourt's conceptual introduction (in
+this node's library) is the modern geometric account, and the Riemannian
+extension opens the manifold-MCMC line.
+
+## Further reading
+
+The defining works live in `_literature/`: the 1987 physics origin
+(Duane, Kennedy, Pendleton & Roweth), Betancourt's conceptual
+introduction, and the Riemannian-manifold extension (Girolami &
+Calderhead). Neal's canonical chapter and the Stan paper are filed in the
+probabilistic-ml family library; Neal's monograph is filed with the
+Gaussian Processes library.

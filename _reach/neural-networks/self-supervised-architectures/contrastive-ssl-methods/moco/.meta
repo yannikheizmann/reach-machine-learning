@@ -1,0 +1,48 @@
+---
+id: moco
+---
+# MoCo
+
+## What it is
+
+MoCo ("Momentum Contrast for Unsupervised Visual Representation Learning", He et al., CVPR 2020) is the contrastive architecture that solved contrastive learning's resource problem. InfoNCE-style learning needs *many* negatives to work — thousands of them — but SimCLR-style in-batch negatives force gigantic batches. MoCo reframed the objective as **dictionary look-up**: the encoder must match each view to the embedding of a compatible view among a *dictionary* of thousands of candidates, and MoCo maintains that dictionary as a queue of embeddings produced by *past* batches. The queue decouples the dictionary's size from the batch size; the **momentum encoder** that produced the queued embeddings keeps the dictionary consistent as it ages. MoCo was the first self-supervised method to outperform its supervised pretraining baseline on a suite of detection and segmentation transfer tasks, which is how the field measured progress in that era.
+
+## The idea
+
+Think of contrastive learning as maintaining a huge set of stored keys — one per recently seen view — and training a query encoder to retrieve the right key. Two earlier designs each broke on one side of this: taking negatives from the *current batch* (SimCLR) caps the dictionary at the batch size; storing embeddings of *every past batch* in a memory bank (Wu et al.'s instance discrimination; PIRL used the same device) gives a big dictionary whose entries are *stale* — they were computed by weeks-old versions of the encoder, so the network is being compared against a moving, inconsistent standard.
+
+MoCo's two innovations address both at once. The **queue**: a first-in-first-out buffer of the most recent $K$ embeddings (say 65,536), so the dictionary is as large as you like while each minibatch contributes just a few keys. The **momentum encoder**: the keys in the queue are produced not by the live encoder but by a slowly-updated copy, $\theta_k \leftarrow m\,\theta_k + (1-m)\,\theta_q$ with $m = 0.999$. Over the lifetime of a queued key (a few hundred thousand steps at most), the key-producing encoder has barely changed, so all keys in the dictionary are mutually consistent — effectively, the dictionary was built by a *single* encoder. The gradient flows only through the query branch; the key branch is frozen at each step and moved only by momentum. MoCo v1 also shuffled sample order across GPUs before the key forward pass, because batch-normalization inside the key encoder would otherwise let views "cheat" by comparing batch statistics rather than content.
+
+MoCo v2 (a short tech report by Chen, Fan, Girshick, and He) is the honest update: adding SimCLR's MLP projection head and its stronger augmentations improved MoCo across the board with small batches — an explicit admission that SimCLR's pipeline science was right, while keeping the queue that made it cheap. MoCo v3 moved the recipe to Vision Transformers with huge batches, replaced the queue with in-batch keys, gave gradients to both encoders, and diagnosed ViT-specific instability (loss spikes) whose fix — freezing the patch-embedding layer during warmup — became standard practice.
+
+## Formally
+
+Let $x_1, \dots, x_N$ be a minibatch of unlabeled images (the dataset is unlabeled; no $y_i$ exist) and let $v = t(x)$, $v' = t'(x)$ be two augmented views. There are two encoders of identical architecture: the **query encoder** $f_{\theta_q}$, updated by gradient, and the **key encoder** $f_{\theta_k}$, updated by momentum only. The query and positive key are the $\ell_2$-normalized embeddings
+
+$$
+q = f_{\theta_q}(v), \qquad k^{+} = f_{\theta_k}(v'), \qquad \lVert q \rVert_2 = \lVert k^{+} \rVert_2 = 1,
+$$
+
+and the negatives $\{k_1, \dots, k_{K}\}$ are the $K$ keys currently in the queue (embeddings of views of *other* images, produced by recent key-encoder versions). The loss is exactly InfoNCE over the dictionary:
+
+$$
+\mathcal{L}(\theta_q) \;=\; -\,\mathbb{E}\left[\;\log\;
+\frac{\exp\!\big(\langle q,\, k^{+}\rangle / \tau\big)}
+{\exp\!\big(\langle q,\, k^{+}\rangle / \tau\big) \;+\; \sum_{i=1}^{K} \exp\!\big(\langle q,\, k_i\rangle / \tau\big)}
+\right],
+$$
+
+with temperature $\tau = 0.07$ in v1 (raised in v2 alongside the added head). Because every embedding is $\ell_2$-normalized, $\langle q, k\rangle$ is a cosine similarity and the softmax is over $K+1$ candidates. Updates:
+
+- **Momentum update:** $\;\theta_k \leftarrow m\,\theta_k + (1 - m)\,\theta_q$ with $m = 0.999$ — no gradient through the key branch (a stop-gradient), so the key encoder moves slowly and monotonically toward the query encoder.
+- **Queue update:** after each step, the current batch's keys are **enqueued** and the $N$ oldest keys are **dequeued**, keeping the dictionary at fixed size $K$ (65,536 in the paper) while its contents roll over.
+
+Two consequences of the formalism are the point. (1) *Consistency*: keys of very different ages must act as if produced by one encoder; the momentum rule bounds the drift — after $s$ steps a key's producer differs from the current $\theta_k$ by a factor $\propto (1-m)^s$, negligible over a queue's lifetime. (2) *Decoupling*: $K$ is a free hyperparameter of the *memory* structure, unrelated to the minibatch $N$ — contrast with SimCLR, where the same softmax is over the current batch and $K = 2N - 1$ forces $N$ to thousands. MoCo v3's symmetric variant adds the swapped pair $(v' \to v)$ and, with batch 4096 making in-batch keys plentiful, drops the queue.
+
+## In context
+
+MoCo is the memory-bank branch of *Contrastive SSL*, generalizing Wu et al.'s instance-discrimination memory bank and PIRL's pretext-invariant use of stored negatives, and fixing their staleness with the momentum encoder. Its sibling SimCLR solved the same objective with in-batch negatives; v2 of each converged on the other's tricks. The momentum encoder proved to be MoCo's most re-used idea: it reappears, renamed as the *target network* or *teacher*, in *BYOL* (which removed the negatives the queue was serving), in *DINO*'s self-distillation teacher, and — via I-JEPA's EMA target encoder — even in latent-prediction architectures outside the contrastive family entirely. Its evaluation protocol (frozen features for PASCAL VOC detection and COCO) made it the reference point for "does self-supervised pretraining transfer better than supervised?" in 2020.
+
+## Further reading
+
+The defining paper (He et al., 2020, "Momentum Contrast for Unsupervised Visual Representation Learning") is filed with the *Contrastive Self-Supervision* library in the Learning Paradigms branch; `_literature/` here carries the v2 tech report (Chen et al., 2020), the ViT-scale v3 study (Chen, Xie, and He, 2021), and the memory-bank precursor PIRL (Misra and van der Maaten, 2020).

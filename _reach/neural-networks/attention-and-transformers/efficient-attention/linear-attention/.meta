@@ -1,0 +1,64 @@
+---
+id: linear-attention
+---
+# Linear Attention
+
+## What it is
+
+Linear attention is the family that removes the $n^2$ by changing the *algebra* of attention rather than its pattern or its implementation. The key observation: softmax attention is a kernel-weighted average — each query gathers values weighted by a similarity kernel between its own vector and each key. If that kernel can be written as an inner product after mapping each vector through a feature map $\phi$, then the whole computation regroups into $\phi(Q)\big(\phi(K)^\top V\big)$, and by the associativity of matrix multiplication the $n\times n$ score matrix never needs to be formed. The cost drops from $\Theta(n^2 d)$ to $\Theta(nd^2)$: *linear* in sequence length. One family member (the Performer) even approximates the true softmax kernel by random features, inheriting the classical random-feature theory of kernel machines; another (Linformer) reaches linear cost instead by projecting the score matrix to low rank; and the regrouped causal form turns out to be a recurrent network in disguise — "transformers are RNNs." The price is approximation: the softmax's sharp, near-argmax selectivity is hard to reproduce with inner-product kernels, and on tasks that hinge on precise retrieval the gap shows.
+
+## The idea
+
+Write softmax attention for a single query and see what it is: for each value $v_j$, weight by $e^{q^\top k_j/\sqrt d}$, normalize. That is *kernel regression*: a similarity kernel $\kappa(q, k_j)$ weighting stored values, with the softmax kernel $\kappa(a,b) = e^{a^\top b/\sqrt d}$. Now suppose the kernel factors: $\kappa(a,b) = \phi(a)^\top \phi(b)$ for some map $\phi$ into $\mathbb{R}^m$. Then the weighted average splits:
+
+$$o(q) = \frac{\sum_j \phi(q)^\top \phi(k_j)\, v_j}{\sum_j \phi(q)^\top \phi(k_j)} = \frac{\phi(q)^\top \Big(\sum_j \phi(k_j) v_j^\top\Big)}{\phi(q)^\top \Big(\sum_j \phi(k_j)\Big)}.$$
+
+The sums no longer involve $q$ — they are *statistics of the sequence alone*. For the numerator, a matrix $S = \sum_j \phi(k_j) v_j^\top \in \mathbb{R}^{m\times d}$; for the denominator, a vector $z = \sum_j \phi(k_j)$. A new query needs only $\phi(q)^\top S$ and $\phi(q)^\top z$: cost independent of $n$. In matrix form this is the **associativity trick**: the standard order $(QK^\top)V$ forms the $n\times n$ score matrix first — $\Theta(n^2 d)$; the regrouped order $Q(K^\top V)$ — here $\phi(Q)\big(\phi(K)^\top V\big)$ — forms the $m\times d$ inner matrix first — $\Theta(nmd)$. Identical arithmetic for kernels that factor; the entire speedup is the placement of parentheses.
+
+The freedom, and the cost, live in $\phi$. Choose $\phi(x) = \mathrm{elu}(x) + 1$ (Katharopoulos et al.) and the result is *exact* attention under that new, kernel — a positive-feature choice that is well-behaved but blander than the exponential. Want the *softmax's own* kernel? The exponential of an inner product is the Gaussian kernel in disguise, and the classical random-feature machinery (Rahimi–Recht) applies: the Performer's FAVOR+ sampling builds an unbiased finite-dimensional estimate $\phi$ of it, with quality governed by the feature dimension $m$ and variance-taming orthogonal features. Random Feature Attention made the same move with sinusoidal features. The deeper issue: softmax attention behaves like a *soft argmax* — one or a few keys dominate, the rest vanish; an inner-product kernel with finite $m$ necessarily smears, overlapping many keys, so attention loses its sharpness exactly where precision matters (retrieve *that* token, copy *that* span).
+
+Two further members round out the family. **Linformer** avoids kernels altogether: project keys and values *along the sequence axis* from $n$ positions down to $k$, so the score matrix is $n\times k$ — linear, but with position-tied projections that don't transfer across sequence lengths. And the **fast-weight view** (Schlag et al.): in the causal (autoregressive) case the regrouped form is literally a linear recurrence — a state $S_t$ written to by each new token and read by each query — so linear attention is a *fast-weight programmer*, and its state is an associative memory whose capacity is the feature dimension. This recurrence is the family's structural kinship with the state-space models: an unrolled linear-attention layer *is* a linear RNN, and the modern selective state-space models can be read as linear attention with a better-parameterized, input-dependent state — the duality made explicit in the Mamba line.
+
+## Formally
+
+*Notation: $n$ = sequence length, $d$ = head dimension, $m$ = feature dimension; all matrices row-major over tokens.*
+
+**Softmax attention as kernel regression.** For query $q$ and keys $\{k_j\}$, values $\{v_j\}$:
+
+$$\mathrm{Att}(q) = \frac{\sum_{j=1}^{n} e^{q^\top k_j/\sqrt d}\, v_j}{\sum_{j=1}^{n} e^{q^\top k_j/\sqrt d}},$$
+
+a normalized kernel smoother with kernel $\kappa(a,b) = e^{a^\top b / \sqrt d}$ — the softmax kernel. (Temperature $\tfrac{1}{\sqrt d}$ absorbed into $q$ below.)
+
+**Linear attention via feature maps.** Let $\phi: \mathbb{R}^d \to \mathbb{R}^m$ with $m = O(d)$ and define the *linear attention* kernel $\kappa_\phi(a,b) = \phi(a)^\top \phi(b)$. Batched:
+
+$$\mathrm{LinAttn}(Q, K, V) = \mathrm{diag}\big(\phi(Q)\,\phi(K)^\top \mathbf{1}\big)^{-1} \,\phi(Q)\big(\phi(K)^\top V\big),$$
+
+with $\mathbf 1 \in \mathbb R^n$; the diagonal term is the per-query normalizer. Compute order matters: form $S = \phi(K)^\top V \in \mathbb R^{m\times d}$ at cost $\Theta(nmd)$, then $\phi(Q)S$ at $\Theta(nmd)$ — total $\Theta(nmd)$, versus $\Theta(n^2d)$ for the softmax's mandatory $\Theta$-order. The sequence length has left the exponent; the crossing point is $n \approx m$ (attention wins for $n < m$, linear wins beyond).
+
+**Exactness and feature choices.** $\mathrm{LinAttn}$ is *exact* for the kernel $\kappa_\phi$ — no approximation enters if one accepts $\kappa_\phi$ as the definition. For $\phi(x) = \mathrm{elu}(x) + 1$ the features are positive, so all weights are nonnegative (a soft-average, never a soft-subtraction). To approximate the softmax kernel itself, first split it into the Gaussian kernel via $e^{q^\top k} = e^{(\|q\|^2 + \|k\|^2)/2}\; e^{-\|q-k\|^2/2}$, then estimate the Gaussian part by positive random features (FAVOR+): draw $\omega_1, \dots, \omega_m \sim \mathcal N(0, I)$, set
+
+$$h(x) = e^{\tfrac{\|x\|^2}{2}}\Big[\,e^{\omega_1^\top x},\, \dots,\, e^{\omega_m^\top x}\,\Big] \in \mathbb{R}^m,$$
+
+so that $\mathbb{E}_\omega\big[h(q)^\top h(k)\big] = e^{q^\top k}$: an unbiased Monte-Carlo estimate of the softmax kernel (the deterministic factors $e^{\|x\|^2/2}$ prevent variance blowup), so with $m$ features the estimate concentrates at rate $O(m^{-1/2})$; orthogonal feature sets reduce variance further, but finite $m$ forces kernel-width mismatch: the softmax *normalizer* must also be estimated, and the effective temperature shifts, so empirical practice fixes sharpness by rescaling $Q, K$ before exponentiation.
+
+**Causal form as a linear RNN.** Restrict the sums to $j \le t$. The statistics become running updates:
+
+$$S_t = S_{t-1} + \phi(k_t) v_t^\top \in \mathbb{R}^{m\times d}, \qquad z_t = z_{t-1} + \phi(k_t), \qquad o_t = \frac{\phi(q_t)^\top S_t}{\phi(q_t)^\top z_t},$$
+
+a constant-state recurrent network: training uses the parallel (associative-scan / cumulative-sum) form, inference the sequential form with $\Theta(md)$ per step regardless of context length. The state $S_t$ is a *fast-weight matrix* — outer-product memories written by keys and read by queries; capacity is governed by $m$ — the observation that motivated higher-capacity feature maps such as DPFP (Schlag et al.).
+
+**Low-rank projection (Linformer).** With learned, sequence-position-tied projections $E, F \in \mathbb R^{k \times n}$ ($k \ll n$):
+
+$$\mathrm{Linformer}(Q,K,V) = \mathrm{softmax}\!\left(\frac{Q\,(EK)^\top}{\sqrt d}\right) (FV) \in \mathbb{R}^{n\times d},$$
+
+keeping the softmax but over an $n\times k$ score matrix — $\Theta(nkd)$, with the empirical justification that trained attention's score matrices concentrate on a low-rank subspace; the projections are indexed by absolute position, so a trained model is tied to its training sequence length (a stated limitation).
+
+**Approximation cost, plainly.** Three separate approximations can enter: (i) kernel choice ($\kappa_\phi \ne$ softmax — the Katharopoulos line embraces this), (ii) Monte-Carlo noise in random features (Performer, RFA), (iii) low-rank truncation (Linformer). Their common signature: degraded sharp selectivity, measurable on retrieval- and copying-heavy benchmarks (the Long Range Arena's retrieval tasks), and largely benign on summarization- and smoothing-heavy workloads. The family's results are therefore stated as trade-offs, not free wins.
+
+## In context
+
+This node amends the attention mechanism (@attention-mechanism) by replacing its kernel, and it is same-family with the sibling answers to the quadratic bottleneck — @sparse-and-sliding-window-attention (restrict the pattern, keep the softmax) and @flash-attention (keep everything, fix the memory traffic — whose success at mainstream lengths removed much of linear attention's urgency for those regimes). Its deepest structural connection is to the state-space line: the causal recurrence above *is* a linear RNN with an outer-product state, so linear attention is the bridge over which transformer ideas flowed into the selective state-space models — the duality is recorded as same-family with @state-space-models (and its Mamba child, which made the state input-dependent). The kernel-approximation lineage ties back to the classical random-feature methods (Rahimi–Recht, filed under the kernel-methods branch), and the fast-weight formulation revives a 1990s idea of Schmidhuber's. The declared `.edges` record these relations.
+
+## Further reading
+
+The defining works live in `_literature/`: the "Transformers are RNNs" paper (Katharopoulos et al.), the Performer (Choromanski et al.), Linformer (Wang et al.), Random Feature Attention (Peng et al.), and the fast-weight-programmer analysis (Schlag et al.).

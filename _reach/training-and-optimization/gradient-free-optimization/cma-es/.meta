@@ -1,0 +1,245 @@
+---
+id: cma-es
+---
+# CMA-ES
+
+## What it is
+
+CMA-ES — Covariance Matrix Adaptation Evolution Strategy — is the
+strongest general-purpose optimizer for continuous problems where no
+gradient is available, and one of the most empirically successful
+optimization algorithms ever built. Like other population methods, it
+evaluates a batch of randomly perturbed candidate solutions each
+round, keeps the best, and repeats. What sets it apart is that it
+*learns the shape of the landscape from those evaluations*: it
+maintains, and continuously updates, a full covariance matrix
+describing the ellipsoid of directions in which good solutions tend
+to be found, plus a global step size. A search that begins as blind
+spherical sampling turns, within a few dozen generations, into a
+search that strides along ridges and squeezes through narrow curved
+valleys — the terrain on which simpler black-box methods thrash. It
+is the default answer, in low-to-mid dimension, to "minimize this
+function and no, you cannot have its gradient."
+
+## The idea
+
+Random search fails in high dimension because almost every direction
+is useless. Mutation — perturb the current point by isotropic noise —
+fixes nothing by itself, since the noise is still spherical. The
+classical fix inside evolution strategies was
+*self-adaptation*: let each candidate carry its own mutation
+strength, and let selection keep the step sizes that happened to
+work. That works for the overall *radius* of the search but learns
+nothing about its *shape* — on an ill-conditioned problem (stretched,
+rotated valleys, which is what most real problems are), a spherical
+search spends almost all its evaluations on directions that do not
+matter.
+
+CMA-ES — matured by Hansen and Ostermeier in the 1990s and codified
+in their 2001 paper as a "completely derandomized" evolution strategy
+— takes the idea to its conclusion: collect the full second-order
+geometry of the successful steps into a covariance matrix $C$, and
+sample the next generation from a Gaussian
+$\mathcal{N}(m, \sigma^2 C)$ whose mean $m$ is the best recent
+solutions' center, whose overall scale $\sigma$ adapts on its own
+fast time scale, and whose correlation structure $C$ adapts on a
+slower one. The result is a *learned metric*: CMA-ES effectively
+discovers the local curvature of the objective — the information a
+quasi-Newton gradient method would get from a Hessian, but obtained
+purely from ranked function evaluations, without a single derivative.
+On a convex-quadratic landscape, the adapted ellipsoid provably
+aligns itself with the level sets' shape, which is why CMA-ES is best
+understood as "BFGS for the black-box world."
+
+Two further inventions make it robust: *evolution paths* — the
+algorithm remembers not just where the best points were but the
+trajectory of recent progress, and stretches the sampling ellipsoid
+along directions of *consistent* movement (a ridge signature);
+and *restarts with increasing population* on multimodal problems,
+so that a converged population does not mean a converged search.
+
+## Formally
+
+Minimize a black-box objective $f : \mathbb{R}^n \to \mathbb{R}$,
+using only point evaluations. (Notation: in this subfield the
+objective is usually called $f$ and the search point $x$; for a
+machine-learning problem read $x = \theta$ and
+$f = \mathcal{L}$, the loss.) At generation $t$ the algorithm is
+described by the triple $(m_t, \sigma_t, C_t)$: mean vector
+$m_t \in \mathbb{R}^n$, global step size $\sigma_t > 0$, and
+symmetric positive-definite covariance matrix
+$C_t \in \mathbb{R}^{n \times n}$. One generation proceeds in five
+steps.
+
+**1. Sample.** Draw $\lambda$ independent candidates
+
+$$x_i \;\sim\; m_t + \sigma_t\, C_t^{1/2} z_i, \qquad
+z_i \sim \mathcal{N}(0, I_n), \qquad i = 1, \dots, \lambda,$$
+
+i.e. $x_i \sim \mathcal{N}(m_t, \sigma_t^2 C_t)$. The population
+size defaults to $\lambda = 4 + \lfloor 3 \ln n \rfloor$ —
+logarithmic in dimension.
+
+**2. Evaluate and rank.** Compute $f(x_i)$ for all $i$ and sort,
+writing $x_{i:\lambda}$ for the $i$-th best, so
+$f(x_{1:\lambda}) \le f(x_{2:\lambda}) \le \dots \le f(x_{\lambda:\lambda})$.
+
+**3. Select and recombine.** Keep the best $\mu$ (typically
+$\mu = \lfloor \lambda/2 \rfloor$) with positive weights $w_i$,
+$\sum_{i=1}^\mu w_i = 1$ (by default monotonically decreasing, with
+effective sample size $\mu_{\mathrm{eff}} = 1/\sum_i w_i^2$). The new
+mean is the weighted average of the winners (intermediate
+recombination):
+
+$$m_{t+1} \;=\; m_t + c_m \sum_{i=1}^{\mu} w_i\, (x_{i:\lambda} - m_t),$$
+
+with learning rate $c_m = 1$ by default. Note what this step is: a
+descent *direction estimated from ranked evaluations alone* — no
+gradient anywhere.
+
+**4. Adapt the step size via the conjugate evolution path $p_\sigma$.**
+CMA-ES accumulates the recent sequence of mean moves, rescaled into
+the *coordinates defined by* $C_t$:
+
+$$p_\sigma \;\leftarrow\; (1 - c_\sigma)\, p_\sigma
+\;+\; \sqrt{c_\sigma (2 - c_\sigma)\, \mu_{\mathrm{eff}}}\;
+C_t^{-1/2}\, \frac{m_{t+1} - m_t}{\sigma_t}.$$
+
+The logic is a pure random-walk test. Under purely random sampling,
+consecutive mean moves are uncorrelated, and the expected length of
+the accumulated path is $\chi_n = \mathbb{E}\|\mathcal{N}(0, I_n)\|$.
+If the observed path is systematically *longer*, the moves reinforce
+one another — the population is surfing a descending direction, and
+the step size should grow; if shorter, the mean is dithering around an
+optimum and $\sigma$ should shrink. The update is one line of
+exponential smoothing:
+
+$$\sigma_{t+1} \;=\; \sigma_t \exp\!\left(
+\frac{c_\sigma}{d_\sigma} \left( \frac{\|p_\sigma\|}{\chi_n} - 1 \right)
+\right),$$
+
+with damping $d_\sigma$. This is *cumulative step-size adaptation*:
+the entire history of progress, compressed into one vector, decides
+the radius of the next generation's exploration.
+
+**5. Adapt the covariance: rank-one and rank-$\mu$ updates.** The
+covariance update mixes two estimators with complementary strengths.
+The **rank-$\mu$ update** uses the current generation only: writing
+$y_{i:\lambda} = (x_{i:\lambda} - m_t)/\sigma_t$ for the winning
+*mutation vectors*, it adds their weighted scatter,
+
+$$C \;\leftarrow\; (1 - c_\mu)\, C_t
+\;+\; c_\mu \sum_{i=1}^{\mu} w_i\, y_{i:\lambda} y_{i:\lambda}^{\top},$$
+
+an estimate of the winners' spread that is reliable only when $\lambda$
+is largish. The **rank-one update** instead uses the *evolution path*
+of the mean moves themselves,
+
+$$p_c \;\leftarrow\; (1 - c_c)\, p_c
+\;+\; h_\sigma \sqrt{c_c (2 - c_c)\, \mu_{\mathrm{eff}}}\,
+\frac{m_{t+1} - m_t}{\sigma_t},$$
+
+$$C \;\leftarrow\; (1 - c_1)\, C_t + c_1\, p_c p_c^{\top},$$
+
+where $h_\sigma$ stalls the path when step-size adaptation signals
+an increase (preventing spurious correlations). Its power is
+longitudinal information: a *single* generation's step direction is
+mostly noise, but if ten consecutive generations drift the same way,
+that is a ridge — and stretching $C$ along $p_c$ elongates the
+sampling ellipsoid precisely along it. The deployed algorithm is the
+sum of both, with a small extra term maintaining the total variance
+while $h_\sigma$ stalls:
+
+$$C_{t+1} \;=\; (1 - c_1 - c_\mu)\, C_t
+\;+\; c_1 \bigl(p_c p_c^{\top} + \delta(h_\sigma)\, C_t\bigr)
+\;+\; c_\mu \sum_{i=1}^{\mu} w_i\, y_{i:\lambda} y_{i:\lambda}^{\top}.$$
+
+("Rank-one" because $p_c p_c^{\top}$ is a rank-one matrix — it can
+modify the ellipsoid along one direction at a time; "rank-$\mu$"
+because the sum of $\mu$ outer products has rank at most $\mu$.)
+Default learning rates are tuned so that the adaptation time scale of
+$C$ is proportional to the number of its free parameters,
+$n(n+1)/2$: roughly, $c_1 \approx 2/(n + \sqrt{2})^2$ for the
+rank-one path and $c_\mu \approx \mu_{\mathrm{eff}} / (n+2)^2$ for the
+rank-$\mu$ part, so a full new correlation structure is learnable
+within about $n^2/2$ generations — this is the derandomization: every
+learning-rate decision is derived from $n$ and $\lambda$ rather than
+tuned by the user. A later refinement, active CMA-ES (Jastrebski and
+Arnold, 2006), additionally gives *negative* weights to the worst
+candidates and shrinks $C$ along the directions where bad solutions
+were found, measurably accelerating convergence on ill-conditioned
+valleys. For multimodal functions, the restart scheme of Auger and
+Hansen (IPOP-CMA-ES) restarts the algorithm with doubled $\lambda$
+whenever the population's spread collapses — a good run stalls at one
+basin, and the doubled population's next run has the diversity to
+find a better one.
+
+**Why it is so strong — and where the wall is.** The algorithm is
+invariant to rotation, translation, and rescaling of the search
+space: relabel the coordinates of the problem and CMA-ES runs the
+*same* trajectory in the new labels. That is exactly the invariance a
+gradient lacks, and it is why CMA-ES needs no problem-specific
+tuning: it is simultaneously learning direction (mean), radius
+($\sigma$), and shape ($C$), i.e. a full second-order model of the
+landscape, from nothing but comparisons. The wall is the price of
+$C$: a symmetric $n \times n$ matrix has $n(n+1)/2$ free parameters,
+so learning it needs on the order of $n^2$ informative evaluations,
+and each generation costs $O(\lambda n^2)$ for the sampling and
+rank-$\mu$ products plus an $O(n^3)$ eigendecomposition (amortized
+every $\sim n$ generations for the $C^{1/2}$, $C^{-1/2}$ factors).
+Up to $n$ in the hundreds this is cheap; by $n$ in the low thousands
+it is painful; at $n \sim 10^6$ — the parameter count of a small
+neural network — it is hopeless: the sample complexity of *learning*
+the metric exceeds any usable evaluation budget. That is the
+structural reason the deep-network-scale members of this branch (the
+evolution-strategies sibling) keep $C = I$: they give up the learned
+shape and keep only the direction estimate, accepting a spherical
+search in exchange for surviving the dimension. Within its domain —
+roughly $n \lesssim 10^2$–$10^3$ with a budget of a few thousand to a
+million evaluations — CMA-ES is, on two decades of benchmark
+evidence, the black-box optimizer to beat: on ill-conditioned,
+non-separable, rotated problems it dominates all other derivative-free
+methods.
+
+## In context
+
+CMA-ES is the derandomized endpoint of the classical
+evolution-strategies lineage — the edge this node declares as
+"follows": Rechenberg's $(1+1)$ and Schwefel's $(\mu, \lambda)$
+families (both covered by the evolutionary-strategies sibling)
+self-adapted mutation strengths; Hansen and Ostermeier replaced
+sample-carried randomness with deterministic, statistics-based
+learning rules — the covariance matrix — and the modern optimizer
+resulted. A second, more surprising kinship is declared as "reuses":
+through the information-geometric lens of Ollivier, Arnold, Auger
+and Hansen's IGO framework (and the natural-evolution-strategies
+line it unified with CMA-ES), the CMA-ES update is *approximately the
+natural gradient* of expected fitness in the space of search
+distributions — the same Fisher-metric steepest descent as the
+natural-gradient node, estimated by Monte Carlo from the population
+rather than computed exactly. CMA-ES is thereby the strongest
+evidence that "black-box population method" and "second-order
+geometric method" converge on the same algorithm. Against the rest
+of the field: when the objective is differentiable, gradient
+methods win by the information-per-evaluation argument; when
+evaluations are *expensive* (minutes each), surrogate-based Bayesian
+optimization (filed under hyperparameter optimization in the practice
+branch) spends its budget better; when the dimension is that of a
+deep network, the spherical-population methods or backprop take
+over. In machine learning practice CMA-ES is the standard engine for
+exactly the middle regime: tuning a modest number of
+hyperparameters, fitting the last few knobs of a simulation,
+searching compact policy parameters in reinforcement learning, and
+serving as the baseline that any new black-box optimizer must beat.
+
+## Further reading
+
+Hansen's tutorial (arXiv 2016, updated) in `_literature/` is the
+canonical self-contained reference — it derives every update above
+with defaults and the underlying maximum-entropy reasoning; the 2001
+Evolutionary Computation paper by Hansen and Ostermeier is the
+defining work; Hansen, Müller and Koumoutsakos (2003) analyzed and
+trimmed the time complexity that this node's scaling discussion is
+about; Hansen and Kern (2004) is the multimodal benchmark evidence;
+Jastrebski and Arnold (2006) added active negative weights; Auger and
+Hansen (2005) contributed the increasing-population restarts.

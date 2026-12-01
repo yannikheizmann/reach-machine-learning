@@ -1,0 +1,32 @@
+---
+id: positional-encodings
+---
+# Positional Encodings
+
+## What it is
+
+How transformers know order. Attention is content-based lookup: it matches queries to keys and blends values, and nothing in that computation depends on *where* a token sits — shuffle the input and the outputs shuffle identically. A transformer without positional information is a set model, for which "dog bites man" and "man bites dog" are indistinguishable. Positional encodings are the additions that put order back into an otherwise permutation-equivariant stack, and this entry groups the main schemes for doing so.
+
+## The idea
+
+There are two broad levers. One adds position information *into the representations* — a vector summarizing "you are at position 7" is added to (or learned from) each token embedding. The other modifies the *attention scores themselves* so that the interaction between two positions depends on where they sit relative to each other, leaving the token representations untouched. Which lever is pulled, and how the position signal is parameterized, determines a downstream property that matters enormously in practice: whether a model can handle sequences *longer* than it was trained on — length generalization, or extrapolation.
+
+The schemes, as they appeared historically:
+
+- **Additive absolute encodings.** The original transformer added fixed *sinusoidal* vectors to the input embeddings; the alternative, learned lookup-table embeddings indexed by position, was introduced about the same time in convolutional sequence-to-sequence models and adopted by GPT and BERT. Both are *absolute*: the signal is a function of the position itself. They have their own child entry for the sinusoidal variant; learned absolute embeddings are covered here, since after their early adoption they became the obvious baseline rather than an active research topic.
+- **Relative representations.** Shaw et al. (2018) added learned embeddings for the *distance* between two positions directly into the attention scores — an explicit relative scheme; T5's bucketized relative bias simplified it for scale.
+- **Rotations — RoPE.** Instead of adding anything, rotate each query and key pair by an angle proportional to its position, so that attention scores depend only on the distance between positions (child entry).
+- **Attention biases — ALiBi.** No positional vectors at all: just a linear per-head penalty on attention to distant positions (child entry).
+- **None at all.** Decoder-only models without any positional encoding (NoPE) still learn positional information, because the causal mask leaks it — each position can be identified by how many predecessors it can attend to (Haviv et al., 2022). On several length-generalization benchmarks, NoPE beats the explicit schemes (Kazemnejad et al., 2023).
+
+The three children of this entry are the sinusoidal original and the two dominant modern designs — RoPE (rotation of queries and keys) and ALiBi (linear bias on attention scores) — which together cover the two levers and the modern practice.
+
+**The length-generalization contrast.** Learned and sinusoidal absolute encodings fail to extrapolate: test-time positions are simply out of distribution. ALiBi extrapolates smoothly — its linear penalty is defined for any distance — but at the price of a strong recency bias that can hurt retrieval of distant information. RoPE, raw, extrapolates poorly (its rotations leave the trained frequency range), but it admits the most successful family of context-extension methods: position interpolation, NTK-aware scaling, YaRN. Those rescaling techniques and the long-context question they serve are covered in the foundation-models branch, under *long context*.
+
+## In context
+
+This entry sits inside the attention-and-transformers branch as the answer to a problem the architecture created: the transformer's parallelism is exactly what stripped order from the computation, so order must be re-injected. The schemes were systematized and compared by Dufter et al. (2022), whose taxonomy (absolute vs. relative, added-to-embeddings vs. inside-attention) this entry follows. The same problem reappeared — harder — when transformers were carried to graphs, where there is no natural token order at all; graph transformers developed their own structural encodings, covered in the graph-learning branch. Within this branch, the mechanism entry explains why attention is order-blind; the three children explain what to do about it.
+
+## Further reading
+
+The defining works live in `_literature/`.

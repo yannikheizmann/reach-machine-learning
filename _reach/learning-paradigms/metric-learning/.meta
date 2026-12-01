@@ -1,0 +1,42 @@
+---
+id: metric-learning
+---
+# Metric Learning
+
+Learning the distance measure itself so that similar items land close together.
+
+## What it is
+
+Most of machine learning learns a *prediction rule*: given an input, output a label. Metric learning learns something more basic — the **geometry of the input space itself**. It takes a dataset $D = \{(x_i, y_i)\}_{i=1}^n$ and produces a distance function $d$ with one property: $d(x_i, x_j)$ is small exactly when $x_i$ and $x_j$ are *semantically* related — same class, same person, same product, same meaning — and large otherwise. Raw pixels of two photos of the same face taken in different lighting can be far apart as vectors; metric learning warps the space (or re-represents the data in a new coordinate system) so that after the warping, "close in geometry" finally means "close in meaning."
+
+The reason this is a *learning* problem: nobody can write down by hand which directions of a 2048-dimensional feature vector matter for telling birds apart. The distance has to be estimated from data — from labels, from pairs known to be similar or dissimilar, or even from relative statements like "this image is more similar to that one than to the third."
+
+## The idea
+
+**What it means to learn the distance.** Every nearest-neighbor lookup, every retrieval query, every clustering algorithm silently depends on a distance — usually Euclidean, chosen by default. That default is rarely right: it weights every coordinate equally, mixes informative dimensions with noise, and ignores that some pairs of features are strongly correlated. Metric learning's move is to treat the distance not as a fixed constant of the universe but as a *model parameter*, fitted like any other. Once the distance is learned, the tools that consume it — $k$-nearest neighbors, $k$-means, retrieval indexes — keep working unchanged, only now over a space whose geometry encodes what the data says "similar" means.
+
+**Where learned metrics plug in.** Three consumers dominate:
+
+- **$k$-nearest neighbors (kNN).** kNN has no training phase at all — it *is* its distance. A learned metric is the single most effective upgrade kNN can receive: instead of hoping raw Euclidean neighborhoods are pure, train the metric explicitly so that same-class points cluster together (this is literally the objective of LMNN, one of the children of this branch).
+- **Information retrieval.** Search an image collection, a product catalog, or a document store "by similarity": every result is ranked by distance to the query. Modern retrieval stacks — embeddings plus a vector database — are metric learning's industrial form: the encoder is the learned metric, and whatever serves the nearest-neighbor query (cosine similarity over embeddings) is its read-out.
+- **Face verification.** "Is this the same person as on the ID card?" is not classification — the set of possible people is not fixed, and new people appear constantly. It is *verification*: embed both images and threshold the distance. This open-set setting — deciding about classes never seen during training — is where learning the distance rather than the classifier is not just convenient but the only option. The same pattern now powers speaker verification, signature verification, and anomaly pipelines.
+
+Because only the geometry is learned, everything learned transfers to classes that did not exist at training time: a face-embedding metric trained on millions of people can answer "same person?" about two completely new people. This is why metric learning and few-shot learning are so intertwined: with a good metric, one labeled example per class is enough — compare the query to it.
+
+**The three eras held by this branch.** The children sort by how the metric is parameterized:
+
+- **Classical Metric Learning** — the metric is a *Mahalanobis distance*: a symmetric positive-semidefinite matrix $M$ learned by convex optimization, often a semidefinite program. Global optima, guarantees, small data, linear geometry.
+- **Siamese Networks** — the metric is a *learned embedding* $z = f_\theta(x)$ followed by Euclidean distance, trained by pairwise (contrastive) and triple-based losses. The geometry becomes nonlinear; the era of deep metric learning begins.
+- **Proxy-Based Losses** — the deep era matured: pairwise and triplet constraints are replaced by a softmax over a small set of learned *proxies*, revealing that metric learning and classification are two readings of one objective.
+
+## In context
+
+This node is a **grouping node**: it exists to hold its three children in one comparable relation — each child is one way of parameterizing and optimizing the distance, and together they trace the field's lineage from convex SDPs to proxy softmax losses.
+
+Metric learning grew directly out of the **Mahalanobis distance** — the statistical distance that weights coordinates by (inverse) covariance; the founding question was whether $M$ could be *estimated from supervision* rather than from a sample covariance. It leans on the foundations of **distances and similarities**, and its retrieval face relies daily on **cosine similarity** over learned embeddings. It feeds **$k$-nearest neighbors** (the learned metric is kNN's engine), **face recognition** (verification by threshold), **vector databases** and **sentence embeddings** (the retrieval stack), and it shares machinery with **clustering**, whose $k$-means objective is also "make distance mean similarity."
+
+The neighbors most worth naming: **contrastive self-supervision** (SimCLR-style methods are metric learning applied to views of unlabeled data — the same pull-similar-together, push-different-apart logic without labels), **few-shot learning** (prototypical networks are metric learning with class means standing in for the data), and **hinge losses** (contrastive and triplet losses are hinge penalties applied to distances rather than to classification margins). The modern critique comes from *A Metric Learning Reality Check* (Musgrave et al., 2020): many published deep metric-learning gains evaporate under careful tuning, a healthy reminder that the classical era's rigor still has things to teach.
+
+## Further reading
+
+The survey backbone lives in `_literature/` here: Kulis's *Metric Learning: A Survey* and Bellet, Habrard & Sebban's survey (the two standard references on the classical field), Kaya & Bilge's *Deep Metric Learning: A Survey* (the deep era), and Musgrave, Belongie & Lim's *A Metric Learning Reality Check* (the experimental audit). The defining works of each era live in the children's bundles: Xing et al. (2002) and Weinberger et al.'s LMNN are filed under the foundations' distances units; the contrastive/triplet papers under *Siamese Networks*; the proxy papers under *Proxy-Based Losses*; Schroff et al.'s FaceNet at the family level.

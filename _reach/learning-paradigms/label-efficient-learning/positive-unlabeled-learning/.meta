@@ -1,0 +1,83 @@
+---
+id: positive-unlabeled-learning
+---
+# Positive-Unlabeled Learning
+
+## What it is
+
+**Positive-unlabeled (PU) learning** is binary classification from a dataset that has examples of one class — the positives — and *no labeled examples at all* of the other. Instead of labeled negatives, the learner gets a large **unlabeled** pool: a mixture of positives and negatives in unknown proportions. This is not an exotic situation; it is how a great deal of real data comes to exist. A hospital's records of diagnosed diabetes patients are positive and verified — but the rest of the hospital's population is an unlabeled mix of diabetics and non-diabetics, some undiagnosed. A bank's list of confirmed frauds is positive; everyone else is an unlabeled mixture including undetected frauds. Train an ordinary classifier to separate "diagnosed" from "everything else" and you learn the *diagnosis* process, not the *disease* — a shortcut that PU learning exists to avoid.
+
+## The idea
+
+The one-sentence difficulty: the unlabeled set is the *negative class contaminated by unmarked positives*, so every naive use of it as "negatives" is biased — often hopelessly. The field's history is a ladder of ways to undo that contamination. The earliest strand (Liu et al., 2002, drawing on Denis's 1998 PAC-theoretic result that the statistical information suffices) is **two-step**: somehow extract "reliable negatives" from the unlabeled pool (their *spy technique* plants known positives in the pool to calibrate what unlabeled positives look like), after which ordinary semi-supervised machinery applies. The second strand, due to Elkan and Noto (2008), makes the bias itself estimable: if labeled positives were selected *at random* from all positives, then a classifier separating labeled from unlabeled is just a scaled copy of the true positive-class boundary — divide out the scale and you have the real classifier. The third strand — the modern core — stops repairing the dataset and repairs the **objective** instead: the ordinary training loss can be rewritten algebraically so that the unobservable negative-class terms cancel against terms computable from the unlabeled pool, yielding an *unbiased* risk estimator that consumes positives and unlabeled data directly (du Plessis et al., 2015; Kiryo et al., 2017). One number throughout is unobserved and matters everywhere: the **class prior** $\pi$, the fraction of positives in the unlabeled pool, whose estimation (Bekker and Davis, 2018) is a subproblem of its own.
+
+## Formally
+
+**Setup.** Binary labels $y \in \{+1, -1\}$. The training data is a set of labeled positives $D_P = \{x_i\}_{i=1}^{n_P}$ drawn from the positive-class distribution $p(x \mid y = +1)$, and an unlabeled set $D_U = \{x_i\}_{i=1}^{n_U}$ drawn from the *marginal* $p(x) = \pi\, p(x \mid y{=}+1) + (1-\pi)\, p(x \mid y{=}{-}1)$, where
+
+$$
+\pi \;=\; P(y = +1)
+$$
+
+is the unknown class prior. There are no labeled negatives. The goal is a classifier $f_\theta$ minimizing the ordinary risk on the clean distribution; only the data channel is broken.
+
+**The selection assumption and the Elkan–Noto identity.** Introduce a selection variable $s = 1$ iff a positive was labeled. The central assumption — *selected completely at random* (SCAR) — is that labeling is independent of the example given the class:
+
+$$
+P(s = 1 \mid x, y = +1) \;=\; P(s = 1 \mid y = +1) \;=:\; c,
+$$
+
+the **label frequency** $c \in (0, 1]$. Define $g(x) := P(s = 1 \mid x)$, estimable by ordinary supervised learning on $D_P$ (as positives) versus $D_U$ (as negatives). Bayes' rule then gives the identity at the heart of this strand:
+
+$$
+g(x) \;=\; c\, P(y = +1 \mid x)
+\qquad\Longrightarrow\qquad
+P(y = +1 \mid x) \;=\; \frac{g(x)}{c}.
+$$
+
+The trained separator is the true posterior scaled by $c$ — same decision boundary, miscalibrated probabilities. The constant $c$ is itself recoverable: for any *true* positive, $g(x) = c$ exactly, so $c$ is estimated by the average of $g$ over a held-out set of labeled positives. This yields both a classifier and a plug-in estimate of $\pi = P(y{=}+1)$, since $\mathbb{E}_{x \sim p(x)}[g(x)] = c\,\pi$.
+
+**Class-prior estimation** (Bekker & Davis, 2018). The harder version of the same problem: estimate $\pi$ (or $c$) directly. TIcE exploits the observation that on any *subdomain* $S$ of the data, the fraction of positives among labeled-vs-unlabeled gives a *lower bound* on $c$ that tightens as the subdomain gets purer; decision-tree induction searches for purer subdomains top-down and combines the bounds into an estimate — an order of magnitude faster than earlier methods and comparably accurate.
+
+**Unbiased PU risk estimation** — the algebraic core. For a loss $\ell(f(x), y)$, the clean risk of a classifier $f$ is
+
+$$
+R(f) \;=\; \pi\, \mathbb{E}_{p(x \mid y=+1)}\bigl[\ell(f(x), +1)\bigr] \;+\; (1-\pi)\, \mathbb{E}_{p(x \mid y=-1)}\bigl[\ell(f(x), -1)\bigr].
+$$
+
+The second expectation is over a distribution we never sample. The key identity eliminates it via the unlabeled marginal:
+
+$$
+\mathbb{E}_{p(x)}\bigl[\ell(f(x), -1)\bigr]
+\;=\;
+\pi\, \mathbb{E}_{p(x \mid y=+1)}\bigl[\ell(f(x), -1)\bigr] + (1-\pi)\, \mathbb{E}_{p(x \mid y=-1)}\bigl[\ell(f(x), -1)\bigr].
+$$
+
+Substituting the negative-class expectation out of $R(f)$ and replacing both remaining positive-class expectations by their empirical means on $D_P$, the unlabeled expectation by its mean on $D_U$, gives the **unbiased PU risk estimator**:
+
+$$
+\hat{R}_{PU}(f) \;=\;
+\frac{\pi}{n_P} \sum_{x \in D_P} \Bigl[\, \ell(f(x), +1) \;-\; \ell(f(x), -1) \,\Bigr]
+\;+\;
+\frac{1}{n_U} \sum_{x \in D_U} \ell(f(x), -1),
+$$
+
+whose expectation is exactly $R(f)$: the *difference* of losses on positives prices the phantom positive contamination of the unlabeled term. For the binary cross-entropy the bracket collapses ($\ell(f,+1) - \ell(f,-1) = -2 f(x)$), making the estimator linear in $f$.
+
+**Convexity and the non-negative correction.** Two refinements make this practical. First (du Plessis et al., 2015): the minus sign in the difference can destroy convexity. The fix is *asymmetric losses* — use one convex loss $\ell_P$ in the positive bracket and a different one $\ell_U$ in the unlabeled term, chosen (the **double hinge**) so the whole objective stays convex while remaining unbiased; the estimators then converge at the optimal parametric rate. Second (Kiryo et al., 2017): unbiasedness is not enough, because the linear BCE estimator can take *negative* values in finite samples — and a risk that can be driven negative by inflating $f$ invites catastrophic overfitting exactly when $n_U$ is large. The **non-negative risk estimator (nnPU)** clips the estimated negative-class risk at zero:
+
+$$
+\hat{R}_{nnPU}(f) \;=\; \frac{\pi}{n_P} \sum_{x \in D_P} \bigl[\ell(f(x), +1) - \ell(f(x), -1)\bigr] \;+\; (1-\pi)\, \max\Bigl\{0,\; \hat{R}_N(f)\Bigr\},
+$$
+
+where $\hat{R}_N(f) = \tfrac{1}{1-\pi}\Bigl(\tfrac{1}{n_U}\sum_{x \in D_U}\ell(f(x),-1) \;-\; \tfrac{\pi}{n_P}\sum_{x \in D_P}\ell(f(x),-1)\Bigr)$ estimates the unobservable negative-class risk. nnPU keeps the estimator's unbiasedness where it is safe, bounds it below by zero where it is not, and — with the overfitting channel closed — trains deep networks directly on PU data, outperforming both its uncorrected version and two-step methods. The lineage deserves the note that Natarajan et al. (2013), deriving unbiased loss corrections for class-conditional noise, observed their framework covers PU as the extreme case (observed "negatives" being positives flipped with the noise rate) — the two literatures are branches of one risk-correction algebra.
+
+**What PU learning assumes, honestly.** Everything above leans on SCAR — labeling random within the positive class. When positives are labeled *because* they are easy, typical, or discovered by an already-deployed detector (selection *at random* violated), the identities carry bias that no amount of unlabeled data washes out; the literature on richer selection models (case-control sampling, censored data, SAR) quantifies and relaxes exactly this, and the survey (Bekker & Davis, 2020, in the family library) systematizes the variants. The second assumption is knowing — or estimating — $\pi$; the prior is a global quantity that small labeled sets constrain only weakly, which is why TIcE-style estimation exists.
+
+## In context
+
+PU learning is the *Learning with Fewer Labels* branch's extreme case — the one where label scarcity went all the way to the disappearance of a class — and its methods are what the branch's general themes look like at that extreme: the two-step methods are a small self-contained *Weak Supervision* pipeline (manufacture plausible negatives, trust them statistically); the risk-correction methods are *Learning with Noisy Labels* turned inside out — instead of correcting known-wrong labels, reconstructing an unobservable class risk from contaminated data, with the same unbiased-estimator algebra (Natarajan et al.'s correction covers both settings explicitly). Its nearest structural neighbor is *Semi-Supervised Learning*: a PU dataset is the degenerate semi-supervised dataset in which every labeled example happens to be positive, and the two-step methods literally convert it back into a standard semi-supervised problem once reliable negatives are found. Two further kinships: against *One-Class SVM* — the classical approach to "positives only," which models the positive distribution and flags deviations without ever exploiting the unlabeled pool's density — PU learning's defining advantage is exactly that the pool carries information about where the boundary is; and toward anomaly detection and open-world settings, where "everything else" is by construction never exhaustively labeled. The honest-evaluation caveat that the semi-supervised literature learned applies here with full force: on PU-derived benchmarks, cross-validation and held-out estimates that ignore the selection process are systematically optimistic, and modern comparisons are designed around that.
+
+## Further reading
+
+The PAC-theoretic origin (Denis, 1998), the two-step spy technique (Liu et al., 2002), the selection-scale identity (Elkan & Noto, 2008), the convex formulation (du Plessis et al., 2015), the non-negative risk estimator (Kiryo et al., 2017), and the class-prior estimator TIcE (Bekker & Davis, 2018) live in `_literature/`; the field's survey (Bekker & Davis, 2020) lives in the family library one level up.

@@ -1,0 +1,133 @@
+---
+id: n-beats-and-n-hits
+---
+# N-BEATS and N-HiTS
+
+## What it is
+
+Two pure-MLP forecasting architectures that proved a deep forecaster
+needs neither recurrence nor attention. **N-BEATS** (2019) stacks
+residual blocks of plain fully-connected layers, each block
+"un-explaining" part of the input window and passing the remainder
+down the stack; it was the first pure deep model to rival the
+best competition-winning methods. **N-HiTS** (2023) is its
+efficient successor: it achieves the same accuracy on long
+horizons with a fraction of the parameters by making each block
+look at a different temporal resolution.
+
+## The idea
+
+N-BEATS starts from a seditious observation: the M4 competition
+had been won by *hybrids* — classical structure with a neural
+network attached — and the accepted explanation was that deep
+models lack the inductive bias for forecasting. N-BEATS tested
+the opposite: take the *least* biased architecture possible (a
+stack of MLPs), impose no trend or seasonality structure
+whatsoever, and see if pure gradient descent discovers the
+structure by itself. The two tricks that make this work are both
+residual, and they are where the architecture's name comes from —
+"neural basis expansion analysis for interpretable time series
+forecasting."
+
+Each block reads the lookback window and produces *two* outputs: a
+**backcast** — the block's reconstruction of the window it was
+shown — and a **forecast** — its contribution to the prediction
+horizon. The backcast is subtracted before the next block sees the
+data, so the stack operates like peeling an onion: the first blocks
+remove the big obvious structure (typically the dominant trend),
+later blocks are left with subtler residue, and the final forecast
+is the sum of all blocks' forecast contributions. Optionally, the
+blocks' outputs can be constrained to lie in a trend basis
+(polynomials) and a seasonal basis (Fourier) — in which case the
+peeled-apart decomposition comes out interpretable for free,
+mirroring what classical decomposition does by hand.
+
+N-HiTS attacks N-BEATS's one weakness — long horizons need huge
+networks. Its insight: blocks should specialize in *scales*. Early
+blocks see a heavily downsampled input (max-pooled) and predict a
+downsampled output — the slow, low-frequency shape of the horizon
+— while late blocks see the input in finer detail and fill in fast
+wiggles. The final prediction is stitched together by
+interpolating each block's coarse contribution up to full
+resolution. Multi-rate input, hierarchical output: same accuracy,
+order-of-magnitude fewer parameters.
+
+## Formally
+
+A notation departure, standard in this subfield: the data is an
+ordered series $y_1, \dots, y_T$ rather than the encyclopedia's
+table $D = \{(x_i, y_i)\}_{i=1}^n$. Write the lookback window as
+the vector $x \in \mathbb{R}^{L}$ (the $L$ most recent values) and
+the horizon as the vector to predict, $y \in \mathbb{R}^{H}$, so
+the forecaster is $f_\theta: \mathbb{R}^{L} \to \mathbb{R}^{H}$ —
+a direct multi-horizon map, no recursion anywhere.
+
+**N-BEATS block.** Block $l$ computes hidden layers
+$a^{(l)}_j = \mathrm{ReLU}(W_j\, x^{(l)} + b_j)$ for $j = 1..r$
+(reusing the encyclopedia's $z, a$ for activations and $W, b$ for
+parameters), then emits *two* linear expansions,
+
+$$
+\hat{x}^{(l)} = \Theta^{x}_l\, V^{(l)}_r
+\quad (\text{backcast}), \qquad
+\hat{y}^{(l)} = \Theta^{y}_l\, V^{(l)}_r
+\quad (\text{forecast}),
+$$
+
+where $V^{(l)}_r = a^{(l)}_r$ for the generic (interpretable-free)
+blocks, and for the *interpretable* blocks $\Theta^{y}$ is
+restricted to a fixed basis: polynomials of degree $p$ in horizon
+time for trend blocks, $\{\cos(2\pi n t / H), \sin(2\pi n t/H)\}$
+for seasonal blocks. The doubly residual plumbing is
+
+$$
+x^{(l+1)} = x^{(l)} - \hat{x}^{(l)},
+\qquad
+\hat{y} = \sum_{l} \hat{y}^{(l)},
+$$
+
+so the forecast aggregates each block's explanation while the
+input residue shrinks block by block. Training minimizes the mean
+squared error $\mathcal{L}(\theta) =
+\frac{1}{H}\|\hat{y} - y\|^2$ over sampled windows — and, in
+global mode, over all series at once. Evaluated retrospectively
+on the M4 dataset, the ensemble of the generic and interpretable
+variants outperformed the competition's winning hybrid (Smyl's
+ES-RNN, the M4 champion, filed below as the representative of
+that hybrid line) — the first time a pure deep model had done
+so.
+
+**N-HiTS modifications.** (1) *Multi-rate pooling*: block $l$
+applies a max-pool with kernel $k_l$ (doubling per level) to the
+input before its MLPs, so deeper blocks see progressively coarser
+signals. (2) *Hierarchical interpolation*: block $l$ predicts only
+$n_l$ equally spaced points of the horizon ($n_l$ halving per
+level), upsampled to full resolution by linear interpolation —
+early blocks own the low-frequency components, later blocks the
+high. (3) *CoEx*: a small learned pooling of hidden features
+before the heads. The same doubly-residual sum closes the
+architecture; the parameter count drops because each block's
+forecast head now outputs $n_l \ll H$ numbers.
+
+## In context
+
+These are the branch's answer to the classical complaint that
+neural forecasters are uninterpretable and overparameterized: the
+constrained N-BEATS basis hands back a trend-plus-seasonality
+decomposition as a by-product, and N-HiTS turns long-horizon
+forecasting into a multi-resolution problem with a parameter budget
+a classical statistician would respect. Both descend from the
+plain multi-layer perceptron — no convolution, no recurrence, no
+attention — which is why the declared edge points there rather
+than at the flashier families; the same lesson recurs in the
+patch-transformer entry next door, where a one-layer linear model
+briefly humbled the attention-based generation. The competitive
+lineage runs through the M competitions: ES-RNN's M4 win showed
+hybrid structure still paid in 2018, N-BEATS closed most of the
+remaining gap with no structure at all, and N-HiTS set the
+efficient standard for the long-horizon benchmarks on which the
+patch-transformer line was subsequently judged.
+
+## Further reading
+
+The defining works live in `_literature/`.

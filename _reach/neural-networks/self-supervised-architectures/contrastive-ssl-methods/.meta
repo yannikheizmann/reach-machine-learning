@@ -1,0 +1,29 @@
+---
+id: contrastive-ssl-methods
+---
+# Contrastive SSL
+
+## What it is
+
+The family of architectures that learn by **comparison**: two augmented views of the same image must produce embeddings that agree; embeddings of different images must differ. Every member shares the same chassis — two corruption pipelines, an encoder applied to each view, a small projection head, and a loss over similarities — and they differ in the two engineering questions that define the family. First: **where do the "different" images (negatives) come from?** SimCLR takes them from the current batch (so the batch must be huge); MoCo keeps a queue of past embeddings (so the batch can be small). Second — the question that ended up mattering more — **are negatives even necessary?** BYOL answered no with an asymmetric predictor–target pair; Barlow Twins and VICReg answered no by policing the statistics of the embeddings themselves. The contrastive family is thus both the story of learning-by-comparison and the story of how the comparison machinery was progressively dismantled without losing the result.
+
+## The idea
+
+The mechanism is instance discrimination made practical: treat every image as its own class, and train the network to recognize an image across two of its transformations while telling it apart from every other image. The "telling apart" part is what makes this hard — and what makes it work. Pushing thousands of other images away forces the network to notice what makes each image unique (its objects, layout, texture), while pulling the two views together forces it to ignore what the transformations destroyed (framing, color, blur). A generic softmax-based loss, InfoNCE, turns this into a differentiable "pick the matching view out of a lineup".
+
+The family's internal history is a sequence of simplifications, each removing something the previous generation thought necessary:
+
+- **SimCLR** (2020) showed that plain in-batch contrastive learning, with a strong augmentation pipeline and an MLP projection head, matches supervised features on ImageNet — at the price of batches of thousands of views.
+- **MoCo** (2019/2020) decoupled the number of negatives from the batch size by keeping a *queue* of past embeddings, produced by an encoder that moves slowly (momentum) so the queued keys stay mutually consistent.
+- **BYOL** (2020) dropped negatives entirely: an online network predicts the representation produced by a momentum-averaged copy of itself on a different view, and the asymmetry (predictor + stop-gradient) prevents the trivial constant solution.
+- **Barlow Twins** (2021) and **VICReg** (2022) replaced the pull-push loss with explicit statistics: embeddings of the two views should correlate with themselves (invariance), each dimension should keep its variance (anti-collapse), and dimensions should be decorrelated from each other (anti-redundancy).
+
+Notably, none of these changes alters the augmentation pipeline — all four families consume the same crop-and-recolor views. The loss geometry, not the corruption, is what changed.
+
+## In context
+
+This node groups the architecture-side of the contrastive principle; the objective itself — InfoNCE, its mutual-information reading, its alignment/uniformity asymptotics — is developed in *Contrastive Self-Supervision* in the Learning Paradigms branch, and the loss family (contrastive and triplet losses, noise-contrastive estimation) is catalogued under *Loss Functions*. The chassis descends from *Siamese Networks* in metric learning: two tied towers and a distance-based coupling, with pairs manufactured by augmentations instead of annotated. The children divide by negative-supply strategy and its aftermath: *SimCLR* (in-batch), *MoCo* (momentum queue), *BYOL* (no negatives, asymmetric bootstrap), *Barlow Twins* and *VICReg* (no negatives, statistical regularization). BYOL is the bridge out of the family: its teacher–student machinery, minus the predictor, becomes *Self-Distillation* (DINO), and the field's theory papers — on hard negatives, on the temperature's role, on the duality between sample-wise and dimension-wise contrast — all take this family as their subject.
+
+## Further reading
+
+The defining works live in the children's `_literature/` folders and in the *Neural Networks* family library (SimCLR, BYOL, MoCo, Barlow Twins, VICReg themselves); the theory and survey works of the family — Arora et al. on what contrastive losses learn, Wang and Liu on temperature behaviour, Robinson et al. on hard negatives, Garrido et al. on the contrastive/non-contrastive duality — live in `_literature/` here.

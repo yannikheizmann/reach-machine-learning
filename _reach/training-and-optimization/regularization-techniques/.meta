@@ -1,0 +1,98 @@
+---
+id: regularization-techniques
+---
+# Regularization in Deep Learning
+
+## What it is
+
+When a neural network is trained, it is not only learning the
+genuine patterns in the data — it is also memorizing the
+accidents: the noise, the mislabeled examples, the sampling
+quirks that will never appear again. A network with millions of
+parameters has more than enough capacity to do both, and left
+to itself it usually will. **Regularization** is the name for
+every deliberate intervention in the *training process* that
+fights this: techniques that deliberately make fitting the
+training data a little harder, in exchange for much better
+behavior on data the model has never seen. This group collects
+the neural-network-specific tricks of that trade — dropout, early
+stopping, label smoothing, stochastic depth, and the weight-decay
+story — and the unified way of reading them.
+
+## The idea
+
+The unifying observation is that every one of these tricks works
+by *constraining what training can reach*, and that they merely
+attack different stages of the pipeline:
+
+- **Constrain the objective.** Add a term to the loss that
+  penalizes complexity — weight decay's $\ell_2$ penalty — or
+  change the targets the loss chases so that perfect confidence
+  is never demanded — label smoothing.
+- **Constrain the computation.** Randomly delete parts of the
+  network during each forward pass — dropout for units,
+  stochastic depth for whole layers — so that no single pathway
+  is ever fully trusted and no feature can lean on a fixed set of
+  collaborators.
+- **Constrain the time.** Stop training when held-out data says
+  the model has stopped improving — early stopping — because the
+  optimization trajectory itself visits solutions of increasing
+  effective complexity, and the early ones are the simple ones.
+
+Seen this way, "regularization" is not a bag of unrelated hacks
+but a single maneuver: insert a preference — for small weights, for
+modest confidence, for robust features, for early iterates — into
+a training procedure that would otherwise follow the data
+wherever it leads. The statistical-learning branch formalizes this
+as capacity control (the *Regularization as Capacity Control* node
+shows that penalization, restriction, and even training time are
+equivalent dials), and the reason the dial works is the
+*bias-variance tradeoff*: every regularizer buys its variance
+reduction with a little bias, deliberately.
+
+Two facts keep the picture honest. First, deep networks do not
+obey the naive story that overparameterization must overfit:
+empirical work (Zhang et al., 2017, filed in the learning-theory
+family library) showed that explicit regularizers improve
+generalization but are not *why* huge networks generalize — and
+modern theory explains part of that by **implicit regularization**,
+the biases of gradient descent itself, which is studied as its own
+topic (*Implicit Bias Theory* under modern generalization theory).
+Explicit tricks and the optimizer's implicit preferences are two
+halves of one question — which solutions training prefers — and the
+constraint view makes them comparable. Second, in modern practice
+these techniques *stack*: a typical vision-transformer training
+recipe uses weight decay, label smoothing, stochastic depth, and
+mixup/augmentation simultaneously, each tuned — because each one
+operates on a different stage of training, their effects compose
+(Steiner et al.'s ViT training study, filed under *Vision
+Transformer*, maps exactly this interplay).
+
+## In context
+
+This group gathers the regularizers that live *inside training*.
+Its close relatives with homes elsewhere: **data augmentation**
+(including mixup) makes the *data* enforce smoothness and lives in
+the practice branch; **batch and layer normalization** have a
+regularizing noise side effect but exist primarily as optimization
+machinery (the *Normalization Layers* family); the classical
+penalty view ($\ell_1$, $\ell_2$, Tikhonov) and the
+bias-variance accounting live in the learning-theory branch; and
+the optimizer's own implicit bias is the subject of the modern
+generalization-theory branch. Within training, the children
+compare directly: dropout and stochastic depth randomize the
+network, weight decay and label smoothing reshape the objective,
+and early stopping bounds the schedule. Each child node works out
+the mechanism in full; the comparison — what exactly each
+constrains, and at what cost — is what this group is for.
+
+## Further reading
+
+The survey of the field lives in `_literature/`: the taxonomy of
+regularization approaches (Kukačka, Golkov, and Cremers, 2017)
+and the classic compilation in which the regularization canon of
+the 1990s was written down (Orr and Müller's *Neural Networks:
+Tricks of the Trade*, 1998). The defining works of the individual
+techniques live in the children's libraries and in the
+training-and-optimization family library (dropout: Srivastava et
+al., 2014; AdamW's decoupled decay: Loshchilov and Hutter, 2019).

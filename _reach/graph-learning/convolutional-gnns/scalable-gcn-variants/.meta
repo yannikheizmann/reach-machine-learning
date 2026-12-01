@@ -1,0 +1,53 @@
+---
+id: scalable-gcn-variants
+---
+# Scaling GCN Beyond Full Graphs
+
+## What it is
+
+Vanilla GCN has an inconvenient secret: **it needs the whole graph for every training step.** Its layer is a multiplication by the normalized adjacency matrix $\hat{A} H W$ — one *full-graph* sparse multiply per layer, per forward pass — so the loss on a handful of labeled vertices still propagates through every edge and every vertex embedding in existence; all $|v|$ embeddings must sit in memory at once; and because every output depends on the whole graph, there are no independent samples to run SGD over. This node covers the escape routes: the **batch-of-nodes trick** (sample neighborhoods layer by layer, GraphSAGE-style), **importance sampling** (FastGCN), **graph partitioning** (Cluster-GCN), and **subgraph sampling** with bias correction (GraphSAINT) — the four schemes that between them made GCN training routine on graphs with millions to billions of vertices.
+
+## The idea
+
+The problem has three intertwined parts. **Memory**: full-batch GCN materializes $|v| \times d$ hidden states for every layer simultaneously — infeasible past a few million vertices. **Redundancy**: gradient information for one labeled vertex touches only its $L$-hop subgraph, yet full-batch training recomputes the *entire* graph's embeddings anyway, every step. **Dependence**: the smoothness that makes GNNs work is also what breaks mini-batching — the loss on vertex $i$ depends on vertices arbitrarily far away through the chain of aggregations, so vertices cannot simply be treated as i.i.d. training samples.
+
+Every scalable method is an answer to the same question: *which part of the graph does one training step really need?* The naive answer — the $L$-hop neighborhood of the batch — suffers **neighborhood explosion**: with average degree $\bar d$, an $L$-layer GCN's receptive field is up to $\bar d^L$ vertices ($10^4$ average degree at depth 3 is a trillion). GraphSAGE's answer was to cap the fanout per hop, accepting a random sub-neighborhood. FastGCN's was to sample *fewer vertices the deeper you go*, in proportion to importance, treating the convolution as a Monte Carlo integral over vertices. Cluster-GCN took the opposite tack: instead of sampling vertices, **partition the graph once** (METIS clustering) into dense communities and let each batch be *one community* — the community's internal edges suffice, batch boundary effects are mild, and the per-batch cost is that community's edges only. GraphSAINT closed the loop: **sample the subgraph itself** (by nodes, edges, or random walks), then run a *complete* GCN on the subgraph — every layer sees the same, well-connected vertex set, no per-layer fanout bookkeeping — and correct the statistical bias the sampling introduced with renormalized aggregation coefficients.
+
+## Formally
+
+**Why vanilla GCN is full-graph.** With $\hat{A} = \tilde{D}^{-1/2} \tilde{A} \tilde{D}^{-1/2}$ and $L$ layers, the embedding of a *single* vertex $i$ is
+$$h_i^{(L)} = \varphi\Bigl(\hat{A}\; \varphi\bigl(\hat{A} \cdots \varphi(\hat{A} X W^{(0)}) \cdots\bigr)\Bigr)_{i},$$
+and row $i$ of $\hat{A}^L$ is nonzero over the entire $L$-hop ball of $i$ — up to $\bar d^L$ vertices. Full-batch training therefore costs $O(L |E|)$ time and $O(|v| d L)$ memory *per step*, with no way to slice independent subproblems. ($\Delta$ denotes degrees inside $\tilde{D}$; $D$ is reserved for the dataset.)
+
+**The batch-of-nodes trick (GraphSAGE lineage).** Fix fanouts $s_1, \dots, s_L$. For a batch $B$ of target vertices, sample $s_L$ neighbors at hop $L$, then $s_{L-1}$ around each of those, and so on up; compute embeddings layer by layer over the union of sampled vertices. Per-batch cost:
+$$O\Bigl(|B| \prod_{\ell=1}^{L} s_\ell\Bigr) \text{ time}, \qquad O\Bigl(|B| \prod_{\ell=1}^{L} s_\ell\, d\Bigr) \text{ memory} \quad \text{— independent of } |v|, |E|.$$
+The estimator is unbiased for the *fixed-neighborhood* model but the *model* itself now sees a sub-neighborhood: sampling variance enters the objective, and the effective receptive field is the fanout product, not the true $L$-hop ball. VR-GCN (Chen and colleagues) reduced this variance with control variates — cached historical embeddings serve as the mean, only the sampled corrections are recomputed.
+
+**Importance sampling (FastGCN, Chen, Ma and Xiao, ICLR 2018).** Interpret each layer's aggregation as an expectation over a *vertex distribution* $p(\cdot)$:
+$$H^{(\ell)} = \Delta^{-1/2} A \Delta^{-1/2}\, H^{(\ell-1)} \;\approx\; \frac{1}{t_\ell} \sum_{u \sim p} \frac{A_{vu}}{\sqrt{d_u d_v}\, p(u)}\, h_u^{(\ell-1)},$$
+sample $t_\ell$ vertices i.i.d. from $p \propto$ normalized degree (high-degree vertices matter most to the sum), and the estimator is unbiased. Sampling is *per layer* rather than per hop-tree, so batch cost does not compound as a product of fanouts; deeper layers can use fewer samples.
+
+**Graph partitioning (Cluster-GCN, Chiang and colleagues, KDD 2019).** Partition $v$ into $m$ clusters $v = v_1 \dot\cup \cdots \dot\cup v_m$ via METIS so that $\hat{A}$ is (approximately) block-diagonal: $\hat{A} \approx \mathrm{diag}(\hat{A}_{11}, \dots, \hat{A}_{mm})$ with the off-diagonal inter-cluster blocks small. Batch $k$ trains on cluster $v_k$ alone:
+$$H_{v_k}^{(\ell+1)} = \varphi\bigl(\hat{A}_{kk}\, H_{v_k}^{(\ell)} W^{(\ell)}\bigr),$$
+so per-batch cost is $O(|E_{v_k}| + |v_k|)$ — one cluster's edges, not the graph's — and $m$ batches cover the whole graph per epoch. The approximation drops inter-cluster edges; Cluster-GCN mitigates by merging clusters (the diagonal-enhancement construction treats a union of clusters as one batch) and re-partitions across epochs. Two further wins: memory scales with the *largest cluster*, not $|v|$; and within a cluster, deeper stacks stop exploding, because the number of vertices involved in layer $\ell$ saturates at cluster size rather than compounding — Cluster-GCN trained 4–5-layer GCNs that full-batch and hop-sampling methods could not hold in memory. The price is variance *across* batches (clusters differ in class balance), handled by per-cluster loss normalization.
+
+**Subgraph sampling with bias correction (GraphSAINT, Zeng and colleagues, ICLR 2020).** Sample a subgraph $g_s \subseteq g$ per batch (node sampler with $p_u \propto$ degree; edge sampler with $p_e \propto 1/(d_u + d_v)$; or random-walk sampler collecting walks' vertices), then run the *full* $L$-layer GCN *on $g_s$*:
+$$H_{g_s}^{(\ell+1)} = \varphi\bigl(\hat{A}_s\, H_{g_s}^{(\ell)} W^{(\ell)}\bigr),$$
+with all layers sharing the same vertex set — no per-layer fanout, no shrinking samples with depth. Sampling a subgraph biases the aggregation (vertices incident to many sampled edges are overrepresented), so GraphSAINT replaces the normalized adjacency coefficients by *probability-corrected* ones: edges entering a sampled neighborhood with probability $p_e$ contribute with weight $\propto 1/p_e$, making the subgraph GCN an (approximately) unbiased estimator of the full-graph loss; the samplers themselves are chosen to minimize estimator variance. Because sampling is decoupled from the forward/backward pass, the scheme is architecture-agnostic — it wraps GCN, GAT, or residual variants unchanged.
+
+**The family tree in one table.**
+
+| method | samples what | unbiased for | per-batch cost | weakness |
+|---|---|---|---|---|
+| GraphSAGE | per-hop neighbor sets | the sampled model | $O(\prod_\ell s_\ell)$ | neighbor explosion at depth; sampled-model shift |
+| FastGCN | vertices per layer | the full-graph loss | $O(\sum_\ell t_\ell)$ | disconnected layer samples at depth |
+| Cluster-GCN | one METIS cluster | cluster-internal model | $O(|E_k| + |v_k|)$ | inter-cluster edges dropped; batch variance |
+| GraphSAINT | whole subgraph | full-graph loss (corrected) | $O(|E_s|)$ | sampler design; correction is approximate |
+
+## In context
+
+This node extends GCN — the whole problem being solved is "run *that* layer without the whole graph" — and its first row is literally GraphSAGE's sampling, which is why the structural edge points at *Neighbor Sampling*, the training-and-scaling family's general treatment of the sampler design space (variance reduction, importance functions, decoupled lookahead sampling) and *Transductive vs Inductive*, since every scheme here also changes what "training set" means. Within the convolutional family it is the systems counterpart of *GNN Design Dimensions*' sampling column: the choice among fanout, importance, partition, and subgraph samplers is exactly that column, now with the cost models attached. The diffusion of the techniques beyond classification — PinSage applied importance sampling at Pinterest scale (filed in GraphSAGE's `_literature/`), GraphSAINT reaching billion-edge graphs — is the applied proof of the analysis. Cluster-GCN (Chiang and colleagues 2019), GraphSAINT (Zeng and colleagues 2020) and FastGCN (Chen, Ma and Xiao 2018) live in this node's `_literature/`; the VR-GCN variance-reduction study of Chen and colleagues (2018) is cited in prose as the hop-sampling variance line's origin.
+
+## Further reading
+
+The three defining scaling papers — FastGCN, Cluster-GCN, GraphSAINT — live in this node's `_literature/`, alongside the family `_literature/`'s founding works.

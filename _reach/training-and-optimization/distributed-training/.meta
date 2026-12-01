@@ -1,0 +1,30 @@
+---
+id: distributed-training
+---
+# Distributed Training
+
+## What it is
+
+Training a model is, mathematically, a loop: compute the gradient of a loss on a batch, nudge the parameters, repeat. **Distributed training** is the systems discipline that lets this one loop run across dozens, hundreds, or thousands of accelerators at once. It exists for two blunt reasons. First, memory: a frontier model's weights, gradients, and optimizer statistics do not fit on any single device — often not by orders of magnitude. Second, time: the compute required exceeds what one device could deliver in years. Neither problem changes the mathematics of a training step; all of them change where the tensors live, who computes what, and which devices must talk to each other and when. The techniques gathered here are the answers industrial-scale training found to those questions.
+
+## The idea
+
+Every method of splitting a training run is described by two choices: **what gets divided**, and **when the workers synchronize**. The five children of this node are the five standard answers to the first question.
+
+- **Data parallelism** divides the *data*: every worker holds a complete copy of the model and works on a different slice of the batch; only gradients are shared. It is the default because it requires no change to the model.
+- **Model and tensor parallelism** divides the *weights themselves*: each device holds a slice of every layer, and the devices cooperate on every micro-batch.
+- **Pipeline parallelism** divides the *layers*: the network is cut into stages strung across devices, and micro-batches flow through them like cars on an assembly line.
+- **ZeRO sharding** divides the *training state* — optimizer statistics, gradients, and finally parameters — while keeping the data-parallel programming model.
+- **Gradient accumulation** divides the *batch in time* on one device: the degenerate axis that needs no second device at all, and therefore the first one anyone reaches for.
+
+The second choice — synchronization — splits the field into synchronous methods (all workers step together on the averaged gradient) and asynchronous ones (workers step whenever they finish, on possibly stale information). The large-batch statistics that synchronization forces, and the learning-rate tricks that tame them, are treated under the batch-size family (@large-batch-training); the precision tricks that stretch every device's memory (@mixed-precision-training, @activation-checkpointing) feed every technique here and are treated in their own group.
+
+What makes the design space non-trivial is **the economics of communication**. Compute on a device is fast; moving bytes between devices is slow, and the hierarchy is steep: links *within* a node (NVLink-class) carry order(s) of magnitude more bandwidth per second than links *between* nodes. Each axis of parallelism moves different traffic — gradients proportional to parameter count, activations proportional to batch×sequence×width — and so each has a natural habitat: tensor parallelism lives inside the node, pipeline parallelism crosses nodes cheaply, data parallelism and ZeRO span replication groups. And every split is capped by the un-split remainder (Amdahl's law): a perfectly parallel forward pass is worthless if a single serialized stage or a single global synchronization dominates the step time. Real frontier runs therefore combine all of the axes at once — tensor-parallel inside each node, pipelined across nodes, ZeRO-partitioned and data-parallel across replication groups, with accumulated micro-batches setting the effective batch size. Which combination is best is a search over a combinatorial space that systems like Alpa automate with compilers and solvers, and that systems like Pathways are designed to execute at all efficiently.
+
+## In context
+
+The five children stand in one comparable relation to this node: each is one axis of the same split, and each entry treats its axis completely — the idea, the costs, and the arithmetic. What deliberately does *not* belong under this node: expert parallelism (@mixture-of-experts), which is parallelism born from a sparse *architecture* rather than from the training loop, and the inference-side problems of serving large models, which live under @compression-and-serving. The consumers of all of this machinery are the pretraining homes in the foundation-models branch (@pretraining): a modern pretraining run is precisely the place where every technique here is deployed simultaneously, and its recipes are written in this node's vocabulary.
+
+## Further reading
+
+The survey-grade map of the whole field (Ben-Nun and Hoefler's taxonomy) and the two defining systems papers of the modern era — Pathways, Google's asynchronous distributed dataflow engine, and Alpa, the compiler that automates inter- and intra-operator parallelism — live in `_literature/`. The defining papers of each child live in the child's own `_literature/`.

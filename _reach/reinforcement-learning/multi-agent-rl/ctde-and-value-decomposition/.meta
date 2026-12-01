@@ -1,0 +1,105 @@
+---
+id: ctde-and-value-decomposition
+---
+# CTDE and Value Decomposition
+
+## What it is
+
+When a team of learning agents must cooperate — soccer robots, warehouse fleets, units in a battle simulation — two facts collide. Fact one: *training* is easiest when some central observer sees everything and can credit each agent's action against the joint outcome. Fact two: at *execution* there is no such observer — each robot sees the field through its own camera and must decide alone, in milliseconds, whom to pass to. **Centralized training with decentralized execution (CTDE)** is the design pattern that takes both facts seriously: while training, a shared, information-rich component learns from the full picture; after training, it is thrown away, and each agent runs on its own local observations only. **Value decomposition** is the pattern's most successful machinery: one joint action-value function is *factored* into per-agent utilities, $Q_{\text{tot}} = f(Q_1, \ldots, Q_n)$, with $f$ built so that each agent maximizing its own small $Q_i$ provably maximizes the team's value — VDN makes $f$ a sum, QMIX makes it any monotone function, and the whole research line after QMIX is a debate about how far beyond monotone one can go without losing the guarantee.
+
+## The idea
+
+Why is this hard at all? Because the two obvious designs both fail. Let every agent learn *independently*, treating its teammates as part of the environment, and each one studies a world whose apparent rules change whenever a teammate updates its parameters — the non-stationarity problem that defines this whole branch: today's experience describes a teammate that no longer exists, the learning target keeps moving, and the two agents can also get stuck coordinating on the worse of two equally good plans. Train one *centralized* controller of the joint action instead, and the learning problem is stationary — but its output must score every combination of all agents' actions at once, a space that multiplies combinatorially, and at deployment time nobody can evaluate it without seeing everything.
+
+CTDE splits the difference along the training/execution line. During training, teammates' observations, the global state, everyone's actions — all of it may flow into a shared value function or critic, because training happens offline, on a server, with the agents' experience pooled. The shared function is *factorized* so that the team value is assembled from per-agent pieces; the team's temporal-difference error, backpropagated through the assembly, teaches each piece its share of the credit — which quietly solves the credit-assignment problem, since the team reward never says who earned it. At execution, each agent keeps only its own piece, a network small enough to run on anything, and picks its action greedily. The one non-negotiable: the factorization must be built so that the *greedy joint action* — what the centralized function wants — is exactly the profile of the agents' *individual greedy actions*. That consistency requirement is the IGM principle (individual-global-max), and the architecture of $f$ is the whole story: sum (VDN), monotone mixing (QMIX), or the increasingly expressive constructions that deliberately relax and then repair it (QTRAN, weighted QMIX, QPLEX).
+
+## Formally
+
+**The setting.** $n$ agents in a cooperative partially observable Markov game — formally a **decentralized POMDP** (Dec-POMDP), the boundary case flagged by the POMDP node. At step $t$ the world is in state $s_t$; agent $i$ receives private observation $o_t^i$ and picks action $a_t^i$; the *joint action* $\mathbf{a}_t = (a_t^1, \ldots, a_t^n)$ drives the transition $s_{t+1} \sim P(\cdot \mid s_t, \mathbf{a}_t)$ and yields a single **team reward** $r_t = r(s_t, \mathbf{a}_t)$ shared by all agents. Agent $i$ must act on its local action–observation history $\tau_t^i = (o_0^i, a_0^i, \ldots, o_t^i)$ alone. The objective is the joint discounted return $\mathbb{E}\bigl[\sum_{t \geq 0} \gamma^t r_t\bigr]$; since the reward is shared, there is one value to maximize, and the design question is how to distribute its learning across agents that never see each other's inputs.
+
+**The two training modes.** *Independent learners* each run ordinary Q-learning on a local $Q_i(\tau^i, a^i)$. From agent $i$'s point of view the effective environment has transition kernel
+
+$$
+P_i\bigl(s' \mid s, a^i\bigr) \;=\; \sum_{\mathbf{a}^{-i}} P\bigl(s' \mid s, (a^i, \mathbf{a}^{-i})\bigr) \prod_{j \neq i} \pi_j\bigl(a^j \mid \tau^j\bigr),
+$$
+
+which depends on the other policies $\pi_{-i}$ — parameters updated inside the very same training loop. The Bellman fixed point therefore drifts as the teammates learn, voiding convergence guarantees; worse, an experience-replay buffer mixes episodes generated under *different* teammate policies, so the learner regresses against a moving average of dead worlds. The fingerprint repair (Foerster et al., 2017) conditions each $Q_i$ on a low-dimensional summary of the others' policies — even just their current exploration rate $\varepsilon$ — turning the augmented problem stationary again. *Central training* instead learns a joint $Q_{\text{tot}}(\boldsymbol{\tau}, \mathbf{a})$ on joint histories $\boldsymbol{\tau} = (\tau^1, \ldots, \tau^n)$: the learning problem is now stationary and all information is available — but the output head must cover $|\mathcal{A}^1| \times \cdots \times |\mathcal{A}^n|$ joint actions, and no single agent can evaluate it at execution, since $\mathbf{a}$ contains the teammates' unobservable choices.
+
+**The CTDE factorization.** Value decomposition keeps central training's stationary target while giving each agent an executable piece:
+
+$$
+Q_{\text{tot}}(\boldsymbol{\tau}, \mathbf{a}) \;=\; f\bigl(Q_1(\tau^1, a^1), \ldots, Q_n(\tau^n, a^n)\bigr),
+$$
+
+with each $Q_i$ an arbitrary network (a recurrent Q-network in the original works; parameters usually shared across agents, with an agent-index one-hot input). The whole stack — local utilities plus mixing function $f$ — is trained end-to-end by the joint TD loss,
+
+$$
+\mathcal{L}(\theta) \;=\; \mathbb{E}_{(\boldsymbol{\tau}, \mathbf{a}, r, s') \sim \mathcal{D}}
+\left[\Bigl(r + \gamma \max_{\mathbf{a}'} Q_{\text{tot}}^{-}(\boldsymbol{\tau}', \mathbf{a}') \;-\; Q_{\text{tot}}(\boldsymbol{\tau}, \mathbf{a})\Bigr)^{2}\right],
+$$
+
+where $Q_{\text{tot}}^{-}$ is a periodically updated target network and $\mathcal{D}$ a replay buffer of joint episodes: DQN's full machinery, transplanted (the declared `reuses` edge to the DQN node). The one thing the loss needs but cannot afford naively is the joint greedy action $\max_{\mathbf{a}'}$ — combinatorial in the number of agents.
+
+**The IGM consistency condition.** The factorization is required to satisfy **individual–global–max** (IGM):
+
+$$
+\arg\max_{\mathbf{a}} \; Q_{\text{tot}}(\boldsymbol{\tau}, \mathbf{a})
+\;=\;
+\Bigl(\arg\max_{a^1} Q_1(\tau^1, a^1), \; \ldots, \; \arg\max_{a^n} Q_n(\tau^n, a^n)\Bigr).
+$$
+
+If IGM holds, the intractable joint argmax over the product space is computed as $n$ independent local argmaxes, so the network that trains centrally executes decentrally by construction — and the TD error, backpropagated through $f$, credits each local utility with its marginal contribution to team value. Every method below is a choice of $f$ that guarantees IGM — or measures the price of relaxing it.
+
+**VDN — the additive factorization.** Value-decomposition networks (Sunehag et al., 2017) take the simplest $f$:
+
+$$
+Q_{\text{tot}}(\boldsymbol{\tau}, \mathbf{a}) \;=\; \sum_{i=1}^{n} Q_i(\tau^i, a^i).
+$$
+
+IGM holds because the maximum of a sum of functions of separate variables decomposes:
+
+$$
+\max_{\mathbf{a}} \sum_i Q_i(\tau^i, a^i) \;=\; \sum_i \max_{a^i} Q_i(\tau^i, a^i).
+$$
+
+Additivity buys tractability at a representational price: each agent's utility must be a *number*, blind to context — the team value of agent $i$'s action is assumed independent of what the others are doing.
+
+**QMIX — monotone mixing.** QMIX (Rashid et al., 2018) generalizes the sum to any function that is monotone in each argument, enforcing
+
+$$
+\frac{\partial f}{\partial Q_i} \;\geq\; 0 \quad \text{for all } i,
+$$
+
+which lets the team value of $a^i$ depend on the *state* (though still not on the teammates' chosen actions). The architecture makes monotonicity structural rather than penalized: $f$ is a small feedforward mixing network whose weights are emitted by a hypernetwork conditioned on the global state $s$, and every weight is passed through an absolute value, so $f$ is a composition of nonnegatively-weighted (nondecreasing) linear maps and nonlinearities — monotone in every input by construction:
+
+$$
+Q_{\text{tot}}(\boldsymbol{\tau}, \mathbf{a}) \;=\; f_{\text{mix}}\bigl(Q_1, \ldots, Q_n;\; s\bigr), \qquad W_1(s), W_2(s) \geq 0 \text{ elementwise}.
+$$
+
+*Monotonicity implies IGM* — the consistency argument, once around the block. Let $a^{i,*} = \arg\max_{a^i} Q_i(\tau^i, a^i)$ and take any other joint action $\mathbf{a}$. Replacing one component of $\mathbf{a}$ by $a^{i,*}$ cannot decrease $f$, because $Q_i(\tau^i, a^{i,*}) \geq Q_i(\tau^i, a^i)$ and $f$ is nondecreasing in its $i$-th argument; chaining this inequality over $i = 1, \ldots, n$ gives
+
+$$
+f\bigl(Q_1(\tau^1, a^{1,*}), \ldots, Q_n(\tau^n, a^{n,*})\bigr) \;\geq\; f\bigl(Q_1(\tau^1, a^1), \ldots, Q_n(\tau^n, a^n)\bigr)
+$$
+
+for every $\mathbf{a}$: the profile of local greedy actions attains the joint maximum. Centralized argmax and decentralized argmax say the same thing, exactly.
+
+**Beyond monotonic.** The monotone class provably cannot express tasks in which the team-optimal joint action requires some agent to pick an action that is *locally* suboptimal — its greedy choice, given only its own history, is wrong. Matrix-game microcosms make the failure concrete: payoffs like the penalty game, where the second-best action of each agent is safer to coordinate, cannot be represented by any monotone $f$ without distorting the utilities themselves. The repair line: **QTRAN** (Son et al., 2019) characterizes the *complete* IGM class — the joint function's value matters only on the greedy profile — and trains with paired losses that constrain $Q_{\text{tot}}$ and the utilities to agree there while leaving the joint function unconstrained off the argmax; **weighted QMIX** (Rashid et al., 2020) keeps QMIX's architecture but reweights the TD loss, deliberately down-weighting training signal from states and joint actions where the decomposition's greedy profile is suboptimal, so the locally-wrong-but-jointly-right action can win; **QPLEX** (Wang et al., 2020) rebuilds the mixer as a *duplex dueling* architecture — values and advantages separated, transformed individual utilities combined with nonnegative weights on advantages — and proves it realizes the complete IGM class while keeping training end-to-end. Each step trades architectural safety for expressiveness, and the empirical record (below) prices the trade.
+
+**Critic-side CTDE — the policy-gradient form.** The same pattern appears without any factorization: give each agent's *actor* a *centralized critic* and discard the critic at execution. MADDPG (Lowe et al., 2017) — for mixed cooperative–competitive settings — trains per-agent deterministic actors $\mu_{\theta_i}(\tau^i)$ against per-agent critics $Q_i(\mathbf{x}, a^1, \ldots, a^n)$ that condition on everything, $\mathbf{x}$ denoting pooled global information: each critic evaluates *my* action against the actual joint situation, which is stationary, while the policy it guides runs on $\tau^i$ alone. COMA (Foerster et al., 2018) adds the credit-assignment refinement that gives the method its name — the **counterfactual advantage**
+
+$$
+A^i(\boldsymbol{\tau}, \mathbf{a}) \;=\; Q_{\text{tot}}(\boldsymbol{\tau}, \mathbf{a}) \;-\; \sum_{a'} \pi^i(a' \mid \tau^i)\, Q_{\text{tot}}\bigl(\boldsymbol{\tau}, (\mathbf{a}^{-i}, a')\bigr),
+$$
+
+the value of what agent $i$ actually did minus the expected value of its alternatives holding everyone else fixed: a per-agent credit and a variance-reducing baseline in one expression. The same idea underwrites modern on-policy multi-agent training, where a single centralized value baseline (or per-agent centralized critics) with PPO's clipped objective — the practical recipe behind many of the strongest published results — is the minimal CTDE system.
+
+**Empirical anchors.** The reference benchmark is the StarCraft Multi-Agent Challenge (SMAC; Samvelyan et al., 2019), a suite of StarCraft II micromanagement scenarios on which VDN and QMIX are the standard baselines: QMIX's monotonicity is exactly what keeps DQN-style off-policy training stable there — and exactly what caps it on the harder maps, where the performance gap to weighted QMIX and QPLEX is the empirical price of monotonicity measured, not argued.
+
+## In context
+
+Inside this group the node is the cooperative child: it answers non-stationarity with *centralization* where the self-play sibling answers with *symmetry* — and the two answers compose, since the self-play systems' teams are themselves trained centrally. The declared `reuses` edges record the two structural debts: to the **DQN** node — replay, target networks, the TD loss, the recurrent-Q architecture are that node's machinery applied per agent — and to the **POMDP** node, whose belief-free practical route (act on observation histories) is what decentralized execution *is*, the setting being formally a Dec-POMDP. The stability story deserves prose the edges cannot carry: value decomposition sits inside the function-approximation branch's deadly-triad regime — off-policy learning, bootstrapping, function approximation — with non-stationarity as a fourth, moving leg even under central training, since the replayed joint data was generated by older versions of *all* agents at once; the fingerprinting paper in this node's library is the direct analysis of that leg in the independent-learner case. Upstream, the classical catalog of what independent learners suffer — Pareto-selection between equal joint optima, shadowed equilibria, alter-exploration noise — is Matignon, Laurent and Le Fort-Piat's survey, filed here as the pre-history CTDE was designed against; Tampuu and colleagues' Pong experiments are the early demonstration that even plain independent DQN agents develop genuine cooperative and competitive interactive behavior. Downstream, CTDE is the default training pattern of applied multi-agent systems — from drone swarms to the league-trained game agents of the applications family — and its open problems (representational completeness of $f$, off-policy evaluation of joint policies, non-stationary replay) are the active research front.
+
+## Further reading
+
+The defining works live in `_literature/`: the independent-learner pathology catalog (Matignon et al.), the early deep demonstrations (Tampuu et al.; Foerster et al.'s fingerprinting), the factorization line (Sunehag's VDN, Rashid's QMIX, Son's QTRAN, Rashid's weighted QMIX, Wang's QPLEX), the critic-side line (Lowe's MADDPG, Foerster's COMA), and the StarCraft Multi-Agent Challenge benchmark that prices them all.

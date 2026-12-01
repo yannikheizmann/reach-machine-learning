@@ -1,0 +1,39 @@
+---
+id: speech-separation
+---
+# Speech Separation
+
+## What it is
+
+Speech separation is the machine version of the cocktail-party problem: given a recording in which several people talk at once, output each speaker's voice as its own clean signal. Humans solve this effortlessly with two ears and attention; machines must do it from a single messy mixture. It is the audio task where the target itself is ambiguous — the mixture determines *which* sources exist but not *which output slot* each belongs to — and its history is the story of how the field learned to state and then fix that ambiguity.
+
+## The idea
+
+The classical framing worked in the time–frequency domain: compute the spectrogram of the mixture, and have a network predict, for each time–frequency cell, how much belongs to each speaker (a *mask*). Deep clustering recast the problem as embedding learning: map every time–frequency cell to a vector such that cells belonging to the same speaker cluster together, then cluster and rebuild. Both share a fatal flaw: at training time the network is told "this cell is speaker A, that one speaker B", but speaker A is an arbitrary label — the *permutation* of output assignments is unknown, and naive per-frame losses punish a network for predicting exactly the right sources in exactly the wrong order.
+
+Permutation invariant training (PIT) is the canonical fix: at each training step, evaluate the loss under every permutation of output assignments and optimize only the best one. Utterance-level PIT keeps one permutation per utterance rather than per frame, which finally trained end-to-end systems. With the permutation problem solved, the field moved from masks to the time domain: Conv-TasNet discards the spectrogram entirely, learning its own 1-D convolutional encoder/decoder around a dilated-convolution separator that directly reconstructs each speaker's waveform. The evaluation metric evolved alongside: signal-to-noise ratios are brittle to alignment and scale, so the field standardized on the scale-invariant SI-SNR.
+
+## Formally
+
+**Problem.** With $C$ sources, the observed mixture is
+$$x(t) = \sum_{j=1}^{C} s_j(t),$$
+and a separator is a vector-valued model $f_\theta(x) = (\hat{s}_1, \dots, \hat{s}_C)$. Training pairs $(x, (s_1, \dots, s_C))$ give the true sources, but *not* which output slot each should occupy.
+
+**Permutation invariant training.** With a frame-level loss $\ell$ (spectral reconstruction or SI-SNR), PIT minimizes over the symmetric group $\mathcal{S}_C$ of permutations:
+$$\mathcal{L}_{\mathrm{PIT}}(\theta) = \mathbb{E}\left[ \min_{\pi \in \mathcal{S}_C} \; \sum_{j=1}^{C} \ell\big( \hat{s}_{\pi(j)},\, s_j \big) \right],$$
+and the inner minimum (over $C!$ permutations, cheap for small $C$) is recomputed as the model changes — it tracks whichever assignment the network currently happens to favor. Utterance-level PIT applies one $\pi$ to the whole utterance rather than per frame, making the assignment a genuinely global decision.
+
+**Scale-invariant SNR.** For a scalar estimate $\hat{s}$ of reference $s$ (both as zero-meaned vectors of $T$ samples), project the estimate onto the reference:
+$$s_{\mathrm{target}} = \frac{\langle \hat{s}, s \rangle}{\|s\|^2}\, s, \qquad e_{\mathrm{noise}} = \hat{s} - s_{\mathrm{target}},$$
+$$\mathrm{SI\text{-}SNR}(\hat{s}, s) = 10 \log_{10} \frac{\|s_{\mathrm{target}}\|^2}{\|e_{\mathrm{noise}}\|^2}.$$
+The projection first rescales the estimate to the reference's energy, which is why the measure is invariant to arbitrary gain on $\hat{s}$ — plain SNR would reward an optimistically scaled output.
+
+**Conv-TasNet.** A learned encoder $g_{\mathrm{enc}}$ maps overlapping waveform windows to a representation; a separator (repeat-block of 1-D dilated convolutions with reshaping into skip connections) produces $C$ masks over those features; per-source decoders $g_{\mathrm{dec}}$ reconstruct the waveforms. All three modules are trained jointly under utterance-level PIT with the SI-SNR loss — masks in a learned, not fixed, transform domain.
+
+## In context
+
+Separation is the speech-and-audio family's contribution to structured prediction: the PIT loss is a general recipe for any task whose labels are a *set* rather than a list (object detection slots, multi-agent policies, graph node orderings), and its declared edge records its architecture debt to the convolutional-networks family — Conv-TasNet's separator is the WaveNet-style dilated temporal-convolution stack transplanted onto a learned filterbank. Its neighbors divide the labor: speaker recognition supplies the embeddings that make *target-speaker* extraction possible (separate this voice, given an enrollment clip); ASR consumes separated outputs; and audio understanding treats the mixture as the problem rather than the input. The frontier work (two-talker → more talkers, noisy → real recordings, and the honest measurement of what SI-SNR does and does not hear — Le Roux and colleagues' critique, in the library) is mostly about bringing the clean-bubble benchmarks down to earth.
+
+## Further reading
+
+The defining works live in `_literature/`: Hershey and colleagues' deep clustering (hershey-2016-deep-clustering), the embedding view; Yu and colleagues' permutation invariant training (yu-2017-pit) and Kolbæk and colleagues' utterance-level version (kolbaek-2017-upit), the loss fixes; Luo and colleagues' Conv-TasNet (luo-2019-convtasnet), the time-domain architecture that still defines the field; and Le Roux and colleagues' *SDR — Half-Baked or Well Done?* (leroux-2019-sdr), the measurement critique.

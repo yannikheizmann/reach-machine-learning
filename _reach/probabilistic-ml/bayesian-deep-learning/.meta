@@ -1,0 +1,71 @@
+---
+id: bayesian-deep-learning
+---
+# Bayesian Deep Learning
+
+## What it is
+
+A standard neural network is trained once, produces one set of weights, and then answers every question with a single point estimate — confident even where it has no idea. **Bayesian deep learning** instead treats the weights of a deep network as *random variables*: a prior distribution expresses beliefs about the weights before seeing data, Bayes' rule updates those beliefs into a posterior distribution after training, and predictions are made by averaging over all plausible weight settings rather than committing to one. The result is a network that can say how sure it is: predictions come with meaningful probabilities, regions far from the training data get honest uncertainty, and different explanations of the data can coexist instead of being collapsed into a single guess. The field is as much about *how* to perform this averaging tractably — the posterior over millions of weights is far too complex to compute exactly — as about the Bayesian ideal itself.
+
+## The idea
+
+Start from what training normally does: gradient descent finds weights $W$ that minimize a loss $\mathcal{L}$, arriving at one point in a weight space of millions of dimensions. But many very different weight settings explain the data equally well — different random seeds reach different valleys, different architectures solve the same task. A single point ignores this multiplicity. The Bayesian recipe keeps all of it: place a prior $p(W)$ on the weights (often a simple Gaussian), combine it with the likelihood of the data, and obtain the posterior $p(W \mid D)$ — the full distribution of weight settings consistent with what was observed. A prediction then averages over this posterior ("Bayesian model averaging"), which both improves accuracy and, crucially, produces uncertainty estimates that reflect what the model does not know.
+
+The obstacle is that this posterior is a distribution over millions of correlated, highly multimodal dimensions — impossible to represent, let alone integrate. The entire field is therefore a portfolio of approximations, and it splits into two great strategies. The **weight-space view** puts a tractable distribution *over the weights* — usually a Gaussian, chosen because it is cheap to sample: variational inference with a Gaussian family (Bayes by Backprop), a Gaussian fitted at the optimum (the Laplace approximation), a Gaussian fitted to the trajectory of SGD itself (SWAG), or a Bernoulli distribution smuggled in through dropout (MC dropout). The **function-space view** gives up on weights and approximates the induced distribution *over the functions the network computes*: deep ensembles — train several networks, let their disagreement be the uncertainty — is the canonical example, and its embarrassing effectiveness is one of the field's central debates. Which view is "really Bayesian" is contested; empirically, what matters is the quality of the predictive distribution, and the honest benchmarks show every scalable method is an approximation of an approximation.
+
+## Formally
+
+**The Bayesian neural network.** Let $f_W$ be a network with weights $W$, trained on a dataset $D = \{(x_i, y_i)\}_{i=1}^n$. Bayesian training specifies
+
+$$
+p(W \mid D) \;\propto\; p(W)\,\prod_{i=1}^{n} p\bigl(y_i \mid f_W(x_i)\bigr),
+$$
+
+a prior $p(W)$ times a likelihood, and predicts for a new input $x^{*}$ by marginalizing the weights out:
+
+$$
+p(y^{*} \mid x^{*}, D) \;=\; \int p\bigl(y^{*} \mid f_W(x^{*})\bigr)\, p(W \mid D)\, dW .
+$$
+
+This integral is the Bayesian model average: instead of one network's answer, a weighted average of every network's answer, weighted by how well each fits the data and the prior. For all but toy networks the integral and the posterior itself are intractable — this is the same problem the *Approximate Inference* branch exists to solve — and every method below replaces $p(W \mid D)$ by an approximation $q(W)$.
+
+**The weight-space view: Gaussian approximations.**
+
+*Laplace approximation.* Find the maximum-a-posteriori weights $\hat W = \arg\max_W \log p(W \mid D)$ — ordinary training plus a weight-decay prior — and fit a Gaussian by second-order expansion around it:
+
+$$
+q(W) \;=\; \mathcal{N}\!\bigl(\hat W,\; \Sigma\bigr), \qquad
+\Sigma^{-1} \;=\; -\nabla_W^2 \log p(W \mid D)\Big|_{W = \hat W},
+$$
+
+the negative Hessian of the log-posterior (curvature: flat directions of the loss = directions of posterior uncertainty). The exact Hessian is enormous, so practical variants use Gauss–Newton / Kronecker-factored (KFAC) approximations. This is the oldest Bayesian treatment of networks — MacKay's evidence framework (MacKay, 1992) trained nets this way and tuned the prior's scales by maximizing the evidence (the *Marginal Likelihood*, whose node carries that story). The modern revival is the **last-layer Laplace approximation**: treat all weights deterministically except the final linear layer, where the closed-form Gaussian gives most of the uncertainty at almost no cost; full-network Kronecker-factored versions scale it further (Ritter et al., 2018 — filed under *Regularization-Based Continual Learning*, where the same machinery regularizes forgetting), and Laplace Redux (Daxberger et al., 2021) packages the whole menu as a post-hoc library: take any pretrained network, add a Gaussian, get calibrated predictions.
+
+*Variational inference: Bayes by Backprop.* Choose a tractable family — a fully factorized ("mean-field") Gaussian $q(W) = \prod_j \mathcal{N}(\mu_j, \sigma_j^2)$ — and minimize the KL divergence to the true posterior, which becomes maximizing the evidence lower bound (ELBO):
+
+$$
+\mathcal{L}(\mu, \sigma) \;=\; \mathbb{E}_{q}\!\bigl[\log p(D \mid W)\bigr] \;-\; D_{\mathrm{KL}}\bigl(q(W) \,\|\, p(W)\bigr),
+$$
+
+optimized by gradient descent with the *reparameterization trick* (sample noise, not weights: $W = \mu + \sigma \odot \varepsilon$, $\varepsilon \sim \mathcal{N}(0, I)$) so gradients flow through the sampling (Blundell et al., 2015). Mean-field Gaussians are drastic simplifications — they cannot represent the posterior's multimodality or correlations — yet they deliver useful uncertainty.
+
+*MC dropout.* Keep dropout at test time: run $T$ stochastic forward passes with dropout masks $\{\theta_t\}$, average their outputs, and use the variance across passes as an uncertainty estimate. Gal & Ghahramani (2016) launched the method's Bayesian career by proving that minimizing the dropout training loss is equivalent to variational inference with a Bernoulli variational distribution $q(W)$ over masked weights — so the pass-averaging approximates the Bayesian model average. **The interpretation debate:** the equivalence holds for a specific variational family, prior, and approximation scheme, and subsequent work has questioned how much genuine Bayesian inference survives: the Bernoulli family fixes the posterior's shape a priori rather than letting the data determine it; the implied prior depends on the dropout rate and pseudo-datapoint count, which are tuned for regularization, not calibrated by the evidence; and when predictive distributions are compared against a high-fidelity reference posterior, MC dropout sits far from it (Izmailov et al., 2021). The pragmatic reading: MC dropout is a cheap ensemble whose members share weights — sometimes exactly what is needed, sometimes badly miscalibrated.
+
+*SWAG.* The trajectory of SGD already wanders around the posterior's bulk; SWAG (Maddox et al., 2019) reads the approximation off it: take the average of late SGD iterates (stochastic weight averaging) as the mean, and fit a Gaussian whose covariance is a low-rank-plus-diagonal estimate computed from the iterates' deviations. Sampling from this Gaussian and averaging the corresponding networks' predictions gives a scalable posterior that tracks the local geometry the optimizer actually explored.
+
+**The function-space view: deep ensembles.** Train $M$ networks independently from different random seeds, $W_1, \dots, W_M$, and predict by the mixture
+
+$$
+p(y \mid x, D) \;\approx\; \frac{1}{M} \sum_{m=1}^{M} p\bigl(y \mid f_{W_m}(x)\bigr).
+$$
+
+No posterior is ever computed — the authors of the deep-ensembles paper (Lakshminarayanan et al., 2017; filed in the *Trustworthy Machine Learning* library) framed it precisely as a *non*-Bayesian baseline — yet the construction is a Monte Carlo approximation to a Bayesian model average over functions, and it dominates many explicit posteriors on accuracy, calibration, and out-of-distribution detection. The connection is made precise by the function-space interpretation of Wilson & Izmailov (2020 — the family library holds this one): what we ultimately care about is the induced distribution over functions, and random restarts sample the function-space modes that mean-field weight-space methods cannot. Their "probabilistic perspective of generalization" pushes the argument further: Bayes is not merely an uncertainty add-on but an account of *why* averaging helps generalization at all, with the marginal likelihood as the principled model-selection signal. The benchmark verdict (Izmailov et al., 2021, running full-batch Hamiltonian Monte Carlo on hundreds of TPUs as a near-exact reference): proper Bayesian neural networks *do* outperform single networks and ensembles in accuracy and calibration; deep ensembles are, in predictive distribution, closer to the true posterior than mean-field VI; and *all* scalable methods remain distinguishable from the reference — the weight-space/function-space divide is a spectrum of compromises, not a settled question.
+
+**Priors, and the cold-posterior puzzle.** What prior over millions of weights makes sense? The classic answer (Neal, 1996 — filed with the *Gaussian Processes*, where its infinite-width limit leads) is that architecture plus a Gaussian weight prior defines a prior over functions, converging to a GP as width grows; modern practice designs priors in function space (e.g. convolutional structure as prior knowledge). Wenzel et al. (2020) then exposed the puzzle that the *tempered* posterior $p(W \mid D)^{1/T}$ with $T < 1$ ("cold", i.e. sharper than Bayes' own answer) often predicts *better* than $T = 1$ — suggesting the model's likelihood or prior is misspecified. Izmailov et al. (2021) showed the effect largely disappears when data augmentation is turned off: augmentation makes the effective likelihood lie to the sampler, and tempering compensates. The episode is the field's honesty check: in deep learning, the probabilistic model is always somewhat wrong, and good Bayesian practice includes diagnosing where.
+
+## In context
+
+Bayesian deep learning is the probabilistic family's bridge to the deep-learning family: it applies *Bayesian Inference* (its declared `follows` edge) to the same networks the *Neural Networks* branch trains, and it draws its entire toolbox from the *Approximate Inference* branch — the Laplace approximation and mean-field *Variational Inference* (reused here with Gaussian and Bernoulli families), and MCMC in the form of SGLD/SGHMC and the full-batch HMC used as the reference standard (its declared `reuses` edges). Its declared `informs` edge points at *Uncertainty Quantification* in the trustworthy-ML family: the epistemic/aleatoric decomposition that motivates Bayesian treatment of networks (Kendall & Gal, 2017, showing the two uncertainties need different machinery — a Bayesian posterior for what the model doesn't know, a learned noise model for what is intrinsically ambiguous), the calibration and shift-robustness evaluations, and the conformal-prediction methods that often post-process it all live there. Its sibling *Probabilistic Programming* supplies the languages in which many BNN models are expressed, and *Bayesian Optimization* shares its core conviction — that a probability model over an unknown object turns search into inference. Historically the field runs MacKay (1992) and Neal (1996) → the 2015 revival (Bayes by Backprop, MC dropout) → the 2017–2021 reckoning (deep ensembles, SWAG, cold posteriors, the HMC reference studies). What competes with it: single deterministic networks with post-hoc calibration, ensembles, and conformal prediction — each delivering part of the Bayesian product at lower cost, which is exactly why the Bayesian deep-learning literature now benchmarks so relentlessly against them.
+
+## Further reading
+
+The defining works live in `_literature/`: the origin (MacKay, 1992), the revival (Blundell et al., 2015; Gal & Ghahramani, 2016), the decomposition of uncertainties (Kendall & Gal, 2017), the scalable approximations (Maddox et al., 2019; Daxberger et al., 2021), and the honest benchmarks (Wenzel et al., 2020; Izmailov et al., 2021). Wilson & Izmailov's probabilistic perspective of generalization is in the family library one level up; Neal's *Bayesian Learning for Neural Networks* is filed with Gaussian Processes, Ritter et al.'s scalable Laplace with Regularization-Based Continual Learning, and Lakshminarayanan et al.'s deep ensembles with Trustworthy Machine Learning.

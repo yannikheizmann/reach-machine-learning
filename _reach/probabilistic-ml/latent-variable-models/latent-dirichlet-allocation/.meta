@@ -1,0 +1,78 @@
+---
+id: latent-dirichlet-allocation
+---
+# Latent Dirichlet Allocation
+
+## What it is
+
+Latent Dirichlet allocation (LDA) is a probabilistic model of text — and, generally, of count data — in which every document is a mixture of hidden "topics", and every topic is a probability distribution over words. A document about climate and economics is not assigned to one class; it holds, say, 60% climate vocabulary and 40% economics vocabulary, and each word token was drawn from one of those topics without leaving a trace of which. LDA (Blei, Ng and Jordan, 2003) is the founding model of the topic-modeling field and one of the most cited papers in machine learning; its three ingredients — mixtures per document, Dirichlet priors over mixtures, and inference over the hidden topic of every word — are a blueprint copied across text, genomics, and vision.
+
+## The idea
+
+Read a newspaper. Each article mixes a few themes, each theme has its own vocabulary ("emissions", "treaty", "witness"), and the same word ("bank", "interest") can belong to several themes. A model that hard-assigns each document to one topic cannot capture this; a model that hard-assigns each *word* to one topic throws away the uncertainty in which topic it came from. LDA's move is to make every level of the hierarchy probabilistic:
+
+- each *topic* is a distribution over the vocabulary — a hidden variable, not a word list;
+- each *document* has its own distribution over topics — a hidden mixture;
+- each *word token* was drawn from one topic — a hidden assignment, summed over, never observed.
+
+The model is "generative": to write a new document, pick its topic mixture, then for each word position pick a topic from that mixture and a word from that topic. Fitting the model to a corpus is the inverse problem: recover the topics and every document's mixture from words alone. That inverse problem is hard — the likelihood integrates over all topic assignments for every token — so LDA's second contribution is a toolbox of approximate inference, both variational (mean-field) and sampling-based (collapsed Gibbs), which this node develops in full.
+
+The Dirichlet in the name is the prior placed on every mixture: a distribution over probability distributions, favoring sparse mixtures (documents about few things) and, crucially, letting the model generalize to new documents — the piece its predecessor lacked.
+
+## Formally
+
+Fix $K$ topics and a vocabulary of $V$ word types. The generative story for a corpus of $n$ documents, document $d$ having $N_d$ word tokens $w_{dn}$:
+
+$$
+\phi_k \sim \mathrm{Dir}(\beta), \quad k = 1, \dots, K
+\qquad
+\theta_d \sim \mathrm{Dir}(\alpha), \quad d = 1, \dots, n
+$$
+$$
+z_{dn} \mid \theta_d \sim \mathrm{Categorical}(\theta_d),
+\qquad
+w_{dn} \mid z_{dn} = k,\, \phi_k \sim \mathrm{Categorical}(\phi_k).
+$$
+
+Here $\phi_k \in \Delta^{V-1}$ is topic $k$'s distribution over words, $\theta_d \in \Delta^{K-1}$ is document $d$'s distribution over topics, and $z_{dn}$ is the latent topic of token $n$ of document $d$. The joint over observable words and all hidden quantities factorizes as
+
+$$
+p(w, z, \theta, \phi \mid \alpha, \beta)
+\;=\;
+\prod_{k=1}^{K} p(\phi_k \mid \beta)
+\prod_{d=1}^{n} p(\theta_d \mid \alpha)
+\prod_{n'=1}^{N_d} p(z_{dn'} \mid \theta_d)\, p(w_{dn'} \mid z_{dn'}, \phi),
+$$
+
+and the model of a document is the integral $\;p(w_d \mid \alpha, \beta) = \int\!\!\int \sum_{z_{1:N}} p(w_d, z, \theta, \phi \mid \alpha, \beta)\, d\theta \, d\phi$ — analytically intractable in the coupling of $\theta$ and $z$ (summing the latent assignments leaves a product with $z$-dependent normalization), hence approximate inference.
+
+**Dirichlet–multinomial conjugacy.** The Dirichlet is the conjugate prior of the categorical/multinomial: if $p \sim \mathrm{Dir}(\alpha_1, \dots, \alpha_K)$ and counts $n = (n_1, \dots, n_K)$ are drawn from $\mathrm{Categorical}(p)$, then
+
+$$
+p \mid n \;\sim\; \mathrm{Dir}(\alpha_1 + n_1, \dots, \alpha_K + n_k).
+$$
+
+The posterior is closed-form; in particular the *predictive* probability of class $k$ after observing counts $n$ is $\mathbb{E}[p_k \mid n] = \frac{\alpha_k + n_k}{\sum_j (\alpha_j + n_j)}$ — counts plus pseudocounts $\alpha$. This single identity powers everything below.
+
+**Vanilla (mean-field variational) inference.** The original paper optimizes the ELBO over a factorized family $q(\theta_d, z_d, \phi) = q(\theta_d; \gamma_d)\, \prod_{n'} q(z_{dn'})\, q(\phi; \lambda)$, with $\gamma_d$ a per-document Dirichlet and $\lambda_k$ per-topic Dirichlet variational parameters. The updates alternate in EM style: an E-like step recomputes each token's variational topic posterior from current $\gamma, \lambda$; an M-like step folds the expected counts into new $\gamma, \lambda$ by conjugacy. This is variational EM — the E-step approximate from the start — one branch over from the exact EM of this family.
+
+**Collapsed inference.** The conjugacy identity lets one go further: integrate $\theta$ and $\phi$ out *exactly*, leaving only the discrete topic assignments $z$ — the "collapsed" model. Griffiths and Steyvers (2004) showed that a Gibbs sampler on the collapsed model needs only a single conditional per token. Let $n_{d,k}$ count tokens assigned to topic $k$ in document $d$, and $m_{k,w}$ count tokens of word type $w$ assigned to topic $k$ (superscript $^{-i}$: excluding the token being resampled). Then
+
+$$
+p(z_{dn} = k \mid z_{-(dn)}, w) \;\propto\;
+\underbrace{\frac{n_{d,k}^{-i} + \alpha}{\sum_{j} n_{d,j}^{-i} + K\alpha}}_{\text{which topics this document uses}}
+\;\cdot\;
+\underbrace{\frac{m_{k, w_{dn}}^{-i} + \beta}{\sum_{w'} m_{k,w'}^{-i} + V\beta}}_{\text{which words this topic uses}},
+$$
+
+each factor being a Dirichlet-multinomial predictive: the token is placed where it both fits a topic this document already uses *and* is a word that topic already uses. Sweeping tokens repeatedly samples the joint posterior; topics and mixtures are recovered from the counts. Collapsed sampling is simpler, mixes better in practice, and became the default — at the cost of $O(K)$ per token per sweep, which large-scale work such as Porteous and colleagues' fast collapsed Gibbs sampler attacked by sampling over a sparse candidate set.
+
+**Historical role.** LDA completed a three-step arc. Probabilistic latent semantic indexing (Hofmann, 1999) introduced the per-document word-to-aspect mixture but had no generative prior on document mixtures — its parameters grew with the corpus and it could not assign a probability to a new document. Pritchard, Stephens and Donnelly's STRUCTURE model (2000), in population genetics, had the admixture-plus-Dirichlet structure first — individuals mix ancestral populations as documents mix topics. Blei, Ng and Jordan (2003) fused the two lines for text, named it, and supplied variational inference; Griffiths and Steyvers' collapsed Gibbs made it a tool everyone could run. The model became the anchor of the topic-modeling field (Blei's 2012 survey maps it), whose extensions are structural questions this branch keeps meeting: how many topics (answered hierarchically and nonparametrically by the hierarchical Dirichlet process — one topic model with unbounded $K$), topics that vary with time, topics supervised by document labels, and how to evaluate any of it (Wallach and colleagues' held-out likelihood methods). Its evaluation and inference subtleties remain active teaching material.
+
+## In context
+
+LDA is the Bayesian member of this branch: unlike the GMM and HMM, which fit point parameters by maximum likelihood, LDA's priors make it a genuine hierarchical Bayesian model, fitted by approximate posterior inference — variational EM or collapsed Gibbs — rather than exact EM. It reuses the branch's one idea — hidden per-token labels with simple conditional pieces — at document scale, with the Dirichlet-multinomial conjugacy of the probability foundations doing the analytic work at every level. Its nearest siblings: the GMM is LDA with a single "document" per bag of counts and Gaussian pieces replaced by categoricals; the HMM is LDA with time and no per-document mixture. Downstream, it fed the Bayesian-nonparametric line (the hierarchical Dirichlet process's topic model is LDA with $K \to \infty$), and its mean-field variational treatment fed the modern variational-inference toolkit. In applications it remains the reference text-analytics model wherever corpora are too large to label and too valuable to leave unread — digital humanities, biomedical literature mining, recommendation — and it is the standard first example in every Bayesian-text-modeling course.
+
+## Further reading
+
+The defining works live in `_literature/`; the 2003 JMLR paper (filed in the family library) is the origin, and Blei's 2012 survey is the field overview.

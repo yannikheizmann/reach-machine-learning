@@ -1,0 +1,134 @@
+---
+id: alphago
+---
+# AlphaGo
+
+## What it is
+
+AlphaGo is the DeepMind system that, in March 2016, beat Lee Sedol — one
+of the strongest Go players in history — four games to one in Seoul,
+the first program to defeat a top professional at full board size
+without handicaps, a result almost nobody in either community expected
+for another decade. Technically it is a hybrid: a Monte-Carlo tree search
+whose two great weaknesses — the noise of random rollouts and the
+blindness of uniform exploration — are repaired by two deep
+convolutional networks trained in stages, first to imitate human moves
+and then, by self-play, to win against earlier versions of themselves.
+Its 2016 Nature paper is filed in the reinforcement-learning family
+library; this node adds the papers of the deep-learning precursors and
+of AlphaGo Zero, the system's own 2017 successor.
+
+## The idea
+
+The three impossible things about Go — the branching factor, the state
+space, the missing evaluation function — are three jobs a learning
+system could do instead of a programmer. The bet, visible in embryo in
+the 2014–15 precursors (Maddison, Huang, Sutskever and Silver's
+move-evaluation networks predicted professional moves at 44–57% accuracy;
+Clark and Storkey's concurrent ICML 2015 system did the same and played
+to weak-amateur level; Facebook's DarkForest pursued the same
+direction), was that *imitating human players* is the prior knowledge
+Go had resisted encoding by hand: a network that predicts the move an
+expert would play compresses centuries of positional wisdom into
+$P(a \mid s)$. AlphaGo's architecture assigned that network the exact
+slots MCTS had already developed for priors: the policy network steers
+tree *selection* (which children to explore), while a second network —
+the value network, trained by reinforcement learning to predict the
+winner of a position — steers leaf *evaluation*, replacing most of the
+random rollout. Between the two, the search no longer needs to wander
+uniformly or play out noisily; it spends its budget where human-shaped
+wisdom and simulated experience agree.
+
+The training pipeline ran in stages, and the stages are the story.
+First the **SL policy network** ($p_\sigma$): supervised learning on
+29.4 million human positions from the KGS server, a 13-layer CNN
+predicting the next move at 57% top-1 accuracy (amateurs are quoted
+nearby; the sense of scale: uniform play is ~0%). Then **policy
+improvement by self-play** ($p_\rho$): a larger network initialized
+from $p_\sigma$, trained with a policy-gradient method against a pool
+of its own randomly sampled past versions, winning more than 80% of
+games against $p_\sigma$. Then the **value network** ($v_\theta$):
+trained to predict the game outcome from positions sampled along
+complete self-play games of the improved policy — with the subtlety
+that successive positions from a *single* game are heavily correlated,
+so training pairs used positions from *different* games, 30 million
+of them, to make $v_\theta(s)$ a genuine *board-evaluation* function
+rather than a memorized win-estimate of particular games. Finally the
+search, which consumed all three: fast rollouts still used a cheap
+linear policy $p_\pi$ (~2μs per position) for the deepest leaf
+evaluations, with the heavy networks at the shallower, higher-leverage
+slots — the 2016 system's evaluation of a leaf was an interpolation
+between the value network's verdict and a short fast rollout.
+
+## Formally
+
+**The networks.** States are encoded on the $19 \times 19$ board with
+feature planes (stones, liberties, ladder features, ko, …). The
+policy network is a CNN with softmax output over the 362 legal move
+points, trained by cross-entropy ("negative log-likelihood of expert
+moves") on $D = \{(s_i, a_i)\}$, the human game corpus. The RL stage
+maximizes expected outcome against past selves — the policy-gradient
+objective of the self-play node — yielding $p_\rho$. The value network
+outputs $v_\theta(s) \in [-1, 1]$, trained by regression on outcomes
+$z \in \{\pm 1\}$ of self-play games, $(v_\theta(s) - z)^2$.
+
+**The search.** The MCTS node's four phases with AlphaGo's slots
+filled in. Each search-tree edge $(s, a)$ stores
+$N(s,a)$, $W(s,a)$ (total action value), $Q(s,a) = W(s,a)/N(s,a)$, and
+a **prior** $P(s,a) = p_\sigma(a \mid s)$. Selection descends by
+$$a^*(s) = \arg\max_a \Bigl[\, Q(s,a) + u(s,a) \Bigr], \qquad
+u(s,a) = c\, P(s,a)\, \frac{\sqrt{\sum_b N(s,b)}}{1 + N(s,a)},$$
+the prior-weighted analogue of the UCT bonus — the exploration bonus
+now scaled by how plausible the network finds the move, with the
+$\sqrt{N}$-over-$(1 + N)$ shape ensuring every child is tried while
+visit counts eventually dominate priors (the direct descendant of the
+progressive-bias refinement, the declared `reuses` edge). At a leaf,
+the position is expanded with $p_\sigma$'s priors, and the leaf's value
+is the *mixed* estimate
+$$V(s) = (1 - \lambda)\, v_\theta(s) \;+\; \lambda\, \langle \text{fast rollout under } p_\pi \rangle,$$
+with $\lambda$ interpolating between trusting the value network
+($\lambda = 0$) and the sampled rollout — AlphaGo's ablations found
+the mixture strongest, the two evaluators failing differently. Backup
+increments the statistics along the path; after the budget the most
+visited root move is played. Each real move therefore *is* one
+policy-improvement step: the search's visit-count distribution is a
+policy strictly better than $p_\sigma$ alone.
+
+**The result's significance.** Against Lee Sedol: 4–1; earlier, 5–0
+against European champion Fan Hui. The famous fourth game — the one Lee
+won — produced his move 78, a "divine" wedge the search underexplored, a
+case study still cited for the system's blind spots. The significance
+was less about Go than about the shape of the achievement: a decade-
+ahead milestone reached not by hand-crafted knowledge (the chess
+engineers' route) nor by brute force (the IBM Deep Blue route) but by
+*learning every judgment from data* — the pattern that AlphaGo Zero
+and AlphaZero would push to its conclusion.
+
+## In context
+
+AlphaGo's architecture is MCTS with both learned slots — priors in
+selection, value in evaluation — filled by deep networks (the declared
+`reuses` edge to the Monte-Carlo tree search node; the search details
+live there). Its RL lineage runs through self-play policy improvement,
+and its neural lineage through the supervised move-prediction
+precursors in `_literature/`. What it still needed — human games for
+the prior, hand-tuned features and rollouts, separate networks per
+job — is precisely the list AlphaGo Zero deleted: the Nature paper
+"Mastering the game of Go without human knowledge" (Silver et al.,
+2017), filed in this node's library, describes a system with no human
+data at all that beat AlphaGo 100–0; its generalization, AlphaZero, is
+the next child of this family. Within the encyclopedia, AlphaGo is
+also the hinge of a wider arc: the public arrival of deep RL, a
+demonstration piece for both the value-based deep-RL branch's
+convolutional machinery and the model-based branch's
+search-plus-learning thesis.
+
+## Further reading
+
+The move-evaluation precursors and AlphaGo Zero's Nature paper live in
+`_literature/`; the defining 2016 Nature paper ("Mastering the game of
+Go with deep neural networks and tree search", Silver et al.) is filed
+in the reinforcement-learning family library one level up; David
+Silver's 2009 Alberta thesis — the simulation-based-search program
+AlphaGo grew out of — is the bridge from the classical MCTS line and
+is best reached through the family node's survey literature.

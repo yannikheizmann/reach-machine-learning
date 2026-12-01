@@ -1,0 +1,174 @@
+---
+id: time-series-anomaly-detection
+---
+# Time-Series Anomaly Detection
+
+## What it is
+
+Finding the moments when an ordered sequence stops behaving like
+itself: the spike in a spacecraft's telemetry that precedes a
+failure, the anomalous cloud-metric burst that woke an on-call
+engineer at 3 a.m., the ECG beat that is not like the beats around
+it. The time-series twist on anomaly detection is that "unusual"
+is defined *relative to the recent and seasonal past of the same
+series* — and the field's recent history is as much about fixing
+its broken benchmarks as about new detectors.
+
+## What it is not
+
+A distinction worth drawing first, because the two problems
+share data and get confused constantly: an **anomaly** (or
+outlier) is a *localized, transient* deviation — a few points, a
+short segment, something happened here — while **drift** is a
+*persistent change in the data-generating process itself* — the
+whole series has moved to a new regime and is not coming back.
+Detecting drift is the deployed-model monitoring problem treated
+in the drift-detection entry of the practice family; this entry
+is about the transient kind. The practical test: after the
+anomaly passes, does the series return to its old behavior?
+Yes — anomaly. No — drift.
+
+## The idea
+
+Three detection philosophies cover the field. **Forecast-based**
+detection turns the forecasting machinery of this whole family
+into a detector: learn to predict the next value from the past,
+watch the residual, and flag when reality falls too far from the
+prediction — an anomaly is, by construction, a point the past
+could not explain. **Distance-based** detection asks a different
+question: given all the windows of the series, which one is
+least like any other? — the *discord* problem, and its classical
+answer (HOT SAX) is a fast exact search for the most unusual
+subsequence. **Decomposition-based** detection handles the
+practical mess of monitoring real business data — seasonal
+spikes, holidays, level shifts that are not anomalies — by
+removing the seasonal and trend components first (STL, from the
+classical branch of this family) and testing only the remainder
+with robust statistics (median and MAD rather than mean and
+standard deviation, so yesterday's anomalies do not corrupt
+today's threshold): the S-H-ESD method that ran Twitter's
+anomaly alerts.
+
+Two honest notes anchor the field's recent self-correction.
+First, the **benchmark critique**: Wu and Keogh showed that on
+the most-cited public benchmarks, trivial baselines (averaging a
+few neighbors and thresholding the distance) outperform most
+published deep detectors — because the benchmark labels are
+themselves flawed, correcting one small error region into a
+mirage of difficulty. Second, the **protocol critique**: Kim and
+colleagues proved that *point adjustment* — the evaluation
+convention that credits a detector for an entire labeled segment
+if it flags one point of it — inflates scores so badly that a
+random anomaly scorer can rank state-of-the-art, and that an
+*untrained* neural network matches trained detectors once the
+protocol is fixed. A 2022-era reader should treat any headline F1
+on the classic benchmarks with suspicion, and check whether the
+paper survived these two papers.
+
+## Formally
+
+A notation departure, standard in this subfield: the data is one
+ordered series $y_1, \dots, y_T$ indexed by time $t$, not the
+encyclopedia's exchangeable table $D = \{(x_i, y_i)\}_{i=1}^n$;
+labels (if any) mark anomalous *positions or intervals* of the
+same sequence.
+
+**Forecast-residual detection.** Fit a one-step predictor
+$\hat{y}_{t|t-1} = f_\theta(y_{t-\kappa..t-1})$ on trusted
+history (an autoregression, or an LSTM for the telemetry case
+below), and monitor the residual
+
+$$
+e_t \;=\; y_t - \hat{y}_{t|t-1},
+$$
+
+flagging $t$ when $e_t$ exceeds a threshold on the residual
+distribution. The spacecraft detector of Hundman and colleagues
+makes the threshold *dynamic and nonparametric*: from the recent
+residuals compute mean $\mu$ and standard deviation $\sigma$,
+consider only candidate thresholds $\epsilon \ge \mu + 3\sigma$,
+and choose $\epsilon$ to maximize the gap
+$\epsilon - e_t$ over the residuals that violate it — the
+threshold hugs the in-control errors, so what remains is the
+genuinely extreme peak, tracked by the anomaly score $a_t = e_t
+- \epsilon$. Because the predictor is retrained on flagged-clean
+data, the detector adapts as the series evolves; the errors of
+this design are the classic ones — a drifting series generates
+false alarms (drift, not anomaly), and an anomaly *in the
+training window* poisons $\theta$.
+
+**Discords (HOT SAX).** For subsequences $s$ of fixed length $n$
+(with non-overlapping comparisons excluded), define
+
+$$
+\mathrm{NN\text{-}dist}(s) \;=\; \min_{s'} \mathrm{Dist}(s, s'),
+\qquad
+s^\ast \;=\; \arg\max_{s}\; \mathrm{NN\text{-}dist}(s),
+$$
+
+the *most unusual* window: farthest from its nearest neighbor,
+computed with Euclidean distance under the usual z-normalization.
+Brute force is $O(T^2)$ window comparisons; HOT SAX accelerates
+the outer-inner search with a symbolic discretization (SAX:
+windows reduced to a small alphabet of level-shift symbols) that
+admits a cheap lower bound, letting the exact search skip almost
+all inner candidates. The discord formulation is the *unsupervised,
+whole-window* answer to "what is anomalous here" — no forecast,
+no assumption about where the anomaly sits, only the shape
+isolation.
+
+**Seasonal decomposition with robust statistics (S-H-ESD).**
+Decompose $y_t = T_t + S_t + R_t$ by STL (the classical branch's
+tool); the seasonal and trend components are *expected*
+structure — a Black Friday spike must not page anyone — so
+detection happens on the remainder $R_t$ only. There, robust
+z-scores
+
+$$
+z_t \;=\; \frac{R_t - \mathrm{median}(R)}{\mathrm{MAD}(R)}
+$$
+
+(replacing the non-robust mean/standard deviation, so
+contamination does not mask itself) are compared against
+critical values from the extreme-studentized-deviate test with a
+Bonferroni-corrected significance level, and the largest
+extremes are removed and the test iterated until nothing
+remains significant — the *seasonal hybrid ESD* that powers the
+widely deployed Twitter open-source detector.
+
+**Evaluation, honestly.** The metric layer is ordinary
+classification-style (precision, recall, F1 on flagged points or
+intervals), and the protocol layer is where the field burned
+itself: *point adjustment* — crediting the whole ground-truth
+segment when any point of it is flagged — provably allows a
+random scorer to look state-of-the-art, and both benchmark papers
+below recommend reporting unadjusted, range-overlap, and
+event-level scores instead. Anomaly detection in streams is,
+finally, a live-monitoring problem: detection delay matters
+(the alarm must fire before the damage compounds), so a
+detector that answers at the end of the day is useless for
+telemetry even if its offline F1 is perfect.
+
+## In context
+
+This node is the temporal child of the general anomaly-detection
+problem in the classical-models family — the declared edge
+records that the density-, distance-, and reconstruction-based
+tools treated there are this node's foundation, with the ordering
+adding the seasonal confounders, the autoregressive predictors,
+and the leakage traps (a normal-looking training window is an
+assumption, not a fact). It borrows its decomposition machinery
+from the classical-forecasting branch of this family and its
+residual predictors from the deep branch; what it exports is the
+streaming, threshold-under-time-pressure discipline that the
+system-monitoring entry in the anomaly-detection-practice family
+runs in production — the declared informs edge. The kinship with
+drift detection is drawn as `same-family` deliberately: same
+data, same monitoring instinct, opposite null hypothesis — the
+anomaly detector's alarm means "this point is odd," the drift
+detector's means "the world has changed," and misreading one for
+the other is the most common operational error in the area.
+
+## Further reading
+
+The defining works live in `_literature/`.

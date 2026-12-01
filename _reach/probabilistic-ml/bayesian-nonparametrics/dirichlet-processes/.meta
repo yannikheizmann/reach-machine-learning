@@ -1,0 +1,63 @@
+---
+id: dirichlet-processes
+---
+# The Dirichlet Process
+
+## What it is
+
+The Dirichlet process (DP) is the foundational object of Bayesian nonparametrics: a probability distribution **whose samples are themselves probability distributions**. A draw $G$ from a Dirichlet process is a random probability measure — a complete probability distribution over some space, for instance a distribution over cluster locations — so the DP is a prior you can put on an unknown distribution, just as a Gaussian distribution is a prior you can put on an unknown number. It was defined by Ferguson in 1973 precisely to give Bayesian statistics nonparametric reach: one places $G \sim \mathrm{DP}(\alpha, G_0)$ as a prior over an unknown distribution and observes data drawn from it. Its fame in machine learning comes from what happens when $G$ is used as the mixing distribution of a **mixture model**: the resulting *DP mixture* has a random, unbounded number of components, and the model learns how many clusters the data contain instead of being told.
+
+## The idea
+
+A finite mixture model (say, a Gaussian mixture with $K$ components) mixes $K$ fixed ingredients with weights $(w_1, \dots, w_K)$; choosing $K$ is the model-selection problem. The DP mixture makes the ingredient list unbounded: imagine infinitely many mixture components with weights that decay geometrically, drawn from a stick-breaking scheme, and each observation picks one component according to those weights. Because the weights decay, only a handful of components are ever used — the number actually *used* grows slowly with the data size, roughly logarithmically. Small datasets live happily with two clusters; a thousand more points can open a third. The two building blocks each have a famous intuition. **Stick-breaking** literally breaks a unit-length stick: at step $k$ you break off a fraction $v_k$ of what remains and give it to component $k$; with $v_k \sim \mathrm{Beta}(1, \alpha)$, big $\alpha$ means many small pieces (many clusters), small $\alpha$ means a few dominant ones. The **Chinese restaurant process** is what clustering with a DP *feels like* observation by observation: customers (data points) enter one at a time and sit either at an occupied table (proportionally to how full it is) or at a new table (with probability proportional to $\alpha$). Rich get richer; new tables keep opening but ever more rarely; after $n$ customers there are about $\alpha \log n$ occupied tables.
+
+The computational punchline is that one never has to touch the infinite object. The posterior over $G$ given the observations is *again* a Dirichlet process (conjugacy), and integrating $G$ out entirely leaves a simple exchangeable process over cluster assignments — the Chinese restaurant process — for which Gibbs sampling is straightforward. This is the trick that made Bayesian nonparametrics practical in the 1990s.
+
+## Formally
+
+**Definition (measure on measures).** Let $G_0$ be a base probability measure on a space $\Theta$ and $\alpha > 0$ a concentration parameter. A random probability measure $G$ on $\Theta$ has a Dirichlet process distribution, written $G \sim \mathrm{DP}(\alpha, G_0)$, if for every finite measurable partition $A_1, \dots, A_K$ of $\Theta$,
+$$
+\bigl( G(A_1), \dots, G(A_K) \bigr) \;\sim\; \mathrm{Dir}\bigl( \alpha\, G_0(A_1), \dots, \alpha\, G_0(A_K) \bigr),
+$$
+where $\mathrm{Dir}$ is the finite Dirichlet distribution (the conjugacy node of Probability Foundations develops it). So $\mathbb{E}[G] = G_0$ — the prior centers on the base measure — while $\alpha$ controls concentration around it; every marginal $G(A)$ has variance $G_0(A)(1 - G_0(A))/(\alpha + 1)$. Ferguson proved the object exists and, crucially, that a draw $G$ is **almost surely discrete** — a countable sum of atoms — which is exactly what makes it useful as a clustering prior.
+
+**Posterior conjugacy.** Draw $\theta_1, \dots, \theta_n \mid G \stackrel{\text{iid}}{\sim} G$. Then
+$$
+G \mid \theta_1, \dots, \theta_n \;\sim\; \mathrm{DP}\!\left( \alpha + n,\; \frac{\alpha\, G_0 + \sum_{i=1}^n \delta_{\theta_i}}{\alpha + n} \right),
+$$
+a DP with concentration grown by $n$ and base measure a mixture of the prior's and the empirical one. This is the nonparametric analogue of Dirichlet–multinomial conjugacy, and it is what lets the model admit new observations while never leaving the family.
+
+**Stick-breaking construction (Sethuraman).** Draw $v_k \stackrel{\text{iid}}{\sim} \mathrm{Beta}(1, \alpha)$ and $\theta_k \stackrel{\text{iid}}{\sim} G_0$ for $k = 1, 2, \dots$, and set
+$$
+\pi_k = v_k \prod_{j=1}^{k-1} (1 - v_j), \qquad G = \sum_{k=1}^{\infty} \pi_k\, \delta_{\theta_k}.
+$$
+Then $G \sim \mathrm{DP}(\alpha, G_0)$: the weights are the successive pieces of a stick of unit length, and since $\mathbb{E}[v_k] = 1/(\alpha+1)$ the weights decay geometrically. The construction proves existence, gives the almost-sure discreteness for free, and is the basis of truncation- and variational-based inference.
+
+**The Chinese restaurant process (CRP).** Integrating $G$ out of the sequence $\theta_i \mid G \sim G$ leaves an exchangeable sequence whose conditional structure (Blackwell and MacQueen's Pólya-urn form; the exchangeability theory goes back to Aldous) is: customer $n+1$ sits at
+$$
+p(\text{table } k \text{ with } n_k \text{ customers}) \;=\; \frac{n_k}{\alpha + n},
+\qquad
+p(\text{new table}) \;=\; \frac{\alpha}{\alpha + n},
+$$
+where $n = \sum_k n_k$. Two consequences worth memorizing: the expected number of occupied tables after $n$ customers is $\sum_{i=0}^{n-1} \frac{\alpha}{\alpha + i} \approx \alpha \log n$ (capacity grows only logarithmically — the DP's parsimony), and the partition depends on the data *order* only through the exchangeable seating rule's proportions, not any label identity.
+
+**DP mixtures and the collapsed Gibbs sampler.** The model: $G \sim \mathrm{DP}(\alpha, G_0)$, $\theta_i \mid G \sim G$, $x_i \mid \theta_i \sim F(\theta_i)$ where $F$ is some parametric family (e.g. a Gaussian with parameter $\theta_i$). Let $z_i$ record which cluster observation $i$ belongs to. Marginalizing $G$ (Antoniak's mixture-of-DPs calculus) and running Gibbs sampling on the assignments $z$ — a *collapsed* sampler, since $G$ and the $\theta$'s are integrated out — each point is re-drawn from
+$$
+p\bigl(z_i = k \,\big|\, z_{-i}, x_i\bigr) \;\propto\; \frac{n_{k,-i}}{\alpha + n - 1}\; p\bigl(x_i \,\big|\, \{x_j : z_j = k, j \neq i\}\bigr)
+\quad\text{(existing cluster $k$)},
+$$
+$$
+p\bigl(z_i = \text{new} \,\big|\, z_{-i}, x_i\bigr) \;\propto\; \frac{\alpha}{\alpha + n - 1}\; \int_{\Theta} p(x_i \mid \theta)\, G_0(d\theta)
+\quad\text{(new cluster)}.
+$$
+The CRP factors $n_{k,-i}/(\alpha+n-1)$ and $\alpha/(\alpha+n-1)$ are the integration term left behind by the random measure; the remaining factors are posterior predictives. When $G_0$ is conjugate to $F$, both predictive terms are closed-form (e.g. a Gaussian–Wishart base measure with Gaussian likelihoods gives a Student-$t$ predictive). When it is not, Neal's auxiliary-variable and Metropolis–Hastings samplers extend the scheme; the blocked Gibbs samplers of Ishwaran and James truncate the stick explicitly instead. The variational alternative — truncate stick-breaking at $K$ terms and optimize a tractable posterior (Blei and Jordan) — trades exactness for speed and deterministic convergence. All of these are instances of the general machinery filed under the Gibbs-sampling and variational-inference nodes of Approximate Inference.
+
+**Choosing $\alpha$.** The concentration parameter is the one knob with real prior meaning: it fixes the *rate* at which new clusters open ($\alpha \log n$ expected tables) rather than their locations. It can be given a hyperprior and sampled, or set from an expected-cluster-count elicitation at the dataset's size.
+
+## In context
+
+The DP is the atom out of which the discrete half of Bayesian nonparametrics is built. It *amends* the finite Gaussian mixture of the Latent-Variable-Models branch: the DP mixture is its $K \to \infty$ limit with the weights tied by stick-breaking, which is why the component-count question that plagues EM-fitted mixtures (and their model-selection gymnastics) simply dissolves — the posterior averages over all $K$. The collapsed Gibbs sampler above is the DP's specific instance of the general Gibbs-sampling machinery. The single most important descendant is the *hierarchical* Dirichlet process — the next node — which stacks DPs to share clusters across grouped data and, applied to documents, becomes the nonparametric limit of latent Dirichlet allocation. Outward from the family, the CRP's seating probabilities are the archetype of "rich get richer" discrete reinforcement, a pattern that reappears from species-sampling theory to network models. The defining works are Ferguson (1973, filed at the Probabilistic ML family level) and this node's library: Sethuraman's constructive definition, Blackwell–MacQueen's urn scheme, Antoniak's mixtures, the Escobar–West Gibbs-sampling papers that made the model practical, Neal's sampling methods, Ishwaran–James's blocked Gibbs, and Blei–Jordan's variational inference.
+
+## Further reading
+
+The defining works live in `_literature/`.

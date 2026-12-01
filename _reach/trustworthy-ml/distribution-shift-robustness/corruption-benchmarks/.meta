@@ -1,0 +1,46 @@
+---
+id: corruption-benchmarks
+---
+# Corruption Benchmarks
+
+## What it is
+
+A corruption benchmark is a test set for models that are already trained: take a fixed validation set, systematically degrade its images with standardized corruptions — Gaussian and shot noise, motion and defocus blur, fog, frost, snow, brightness and contrast swings, pixelation, JPEG artifacts — each at five graded severities, and report how much accuracy the model loses. ImageNet-C is the archetype and the field's common currency: 15 corruption types in four families, applied to the ImageNet validation set, with a normalized aggregate score (the *mean Corruption Error*, mCE) that lets papers compare numbers across a decade. Where the natural-shift benchmarks of the practice family ask "does the model survive the real world?", corruption benchmarks ask a narrower, cleaner question: "how gracefully does accuracy degrade as the input distribution slides away from training data in directions we can name, control, and reproduce?"
+
+## The idea
+
+Why synthesize corruption when the world supplies it for free? Three reasons, and one acknowledged cost. Synthetic corruptions are *reproducible* — every lab applies the same fog to the same pixels, so numbers are comparable across papers and years. They are *graded* — a severity dial (1 through 5) turns a single question ("is it robust?") into a curve ("how fast does it degrade?"), which is what a safety case actually needs. And they are *controlled* — the shift direction is known exactly, so failure analysis can attribute error to noise or blur or weather specifically. The cost is ecological validity: real deployment drift is messier, structured, and correlated with content, which is why the practice family's natural-shift program exists as the complementary instrument, and why the two must be reported as different claims (the measured fact is that they barely predict each other).
+
+The design of ImageNet-C fixes the vocabulary. Fifteen corruption types, four categories — *noise* (Gaussian, shot, impulse), *blur* (defocus, glass, motion, zoom), *weather* (snow, frost, fog, brightness), *digital* (contrast, elastic transform, pixelate, JPEG) — each at five severities, with randomness injected where nature has it (each image gets its own fog cloud). The companion ImageNet-P asks a different question with perturbation *sequences*: how *stable* is the prediction as the input slides — a model that flips between "dog" and "cat" from one video frame to the next is untrustworthy even when both frames are classified correctly.
+
+The findings these benchmarks produced were sobering. From AlexNet (2012) to ResNets, *clean* accuracy soared while *relative* corruption robustness barely moved — newer architectures were mostly better because they were more accurate, not because they degraded more gracefully. The training responses that do work are diverse augmentation families: AugMix (mixing augmentation chains and enforcing prediction consistency) and DeepAugment (perturbing the weights of image-to-image networks to generate strange-but-semantic variants) each cut corruption error materially, and their combination even transfers to real-world rendition shifts (ImageNet-R). The mechanistic account is spectral: different corruptions live in different frequency bands, and a model made robust to high-frequency noise buys nothing against low-frequency contrast changes — augmentation must be *diverse* because the corruptions are.
+
+## Formally
+
+Let $D = \{(x_i, y_i)\}_{i=1}^n$ be the clean validation set, $f_\theta$ a trained classifier (never trained on the corruptions), and $C$ a finite set of corruption functions $c: \mathcal{X} \to \mathcal{X}$ with severities $s \in \{1,\dots,5\}$. The object of measurement is the corruption robustness
+
+$$\mathbb{E}_{c \sim \mathcal{C}}\left[\mathbb{P}_{(x,y) \sim D}\left(f_\theta(c(x)) = y\right)\right],$$
+
+an *average-case* quantity — the deliberate opposite of the adversarial worst case $\min_{\|\delta\|_\infty \le \epsilon} \mathbb{P}(f_\theta(x + \delta) = y)$, which the adversarial-robustness branch measures.
+
+**The mCE normalization.** Write $E^f_{s,c}$ for the top-1 error of model $f$ on corruption $c$ at severity $s$. Corruptions differ in intrinsic difficulty (fog destroys more information than brightness), so raw errors are not comparable across corruption types. The Corruption Error normalizes by a fixed reference model — AlexNet:
+
+$$\mathrm{CE}_c^f = \frac{\sum_{s=1}^{5} E^f_{s,c}}{\sum_{s=1}^{5} E^{\mathrm{AlexNet}}_{s,c}}, \qquad \mathrm{mCE}^f = \frac{1}{|C|} \sum_{c \in C} \mathrm{CE}_c^f.$$
+
+A score of $1.0$ means "as corruption-robust as AlexNet"; lower is better; any baseline would fix the scale (dividing by a 100%-error dummy yields the plain average of CEs). Because mCE conflates robustness with clean accuracy, the *Relative* Corruption Error subtracts the clean error first,
+
+$$\mathrm{RCE}_c^f = \frac{\sum_{s=1}^{5} E^f_{s,c} - E^f_{\mathrm{clean}}}{\sum_{s=1}^{5} E^{\mathrm{AlexNet}}_{s,c} - E^{\mathrm{AlexNet}}_{\mathrm{clean}}},$$
+
+isolating the *degradation* attributable to corruption. The finding that organized a field: mCE fell steadily from AlexNet to ResNet while Relative mCE stayed roughly flat — architectural progress was mostly progress on accuracy, not on graceful degradation.
+
+**Perturbation stability (ImageNet-P).** Each perturbation type $p$ is a sequence of small transformations $\{\varepsilon_t(x)\}_t$; the Flip Probability $\mathrm{FP}^f_p$ is the frequency with which the top-1 prediction changes between consecutive frames, and the Flip Rate $\mathrm{FR}^f_p = \mathrm{FP}^f_p / \mathrm{FP}^{\mathrm{AlexNet}}_p$ standardizes it, averaged into mFR. High flip rates expose models whose predictions are not a stable function of the input — brittle by any standard, adversarially vulnerable or not.
+
+**Beyond 2D.** The 3D Common Corruptions suite (Kar and colleagues) grounds corruptions in scene geometry — depth of field and camera motion consistent with a real 3D scene, plus semantic corruptions like object occlusion — showing that models robust to flat 2D distortions still collapse when the corruption respects depth and layout. ImageNet-R (Hendrycks and colleagues) supplies the complementary, *naturally occurring* shift — 30,000 renditions (paintings, sculptures, toys, cartoons) of 200 ImageNet classes — on which diverse augmentation transfers, contradicting the assumption that synthetic gains never cross to real shifts, while also showing no evaluated method helps across all shift types at once.
+
+## In context
+
+Corruption benchmarks are the measurement sibling of this family's method children: the group-robustness objectives and the test-time adaptation methods are all scored on these suites (test-time methods, from batch-statistics re-estimation to entropy minimization, deliver some of their most dramatic numbers exactly here). The worst-case/average-case contract is the dividing line to the adversarial-robustness branch — the same sibling that supplies the threat-model discipline this node's "robust to what?" question borrows. The ecological gap is covered by the practice family's natural-shift-benchmarks node, whose Taori audit measured the transfer between the two worlds and found it small; the test-set-refresh studies (filed under benchmark-overfitting) supply the other half of corruption benchmarks' motivation, since a benchmark whose clean half is exhausted measures nothing at all. Training-time responses belong to the augmentation literature of the training-and-optimization family; the spectral analysis of why robustness does not transfer between corruption types is the mechanistic thread that connects this node to the spurious-correlations child — corruptions, too, are answered by *which features* the model leans on.
+
+## Further reading
+
+The defining works live in `_literature/`: Hendrycks and Dietterich's *Benchmarking Neural Network Robustness to Common Corruptions and Perturbations* (hendrycks-2019-benchmarking) defines ImageNet-C, ImageNet-P, and the CE/mCE machinery; the AugMix response (hendrycks-2020-augmix) and the rendition-shift audit *The Many Faces of Robustness* with its DeepAugment method (hendrycks-2021-manyfaces) carry the training-response and synthetic-versus-real stories; the frequency-band mechanism is Yin and colleagues' *A Fourier Perspective on Model Robustness* (yin-2019-fourier); the geometry-grounded successor is Kar and colleagues' *3D Common Corruptions* (kar-2022-3dcc). The natural-shift counterparts (Taori, Beery, Shankar) are filed with the practice family.

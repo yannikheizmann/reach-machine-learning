@@ -1,0 +1,78 @@
+---
+id: ridge-regression
+---
+# Ridge Regression
+
+## What it is
+
+Ridge regression is ordinary least squares with a leash. It keeps the linear model and the squared-error fit, but adds a penalty on the *total squared size* of the coefficients, so the fitted weights are pulled toward zero: the model is prevented from buying fit with enormous, mutually cancelling weights. This one change fixes OLS's most embarrassing practical failure — wild, unstable coefficients when features are strongly correlated — at the price of a little bias. Published by Hoerl and Kennard in 1970 as a fix for "nonorthogonal problems," ridge was the first widely used instance of the idea that machine learning now calls *regularization*: deliberately restricting a model to make it generalize better. It also carries a second, deeper identity: adding this penalty is mathematically the same as combining the Gaussian noise assumption with a Gaussian *prior* belief that small coefficients are plausible — ridge is Bayesian inference in closed form — and a third: written in dual variables it becomes a kernel method, the direct ancestor of kernel ridge regression and the mean of a Gaussian process.
+
+## The idea
+
+Why do OLS coefficients go wild? When two features are nearly the same, many weight splits between them fit the data almost identically: +1000 on one and −1000 on the other works as well as +1/−1. The data barely constrain the choice, so noise picks it, and predictions remain fine on data like the training set while the coefficients themselves — and predictions far from the training cloud — swing wildly. The variance term of OLS, $\sigma^2(X^\top X)^{-1}$, literally contains this instability as a nearly-singular matrix.
+
+Ridge's cure is to declare a preference: among all coefficient vectors that fit acceptably, prefer the *small* ones. The penalty $\lVert\beta\rVert^2$ is exactly the squared Euclidean length of the coefficient vector, so the ridge solution sits at the point where the data's error ellipsoid first touches a ball of small coefficient norm. Two pictures make it vivid. In the **coefficient-space picture**, the fit's error ellipses get elongated along collinear directions (the near-degenerate combination), and OLS sits at their distant center; the norm ball pulls the solution back toward the origin along the *long* axes first — precisely the unstable directions get shrunk the most. In the **SVD picture**, the data only strongly constrain the directions of $X$'s large singular values; ridge multiplies each of the model's responses by the factor $d_j^2/(d_j^2+\lambda)$ — strong directions pass nearly untouched, weak directions are squashed — while OLS's response $1/d_j$ *amplifies* the weak, noise-dominated ones.
+
+The trade: shrinking introduces bias — the model no longer expects to recover the truth exactly — in exchange for a large cut in variance. Hoerl and Kennard's original headline was that for every collinear problem there is a $\lambda > 0$ whose ridge estimate beats OLS in total mean-squared error.
+
+## Formally
+
+Notation follows the linear-regression node: design matrix $X \in \mathbb{R}^{n\times(p+1)}$, targets $y \in \mathbb{R}^n$, coefficients $\beta$ (the linear-models convention for the generic $\theta$). Assume features are standardized (mean 0, unit norm columns) and the intercept is left *unpenalized* — the penalty treats features symmetrically, so it must not depend on arbitrary scale or location choices.
+
+**The estimator.** For a fixed penalty weight $\lambda \geq 0$,
+
+$$\hat{\beta}_\lambda \;=\; \arg\min_\beta \;\Bigl\{ \lVert y - X\beta \rVert_2^2 \;+\; \lambda\, \lVert\beta\rVert_2^2 \Bigr\},$$
+
+equivalently the constrained form $\min \lVert y - X\beta\rVert^2$ subject to $\lVert\beta\rVert^2 \leq t$ (with a one-to-one correspondence between $\lambda$ and $t$). The normal equations become
+
+$$(X^\top X + \lambda I)\,\hat{\beta}_\lambda \;=\; X^\top y ,$$
+
+and since $X^\top X + \lambda I$ is positive definite for every $\lambda > 0$, the solution
+
+$$\hat{\beta}_\lambda = (X^\top X + \lambda I)^{-1} X^\top y$$
+
+always exists and is unique — ridge *is well-posed* even when $X^\top X$ is singular or $p > n$.
+
+**The SVD and effective degrees of freedom.** Write the (thin) SVD $X = U D V^\top$ with singular values $d_1 \geq \dots \geq d_r \geq 0$. Then
+
+$$\hat{\beta}_\lambda \;=\; \sum_{j=1}^{r} \frac{d_j}{d_j^2 + \lambda}\; (u_j^\top y)\; v_j .$$
+
+Each data-space direction $u_j$ contributes to the prediction with factor $d_j^2/(d_j^2 + \lambda) \in [0,1)$ — compare OLS's factor $1$, which uses the raw response even in directions where $d_j$ (and hence the signal) is nearly zero. On a full-rank design, ridge shrinks the OLS solution componentwise along the right singular vectors, $V^\top\hat{\beta}_\lambda = \operatorname{diag}\!\bigl(\tfrac{d_j^2}{d_j^2+\lambda}\bigr) V^\top \hat{\beta}_0$. The **effective degrees of freedom** of the fit is
+
+$$\operatorname{df}(\lambda) \;=\; \operatorname{tr}\bigl(X(X^\top X + \lambda I)^{-1}X^\top\bigr) \;=\; \sum_{j=1}^{r} \frac{d_j^2}{d_j^2 + \lambda},$$
+
+which interpolates smoothly from $p+1$ (at $\lambda = 0$: OLS) toward 0 (as $\lambda \to \infty$): the penalty acts like a continuously adjustable model size.
+
+**Bias–variance account.** Under the linear model $y = X\beta^{*} + \varepsilon$ with $\mathbb{E}[\varepsilon] = 0$, $\operatorname{Var}(\varepsilon) = \sigma^2 I_n$:
+
+$$\mathbb{E}[\hat{\beta}_\lambda] = (X^\top X + \lambda I)^{-1} X^\top X \,\beta^{*} \;=\; W_\lambda \beta^{*} \quad (\text{shrunk toward } 0),$$
+
+$$\operatorname{Var}(\hat{\beta}_\lambda) \;=\; \sigma^2\,(X^\top X + \lambda I)^{-1} X^\top X\, (X^\top X + \lambda I)^{-1} .$$
+
+The bias grows and the variance falls as $\lambda$ grows, and Hoerl and Kennard showed the total mean-squared error $\mathbb{E}\lVert\hat{\beta}_\lambda - \beta^{*}\rVert^2$ is below its $\lambda = 0$ value for some $\lambda > 0$ whenever the design is nonorthogonal — the formal statement of "biased estimation" being better, and the canonical worked instance of the bias–variance tradeoff.
+
+**Ridge as Bayesian MAP estimation.** Suppose, in addition to Gaussian noise $\varepsilon \sim \mathcal{N}(0, \sigma^2 I_n)$, a Gaussian prior on the coefficients: $\beta \sim \mathcal{N}(0, \tau^2 I)$. The log-posterior is
+
+$$\log p(\beta \mid y) = -\frac{1}{2\sigma^2}\lVert y - X\beta\rVert^2 - \frac{1}{2\tau^2}\lVert\beta\rVert^2 + \text{const},$$
+
+so the posterior *mode* — the MAP estimator of the prior-and-likelihood node — is exactly $\hat{\beta}_\lambda$ with $\lambda = \sigma^2/\tau^2$; because both terms are quadratic, the posterior is Gaussian and the mode equals the posterior mean. Ridge is thus ordinary Bayesian inference with conjugate Gaussians, in closed form: the penalty is a prior in disguise, and $\lambda$ measures noise-to-prior-signal. (Bishop's *Pattern Recognition and Machine Learning*, filed in the foundations branch, develops this view; Murphy's *Probabilistic Machine Learning* likewise.)
+
+**The dual form and kernels.** By the push-through identity $(A + BC)^{-1} B = A^{-1}B(I + CA^{-1}B)^{-1}$ (valid in the appropriate dimensions), the solution rewrites as
+
+$$\hat{\beta}_\lambda = X^\top (X X^\top + \lambda I_n)^{-1}\, y ,$$
+
+a combination of the *rows* of $X$ — one weight per *training example* — with all data entering only through inner products. Predictions on a new point $x$ are $\hat{y}(x) = x^\top\hat{\beta}_\lambda = k_x^\top (K + \lambda I)^{-1} y$ with $K = XX^\top$ and $k_x = Xx$. Replacing inner products by a kernel function $k(x_i, x_j)$ — the kernel trick — gives **kernel ridge regression**, nonparametric regression in an implicit feature space (Saunders, Gammerman and Vovk, 1998); choosing $k$ Gaussian yields exactly the posterior *mean* of Gaussian-process regression with noise variance $\lambda$, which is the bridge the Gaussian-process nodes cross.
+
+**Choosing $\lambda$.** The honest selection principle is out-of-sample error, estimated by cross-validation over a log-spaced grid; the classical closed-form alternative is **generalized cross-validation** (Golub, Heath and Wahba, 1979), which replaces leave-one-out's expensive refits by minimizing
+
+$$\operatorname{GCV}(\lambda) \;=\; \frac{\tfrac{1}{n}\,\lVert (I - H_\lambda)y \rVert^2}{\bigl(1 - \tfrac{1}{n}\operatorname{tr}(H_\lambda)\bigr)^{2}}, \qquad H_\lambda = X(X^\top X + \lambda I)^{-1}X^\top ,$$
+
+a rotation-invariant smoothing of leave-one-out that reuses one SVD for all $\lambda$.
+
+## In context
+
+Ridge is the first stop of this family's penalty dial and the direct descendant of the linear-regression node: it accepts OLS's loss and geometry but amends its estimator's variance pathology, so the two share the SVD machinery while diverging in what they do with small singular values. Its siblings trade differently: the lasso uses an $\ell_1$ ball and thereby *selects* features, which ridge never does; elastic net runs both penalties at once. Downstream, ridge's influence is everywhere. The training-and-optimization branch's weight decay is exactly this $\ell_2$ penalty applied on-line during gradient descent, with subtle differences (decoupled from the loss scale) that the weight-decay node dissects; the probabilistic-ML branch reads it as Gaussian MAP estimation, one step on the road to Gaussian processes and Bayesian linear regression; and the kernel-methods family grows directly out of its dual form. Historically its twin is Tikhonov regularization in the inverse-problems literature, where the identical estimator was developed for ill-posed operator equations — the reason "ridge" and "Tikhonov" are synonyms across fields. Hoerl and Kennard's two 1970 Technometrics papers (the second, on applications, is filed here; the first in the family library) and Marquardt's companion analysis remain the defining statements.
+
+## Further reading
+
+The defining works live in `_literature/`: Hoerl and Kennard's applications paper (1970), Marquardt (1970), Golub–Heath–Wahba (1979) for $\lambda$-selection, and Saunders–Gammerman–Vovk (1998) for the dual/kernel view. The family library holds the original Hoerl–Kennard paper and Hastie–Tibshirani–Friedman's *Elements*, whose ridge chapter is the standard modern treatment.

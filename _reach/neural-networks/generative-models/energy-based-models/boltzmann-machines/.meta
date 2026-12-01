@@ -1,0 +1,62 @@
+---
+id: boltzmann-machines
+---
+# Boltzmann Machines
+
+## What it is
+
+The Boltzmann machine (Ackley, Hinton and Sejnowski, 1985) is the neural-network instance of an energy-based model: a network of stochastic binary units whose configurations are scored by an energy, and which therefore defines a probability distribution over its states — low energy, high probability. Some units are clamped to the data (visible), the rest are free to explain it (hidden), so the machine is a latent-variable generative model. Learning is a physical metaphor made literal: heat the data (push its energy down), cool the model (push the energy of its own free-running fantasies up), and the landscape settles into the data distribution. The fully general machine is trainable only in principle, but its restricted bipartite form — the RBM, Smolensky's "harmonium" — has factorized conditionals that make sampling a one-step alternation, and with Hinton's contrastive divergence it became the workhorse that pretrained the first deep networks of the 2000s revival.
+
+## The idea
+
+The naive learning rule exposes the problem in its cleanest form. The gradient of log-likelihood with respect to any parameter is the difference of two correlations: one measured with data clamped on the visible units (the *positive phase* — cheap, one forward pass through the conditionals) and one measured with the machine free-running from its own model distribution (the *negative phase* — expensive, because it requires equilibrium samples of a distribution you cannot normalize). The negative phase is the parent family's partition-function problem wearing network clothing. Running a Markov chain to equilibrium for every gradient step is unaffordable, and Hinton's contrastive divergence (2002) is the cheat that made the family practical: start the negative chain *at the data* rather than at random, run it for only a few steps — often just one — and use wherever it lands as the negative sample. The estimate is biased (it measures a divergence between the data distribution and a one-step-away reconstruction distribution, not the true likelihood gradient), but it is cheap and, remarkably, it worked well enough to train the RBMs that initialized deep belief networks. The intuition for why one step suffices: near the start of training the model barely knows anything, so the data-driven chain is already close to the model's typical set.
+
+## Formally
+
+**Setup.** Unlabeled binary data $D = \{x_i\}_{i=1}^n$ with $x \in \{0,1\}^d$ (no labels in the generative setting — the one departure from the project's dataset notation). Visible units carry the data; hidden units $h \in \{0,1\}^m$ model its causes. Parameters: weights $W \in \mathbb{R}^{d \times m}$, visible biases $b \in \mathbb{R}^d$, hidden biases $c \in \mathbb{R}^m$ — the project's $W, b$ convention, with $c$ the hidden-unit biases. As in the parent node, $z$ is unused here; latents are called $h$, the established notation of this literature.
+
+**Energy and distribution.** The energy of a joint configuration is linear in its parameters,
+
+$$E_\theta(x, h) \;=\; -\,b^{\top} x \;-\; c^{\top} h \;-\; x^{\top} W h,$$
+
+and the model is the Boltzmann distribution
+
+$$p_\theta(x, h) \;=\; \frac{e^{-E_\theta(x,h)}}{Z},
+\qquad
+Z \;=\; \sum_{x'} \sum_{h'} e^{-E_\theta(x', h')},$$
+
+with the visible likelihood $p_\theta(x) = \sum_h p_\theta(x, h)$ and the intractable $Z$ summing over all $2^{d+m}$ configurations. A general Boltzmann machine connects all units to all units; the **restricted** Boltzmann machine (RBM) makes the graph bipartite — no visible–visible or hidden–hidden weights — which is the one structural change that makes everything below tractable.
+
+**Conditionals and Gibbs sampling.** In an RBM the hidden units are conditionally independent given the visibles and vice versa, so the single-unit conditionals are sigmoids:
+
+$$p_\theta(h_j = 1 \mid x) \;=\; \sigma\!\Big(c_j + \sum_i W_{ij} x_i\Big),
+\qquad
+p_\theta(x_i = 1 \mid h) \;=\; \sigma\!\Big(b_i + \sum_j W_{ij} h_j\Big),$$
+
+with $\sigma(u) = 1/(1+e^{-u})$. Because both blocks factorize, alternating-sweep **Gibbs sampling** mixes much faster than single-site updates (the declared `reuses` edge to the Gibbs-sampling node): sample all of $h$ from $p(h \mid x)$, then all of $x$ from $p(x \mid h)$, and repeat. For a general EBM over continuous space, the corresponding sampler is **Langevin dynamics**, $x_{t+\epsilon} = x_t - \tfrac{\epsilon}{2} \nabla_x E_\theta(x_t) + \sqrt{\epsilon}\,\nu$ with $\nu \sim \mathcal{N}(0, I)$ — noisy gradient descent on the energy, the parent family's modern MCMC workhorse, and the same role the Gibbs alternation plays here.
+
+**The likelihood gradient: positive and negative phase.** For any parameter $\theta_j$ of the energy (a weight, bias, or in a general EBM any network parameter),
+
+$$\frac{\partial \log p_\theta(x)}{\partial \theta_j}
+\;=\;
+\underbrace{-\,\mathbb{E}_{p_\theta(h \mid x)}\!\Big[\frac{\partial E_\theta(x, h)}{\partial \theta_j}\Big]}_{\text{positive phase: clamped to data}}
+\;+\;
+\underbrace{\mathbb{E}_{p_\theta(x, h)}\!\Big[\frac{\partial E_\theta(x, h)}{\partial \theta_j}\Big]}_{\text{negative phase: model's free run}}.$$
+
+The normalizer cancels term by term: differentiating $\log p_\theta(x) = \log \sum_h e^{-E_\theta(x,h)} - \log Z$ yields the data-conditional expectation of $-\partial E_\theta/\partial \theta_j$ minus the model expectation of the same quantity (the derivative of $\log Z$) — the first is computable from the factorized conditionals in one pass, the second requires samples from the model itself. For the weights this is the classic two-correlation difference:
+
+$$\frac{\partial \log p_\theta(x)}{\partial W}
+\;=\;
+\mathbb{E}_{p_\theta(h \mid x)}\big[x h^{\top}\big] \;-\; \mathbb{E}_{p_\theta(x, h)}\big[x h^{\top}\big].$$
+
+Both phases are expectations of the *same* statistic; the algorithm is a tug-of-war that pulls the correlation measured at the data up and the correlation measured at the model's own samples down.
+
+**Contrastive divergence.** Estimating the negative phase needs $x$ drawn from $p_\theta(x)$ — equilibrium of a long chain. **CD-$k$** truncates this: initialize $x^{(0)}$ at a data point, run $k$ alternating Gibbs sweeps ($x^{(0)} \to h^{(0)} \to x^{(1)} \to \cdots \to x^{(k)}$), and substitute $x^{(k)}$ for the model sample. With $k = 1$ the update is the "reconstruction-driven" rule the field standardized on: reconstruct the data once, then contrast the data statistic with the reconstruction statistic. The estimate is biased — its fixed point is the minimum of a divergence between the data distribution and the $k$-step-reachable distribution, not the maximum-likelihood solution — but it freed RBM training from equilibrium simulation. **Persistent contrastive divergence** (Tieleman, 2008) removes part of the bias cheaply: keep a persistent set of chains across updates, never resetting them to data, so the negative samples drift toward the model distribution over training. The **mean-field route** (Welling and Hinton, 2002) replaces stochastic negative samples by deterministic unit means, another practical compromise from the same era; Fischer and Igel's survey (2014, in this node's library) systematizes all of these variants.
+
+## In context
+
+The Boltzmann machine reuses the Markov-random-field formalism (declared `reuses` edge): the energy *is* a pairwise MRF potential, restricted to hidden–visible couplings in the RBM case, and the family's learning story is the positive/negative-phase gradient that the parent node states in full generality. Its historical weight comes from the deep-learning revival: a deep belief network is a stack of RBMs trained greedily layer by layer, and the declared `informs` edge to that node records that CD-trained RBMs were the pretraining mechanism that made deep networks trainable in 2006 — the full deep-belief-network story, Hinton's practical RBM guide and the deep-Boltzmann-machine extension are filed with that node's library in the memory-and-historic-architectures family. The ReLU activation entered the modern literature from RBM experiments (Nair and Hinton, filed with the activation-function family). Within this family, the Boltzmann line is the structured, discrete ancestor of the unconstrained modern EBMs: it knew the partition function was intractable and survived by cheating elegantly at the negative phase, while the modern line either runs longer chains (Du and Mordatch), matches scores to avoid $Z$ (Hyvärinen's line, continued in the score-based family), or recruits a classifier's logits as the energy (JEM).
+
+## Further reading
+
+The founding line lives in `_literature/`: the original learning algorithm (Ackley, Hinton and Sejnowski), the harmonium/RBM chapter (Smolensky), contrastive divergence (Hinton, 2002), the mean-field learning alternative (Welling and Hinton), persistent CD (Tieleman), and Fischer and Igel's survey of RBM training. Hinton's practical guide to training RBMs and the deep Boltzmann machine paper are filed with the deep-belief-networks node.

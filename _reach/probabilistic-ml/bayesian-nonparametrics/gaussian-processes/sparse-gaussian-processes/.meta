@@ -1,0 +1,59 @@
+---
+id: sparse-gaussian-processes
+---
+# Sparse and Scalable GPs
+
+## What it is
+
+Exact Gaussian process regression costs $O(n^3)$ time and $O(n^2)$ memory in the number of training points — a wall that makes the exact model impractical beyond a few tens of thousands of points. This node carries the machinery that scales GPs anyway: **sparse approximations** built on a small set of $m \ll n$ *inducing variables* — pseudo-observations of the latent function at $m$ freely chosen pseudo-inputs — which summarize the whole training set and reduce the cost to $O(nm^2)$ time and $O(nm)$ memory. The modern, variational version (SVGP) turns the inducing locations into variational parameters of a rigorous lower bound on the marginal likelihood, admits minibatch stochastic-gradient training over arbitrarily large datasets, and extends to non-Gaussian likelihoods. A second, more recent line attacks the same wall without approximation, using conjugate-gradient and GPU methods to keep the *exact* GP at $n$ in the millions.
+
+## The idea
+
+The exact posterior is expensive because it couples all $n$ latent function values through a dense $n \times n$ Gram matrix. But a GP's value at any point is informative about its value nearby — the training set is massively redundant. The inducing-point idea exploits this: pick $m$ unobserved "summarizing" function values $u = (f(z_1), \dots, f(z_m))$ at pseudo-inputs $Z = \{z_1, \dots, z_m\}$ that need not be data points. Augment the model with them, and note the conditional structure: given $u$, the training and test function values are (nearly) independent of each other — $u$ is a bottleneck through which the training set can inform the test point. All heavy computations then involve only $m \times m$ matrices; $n$ appears only in cheap cross-covariances. Choosing $Z$ is the whole art: the inducing set must span where the posterior mass lives.
+
+Three generations of the idea exist. The first selected inducing inputs from the training set by greedy criteria. The second, unified by Quiñonero-Candela and Rasmussen, showed that the entire family — from the deterministic training conditional (DTC) to FITC and its relatives — are all *exact inference under a modified prior*: replace the true prior's coupling with a low-rank surrogate and the formulas are the familiar closed forms; the differences are exactly which residual covariances are kept or dropped. The third and current generation is variational: instead of editing the prior, keep it exact and approximate the *posterior*, choosing the inducing locations to minimize a KL divergence to the true posterior — equivalently, to maximize a lower bound on the exact marginal likelihood. This last step is what makes the method robust: the bound honestly penalizes a too-small inducing set, and the inducing locations optimize themselves by gradient ascent on the bound.
+
+## Formally
+
+*(Notation follows the GP Regression node: $f$ is the latent function, $k$ the kernel, $K$ the Gram matrix of training inputs, $\sigma_n^2$ the noise variance.)*
+
+**Augmenting with inducing variables.** Let $Z = \{z_1, \dots, z_m\}$ be inducing inputs and $u = f(Z)$ their latent values. The joint prior factorizes as $p(f, u) = p(f \mid u)\, p(u)$, with
+$$
+u \sim \mathcal{N}(0, K_{uu}), \qquad
+f \mid u \sim \mathcal{N}\bigl( K_{fu} K_{uu}^{-1} u,\; K_{ff} - Q_{ff} \bigr),
+\qquad Q_{ff} = K_{fu} K_{uu}^{-1} K_{uf},
+$$
+where $K_{ff}$ is the $n \times n$ training Gram matrix, $K_{fu}$ the $n \times m$ cross-covariances, and $Q_{ff}$ its rank-$m$ Nyström approximation. The computational lever: any inference expressed through $u$ needs only $m \times m$ factorizations.
+
+**The unifying view of sparse approximations.** Quiñonero-Candela and Rasmussen classify methods by what they substitute for the exact training conditional above. The subset-of-regressors (SoR) method sets the conditional covariance to zero — the training function values become deterministic functions of $u$ — which turns out to make the *effective prior* degenerate (the model can only ever express functions in the span of $m$ kernel functions; predictive variances collapse far from the inducing set). DTC keeps the exact closed forms but drops the residual covariance from the likelihood only; FITC (fully independent training conditional) restores a *diagonal* residual $\operatorname{diag}(K_{ff} - Q_{ff})$, giving each training point back a private noise floor — the first method whose uncertainty behavior was sane. In every case the recipe reads: write exact GP posterior formulas with $Q_{ff}$ in place of $K_{ff}$, at $O(nm^2)$ cost. The same rank-$m$ idea, read non-Bayesianly, is the Nyström/kernel-approximation machinery of the classical kernel branch; the difference is what the approximation claims to be approximating.
+
+**The variational inducing-point method (Titsias).** Keep the exact model and approximate the posterior. Posit
+$$
+q(f, u) = p(f \mid u)\, q(u), \qquad q(u) = \mathcal{N}(m, S),
+$$
+and choose $q$ to minimize $\mathrm{KL}\bigl(q(f, u) \,\|\, p(f, u \mid y)\bigr)$ — equivalently to maximize the variational evidence lower bound. Maximizing over $q(u)$ analytically (the Gaussian likelihood's sufficient statistics make the inner optimization closed-form) collapses to a *deterministic* objective over the inducing locations $Z$ and the hyperparameters:
+$$
+\mathcal{F}(Z) \;=\; \log \mathcal{N}\bigl(y \mid 0,\; Q_{ff} + \sigma_n^2 I\bigr) \;-\; \frac{1}{2\sigma_n^2}\, \operatorname{tr}\bigl( K_{ff} - Q_{ff} \bigr),
+$$
+in which the second term — the collapsed KL — is an explicit penalty for the information the inducing set failed to capture. $\mathcal{F}$ is a rigorous lower bound on the exact log marginal likelihood for *any* $Z$: the bound is the honest referee that tells a too-small inducing set from a sufficient one, and it is what plain FITC lacks (FITC's fit criterion can be cheated by over-optimizing $Z$). Cost: $O(nm^2)$ per evaluation, gradients available, so $Z$ is learned, not hand-picked.
+
+**Stochastic variational GPs (Hensman et al.).** The Titsias bound still sums one term over all $n$ points. Rewrite the same variational problem without collapsing — keep $q(u) = \mathcal{N}(m, S)$, with $S$ a full $m \times m$ covariance — and the ELBO becomes a sum over data points:
+$$
+\mathcal{L}(m, S, Z) = \sum_{i=1}^{n} \mathbb{E}_{q(f_i)}\bigl[ \log p(y_i \mid f_i) \bigr] \;-\; \mathrm{KL}\bigl( q(u) \,\|\, p(u) \bigr),
+\qquad
+q(f_i) = \mathcal{N}\bigl( k_{iu} K_{uu}^{-1} m,\;\; k_{ii} - q_{ii} + k_{iu} K_{uu}^{-1} S\, K_{uu}^{-1} k_{ui} \bigr),
+$$
+with $k_{iu}$ the $i$-th row of $K_{fu}$, $k_{ii} = k(x_i, x_i)$ and $q_{ii}$ the $i$-th diagonal entry of $Q_{ff}$; the expectations and KL terms are closed-form for a Gaussian likelihood.
+with each expectation available in closed form for Gaussian likelihoods (and one-dimensional quadrature for most others — this is the step that generalizes the machinery from regression to classification and counts). A sum over data points is a target for stochastic gradients: subsample minibatches of size $B$, scale, step. Training cost becomes $O(Bm^2 + m^3)$ per step, *independent of $n$*: SVGP is variational inference's minibatch trick instantiated on the GP posterior, and it routinely fits GPs to millions of points with hundreds of inducing variables.
+
+**How many inducing points are needed?** Burt, Rasmussen and van der Wilk give the theory: they bound the gap of the Titsias ELBO to the exact log marginal likelihood in terms of the kernel's eigenspectrum, and derive *worst-case* rates for how $m$ must grow with $n$ to keep the approximation near-exact — polynomial, not linear, in $n$, with the exponent governed by the kernel's smoothness and the input dimension (the smoother the kernel, the harsher the requirement: for the squared-exponential kernel the worst-case bound is exponential in dimension, while for Matérn kernels with modest smoothness it is favorable). The practical upshots: rough Matérn kernels need far fewer inducing points than infinitely smooth ones; and the widely used squared-exponential-plus-high-dimension regime is precisely where sparse GPs are weakest — a quantitative statement of "the kernel determines how compressible the function is."
+
+**Exact GPs at scale.** The alternative to approximating is to make the exact computations iterative: linear conjugate gradients solve $(K + \sigma_n^2 I)^{-1} y$ accessing the kernel matrix only through matrix–vector products, which distribute across GPUs with no $O(n^2)$ storage; preconditioning (e.g. via a pivoted partial Cholesky — itself a learned low-rank summary) keeps iteration counts low. Wang et al. train exact GPs on over a million points this way, and their head-to-head comparison found exact GPs clearly outperforming sparse approximations at that scale — a reminder that "inducing points" is one answer to the $O(n^3)$ wall, not the only one.
+
+## In context
+
+This node is the scalability child of the Gaussian-processes branch: it inherits the GP Regression posterior and evidence intact, and trades exactness for tractability in a controlled, auditable way — the variational bound states exactly how much was lost. Its machinery is three-way hybrid: the inducing-variables bottleneck is the probabilistic face of the Nyström/kernel-approximation family of the classical kernel branch (approximate the *kernel matrix*); the variational objective is the standard ELBO technology of the Approximate Inference branch (approximate the *posterior*); and the minibatch exploitation is the stochastic-scaling pattern shared with large-scale training everywhere. The Bayesian-optimization branch is the heaviest consumer: its acquisition functions live and die by cheap, well-calibrated posteriors, so sparse variational surrogates are what let GP-based optimization run on thousand-point experiment histories. The wider theory of the 2010s reinforced rather than replaced the line — the NTK-era equivalence between wide neural networks and GPs re-motivated scalable GP research, since a tractable GP is a tractable wide network. The library spans the generations: the greedy sparse methods (Smola–Bartlett; Csató–Opper), the unifying view (Quiñonero-Candela–Rasmussen), the variational inducing-point bound (Titsias), the stochastic and classification extensions (Hensman et al., both papers), the convergence theory (Burt–Rasmussen–van der Wilk), and the exact-GP-at-scale counterpoint (Wang et al.).
+
+## Further reading
+
+The defining works live in `_literature/`.

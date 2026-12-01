@@ -1,0 +1,51 @@
+---
+id: alphafold
+---
+# AlphaFold
+
+## What it is
+
+AlphaFold is DeepMind's protein-structure prediction system, and its 2020 iteration (AlphaFold 2) is the single most consequential machine learning result in science to date: at the CASP14 blind assessment it predicted protein structures to accuracy competitive with laboratory measurement, closing a fifty-year grand challenge. The system's published paper (jumper-2021-alphafold, filed with the *Application Domains* family library) and the open release of predicted structures for essentially every catalogued protein changed structural biology from a slow experimental discipline into one that starts from a model. For a reader new to the domain: a protein's amino-acid *sequence* is cheap to read, its 3D *shape* determines its function, and AlphaFold learned to compute the shape from the sequence — using half a century of accumulated structural data, evolutionary statistics, and a neural architecture built to respect the geometry of the problem.
+
+## The idea
+
+AlphaFold 2's design is a coherent answer to "where is the folding information, and how do you extract it as geometry?" Four ideas compose the system:
+
+- **The evolutionary record as evidence.** For a target sequence, a database search gathers related sequences across life — the **multiple sequence alignment** (MSA). Positions that co-mutate across the alignment tend to touch in the 3D fold (nature conserves contacts), so the MSA is a noisy but rich signal about geometry.
+- **Joint reasoning over sequence and geometry.** The MSA alone is not enough; the model must *think* — iterate evidence between what the sequences say and what the geometry implies. The **Evoformer** does exactly this: a stack of attention blocks over both the sequence dimension (residue against residue) and the pair dimension (a learned tensor holding pairwise relational state, effectively a learned contact/distance map), with information flowing both ways.
+- **Geometry out of the sequence — equivariantly.** A final **structure module** converts the sequence representation into 3D coordinates. Its core is **invariant point attention** (IPA): each residue carries a learned local *frame* (a rotation plus a translation), and attention is computed between points expressed in these frames — so the network's output *must* rotate and translate correctly with its input, embodying the physics that a protein's energy is rotation- and translation-invariant.
+- **End-to-end geometry supervision.** The whole pipeline — including the geometry stage — is trained on the true structures with a loss invariant to global alignment (FAPE), then made iterative: the predicted structure is fed back in (**recycling**) for another pass of refinement. The system also predicts its own per-residue confidence (pLDDT), which is what makes the output usable in practice: users know which parts of the model to trust.
+
+The result of the iteration is refinement: unlike its predecessor (senior-2020-alphafold1, filed with the parent *Protein Structure Prediction* group), which predicted inter-residue distances and let a classical assembler reconstruct geometry, AlphaFold 2 outputs all-atom coordinates directly from a single differentiable pipeline.
+
+## Formally
+
+Notation: $L$ residues; the MSA is $M \in \mathbb{R}^{s \times L \times q}$ with $s$ aligned sequences over a small one-hot alphabet $q$ (the 20 amino acids plus a gap token). The network maintains two learned states: a per-residue representation $m_i \in \mathbb{R}^{d_m}$ ($i = 1, \dots, L$, initialized from the MSA rows) and a pairwise representation $z_{ij} \in \mathbb{R}^{d_z}$ (initialized from paired sequence features). Activations and attention weights use the table's $z, a$ conventions where they appear; the residue index $i, j$ and frame notation below are domain-specific departures.
+
+**Evoformer: interleaved axial attention with pair bias.** The MSA stream is processed by attention along *rows* (all residues of one sequence at once) and along *columns* (one residue position across all aligned sequences), alternating with MLPs; the pair stream is processed by attention over the "edges" $z_{ij}$ themselves (attending over $j$ for fixed $i$, and vice versa). The key coupling: residue–residue attention logits for query $i$, key $j$ receive a learned bias from the pair state,
+
+$$a_{ij} = \frac{1}{\sqrt{d_k}}\, q_i^{\top} k_j \;+\; \text{Linear}(z_{ij}),$$
+
+so geometry informs sequence attention, while updated residue representations are projected back into $z_{ij}$ — the bidirectional loop. The pair stream additionally applies **triangle updates** — $z_{ij}$ is compared against $z_{ik} z_{kj}$ for all $k$ — a soft enforcement of the geometric consistency that *distances* obey the triangle inequality; this "thinking about triples" is where the representation learns the logical constraints of a 3D object.
+
+**Structure module: frames and invariant point attention.** Each residue $i$ carries a rigid *frame*: rotation $R_i \in SO(3)$ and translation $t_i \in \mathbb{R}^3$, all initialized to the identity/origin. Each residue also emits $h$ learned points $\hat{q}_{ik} \in \mathbb{R}^3$ (query points) and single-representation features generate, for each neighbor $j$, candidate points $p_{jk} \in \mathbb{R}^3$ expressed in $j$'s frame. IPA computes attention logits between residues by the *Euclidean distance of points in the global frame*:
+
+$$a_{ij}^{\,k} = -\,\frac{1}{\sqrt{h}}\, \big\| R_i \hat{q}_{ik} + t_i - p_{jk} \big\|^2,$$
+
+so residues attend to spatial neighbors regardless of sequence separation, and — because queries enter only through the rotated, translated combination $R_i \hat q + t_i$ — the whole computation is *equivariant*: rotate/translate the inputs' frames and every internal point rotates/translates with them, while distances (and hence attention logits) are *invariant* to the global transform. The module's updates apply to frames, points, and the single representation jointly, and the network's final atom coordinates are affine functions of the residue frames.
+
+**The loss: frame aligned point error.** Training compares predicted to true structure with a loss invariant to any global rigid transform (and to the exact internal symmetry of the experiment's alignment). Each residue $j$ carries a predicted frame $\hat T_j = (\hat R_j, \hat t_j)$ and a true frame $T_j = (R_j, t_j)$, plus a representative point defined in the residue's *local* coordinates: $\hat p_j$ for the prediction, $p_j$ for the truth (in AF2, three points per residue locating backbone atoms). The FAPE loss compares, for every ordered pair of residues $(i, j)$, the predicted and true location of residue $j$'s points after both are expressed in the *true* frame of residue $i$:
+
+$$\mathcal{L}_{\mathrm{FAPE}} = \frac{1}{L^2}\sum_{i=1}^{L}\sum_{j=1}^{L} \Big\| \, T_i^{-1}\big( \hat T_j \, \hat p_j \big) \;-\; T_i^{-1}\big( T_j\, p_j \big) \Big\|^2,$$
+
+with $T^{-1}$ the inverse affine map. Because every comparison happens inside a local frame, the loss cannot reward a global rotation or translation of the prediction, tolerates the symmetric degeneracy of an experiment's absolute alignment, and — by summing over all reference residues $i$ — supervises *relative* geometry everywhere in the chain, not just positions in one fixed frame. The full objective combines FAPE with auxiliary losses on intermediate representations; the trained network is unrolled through several recycling iterations at inference, and confidence heads output pLDDT (per-residue, for trusting the chain) and PAE (per-pair, for interfaces and relative domain orientation).
+
+**Beyond single chains.** AlphaFold-Multimer (evans-2021-alphafold-multimer) extends the pipeline to complexes — multiple chains, with the pair representation spanning residues across chains and cross-chain contacts learnable — which protein function overwhelmingly depends on. AlphaFold 3 (abramson-2024-alphafold3) generalizes further — proteins with DNA, RNA, and small-molecule ligands, i.e. full biomolecular interactions — replacing the structure module with a generative diffusion over atom positions conditioned on the same pair representation.
+
+## In context
+
+Structurally this node declares two `reuses` edges: on **equivariant geometric GNNs** — IPA is that entry's SE(3)-machinery engineered into an attention layer, and the frames-plus-points design is equivariance by construction rather than by data augmentation — and on **molecular machine learning** — the atomic-representation and geometric-prior toolbox of that entry, scaled from small molecules to chains and complexes. In prose, the system completes the arc its parent group frames (Anfinsen's hypothesis → CASP benchmark → deep learning), and its blast radius extends across the family: predicted structures feed the *Molecular ML and Drug Discovery* sibling (target structures for docking and design), and the ecosystem work below — ColabFold's democratization (mirdita-2022-colabfold) and the human-proteome database (tunyasuvunakool-2021-human-proteome) — turned the CASP14 result into working infrastructure in months. The successor AlphaFold 3 (abramson-2024-alphafold3) files under this node; the founding CASP-era papers are filed with the parent group. The honest limits, in the field's own words: low-confidence regions (intrinsically disordered stretches — correctly flagged by pLDDT) remain unsolved, mutation effects and dynamics need more than one static structure, and the open question of how much a single predicted structure can substitute for experiment is now a topic of structural biology itself.
+
+## Further reading
+
+Filed in `_literature/` below: AlphaFold-Multimer (evans-2021-alphafold-multimer), the open human-proteome resource (tunyasuvunakool-2021-human-proteome), ColabFold's accessible reimplementation (mirdita-2022-colabfold), and AlphaFold 3's generalization to biomolecular interactions (abramson-2024-alphafold3). The primary AlphaFold 2 paper (jumper-2021-alphafold) is filed with the *Application Domains* family library; the CASP-era history, with the parent group.

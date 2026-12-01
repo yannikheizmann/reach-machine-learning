@@ -1,0 +1,38 @@
+---
+id: gaussian-splatting
+---
+# 3D Gaussian Splatting
+
+## What it is
+
+3D Gaussian Splatting (3DGS) represents a scene as *millions of explicit, fuzzy 3D ellipsoids* — colored gaussians with position, covariance, opacity — and renders them by splatting: projecting each onto the image plane and alpha-compositing the blobs in depth order, fully differentiably, in real time. It keeps NeRF's entire training protocol (posed photos, differentiable rendering, reprojection loss) and swaps the implicit network for explicit geometry, buying 100+ fps rendering and editable scenes. The result resolved the field's most visible tension: implicit representations were beautiful to train and unusable to ship.
+
+## The idea
+
+**Why explicit won.** A NeRF must query an MLP hundreds of times per ray to render one pixel — a per-scene function evaluation tax with no ceiling, because the network encodes *empty space* too. 3DGS (kerbl-2023-3dgs, filed at @computer-vision's family library) makes the opposite bet: store geometry directly — 3D gaussians, each parameterized by position $\mu$, covariance $\Sigma$ (a full anisotropic 3D orientation, not a billboard), color, and opacity — and render by *projection*: each gaussian becomes a 2D ellipse (a 2D gaussian) on screen, and classic alpha compositing over depth-sorted splats gives the pixel. The optimization story is a practical masterpiece: initialize from the sparse point cloud the structure-from-motion pipeline already produced, grow gaussians where reprojection error is high, prune where opacity dies, densify like gradient descent with a garbage collector. Everything a NeRF learned implicitly, 3DGS *is*, so rendering is rasterization.
+
+**The cost of explicit.** Explicit representations alias — the same lesson NeRF's mip line learned (barron-2021-mipnerf, filed at @nerf). Zoom in and each gaussian is a hard ellipsoid shell, not an integrated footprint; zoom out and high-frequency gaussians shimmer. Mip-Splatting (yu-2024-mipsplatting) imported the mip idea into splatting — a 3D smoothing filter constraining the largest scale each gaussian may express, plus screen-space dilation that keeps one gaussian covering its pixel as the camera moves — the anti-aliasing formalism translated between the two representation families. The survey (chen-2024-3dgs-survey) maps the explosion: 3DGS became the default scene representation for capture, simulation, and — with generative priors added — text-to-3D and 4D, faster than any representation in the field's history.
+
+## Formally
+
+**A gaussian.** Each splat is
+
+$$g(\mathbf{x}) = \exp\!\big(-\tfrac{1}{2}(\mathbf{x} - \mu)^\top \Sigma^{-1} (\mathbf{x} - \mu)\big),$$
+
+with $\mu \in \mathbb{R}^3$ and covariance $\Sigma = R S S^\top R^\top$ parameterized as rotation $R$ and scale $S$ — kept positive-definite by construction, since $S$ and $R$ are optimized directly. **Splatting.** Project $\mu$ to screen space $\mu'$ and the covariance with the standard Jacobian $W$ of the projective transformation (EWA splatting):
+
+$$\Sigma' = J\, W\, \Sigma\, W^\top\, J^\top,$$
+
+so each 3D gaussian becomes a 2D image gaussian $\mathcal{N}(\mu', \Sigma')$ evaluated at each pixel it touches. **Rendering** is ordered alpha compositing over the $N$ gaussians whose ellipses overlap a pixel, sorted by depth:
+
+$$C = \sum_{i=1}^{N} \mathbf{c}_i\, \alpha_i \prod_{j<i} (1 - \alpha_j), \qquad \alpha_i = o_i \cdot \exp\!\big(-\tfrac{1}{2} d_i^\top {\Sigma_i'}^{-1} d_i\big),$$
+
+with per-splat opacity $o_i$, color $\mathbf{c}_i$ (spherical-harmonics view-dependent), and $d_i$ the pixel offset — the *same compositing integral as @nerf's quadrature* ($T_i(1-e^{-\sigma_i\delta_i})\mathbf{c}_i$ vs $\alpha_i \prod_{j<i}(1-\alpha_j)$: transmittance times per-sample color, step for step), which is why the two representations are one rendering theory with different discretizations. **The optimization** is again photometric loss $\sum_{\mathbf{r}} \|\hat{C}(\mathbf{r}) - C^\star(\mathbf{r})\|^2$ over posed rays, now with gradient-driven topological adaptation: clone/split gaussians where positional gradients exceed a threshold (under-reconstruction), prune where $\alpha$ stays near zero. **Anti-aliasing** (Mip-Splatting) multiplies $\Sigma$ by a low-pass filter whose scale grows with sampling distance — enforcing that the world-space footprint matches the pixel footprint — the explicit analogue of mip-NeRF's conical frusta: the same Nyquist argument, stated once for networks and once for gaussians.
+
+## In context
+
+This node is @3d-vision's explicit-representation child, @nerf's sibling and successor — same training loop (posed photos, reprojection loss), same volume-rendering mathematics, opposite storage policy. The trade it embodies is the **neural-networks** family's oldest: learnable function versus explicit data structure (the MLP-interpolation of empty space versus rasterizable geometry), here settled pragmatically for whatever ships. It is also the field's bridge to *graphics*: 3DGS is closer to classical point-based rendering and EWA splatting than to most deep learning, yet it trains the way modern vision trains — gradient descent on rendering loss. The honest note: splatting's speed comes with representation rigidity — gaussians cannot easily express crisp, hard-edited geometry, and scene *editing* (relighting, re-topologizing, physical simulation) remains the open frontier the survey documents.
+
+## Further reading
+
+The defining works live in `_literature/`: the survey (chen-2024-3dgs-survey) and Mip-Splatting (yu-2024-mipsplatting). The original 3DGS paper (kerbl-2023-3dgs) is filed at @computer-vision's family library and the NeRF line it grew from at @nerf's home (barron-2021-mipnerf) — both referenced in prose above.

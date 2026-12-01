@@ -1,0 +1,60 @@
+---
+id: annotation-and-label-quality
+---
+# Annotation and Label Quality
+
+## What it is
+
+A labeled dataset $D = \{(x_i, y_i)\}_{i=1}^n$ looks like ground truth; in reality every $y_i$ is a *measurement taken by a person* (or a heuristic pretending to be one). Someone wrote instructions, someone read them, someone clicked a category — and any of those steps can be done well or badly. This node is about the discipline of producing labels worth learning from: how annotation schemes are designed as measurement instruments, how crowdsourcing campaigns are run and quality-controlled, how the *agreement* between annotators is measured with chance-corrected statistics (Cohen's and Fleiss' kappa), how label noise is classified (systematic versus random), and what noisy labels do to training. The founding observation of the field is easy to state and hard to absorb: **the "ground truth" is itself data with error bars**, and an ML pipeline that treats it as infallible inherits every one of those error bars silently.
+
+## The idea
+
+**Labeling is instrument design.** The first product of an annotation effort is not labels but the *annotation scheme* — the guideline document that defines what each category means, with edge cases adjudicated by policy. A scheme is a measurement instrument: a vague definition ("is this text toxic?") produces annotators who each measure a different thing, and the dataset inherits their disagreement as if it were signal. Good schemes are pilot-tested on the hardest examples, iterated until disagreement concentrates on genuinely ambiguous cases rather than on unclear instructions.
+
+**Crowdsourcing made labeling cheap — and made quality control a science.** Snow and colleagues showed that non-expert crowdworkers with modest redundancy can match expert labels at a fraction of the cost, which is why modern datasets are labeled by thousands of anonymous workers. The standard quality-control workflow: qualification tests to admit workers; **gold items** (items with known answers, secretly mixed in) to measure each worker's error rate continuously; **honeypots** (trivial or impossible items) to catch bots and cheaters; agreement filters to drop or re-train inaccurate workers; and adjudication by a trusted senior annotator for disagreements that survive. What this workflow *measures* is inter-annotator agreement — and measuring it correctly is the mathematical heart of the topic, because raw agreement is deceptive: two annotators who both answer "the most frequent category" for everything agree a lot while sharing zero information.
+
+**Disagreement is not only noise.** The older view treated annotator disagreement as error to be minimized (majority vote and move on). The newer view — Geva and colleagues showed models can learn *which annotator* produced an example; Uma and colleagues survey the follow-on literature — treats systematic disagreement as information about the task itself: some examples genuinely sit between categories, and forcing a single label destroys that.
+
+## Formally
+
+**Setup.** Items $i = 1, \dots, n$ are each assigned a label by one or more annotators from a fixed set of $K$ categories. Write $c_{ri} \in \{1, \dots, K\}$ for the label annotator $r$ gives item $i$.
+
+**Raw agreement.** For two annotators, the fraction of identical labels is $p_o = \frac{1}{n} \sum_{i=1}^n \mathbf{1}[c_{1i} = c_{2i}]$. The problem with $p_o$: if category 1 has prevalence $0.95$, two annotators who *never look at the item* and always answer "1" achieve $p_o = 0.95$. Chance agreement must be subtracted.
+
+**Chance-corrected agreement.** Let $p_e$ denote the probability that two annotators agree *if they answered independently at random, each following their own marginal distribution*. The chance-corrected coefficient is
+
+$$\kappa \;=\; \frac{p_o - p_e}{1 - p_e},$$
+
+with the reading: $p_o$ is what was achieved, $1$ is what perfect agreement would achieve, and $p_e$ is the part of that gap that chance would have achieved for free, so $\kappa$ measures the *excess* agreement as a fraction of the excess possible. $\kappa = 1$ is perfect agreement, $\kappa = 0$ is chance-level, and negative values mean systematic disagreement beyond chance.
+
+**Cohen's kappa (two annotators, 1960).** From the $n$ item-by-item pairs build the confusion matrix $N = (N_{jk})$, where $N_{jk}$ counts items with annotator 1 saying $j$ and annotator 2 saying $k$. With marginals $p_j = \frac{1}{n}\sum_k N_{jk}$ (annotator 1's marginal) and $q_k = \frac{1}{n}\sum_j N_{jk}$ (annotator 2's), chance agreement is
+
+$$p_e \;=\; \sum_{j=1}^{K} p_j q_j, \qquad p_o = \frac{1}{n}\sum_{j=1}^{K} N_{jj}, \qquad \kappa_C = \frac{p_o - p_e}{1 - p_e}.$$
+
+**Fleiss' kappa (many annotators, 1971).** Let $m$ annotators label each item, and $n_{ij}$ = number of annotators who assigned category $j$ to item $i$ (so $\sum_j n_{ij} = m$). Per-item agreement — the fraction of annotator pairs who agree — is
+
+$$P_i \;=\; \frac{1}{m(m-1)} \sum_{j=1}^{K} n_{ij}\,(n_{ij} - 1),$$
+
+which is $1$ when all $m$ agree and measures the observed pairwise agreement rate. Averaging over items gives $\bar{P} = \frac{1}{n}\sum_i P_i$. Chance agreement uses overall category proportions $\bar{p}_j = \frac{1}{nm}\sum_i n_{ij}$:
+
+$$p_e \;=\; \sum_{j=1}^{K} \bar{p}_j^{\,2}, \qquad \kappa_F \;=\; \frac{\bar{P} - p_e}{1 - p_e}.$$
+
+Both statistics suffer the **kappa paradoxes**: skewed marginals can force $\kappa$ low despite high $p_o$, and different prevalence regimes make $\kappa$ values incomparable across datasets — which is why a reported $\kappa$ must always be read together with $p_o$ and the class distribution. Krippendorff's $\alpha$ generalizes to unequal annotator sets, missing labels, and ordinal or continuous scales at the price of more computation; Artstein and Poesio's survey is the field's standard reference on choosing among these coefficients.
+
+**Aggregation beyond majority vote.** Majority vote discards annotator identity. The Dawid–Skene model treats each item's true label $z_i$ as latent and each annotator $r$ as a noisy channel with an unknown confusion matrix; expectation–maximization alternates (E) inferring posterior true labels from current confusion matrices with (M) re-estimating each confusion matrix from current label posteriors. This reweights systematically inaccurate annotators automatically, and its per-item label posteriors are one principled source of the *soft* labels the disagreement literature advocates.
+
+**A taxonomy of label noise.** Write $\tilde{y}_i$ for the recorded label, $y_i$ for the (unobservable) intended label, and let the noise rate be $\eta = \Pr(\tilde{y}_i \neq y_i)$.
+
+- **Random (symmetric) noise**: each wrong category equally likely, $\Pr(\tilde y = j \mid y = k) = \frac{\eta}{K-1}$ for $j \neq k$. Averaged over many examples this behaves like label smoothing — it adds a roughly uniform component to the target distribution, which mostly *inflates the effective sample complexity* rather than biasing the learned boundary toward any particular error.
+- **Systematic (class-conditional) noise**: the flip probabilities $\Pr(\tilde y = j \mid y = k)$ depend on the true class — annotators confuse "spam" with "marketing" but never with "family". This *moves* the learnable boundary: minimizing training loss on the corrupted distribution recovers the corrupted boundary, and the error persists even with infinite data.
+- **Instance-dependent noise**: flip probability depends on $x_i$ itself — exactly the hardest examples (genuinely ambiguous items) are the most mislabeled. Northcutt and colleagues' audit of ten major test sets found exactly this: an average of about 3.4% *test-set* labels wrong, concentrated where instances are difficult, enough to flip benchmark rankings between competing models.
+
+**Consequences for training, in prose.** Deep networks fit clean-ish patterns first and memorize residual noise later in training, so early stopping and strong regularization blunt random noise; systematic and instance-dependent noise is worse, because it is *learnable* — the model correctly learns a wrong target. The training-side countermeasures (loss correction, co-teaching, semi-supervised filtering of suspected-noisy labels, confident learning for automatic error detection) form their own research area, treated in full at the *Learning with Noisy Labels* node of the label-efficient-learning branch.
+
+## In context
+
+This is the labeling child of *Dataset Construction*: it takes the sampling frame as given and owns everything from scheme design to the error statistics of the finished labels. Its declared edges record the two main knowledge flows out: the noise taxonomy and audit findings here **inform** *Learning with Noisy Labels*, whose robust-training methods are built to survive exactly these error processes; and they **inform** *Weak Supervision*, whose programmatic labelers (heuristics, distant supervision, label models) inherit the same noise models and per-source accuracy estimation — Dawid–Skene's confusion matrices reappear there as estimated labeling-function accuracies. Within the family, agreement numbers belong in the dataset's documentation (the *Dataset Documentation* sibling), and recurring audit of a *test* set's labels is one of the *Data-Centric AI* loop's highest-yield moves. The historical anchors: Cohen and Fleiss built the coefficients for clinical and behavioral rating data long before machine learning used them, and the crowdsourcing-era works — Snow and colleagues for non-expert labeling, Geva and colleagues for annotator bias, Uma and colleagues for the disagreement-as-signal turn — are all filed in `_literature/`.
+
+## Further reading
+
+The defining works live in `_literature/`: Cohen's 1960 coefficient and Fleiss' 1971 many-rater generalization (cohen-1960-kappa, fleiss-1971-kappa), the two formulas above in their original form; Artstein and Poesio's survey (artstein-2008-intercoder), the standard guide to agreement measurement in NLP; Snow and colleagues' EMNLP 2008 study (snow-2008-cheap), the founding result that non-expert crowds with redundancy can replace experts; Geva and colleagues' annotator-bias investigation (geva-2019-annotator); Northcutt, Athalye and Mueller's test-set label-error audit (northcutt-2021-pervasive); and Uma and colleagues' survey of learning from disagreement (uma-2021-disagreement). The training-side canon (the label-noise survey, loss correction, memorization analysis, confident learning) is filed at the *Learning with Noisy Labels* node, not here — its home is the robust-training branch.

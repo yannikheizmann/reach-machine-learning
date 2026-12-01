@@ -1,0 +1,52 @@
+---
+id: sft-vs-preference-tuning
+---
+# SFT, Preference Tuning, and the Pipeline
+
+## What it is
+
+The behavior-changing forks of the adaptation tree compose into an industrial pipeline, and this node is that pipeline: **supervised fine-tuning (SFT)** first — train the model by ordinary next-token loss on (instruction, response) pairs — then **preference tuning** — train it on *comparisons* between responses, by reinforcement learning from human feedback (RLHF) or by the direct-optimization descendants (DPO and family), or, since 2024, on **reinforcement learning with verifiable rewards (RLVR)** against checkable answers. The two stages teach different things and fail differently: SFT teaches *what a good response looks like* by imitation, but only of what the demonstration data contains; preference tuning teaches *which of two behaviors is better* — a relative judgment — and can push the model beyond its demonstrators. That they compose in this order, with preference tuning second, is the pipeline InstructGPT established (Ouyang et al., 2022) and Tülu 3 re-established in fully open form (Lambert et al., 2024): SFT → DPO → RLVR.
+
+## The idea
+
+**SFT is the cheap fork, and cheaper than it looks.** The founding surprise of the SFT stage is *LIMA* (Zhou et al., 2023): a 65B LLaMA fine-tuned on **1,000 carefully curated prompt–response pairs** — no preference data, no reinforcement learning — produced responses preferred over GPT-4's in 43% of a head-to-head study. The authors' conclusion, since echoed across the field: almost all knowledge is learned in pretraining; SFT mostly *surfaces format and style*, and **data quality dominates data quantity**. The precursor result ran the opposite direction at the same time: T0 (Sanh et al., 2022) showed that *broad* multitask prompted fine-tuning — 200+ datasets in prompt format — buys zero-shot generalization to entirely unseen tasks, outperforming models 16× larger. Orca (Mukherjee et al., 2023) pushed the data axis further: train a 13B model on GPT-4's *explanation traces* — step-by-step reasoning attached to answers — and it reaches parity with ChatGPT on hard reasoning benchmarks, evidence that SFT can transfer reasoning process, not just style, if the demonstrations carry it.
+
+**Preference tuning exists because imitation has a ceiling.** A demonstrator's output marks what *was* done, never what *would have been better*; and the most important training signal for an assistant — "this answer was better than that one, for these unstated reasons" — is comparative by nature. RLHF turns such comparisons into a reward model and optimizes it with policy gradient; DPO (Rafailov et al., 2023) removes the RL machinery with a closed-form classification objective on the preference pairs directly. The details of the preference-optimization zoo belong to the **alignment** branch; what belongs to this node is the *pipeline position*: SFT anchors the model to the response distribution (its "behavioral prior"), and the preference stage — run too early, or on a weak SFT model — has nothing stable to improve. Llama 2's public recipe (filed with instruction tuning) is the canonical case study: SFT, then iterated rejection-sampling fine-tuning, then preference-tuned RLHF, each stage feeding the next's data.
+
+**The honest tension inside the pipeline.** The stages can fight, and the sharpest measured statement of it is Kirk and colleagues (2024): RLHF generalizes *better* than SFT to out-of-distribution inputs — the preference signal is the more robust teacher — but it *significantly reduces output diversity*, so the two stages trade generalization against variety, and the application decides which to weight. SPIN (Chen et al., 2024) shows the boundary between the stages is not rigid: an SFT model can play against its own previous iterations, trained to prefer human demonstrations over its own generations, and climb past DPO models — an SFT-shaped loop that delivers preference-stage gains without any preference annotations. RLVR sharpens verifiable skills and reasoning models (the **reasoning models** branch's substrate) but adds its own failure modes (reward hacking, entropy collapse). And the pipeline's data is its real cost center — the demonstration pairs, preference pairs, and verifiable tasks are all dataset-construction problems, one discipline running through every stage.
+
+## Formally
+
+Let $f_\theta$ be a pretrained model. **SFT** fine-tunes on demonstration pairs $D_{\text{sft}} = \{(x_i, y_i)\}_{i=1}^n$ (instruction $x_i$, target response $y_i$) with the ordinary language-modeling loss applied to the response tokens only:
+
+$$
+\mathcal{L}_{\text{SFT}}(\theta)
+\;=\; -\sum_{i=1}^{n} \sum_{t} \log f_\theta\big(y_{i,t} \mid x_i,\, y_{i,<t}\big).
+$$
+
+Imitation, one gradient: every training example says "produce *this*," and nothing ever says "rather than *that*" — the structural reason SFT cannot exceed its data.
+
+**Preference tuning** trains on comparisons $D_{\text{pref}} = \{(x_i, y_i^{+}, y_i^{-})\}_{i=1}^{n}$ (a preferred and a dispreferred response to the same prompt). RLHF first fits a reward model $r_\phi(x, y)$ to the comparisons — typically $r_\phi(x, y^{+}) > r_\phi(x, y^{-})$ via a Bradley–Terry loss — then optimizes the policy against it with a KL-constrained objective,
+
+$$
+\max_{\theta} \; \mathbb{E}_{y \sim f_\theta(\cdot \mid x)}\big[r_\phi(x, y)\big] - \beta\, \mathbb{D}_{\mathrm{KL}}\big(f_\theta(\cdot \mid x) \,\|\, f_{\text{ref}}(\cdot \mid x)\big),
+$$
+
+where $f_{\text{ref}}$ is the SFT model and $\beta$ prices deviation from it. **DPO** optimizes the same preference signal directly, with the reward implicitly defined by the policy itself; writing $\pi_\theta = f_\theta$, $\pi_{\text{ref}} = f_{\text{ref}}$, its loss is
+
+$$
+\mathcal{L}_{\text{DPO}}(\theta)
+\;=\; -\sum_{i=1}^{n} \log \sigma\!\left(\beta \log \frac{\pi_\theta(y_i^{+} \mid x_i)}{\pi_{\text{ref}}(y_i^{+} \mid x_i)} - \beta \log \frac{\pi_\theta(y_i^{-} \mid x_i)}{\pi_{\text{ref}}(y_i^{-} \mid x_i)}\right),
+$$
+
+a classification loss on the log-ratio of likelihoods — no reward model, no sampling loop. **RLVR** replaces human preferences with a verifier $v(x, y) \in \{0,1\}$ (does the answer pass the unit tests, match the ground truth, satisfy the format) and optimizes the same KL-constrained expectation with $r(x,y) = v(x,y)$.
+
+**The LIMA measurement** makes the quantity/quality tradeoff precise: with $n = 1{,}000$ curated pairs, $\mathcal{L}_{\text{SFT}}$ over a curated $D$ outperforms $\mathcal{L}_{\text{SFT}}$ over much larger scraped sets — the marginal value of the $n$-th demonstration decays fast, and curation dominates. The **stage order** is itself the finding of the InstructGPT/Tülu line: the same preference objective run on a base model (no SFT) is unstable or degenerate — the KL anchor $\pi_{\text{ref}}$ needs the SFT distribution to anchor to.
+
+## In context
+
+This node is the behavior fork of the **adaptation workflows** tree — the pipeline its parent dispatches to when the gap is style, format, or assistant conduct rather than knowledge (knowledge belongs to continued pretraining or retrieval). Declared structurally: it **follows instruction tuning**, whose discovery — multitask prompted SFT makes models zero-shot followers — is this pipeline's SFT stage at its purest; it **informs alignment**, the branch that owns the preference-optimization machinery (RLHF, DPO, KTO, constitutional methods) this node treats as pipeline stages; and it **informs reasoning models**, whose RLVR-on-verifiable-rewards training is the pipeline's newest stage run to the limit. The **efficient adaptation** family supplies the *how* — every stage is routinely run as LoRA or QLoRA rather than full fine-tuning; the family library (ouyang-2022-instructgpt, rafailov-2023-dpo, bai-2022-constitutional, wei-2022-flan, wang-2023-selfinstruct) holds the pipeline's anchor papers.
+
+## Further reading
+
+Works not already filed elsewhere live in `_literature/`: Kirk and colleagues' *Understanding the Effects of RLHF on LLM Generalisation and Diversity* (kirk-2024-rlhf-effects), the two stages' generalization-versus-diversity tradeoff measured; and Chen and colleagues' *SPIN* (chen-2024-spin), the self-play SFT loop that reaches preference-stage gains from demonstrations alone. The pipeline's other anchors are filed with their natural homes: Zhou and colleagues' *LIMA* (zhou-2023-lima) with instruction tuning's data-quality node, Sanh and colleagues' *T0* (sanh-2022-t0) with multitask instruction tuning, Lambert and colleagues' *Tülu 3* (lambert-2024-tulu3) with the InstructGPT lineage, Mukherjee and colleagues' *Orca* (mukherjee-2023-orca) — the explanation-trace SFT — with synthetic training data, and Ouyang and colleagues' InstructGPT (ouyang-2022-instructgpt) and Rafailov and colleagues' DPO (rafailov-2023-dpo) in the family library.

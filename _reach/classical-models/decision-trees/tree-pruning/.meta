@@ -1,0 +1,58 @@
+---
+id: tree-pruning
+---
+# Pruning
+
+## What it is
+
+Pruning is the controlled shrinking of a decision tree: after (or during) induction, whole branches are cut off and replaced by leaves, producing a smaller tree that predicts *better on new data* — even though it fits the training data worse. It is the tree family's built-in answer to overfitting, and the reason a grown tree is deliberately never shipped at full size. The two classic formulations are CART's **minimal cost-complexity pruning** — a nested family of trees indexed by a complexity price $\alpha$, selected by cross-validation — and Quinlan's **error-based pruning** in C4.5, which replaces the separate validation set by pessimistic error estimates computed from the training data itself.
+
+## The idea
+
+An unpruned tree keeps splitting until its leaves are (nearly) pure, so on the training set it is almost always right — including on the noisy, the mislabeled, and the freakish examples, which it has happily carved dedicated boxes for. Deep in the tree, where only a handful of examples remain, each new split is a *hypothesis about the world* estimated from a sample so small that its apparent purity is mostly luck. The cure sounds paradoxical at first: make the model *worse on the data you have* so it gets *better on the data you don't*. Every branch kept must earn its complexity.
+
+Two philosophies exist. **Pre-pruning** (early stopping) refuses to split in the first place — when a node holds too few examples, when no split is statistically significant, when the criterion's gain falls below a threshold. It is cheap, but myopic in exactly the way tree induction already is: a split that looks pointless can be the doorway to an excellent split one level below, and pre-pruning can never see through the door. **Post-pruning** therefore grows a deliberately over-large tree — letting the recursion expose which structure is real — and then cuts back with the benefit of the whole picture: grow first, ask questions later. The classic systems are post-pruners, and the comparisons (Mingers; Esposito, Malerba and Semeraro) bear out the intuition: post-pruning generally wins.
+
+## Formally
+
+Let $T$ be a tree induced on the training data, let $\tilde{T}$ denote its set of leaves, $|\tilde{T}|$ their count, and for any node $t$ let $T_t$ be the subtree rooted at $t$ and $\tilde{T}_t$ its leaves. Each leaf $l$ predicts a class $c^*_l$ (the local majority) or a value (the local mean), and incurs a **resubstitution error** on the data $D_l$ reaching it. For classification with misclassification cost,
+$$
+R(T) \;=\; \frac{1}{n} \sum_{l \in \tilde{T}} \; \sum_{(x_i, y_i) \in D_l} \mathbb{1}\bigl[y_i \neq c^*_l\bigr],
+$$
+and for regression $R(T) = \frac{1}{n}\sum_{l \in \tilde{T}} \sum_{(x_i,y_i) \in D_l} (y_i - \bar{y}_l)^2$ — the training error of the tree as a whole. $R(t)$ denotes the same quantity when node $t$ is made a leaf. A pruning of $T$ is any subtree obtained by collapsing internal nodes; the pruning problem is to choose one, and the difficulty is that the number of prunings grows exponentially with the number of nodes.
+
+**Minimal cost-complexity pruning (CART).** Breiman and colleagues turned pruning into a one-parameter optimization: minimize the penalized cost
+$$
+C_\alpha(T) \;=\; R(T) \;+\; \alpha\, |\tilde{T}|,
+$$
+where $\alpha \ge 0$ is the price, in error, charged per leaf — the tree-flavored instance of the complexity penalty that regularizes every model family. For each internal node $t$ define its **weakest-link value**
+$$
+g(t) \;=\; \frac{R(t) - R(T_t)}{|\tilde{T}_t| - 1},
+$$
+the error increase *per leaf removed* if $t$ were collapsed to a leaf. CART prunes by iteratively collapsing the node with the smallest $g(t)$: the collapsed tree is exactly the minimizer $T(\alpha) = \arg\min_T C_\alpha(T)$ for $\alpha$ in an interval whose upper endpoint is that smallest $g$ value. Repeating the computation produces a **nested sequence** of prunings
+$$
+T_{\max} = T_0 \;\succ\; T_1 \;\succ\; \dots \;\succ\; T_{\text{root}},
+$$
+with strictly increasing $\alpha$-intervals — every useful tree size appears, and each appears once. The sequence collapses exponentially many candidate subtrees into a chain of at most $|\tilde{T}_{\max}|$ members, one per internal node. The **selection of $\alpha$** is where held-out evidence enters: grow the full tree on the training data; then by $k$-fold cross-validation grow a tree on each fold's training portion, compute its $\alpha$-sequence, and evaluate the *main* sequence's trees on each fold's held-out portion at matching $\alpha$. The $\hat{\alpha}$ with the smallest cross-validated error is selected (CART's "1-SE rule" instead takes the *simplest* tree whose CV error is still within one standard error of the best — a deliberate bias toward smaller trees).
+
+**Reduced-error and pessimistic pruning (Quinlan 1987).** Quinlan's first family works bottom-up. **Reduced-error pruning (REP)** requires a separate pruning set $D_p$: repeatedly replace any internal node $t$ whose replacement by a majority-class leaf does not increase error on $D_p$ (bottom-up, so pruning inside a subtree is evaluated before pruning the subtree itself). It is simple and directly optimizes held-out error, but pays for its validation data out of the training budget. **Pessimistic error pruning (PEP)** avoids the separate set with a continuity-corrected training estimate: a leaf that misclassifies $E$ of its $N$ examples is charged $E + 0.5$ errors, and a subtree is pruned if its accumulated charge $\sum_{l \in \tilde{T}_t} (E_l + 0.5)$ does not beat the charge of collapsing $t$ to a leaf — the $+0.5$ acting as a built-in penalty for evaluating on the same data the tree was fitted to.
+
+**Error-based pruning (C4.5).** C4.5 sharpens the pessimism into statistics. For a leaf with error rate $f = E/N$ on $N$ examples, take the *upper endpoint of the binomial confidence interval* at confidence level $\mathrm{CF}$:
+$$
+U_{\mathrm{CF}}(f, N) \;=\; f \;+\; z_{\mathrm{CF}} \sqrt{\frac{f(1-f)}{N}},
+$$
+with C4.5's default $\mathrm{CF} = 25\%$ (so $z \approx 0.69$); a leaf is charged $N \cdot U_{\mathrm{CF}}(E/N, N)$ predicted errors, a subtree the sum of its leaves' charges. C4.5 then considers, bottom-up, three fates for every internal node — collapse to a leaf, keep, or **graft** (replace the subtree by its largest child, i.e., raise that child) — and keeps the cheapest. Because the charge is an upper confidence bound, a subtree must beat its leaf by a *margin* to survive: pure-noise structure fails that test.
+
+**The MDL view.** The minimum-description-length principle (the compression view of learning, in the learning-theory branch) gives pruning a third language: a subtree is kept only if the bits needed to *encode* it are repaid by the bits it saves in encoding the labels' exceptions. MDL pruning and the $\alpha$-penalized objective are close cousins — $C_\alpha(T)$ is a crude description length with $\alpha$ as the per-leaf coding cost — and the connection is declared in `.edges`.
+
+**A guarantee instead of a heuristic.** Kearns and Mansour gave pruning a theory footing: a single-pass bottom-up algorithm that, given any grown tree, outputs a pruning whose generalization error is provably within a small factor of the best pruning of that tree — near-optimal shrinkage without any search over subtrees at all, by collapsing each node according to a local error bound.
+
+**What the comparisons found.** Mingers's empirical comparison of five methods found the *choice of pruning method mattered far less* than pruning at all — but observed systematic tendencies that the later, careful study of Esposito, Malerba and Semeraro mapped precisely: methods that prune with held-out data (REP, cost-complexity with CV) and methods that prune with training-data statistics (PEP, EBP, MDL) sit at different points on the over-/under-pruning scale, with EBP's confidence-level knob trading the two. Both studies also confirmed the base-rate asymmetry with stopping rules: pre-pruning alone is the weakest configuration, post-pruning on an over-grown tree the strongest.
+
+## In context
+
+Pruning is this group's instance of the general regularization principle — capacity traded against fit, with the penalty in leaves instead of a norm on weights — and its $\alpha$ is exactly a capacity-control hyperparameter swept by the model-selection machinery of the learning-theory branch (both relations declared). Within the decision-trees group it is the designated answer to the induction node's question: the greedy recursion grows, the pruner disposes; CART and C4.5 are best read as *grow-then-prune pairs*. The ensembles branch one over flips the logic instructively: bagging and random forests average so many deep, *unpruned* trees that pruning is simply omitted — averaging replaces restraint — while gradient boosting prunes its tiny trees by construction, keeping them at the depth the boosting schedule demands. The comparative-studies literature in `_literature/` is the honest map of which method to prefer when.
+
+## Further reading
+
+The defining works live in `_literature/`: Quinlan's 1987 simplification paper (REP and PEP), Mingers's empirical comparison, the Esposito–Malerba–Semeraro systematic analysis, and Kearns–Mansour's near-optimal bottom-up guarantee. CART's cost-complexity pruning is developed in the CART monograph, filed with the classical-models family library, and C4.5's error-based pruning in the C4.5 book, filed with the induction node.

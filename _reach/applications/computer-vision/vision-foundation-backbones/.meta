@@ -1,0 +1,36 @@
+---
+id: vision-foundation-backbones
+---
+# Vision Foundation Backbones
+
+## What it is
+
+The vision foundation backbone is the image half of the foundation-model story: one network, pretrained once on web-scale or self-supervised data, that *everything downstream fine-tunes or prompts* — classification, detection, segmentation, depth, medical, satellite. The node is deliberately an *applied* node: the architectures (ViT) and the self-supervised recipes (masked modeling, self-distillation) have their mechanism homes elsewhere in the encyclopedia; what this node owns is the *backbone economics* — what it costs to make one, what "scale" actually buys in vision, and the honest accounting of the era where vision — the field that *invented* pretraining — arrived late to its own scaling revolution.
+
+## The idea
+
+**Pretraining's long shadow, and its ceiling.** Vision invented transfer learning: ImageNet pretraining was the field's default economics for a decade (@transfer-learning, @fine-tuning-strategies). The first crack in that ceiling was labeled-data scale: Mahajan and colleagues (mahajan-2018-weakly) pretrained on 3.5 billion weakly-hashtag-labeled Instagram images and showed the labeled-pretraining curve *still rising* — noise-robust losses and hashtag hierarchies turning social-media noise into supervision at a scale ImageNet (deng-2009-imagenet) couldn't reach. The companion result (sun-2017-unreasonable, filed at @computer-vision's family level) is the era's manifesto: the surprising thing was not that more data helps but *how much* more it takes and how far the gains persist.
+
+**The scaling-law era for vision transformers.** Once the backbone is a transformer, vision inherits language's scaling mathematics: @vision-transformer showed the crossover — ViT needs more data than ImageNet to beat CNNs, then keeps improving long after CNNs saturate; the scaling study (zhai-2022-scaling-vit, in the family library) mapped ViT's compute-optimal frontier, and ViT-22B (dehghani-2023-vit22b) pushed past twenty billion parameters with the engineering honesty the era requires (QK-norm to tame attention-logit growth, softmax-cap failures documented as they were found) — the largest pure vision backbones, and the proof that vision transformers scale *smoothly*, which had genuinely been in doubt after CNNs' plateaued regime.
+
+**The self-supervised flip.** The era's real economic shift: the best backbones stopped needing labels at all. Masked-image modeling (@masked-autoencoders, @dino-family's self-distillation, @moco's contrastive line — mechanisms filed in the **neural-networks** family) produces features that transfer as well as or better than supervised ones, on unlabelled data, with no annotation cost. The combined result is the modern backbone: transformer encoder, self-supervised pretraining on a firehose of images, universal features consumed by every task in this subtree — the *structure* of the @foundation-models recipe instantiated for vision.
+
+## Formally
+
+**The backbone contract.** A pretrained encoder $f_\theta: \mathbb{R}^{H \times W \times 3} \to \mathbb{R}^{N \times d}$ maps an image (or its patch sequence) to $N$ token features; downstream heads consume tokens (class token for classification, per-patch tokens for dense tasks, DPT-style reassembly for dense maps as in @depth-estimation). The economics are fixed costs against reuse:
+
+$$\mathcal{L}_{\text{pretrain}}(\theta) \; \text{on} \; n \gg 10^8 \text{ images} \quad + \quad \text{per-task fine-tuning} \quad \ll \quad \sum_{\text{tasks}} \mathcal{L}_{\text{task}} \text{ from scratch},$$
+
+so backbone quality is amortized across every consumer — the exact accounting that made pretraining vision's default in 2014 and the foundation era's in 2020s. **Scaling relations** (the ViT line): parameter count $N$, dataset size $D$, compute $C \approx 6ND$ (the budget identity of the @foundation-models era); performance follows power laws in $N$ and $D$ until saturation, with the crossover point — the regime where transformer capacity finally pays — determined by $D$: ViT underperforms CNNs at ImageNet scale, dominates at $10^8$+ images or heavy augmentation (@image-augmentation's Mixup-style strong augmentation acting as a data multiplier). **ViT-22B's stability constraints** are part of the formal record because they are what the next scale-up will hit: attention logits growing with width break softmax — normalize
+
+$$A_{ij} = \mathrm{softmax}\Big(\frac{q_i^\top k_j}{\sqrt{d}}\Big) \; \to \; \mathrm{softmax}\Big(\mathrm{L2Norm}(q_i)^\top \mathrm{L2Norm}(k_j) \cdot s\Big),$$
+
+and monitor activation-norm growth — the scaling-era lesson that *at scale, normalization is not hygiene but the enabling constraint*.
+
+## In context
+
+This node is the applications family's bridge to @foundation-models: it owns the *vision* column of that story while the recipe itself (pretrain-then-adapt, prompt-tuned reuse) is filed there. Its architectures are @vision-transformer's (mechanism home: the **neural-networks** family), its pretraining recipes are @masked-autoencoders', @dino-family's, and @moco's, and its consumers are every task node in this subtree — @image-classification-cv's evaluation culture, @object-detection's and @semantic-segmentation's head-on-token designs, @depth-estimation's DPT. The weakly-supervised and zero-shot lineages connect forward to @multimodal-foundation-models, where text becomes vision's label space. The honest notes, three: (1) vision backbones still lag language models' frontier reuse — prompt-based task adaptation is weaker on pixels than tokens, and fine-tuning remains the norm; (2) "web-scale" means web *bias* — backbones inherit and industrialize every skew of their corpus, at a scale that makes the @benchmark-overfitting problem systemic rather than local; (3) the compute floor is a moat — the era's defining papers come from the few institutions that can train them, the clearest instance of the **practice** family's political economy.
+
+## Further reading
+
+The defining works live in `_literature/`: weakly-supervised pretraining at 3.5B images (mahajan-2018-weakly) and ViT-22B (dehghani-2023-vit22b). The data-scaling manifesto (sun-2017-unreasonable) is filed at @computer-vision's family level, the ViT original and its scaling laws in the **neural-networks** family's transformer library, and the self-supervised pretraining recipes with @masked-autoencoders', @dino-family's, and @moco's homes — all referenced in prose above.

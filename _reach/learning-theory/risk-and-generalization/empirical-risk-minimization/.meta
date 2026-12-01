@@ -1,0 +1,65 @@
+---
+id: empirical-risk-minimization
+---
+# Empirical Risk Minimization
+
+## What it is
+
+Empirical risk minimization (ERM) is the master principle of machine learning: **choose the model whose average error on the observed training data is smallest**. Nearly every training procedure in the field — linear regression, logistic regression, support vector machines, neural networks trained by gradient descent — is ERM or a variant of it. The principle sounds almost trivially reasonable; the entire subject of statistical learning theory is the study of *when that reasonableness is mathematically justified*: when minimizing error on data you have seen genuinely implies low error on data you have not.
+
+## The idea
+
+The quantity a learning system should care about is its expected loss on future cases — its **risk**, an average over the unknown distribution that will generate those cases. That quantity cannot be computed: the distribution is unknown. What can be computed is the average loss over the finite sample actually observed — the **empirical risk**. ERM is the wager that the observable average is a serviceable stand-in for the unobservable expectation.
+
+For any *one fixed* candidate model, that wager is backed by the law of large numbers: sample averages of independent draws converge to their expectations. But a learner does not evaluate a fixed candidate — it *searches* over a whole family of candidates, and picks the best performer *on this particular sample*. A searcher that optimizes on the sample will exploit the sample's accidents. If the family is rich enough, it always contains a candidate that fits every accident perfectly (interpolates the data) yet describes the underlying regularity not at all. So the law of large numbers must hold not for one candidate but *simultaneously for every candidate the search might ever return* — a **uniform law of large numbers**. Whether such a uniform law holds, and how much data it costs, depends on the richness (the *capacity*) of the family. When the uniform law holds, ERM inherits a guarantee: the chosen model's true risk is provably close to the best achievable in the family. When it fails, ERM degenerates into memorization — perfect training scores wrapping random predictions.
+
+The classical analysis splits the error of ERM into two independently-meaningful pieces: the family's best possible risk (a statement about how well the *assumed model class* can fit the world) and the price paid for having to locate a good member using only finite data (a statement about the sample, shrinking as data grows). That **approximation/estimation decomposition** — developed below — is the quantitative spine of the whole risk-and-generalization branch.
+
+## Formally
+
+The setting is the one fixed by *The Learning Problem, Formally*: a dataset $D = \{(x_i, y_i)\}_{i=1}^n$ drawn i.i.d. from an unknown distribution $\mathcal{D}$ on input–output pairs, a hypothesis space $\mathcal{H} = \{f_\theta : \theta \in \Theta\}$ of candidate models, and a loss $\ell(\hat{y}, y) \geq 0$ scoring a prediction $\hat{y} = f_\theta(x)$ against the true answer $y$. The **risk** and **empirical risk** of a candidate are
+$$R(\theta) = \mathbb{E}_{(x, y) \sim \mathcal{D}}\left[\ell(f_\theta(x), y)\right],
+\qquad
+\hat{R}(\theta) = \frac{1}{n} \sum_{i=1}^n \ell(f_\theta(x_i), y_i).$$
+
+**The ERM principle.** Return any minimizer of the empirical risk:
+$$\hat{\theta} \;=\; \arg\min_{\theta \in \Theta}\; \hat{R}(\theta).$$
+In practice the minimized quantity is a training objective $\mathcal{L}(\theta)$ — here typically $\hat{R}(\theta)$ plus an optional penalty, and possibly minimized only approximately by an optimizer.
+
+**Pointwise convergence.** For a *fixed* candidate $h$, each loss value $\ell(h(x_i), y_i)$ is an i.i.d. random variable, so the law of large numbers gives $\hat{R}(h) \to R(h)$ as $n \to \infty$; for bounded losses the convergence is exponentially fast in $n$ (Hoeffding's inequality — the machinery is developed in the *Concentration Inequalities* branch, one branch over). This is *not yet* enough for ERM, because $\hat{\theta}$ is chosen by looking at the data.
+
+**The uniform law of large numbers.** Define the worst-case deviation over the whole family,
+$$\Delta(\mathcal{H}) \;=\; \sup_{h \in \mathcal{H}}\; \bigl|\hat{R}(h) - R(h)\bigr|.$$
+If $\Delta(\mathcal{H})$ is small with high probability, then the empirical risk is a faithful guide *everywhere in the family simultaneously*, and ERM is safe in the following two-step sense. For any $h \in \mathcal{H}$:
+$$R(h) \;\leq\; \hat{R}(h) + \Delta(\mathcal{H}) \;\leq\; \hat{R}(\hat{\theta}) + \Delta(\mathcal{H}) \;\leq\; R(\hat{\theta}) + 2\,\Delta(\mathcal{H}),$$
+where the middle inequality uses that ERM minimizes $\hat{R}$. Rearranged, both conclusions of ERM fall out at once:
+$$R(\hat{\theta}) \;\leq\; \hat{R}(\hat{\theta}) + \Delta(\mathcal{H})
+\qquad\text{(the chosen model generalizes)},$$
+$$R(\hat{\theta}) \;\leq\; \inf_{h \in \mathcal{H}} R(h) + 2\,\Delta(\mathcal{H})
+\qquad\text{(it is near-optimal within the family)}.$$
+The classical Vapnik–Chervonenkis theory makes $\Delta$ quantitative: with probability at least $1-\delta$, the deviation is at most on the order of $\sqrt{(\operatorname{capacity}(\mathcal{H}) \log n + \log(1/\delta)) / n}$, where the capacity is the VC dimension for classification losses (the formal development lives in the *PAC and VC Theory* branch). Read plainly: past a sample size that grows with the family's capacity, a low training error *certifies* a low true error.
+
+**The approximation/estimation decomposition.** Let $R^{*}$ be the Bayes risk — the loss of the best measurable predictor, the floor set by the irreducible randomness of $\mathcal{D}$. The excess risk of ERM splits as
+$$R(\hat{\theta}) - R^{*} \;=\;
+\underbrace{\Bigl(\inf_{h \in \mathcal{H}} R(h) - R^{*}\Bigr)}_{\text{approximation error}}
+\;+\;
+\underbrace{\Bigl(R(\hat{\theta}) - \inf_{h \in \mathcal{H}} R(h)\Bigr)}_{\text{estimation error}}.$$
+**Approximation error** is the price of the family's misfit: it shrinks when $\mathcal{H}$ is made *richer*, and is untouched by more data. **Estimation error** is the price of locating the best member from a finite sample — by the two-step bound it is at most $2\,\Delta(\mathcal{H})$, so it shrinks with *more data* or a *smaller* family. The two demands conflict, and managing that conflict — making the family rich enough but not too rich — is exactly what capacity control, regularization, and model selection (the sibling nodes) do. Overfitting is estimation error grown large; the bias–variance decomposition is the squared-loss anatomy of the same split.
+
+**Consistency, and its failure without capacity control.** ERM over a fixed family $\mathcal{H}$ is *consistent* if $R(\hat{\theta}_n) \to \inf_{h \in \mathcal{H}} R(h)$ as $n \to \infty$; uniform convergence guarantees this. A subtler question is whether a data-driven sequence of growing families (richer as $n$ grows) yields $R(\hat{\theta}_n) \to R^{*}$ — *universal consistency*. Plain ERM over an unrestricted $\mathcal{H}$ fails: taking $\mathcal{H}$ to be all functions with 0–1 loss, ERM can return any function consistent with the sample, so training risk is always $0$ while true risk never falls below the level of guessing on unseen inputs — memorization. Local averaging methods such as nearest neighbors *are* universally consistent (Charles Stone's consistency theorem, 1977, is filed with its home node in the classical-models branch), and the fix within the ERM framework is to let the data limit the reachable family — structural risk minimization, the subject of the *Model Selection and Structural Risk Minimization* node. Consistency is thus not a property of ERM alone but of ERM plus a capacity policy.
+
+**Agnostic learning.** The framework so far makes no assumption that some member of $\mathcal{H}$ (or any simple rule at all) is correct — risk is simply minimized. Kearns, Schapire and Sellie named this honest regime **agnostic learning**: the target need not be learnable exactly, and all one can ask is to compete with the best hypothesis in the class. ERM is precisely the right principle there, and Haussler's decision-theoretic generalization of PAC learning (filed below) supplied the distribution-free sample-complexity theory for it: risk minimization over arbitrary loss functions with uniform-convergence guarantees measured by generalized capacity notions for real-valued function classes.
+
+**Surrogate losses.** For classification, the 0–1 loss makes ERM combinatorially hard (and non-differentiable); practice therefore minimizes a convex **surrogate** — cross-entropy for logistic-style models, hinge loss for support vector machines, exponential loss in boosting. ERM under a surrogate is justified when the surrogate's minimizer is also a minimizer of the true risk (the surrogate is *classification-calibrated*), a condition studied in the margins/PAC-Bayes branch; otherwise the two minimizers can disagree and the surrogate's guarantees about true risk weaken.
+
+**Optimization as a third error source.** Real learners rarely find the exact ERM minimizer: $\mathcal{L}(\theta)$ is minimized approximately by (stochastic) gradient descent, and for large datasets one deliberately subsamples gradients. Bottou and Bousquet's analysis (filed with the optimization branch) adds a third term — *optimization error* — to the decomposition above, and shows that the cheapest allocation of a fixed computational budget between more data, more passes, and better optimization depends on how each error component decays.
+
+## In context
+
+ERM descends from the classical statistics of density estimation and regression and was forged into a general learning principle by Vapnik and Chervonenkis: their 1971 uniform-convergence theorem (filed with the foundations' *The Learning Problem, Formally* library) is the technical heart of this node, and Vapnik's 1992 paper "Principles of Risk Minimization for Learning Theory" is the principle's own manifesto. Haussler's decision-theoretic generalization connected it to statistical decision theory and extended the guarantees to real-valued losses; Kearns, Schapire and Sellie formalized the agnostic regime; the modern textbook treatments (Shalev-Shwartz and Ben-David; Mohri, Rostamizadeh and Talwalkar; Devroye, Györfi and Lugosi — all in the family library) develop this node's material in full.
+
+Within the encyclopedia, the node's downstream is its own branch: the failure modes of the principle are the *Overfitting and Underfitting* node; the decomposition's statistical face is *The Bias-Variance Tradeoff*; the family-richness measure entering $\Delta(\mathcal{H})$ is *Model Capacity*, worked out in the VC branch; the capacity dial's practical turns are *Regularization as Capacity Control* and *Model Selection and Structural Risk Minimization*. Algorithmically, the support vector machine is ERM with hinge loss plus margin capacity control, and every gradient-trained network is approximate ERM. Algorithm-dependent refinements (stability of the learner itself, PAC-Bayes, margins) and the modern interpolation regime (deep nets that fit the training set completely and still generalize) both amend the story told here; they live in their own branches of the learning-theory family.
+
+## Further reading
+
+The defining works live in `_literature/`: Haussler's decision-theoretic generalization of PAC, and the agnostic-learning paper of Kearns, Schapire and Sellie. The uniform-convergence foundation, Vapnik's risk-minimization manifesto, the classic consistency result for local methods, and the standard textbooks are filed with their primary homes (the foundations library, the classical-models branch, and the family library).

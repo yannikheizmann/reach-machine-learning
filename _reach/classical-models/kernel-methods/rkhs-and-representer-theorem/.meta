@@ -1,0 +1,68 @@
+---
+id: rkhs-and-representer-theorem
+---
+# RKHS and the Representer Theorem
+
+## What it is
+
+This node is the mathematical foundation of the whole kernel-methods family. It settles three questions. First, **which kernels are legitimate**: a kernel must be symmetric and positive semidefinite, and — the content of the Moore–Aronszajn and Mercer theorems — every positive semidefinite kernel genuinely is an inner product in some space of features, so the kernel trick never cheats. Second, **what the hypothesis space is**: each kernel $k$ owns a canonical space of functions, its **reproducing kernel Hilbert space** (RKHS) $\mathcal{H}_k$, whose norm measures how *rough* a function is — a complexity measure made to order. Third — the **representer theorem** — the punchline that makes kernel methods computable at all: for a very broad class of optimization problems posed over the huge space $\mathcal{H}_k$, the optimal function is always a finite sum of kernel pieces, one per training example. An infinite-dimensional problem collapses to $n$ coefficients before any computation starts.
+
+## The idea
+
+The kernel trick (previous node) turns linear algorithms nonlinear by replacing inner products with kernel values — but it presupposes that $k(x, x') = \langle \phi(x), \phi(x')\rangle$ for some honest feature map $\phi$. Two theorems guarantee this: Moore–Aronszajn builds, canonically, a Hilbert space of *functions* whose elements can be evaluated cheaply, in which the kernel itself plays the role of the feature map; Mercer's classical theorem exhibits a concrete feature expansion through the eigenfunctions of an integral operator. The space so built is a natural **hypothesis space** for learning: it contains exactly the functions the kernel "believes in," and its norm is a smoothness penalty — the RBF kernel's space contains infinitely differentiable functions, rougher kernels own rougher spaces.
+
+The apparent embarrassment of such a space is its dimension: for the RBF kernel it is infinite. Learning in an infinite-dimensional space sounds hopeless. The representer theorem dissolves the worry: if you minimize *any* empirical loss over $\mathcal{H}_k$ — evaluating the candidate only at the training inputs — plus *any* penalty that grows with the norm, then the optimal function lies in the finite-dimensional subspace spanned by the $n$ functions $k(x_1, \cdot), \dots, k(x_n, \cdot)$: the "feature vector of each training point." The rest of the space is invisible to your data and punished by your penalty. Everything downstream in this branch — the closed form of kernel ridge regression, the support-vector expansion of SVMs — is this theorem applied to a specific loss.
+
+## Formally
+
+Throughout, $\mathcal{X}$ is the input set and $k : \mathcal{X} \times \mathcal{X} \to \mathbb{R}$ a symmetric function. (Notation departure from the project's $f_\theta$: hypotheses here are functions $f \in \mathcal{H}_k$ parametrized by the kernel choice and its coefficients, not models with a parameter vector $\theta$.)
+
+**Positive semidefinite kernels.** $k$ is a **(positive semidefinite) kernel** if it is symmetric and, for every $x_1, \dots, x_m \in \mathcal{X}$ and every $c \in \mathbb{R}^m$,
+$$
+\sum_{i=1}^m \sum_{j=1}^m c_i c_j\, k(x_i, x_j) \;\geq\; 0 .
+$$
+Equivalently: every Gram matrix $K_{ij} = k(x_i, x_j)$ is positive semidefinite. Any feature map yields such a kernel ($\sum c_i c_j \langle \phi(x_i),\phi(x_j)\rangle = \lVert \sum c_i \phi(x_i) \rVert^2 \geq 0$); the remarkable converse is next.
+
+**Moore–Aronszajn: the RKHS.** For every kernel $k$ there is exactly one Hilbert space $\mathcal{H}_k$ of functions $\mathcal{X} \to \mathbb{R}$ such that
+$$
+k(x, \cdot) \in \mathcal{H}_k \ \text{ for all } x, \qquad \text{and} \qquad \langle f,\, k(x, \cdot) \rangle_{\mathcal{H}_k} \;=\; f(x) \ \text{ for all } f \in \mathcal{H}_k, \ x \in \mathcal{X}
+$$
+— the **reproducing property**: evaluating $f$ at $x$ equals taking the inner product with $k(x,\cdot)$. This space is the RKHS of $k$. The canonical feature map is $\phi(x) = k(x, \cdot)$ with feature space $\mathcal{H}_k$, since then $\langle \phi(x), \phi(x') \rangle = \langle k(x,\cdot), k(x',\cdot) \rangle = k(x, x')$ (Ar­onszajn, 1950, this node's library). A function $f = \sum_i a_i k(z_i, \cdot)$ is evaluated at $x$ in $O(\text{number of terms})$ kernel calls — evaluation is cheap, and every continuous linear functional on $\mathcal{H}_k$ is given by $\langle f, h \rangle$ for some $h \in \mathcal{H}_k$.
+
+**Mercer's theorem: the spectral feature map.** When $\mathcal{X}$ is compact and $k$ is continuous and positive semidefinite, define the integral operator
+$$
+(T_k f)(x) \;=\; \int_{\mathcal{X}} k(x, x')\, f(x')\, dx' .
+$$
+Mercer's theorem (Mercer, 1909, filed in the sibling Kernel Trick node's library) states: $T_k$ has a nonnegative eigenvalue sequence $\mu_1 \geq \mu_2 \geq \dots \geq 0$ with continuous eigenfunctions $\psi_j$ orthonormal in $L^2(\mathcal{X})$, and
+$$
+k(x, x') \;=\; \sum_{j=1}^{\infty} \mu_j\, \psi_j(x)\, \psi_j(x'), \qquad \text{the series converging absolutely and uniformly.}
+$$
+The explicit feature map is $\phi(x) = (\sqrt{\mu_j}\, \psi_j(x))_{j \geq 1}$ — an infinite-dimensional vector whose inner product is exactly $k$. 
+
+**The RKHS as smoothness scale.** The RKHS consists precisely of the functions
+$$
+\mathcal{H}_k \;=\; \Bigl\{\, f = \sum_{j=1}^{\infty} a_j \sqrt{\mu_j}\, \psi_j \;:\; \sum_{j} a_j^2 < \infty \,\Bigr\}, \qquad \lVert f \rVert_{\mathcal{H}_k}^2 = \sum_{j=1}^{\infty} a_j^2 .
+$$
+The kernel thus prices complexity by frequency: components at high $j$ (where $\mu_j$ is small) are *allowed* but charged heavily in norm — a small $\lVert f \rVert_{\mathcal{H}_k}$ means little energy at those frequencies. For the Gaussian RBF kernel the $\mu_j$ decay super-exponentially and $\mathcal{H}_k$ contains only infinitely differentiable functions; for Matérn kernels the decay is polynomial and the functions are correspondingly rougher (the Kernel Functions node tabulates this).
+
+**The representer theorem.** Let $D = \{(x_i, y_i)\}_{i=1}^n$ be a dataset, let $\ell : \mathbb{R}^n \times \mathbb{R}^n \to \mathbb{R}$ be any loss depending on the candidate $f$ only through the vector of its values $(f(x_1), \dots, f(x_n))$ on the training inputs (any per-example loss $\sum_i \ell_i(f(x_i), y_i)$ qualifies), and let $\Omega : [0, \infty) \to [0, \infty)$ be nondecreasing. Every minimizer over $\mathcal{H}_k$ of
+$$
+\mathcal{L}(f) \;=\; \ell\bigl( (f(x_1), \dots, f(x_n)),\, (y_1, \dots, y_n) \bigr) \;+\; \Omega\bigl( \lVert f \rVert_{\mathcal{H}_k} \bigr)
+$$
+admits an expansion
+$$
+f^*(\cdot) \;=\; \sum_{i=1}^n \alpha_i\, k(x_i, \cdot)
+$$
+for some $\alpha \in \mathbb{R}^n$. (Kimeldorf and Wahba, 1971, for squared loss; Schölkopf, Herbrich and Smola, 2001 — this node's library — for the general statement, which also covers vector-valued losses and functionals of $f$ beyond point evaluation.)
+
+*Proof sketch.* Let $S = \mathrm{span}\{k(x_i, \cdot) : i = 1, \dots, n\}$ and decompose any $f \in \mathcal{H}_k$ as $f = f_S + f_\perp$ with $f_S \in S$, $f_\perp \perp S$. By the reproducing property, $f_\perp(x_i) = \langle f_\perp, k(x_i, \cdot) \rangle = 0$ for every $i$: the orthogonal part is *invisible to the data*, so the loss term is identical for $f$ and $f_S$. Meanwhile $\lVert f \rVert^2 = \lVert f_S \rVert^2 + \lVert f_\perp \rVert^2 \geq \lVert f_S \rVert^2$, so the penalty for $f_S$ is no larger — and strictly smaller unless $\Omega$ is flat on the relevant range or $f_\perp = 0$. Hence $f_S$ is at least as good as $f$; every minimizer has a representative in the $n$-dimensional span. $\square$
+
+**Consequence.** Learning in $\mathcal{H}_k$ is an optimization over $n$ real numbers $\alpha$, whatever the dimension of $\mathcal{H}_k$ — even infinite. Choosing the loss $\ell$ then specializes the theorem to the family's algorithms: squared loss yields kernel ridge regression (next node); the hinge loss yields the support vector expansion of the SVM branch; the older spline-smoothing problems of Kimeldorf and Wahba are the theorem's original home.
+
+## In context
+
+This node is the theory backbone of the branch: it justifies the trick's legality (positive semidefiniteness $\Leftrightarrow$ feature map), supplies the hypothesis space that the uniform-notation $\mathcal{H}$ stands for here, and turns regularization from a concept (see the Regularization Concept node in Learning Theory — this node is that principle made constructive) into finite computation. Downstream, its theorem is why kernel ridge regression has a closed form and why SVM solutions are finite kernel combinations; in Learning Theory, the neural tangent kernel's RKHS is the function space in which infinitely wide networks perform (equivalent, in a precise sense, to kernel regression), reconnecting this theory with deep learning.
+
+## Further reading
+
+The defining works live in `_literature/`.

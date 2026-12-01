@@ -1,0 +1,55 @@
+---
+id: ctc-loss
+---
+# CTC
+
+## What it is
+
+Connectionist temporal classification (CTC) is the loss function that made end-to-end speech recognition possible: it trains a network to output a label *sequence* from an input sequence that is much longer, when the training data says only *what* the labels are, never *where* they sit. Given audio and the word "hello", no annotator marks which milliseconds say which letter — and CTC is the mathematical device that turns "output hello, alignment unknown" into a differentiable training objective.
+
+## The idea
+
+A naive fix would be to force the network to emit one label per input frame and collapse repeats, but that fails: some frames say more letter than others, "letter" has a doubled t that would collapse to one, and silence frames say nothing at all. CTC's two inventions fix all of it:
+
+- **A blank symbol** $\epsilon$ is added to the label alphabet. The network emits one distribution over $\mathcal{V} \cup \{\epsilon\}$ per input frame; blanks stand for "nothing happening now" and also separate identical labels ("he-llo" needs a blank between the two l's so they don't collapse).
+- **All alignments are summed over**, not chosen. The probability of "hello" is the *total* probability of every possible frame-by-frame spelling of it. The network is never told which alignment is right; it learns to make the right ones collectively more likely.
+
+This turns an unsegmented-labeling problem into a marginalization problem — and the marginalization is tractable by dynamic programming, exactly the trick that makes hidden Markov models trainable. The cost is an assumption: emissions are conditionally independent given the input, so the *acoustics* carries all timing information and no language-model knowledge lives inside CTC.
+
+## Formally
+
+Let $x = (x_1, \dots, x_T)$ be input frames and $y = (y_1, \dots, y_L)$ the target sequence over alphabet $\mathcal{V}$, with $L \le T$ required. A **path** is any frame-level sequence $\pi \in (\mathcal{V} \cup \{\epsilon\})^T$ of length exactly $T$. The network $f_\theta$ defines $p(\pi_t \mid x)$, the per-frame distribution over the extended alphabet, via a softmax; under CTC's conditional-independence assumption a path has probability
+
+$$p(\pi \mid x) = \prod_{t=1}^{T} p(\pi_t \mid x), \qquad p(\pi_t \mid x) = f_\theta(x)_t[\pi_t].$$
+
+**The collapse map.** Define $\mathcal{B}(\pi)$ as the sequence obtained from $\pi$ by first merging consecutive repeats and then deleting every blank: $\mathcal{B}(\text{h}~\epsilon~\epsilon~\text{e}~\text{l}~\epsilon~\text{l}~\text{o}) = \text{hello}$. The CTC objective is the negative log of the probability mass of *all* paths that collapse to $y$:
+
+$$\mathcal{L}_{\mathrm{CTC}}(\theta) = -\log \; \sum_{\pi \,\in\, \mathcal{B}^{-1}(y)} \prod_{t=1}^{T} p(\pi_t \mid x).$$
+
+The number of such paths is combinatorial (roughly $|\mathcal{V}|^T$), so the sum must never be enumerated.
+
+**Forward–backward computation.** Insert blanks around and between labels to form the extended sequence
+$$y' = (\epsilon, y_1, \epsilon, y_2, \epsilon, \dots, y_L, \epsilon), \qquad |y'| = 2L+1,$$
+and let $\alpha_t(s)$ = total probability of all length-$t$ prefixes of paths that end at extended symbol $y'_s$ and have collapsed to $(y_1, \dots)$ correctly so far (formally: paths $\pi_{1:t}$ with $\mathcal{B}(\pi_{1:t})$ equal to the prefix of $y$ covered by $y'_{1:s}$). Initialization: $\alpha_1(1) = p(\epsilon \mid x_1)$, $\alpha_1(2) = p(y_1 \mid x_1)$, else 0. Recurrence, over the at most three legal predecessors (repeat the same extended symbol, advance one, or skip a blank — the skip is allowed only when the symbol is not blank and not equal to the symbol two back, since a repeat would collapse):
+
+$$\alpha_t(s) = \Big( \alpha_{t-1}(s) + \alpha_{t-1}(s{-}1) + \mathbb{1}\!\big[y'_s \ne \epsilon \;\wedge\; y'_s \ne y'_{s-2}\big] \, \alpha_{t-1}(s{-}2) \Big) \, p(y'_s \mid x_t).$$
+
+Analogous backward variables $\beta_t(s)$ accumulate the matching suffix mass. The two meet in the identity used for gradients:
+
+$$p(y \mid x) = \sum_{s} \alpha_t(s)\, \beta_t(s) \, \big/ \, p(y'_{s} \mid x_t) \quad \text{for any } t, \qquad p(y\mid x) = \alpha_T(2L) + \alpha_T(2L{+}1),$$
+
+and differentiation gives the per-frame, per-symbol gradient actually handed to the network:
+
+$$\frac{\partial \mathcal{L}_{\mathrm{CTC}}}{\partial p(y'_s \mid x_t)} = -\, \frac{\alpha_t(s)\, \beta_t(s)}{p(y \mid x) \, p(y'_s \mid x_t)},$$
+
+followed by the softmax Jacobian — the same shape of derivation as the forward-backward algorithm of the HMM family, of which CTC is essentially the discriminative, blank-augmented descendant. Total cost is $O(T L)$.
+
+**Decoding.** Greedy CTC decoding takes the most likely symbol per frame and collapses: $\hat{y} = \mathcal{B}(\arg\max_{\pi} \prod_t p(\pi_t \mid x))$; because of the independence assumption this is exact. **Prefix beam search** instead tracks the most probable label *prefixes* with their accumulated $\alpha$-mass, interpolating between greedy decoding and full marginalization, and is where an external language model is usually fused.
+
+## In context
+
+CTC is the hinge between the classical and end-to-end eras: it keeps the HMM's sum-over-alignments training (the declared `reuses` edge to the forward-backward algorithm) while deleting hand-labeled state boundaries, and its marginalization-over-latent-structure view is exactly the structured-prediction viewpoint of conditional random fields — but applied to latent *time alignment* rather than latent *label structure* (the declared `informs` edge; the CRF node holds that story). Deep Speech and Deep Speech 2 (filed with the parent ASR node) scaled it by GPU data; Eesen showed CTC's lattices can be expressed as weighted finite-state transducers for classical decoding. Its declared weaknesses — no internal language model, no learned alignment across output positions, independence between output tokens — are precisely what attention-based end-to-end ASR (the sibling node) fixes, and what hybrid CTC/attention architectures buy by using both at once. Beyond ASR, CTC is the default loss whenever labels are unordered-in-time relative to frames: online handwriting recognition, action segmentation, audio-to-score alignment.
+
+## Further reading
+
+The defining works live in `_literature/`: Graves and colleagues' *Connectionist Temporal Classification* (graves-2006-ctc), the ICML 2006 paper that introduced the objective; Graves and colleagues' follow-up applying bidirectional LSTMs to large-vocabulary recognition (graves-2014-towards); and Miao and colleagues' Eesen (miao-2015-eesen), which recast CTC decoding with weighted finite-state transducers.

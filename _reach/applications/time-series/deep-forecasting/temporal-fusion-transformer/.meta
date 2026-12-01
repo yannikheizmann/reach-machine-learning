@@ -1,0 +1,152 @@
+---
+id: temporal-fusion-transformer
+---
+# The Temporal Fusion Transformer
+
+## What it is
+
+Google's 2021 architecture for forecasting with *rich inputs*:
+static metadata (which store, which patient), known-future
+covariates (calendar, planned promotions), and observed covariates
+(weather), all at once — while outputting full quantile forecasts
+at every horizon. Its name compresses its three contributions:
+*temporal* (an LSTM processes local history), *fusion* (gating
+networks decide which inputs matter at each step), *transformer*
+(interpretable attention aligns the horizon with the relevant
+parts of the past). It became the default high-end forecaster for
+demand, retail, and energy panels for several years.
+
+## The idea
+
+Real forecasting requests arrive tangled with covariates: predict
+this store's sales for the next four weeks, given that it is a
+flagship store (static), that these three promotions are scheduled
+(known future), and that the weather forecast says rain
+(observed-only-so-far). Earlier deep models each took a slice of
+this problem — DeepAR ignored known-future covariates, seq2seq
+models mixed everything into one encoded soup — and none told the
+user *why* it predicted what it did.
+
+TFT's design philosophy is that a forecaster should be built from
+gates: at every time step and every input, a small network decides
+how much of that input's information to let through, conditioned
+on the static context. Feature selection, seasonality handling,
+and the balance between recent and distant history all become
+learned, inspectable gating decisions rather than fixed
+architectural commitments. The attention layer is the most
+distinctive gate of all: TFT's multi-head attention shares its
+value weights across heads, so the *attention weights themselves*
+can be read out as "which past moments mattered for this
+prediction" — and it sits on a residual path from the LSTM's local
+representation, so the network can dial attention in only when the
+long-range view helps. The outputs are quantiles, not points: the
+model is trained with the pinball loss at several levels
+simultaneously, so one fit yields a demand curve from pessimistic
+to optimistic that supply chains can plan against.
+
+## Formally
+
+A notation departure, standard in this subfield: the data is an
+ordered sequence per item (plus covariates) rather than the
+encyclopedia's table $D = \{(x_i, y_i)\}_{i=1}^n$; write the
+observed past as $y_{1..t}$ with target horizon
+$\hat{y}_{t+1..t+H}$, and index covariates by time.
+
+**Input taxonomy.** At each time step $s$ the model receives
+observed inputs (including $y_s$ while it lasts), known-future
+inputs $k_s$ (calendar, scheduled events — available through the
+whole horizon), and static features $s_0$ (one vector per series:
+store size, patient age). Each covariate family is first embedded
+by its own MLP.
+
+**Variable selection networks.** For a set of $J$ transformed
+input features $x_{j,s}$ at step $s$, the gate computes
+
+$$
+c_{j,s} = \mathrm{softmax}_j\!\big(w_{j,s}\big),
+\qquad
+\tilde{x}_s = \sum_{j} c_{j,s}\, x_{j,s},
+$$
+
+where $w_{j,s}$ is produced by a linear map from the features
+themselves plus a static-context bias $c_s$ (a chunk of the
+static embedding). Gating noise ($\epsilon \sim \mathcal{N}(0,1)$
+added pre-softmax during training) regularizes the selection, and
+the weights $c_{j,s}$ are the first interpretability readout:
+which variables the model used, when.
+
+**Static enrichment and LSTM.** The static embedding is chunked
+into four roles: $c_s$ biases selection, $e_s$ enriches per-step
+features, $h_0$ initializes the hidden state, and $c_h$ feeds the
+attention's temporal context. Local processing is an LSTM —
+
+$$
+h_s = \mathrm{LSTM}\big(\tilde{x}_s,\; h_{s-1}\big)
+\quad\text{with } h_0 \text{ from } s_0,
+$$
+
+chosen (before the patch-transformer era) precisely because it
+must run *into the future* through unknown territory, where the
+known inputs $k_s$ and the slowly changing state carry it.
+
+**Interpretable multi-head attention.** Query, key, and value come
+from an enriched local representation; the innovation is that
+value weights $V^{(m)}$ are *shared across the $M$ heads*, so the
+per-head attention
+
+$$
+\alpha^{(m)}(\tau, s) =
+\mathrm{softmax}_\tau\!\left(
+\frac{\langle q^{(m)}_\tau, k^{(m)}_s\rangle}{\sqrt{d}}
+\right)
+$$
+
+aggregates to a single interpretable profile
+$\bar{\alpha}(\tau, s) = \frac{1}{M}\sum_m \alpha^{(m)}(\tau, s)$:
+the model's own report of which past steps informed horizon
+position $\tau$. A position-wise feed-forward head with a residual
+connection from the LSTM output closes the network — the long
+skip lets attention act as a learned correction on top of the
+local view.
+
+**Quantile outputs and objective.** The head emits one prediction
+per quantile level per horizon step,
+$\hat{y}^{(\tau)}_{t+h}$ for $\tau \in \{0.1, 0.5, 0.9\}$ in the
+reference configuration, trained with the pinball loss summed
+across levels and horizons,
+
+$$
+\mathcal{L}(\theta) = \sum_{h, \tau}
+\rho_\tau\big(y_{t+h} - \hat{y}^{(\tau)}_{t+h}\big),
+\qquad
+\rho_\tau(r) = r\,(\tau - \mathbf{1}\{r < 0\}),
+$$
+
+so the network's $f_\theta$ is a conditional-quantile map — the
+estimation side of the pinball loss defined in the
+percentage-and-quantile-errors entry. Its ancestor in
+distribution-free multi-horizon quantile output, the MQ-RNN of
+Wen and colleagues (seq2seq with the same pinball objective across
+a quantile grid), is filed below.
+
+## In context
+
+TFT is the point where the branch's two inherited machineries meet
+the branch's own discipline: the LSTM is the recurrent-networks
+entry, the attention is the transformer entry's, and the
+objective is the forecasting-metric entry's pinball loss — the
+declared edges record all three debts. Against its siblings: it
+gives up PatchTST's from-scratch simplicity in exchange for
+covariate richness and per-step interpretability, and it gives up
+DeepAR's sampling-based distributions for quantile regression — a
+trade the probabilistic-forecasting entry discusses (parametric
+samples versus quantile grids). The honest era note: on the
+standard long-horizon benchmarks, later and simpler patch
+backbones overtook it on accuracy, and its lasting legacy is the
+design pattern — gated variable selection, known-future inputs,
+attention-as-explanation, quantile heads — that production
+forecasting systems still inherit.
+
+## Further reading
+
+The defining works live in `_literature/`.

@@ -1,0 +1,42 @@
+---
+id: equalized-odds
+---
+# Equalized Odds and Equal Opportunity
+
+## What it is
+
+Equalized odds is the fairness criterion that conditions on the truth: whatever the actual outcome, the model's error behavior should not depend on the group. If a qualified candidate from group $a$ has a 70% chance of being accepted, a qualified candidate from group $b$ should also have a 70% chance; the same holds for the unqualified — each type of error (false positive, false negative) occurs at the same rate in every group. Hardt, Price and Srebro's 2016 paper (*Equality of Opportunity in Supervised Learning*) introduced it in its full form and its one-sided relaxation — **equal opportunity**, which demands only that the *qualified* receive equal treatment — and gave it a crucial selling point: unlike demographic parity, it is satisfiable by *post-processing any trained model* with no retraining and no access to the features, only to group labels and predictions at decision time. It became the operational criterion of a large fraction of fairness practice, and the counterpart of calibration in the field's central impossibility theorem.
+
+## The idea
+
+The insight is that "same error rates" is a statement about the * Receiver Operating Characteristic*: per group, a classifier's trade-off between false positives and false negatives traces an ROC curve, and demanding equalized odds means selecting operating points — one per group, possibly randomized between two thresholds — that land both groups at the same (FPR, TPR) coordinate. Equalized odds is the **separation** criterion of the parent node's taxonomy: condition on the true outcome $Y$ and demand independence between the decision $\hat{Y}$ and the group $A$. Its moral center is the *false negative* asymmetry: in lending, in bail, in hiring, the harm of denying a qualified person is usually treated as the discrimination harm — equal opportunity protects exactly that, requiring equal true-positive rates while leaving the false-positive side free, which buys back some accuracy. Two results gave the criterion its stature: the constructive one (Hardt and colleagues' post-processing always exists, found by intersecting per-group ROC curves with a shared (FPR, TPR) target), and the destructive one (it cannot coexist with calibration-within-groups when base rates differ — the sibling impossibility node's theorem, for which the empirical evidence is Pleiss and colleagues' finding that every equalized-odds post-processing destroyed calibration in at least one group). Dwork and colleagues' decoupled-classifiers result and the cost analyses of Menon and Williamson round out the picture: separation is purchasable, but its price is known and nonzero.
+
+## Formally
+
+Let $A \in \{a, b\}$ be a sensitive attribute, $Y \in \{0, 1\}$ the true outcome, $\hat{Y} \in \{0, 1\}$ a binary decision derived from a score $S = f_\theta(x)$.
+
+**Definition (separation).** Equalized odds holds when
+$$
+P(\hat{Y} = 1 \mid A = a, Y = y) \;=\; P(\hat{Y} = 1 \mid A = b, Y = y) \quad \text{for } y \in \{0, 1\},
+$$
+i.e. both the false-positive rate $P(\hat{Y}=1 \mid Y=0, A=\cdot)$ and the true-positive rate $P(\hat{Y}=1 \mid Y=1, A=\cdot)$ are group-independent — equivalently, $\hat{Y} \perp A \mid Y$. **Equal opportunity** retains only the $y = 1$ constraint:
+$$
+P(\hat{Y} = 1 \mid A = a, Y = 1) \;=\; P(\hat{Y} = 1 \mid A = b, Y = 1).
+$$
+
+**The post-processing construction.** Fix a target operating point $(t_0, t_1) = (\mathrm{FPR}, \mathrm{TPR})$. For each group $g$, the ROC curve of the trained score — the set of achievable $(P(\hat{Y}=1 \mid Y=0, g),\, P(\hat{Y}=1 \mid Y=1, g))$ pairs — is the concave hull of its thresholded classifiers; randomizing between the two thresholds bracketing the target adds the chord between their operating points. Equalized odds is then satisfiable by choosing $(t_0, t_1)$ in the *intersection* of the groups' hulls and, per group, solving for the mixing weight $\lambda_g$ on the chord with $t_0 = \lambda_g x_0^{(g)} + (1-\lambda_g) x_1^{(g)}$ coordinatewise. Hardt and colleagues give the whole procedure: it is provably optimal among equalized-odds post-processors for weighted accuracy, needs no retraining, and treats the model as a black box. The cost is paid in accuracy: the constrained optimum sits at or below the group-wise unconstrained optima, with the gap growing as the groups' score distributions separate given $Y$ — Menon and Williamson quantify exactly this price for equalized-odds-type constraints as an accuracy gap driven by the base-rate difference.
+
+**The incompatibility, in one display.** Write per-group error rates $\mathrm{FPR}_g$, $\mathrm{FNR}_g$ and the positive predictive value $\mathrm{PPV}_g = P(Y=1 \mid \hat{Y}=1, A=g)$. The identities
+$$
+\frac{1 - \mathrm{PPV}_g}{\mathrm{PPV}_g} \;=\; \frac{1 - p_g}{p_g} \cdot \frac{\mathrm{FPR}_g}{1 - \mathrm{FNR}_g},
+\qquad p_g = P(Y = 1 \mid A = g),
+$$
+force the trade: equalized odds makes the error-rate ratio $\mathrm{FPR}_g / (1-\mathrm{FNR}_g)$ group-independent, so if base rates $p_g$ differ, the PPVs must differ too — the score cannot mean the same thing in both groups. This is the algebraic core of the sibling impossibility node's theorem; Pleiss and colleagues showed it empirically: every post-hoc fix for one side broke the other. The **decoupled** escape (Dwork and colleagues): train separate classifiers per group and the per-group accuracy-fairness trade-offs become jointly improvable — separation does not have to cost as much when the hypothesis space is allowed to differ by group.
+
+## In context
+
+Equalized odds is the separation entry in the parent's criterion cabinet; its rivals are demographic parity (which ignores $Y$) and calibration-within-groups (which conflicts with it provably — the declared `limits` edge records that this criterion bounds where calibration can be maintained, the very tension the COMPAS deployment case turned on). It reuses the practice family's calibration machinery in the negative direction: to *diagnose* which of the two criteria a deployed score satisfies. In the mitigation sibling, its post-processing is the canonical "decision-side" intervention; in the deployment sibling, it is the criterion behind "equal error rates" demands in pretrial risk assessment. The criterion's honest limits, all field consensus by now: it requires validated outcomes $Y$ at audit time (impossible when labels are the contested proxy — the sources-of-bias sibling's problem); equal TPR/FNR trade-offs may themselves embed policy choices about which error matters; and the per-group thresholds that implement it are exactly what anti-discrimination law sometimes *forbids* (explicit use of $A$), a legal tension the responsible-deployment sibling inherits.
+
+## Further reading
+
+The defining paper (Hardt, Price and Srebro's *Equality of Opportunity in Supervised Learning*, hardt-2016-eop) is filed with the family-level library. In `_literature/` here: the calibration-versus-separation empirical study (pleiss-2017-calibration), the decoupled-classifiers analysis (dwork-2018-decoupled), and the quantified cost of fairness constraints (menon-2018-cost).

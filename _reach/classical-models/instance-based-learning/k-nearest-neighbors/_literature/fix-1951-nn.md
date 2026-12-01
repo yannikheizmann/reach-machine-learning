@@ -1,0 +1,9 @@
+# Discriminatory Analysis. Nonparametric Discrimination: Consistency Properties
+
+Fix & Hodges, 1951 — the report that introduced the nearest-neighbor rule: the first nonparametric classification method, and with it the idea that a stored sample can itself serve as the decision procedure. Reprinted in 1989 in the *International Statistical Review*.
+
+## What the report says
+
+Written for the U.S. Air Force School of Aviation Medicine as part of a program on discriminating between populations from observations, the report considers the classification setting in its modern form: a labeled sample from each of two populations, and a new observation to assign. The parametric theory of the day (discriminant analysis, in the form of the optimal Bayes rule under fitted Gaussian densities) required assuming distributional shape. Fix & Hodges propose the alternative that needs none of it: place the new observation in the class of its nearest neighbor among the stored labeled points.
+
+The substance of the report is its "consistency properties" — the name the authors gave to the question the field still asks of any classifier: does the rule's error approach the optimal Bayes error as the sample grows? They show that the nearest-neighbor rule is consistent in exactly this asymptotic sense for a broad class of problems, inaugurating the study of nonparametric classification. The companion Part II report ("Classification Properties") treated the small-sample behavior. Beyond its results, the work's role in the lineage is as the origin point of instance-based learning: Cover & Hart (1967) cite it as the source of the rule they analyze sixteen years later, and every later development in the family — from k-NN voting and distance weighting to metric learning and billion-scale nearest-neighbor indexes — elaborates the same decision to answer by precedent rather than by model.

@@ -1,0 +1,54 @@
+---
+id: resampling-techniques
+---
+# Resampling and SMOTE
+
+## What it is
+
+Before changing the model or the loss, change the *data*: **resampling** rebalances an imbalanced training set by copying or synthesizing examples of the rare class (oversampling), deleting examples of the frequent class (undersampling), or both (hybrid methods that generate minority points and clean the boundary). The model then learns by perfectly ordinary training on a dataset that no longer tells it "the minority class barely exists." The most famous member, **SMOTE** (Synthetic Minority Over-sampling Technique, Chawla et al., filed in the family library), does not even copy: it fabricates brand-new minority points by interpolating between neighboring ones — training examples that never existed and are exactly as plausible as the ones that did.
+
+## The idea
+
+A model trained on skewed data learns two things at once: where the class boundary is, and how common each class is. The second part is the problem — under a 1:1000 skew, ignoring the rare class entirely costs almost nothing in training loss, so the boundary gets drawn wherever is convenient for the majority. The resampling insight is brutally simple: if the data's prior misleads the model, *change the prior the model sees*. Duplicate the minority a thousand times (or delete the majority down to parity) and the rare class suddenly carries real gradient weight; ignoring it is now expensive.
+
+But each direction of resampling has a catch. Copying minority examples adds **no new information** — the same point seen repeatedly just gets memorized (that is random oversampling's overfitting risk). Deleting majority examples **throws away real information** — the model's picture of the frequent class gets noisier (that is random undersampling's variance price). SMOTE's move was to escape the dilemma: synthesize *new* minority inputs by interpolation, so oversampling no longer means duplication. The generations after SMOTE refined this in two directions — putting the synthetic mass where the classifier actually struggles (ADASYN), and deleting the majority points that sit confusingly close to the minority (Tomek links, cleaned nearest neighbors).
+
+## Formally
+
+**Setup.** Binary classification with dataset $D = \{(x_i, y_i)\}_{i=1}^n$, minority class $+$ with $n_+$ examples and majority class $-$ with $n_-$; the imbalance ratio is $\rho = n_- / n_+ \gg 1$. Write the per-example loss as $\ell_i = \ell(f_\theta(x_i), y_i)$.
+
+**Random oversampling.** Resample $D_+ = \{x_i : y_i = +\}$ uniformly *with replacement* to size $m$. Each minority example appears in expectation $m/n_+$ times, so minimizing loss on the resampled pool of size $m + n_-$ is, in expectation, minimizing
+$$
+\mathcal{L}_{\text{over}}(\theta) \;\propto\; \frac{m}{n_+}\sum_{i:\,y_i=+} \ell_i \;+\; \sum_{i:\,y_i=-} \ell_i ,
+$$
+i.e. plain empirical risk minimization **with the minority class up-weighted by $w_+ = m/n_+$** — random resampling is loss reweighting plus sampling noise. The tradeoff is exactly the duplication problem: the gradient signal of the minority class is concentrated on its original $n_+$ points, now each seen $m/n_+$ times. The minority-fit's *bias* drops, but its variance does not — repeated points invite memorization, and duplicated noisy points get their noise amplified.
+
+**Random undersampling.** Symmetrically, keep $D_-$ down to a random subset of size $k$. The effective objective is majority down-weighting by $k/n_-$; the tradeoff is the mirror image: nothing is duplicated, but $\rho \cdot (1 - k/n_-)$ of the majority examples' information is discarded, so the learned picture of the majority class is a noisier estimate. Its virtues are speed (smaller training sets) and the ensemble rescue below.
+
+**SMOTE.** For each minority example $x_i$, find its $k$ nearest neighbors *within the minority class* ($k = 5$ in the original paper — the neighbor machinery of $k$-nearest-neighbors, reused here on the training set itself). Draw one of those neighbors $x_z$ uniformly, draw $\lambda \sim \mathcal{U}(0,1)$, and create
+$$
+\hat{x} \;=\; x_i + \lambda\,(x_z - x_i), \qquad \hat{y} = + .
+$$
+Repeat until the minority reaches the target size. The synthetic point lies on the random line segment between two real minority points — a convex combination, so it stays in the minority's (assumed locally convex) region, but it is a *new input*: the model cannot memorize it. SMOTE thus transforms oversampling from example-space (copy points) into feature-space (fill segments), which is why it long dominated the field.
+
+Three caveats govern when SMOTE helps:
+
+- **Boundary blurring.** The segments between minority points can cross the true class boundary — most dangerously when a minority point is an outlier or mislabeled: SMOTE then multiplies the noise, planting synthetic minority points deep in majority territory and dragging the boundary the wrong way. The cleaning methods below exist to repair this.
+- **High-dimensional failure.** Nearest-neighbor distances concentrate in high dimensions: in a space of thousands of features, the "nearest minority neighbor" of a point may be semantically far away, and interpolation between unrelated points produces unrealistic, even meaningless inputs. SMOTE's wins are concentrated in low-to-moderate-dimensional, roughly continuous feature spaces; it is rarely the tool of choice inside deep representation spaces.
+- **Categorical features.** A line segment between two discrete values is generally not a valid value; dedicated variants (SMOTE-NC in the literature) interpolate numeric features but sample the categorical ones.
+
+**ADASYN** (He, Bai, Garcia and Li) makes the *where* adaptive. For each minority $x_i$, compute the fraction of its $k$ neighbors (drawn from the *whole* dataset) that belong to the majority: $r_i = \tfrac{1}{k}\,\#\{x_j \in N_k(x_i) : y_j = -\} \in [0,1]$ — a local difficulty score, highest for minority points surrounded by majority ones. Normalize $\hat r_i = r_i / \sum_j r_j$ and generate $g_i = \hat r_i \cdot G$ synthetic points around $x_i$ (by SMOTE-style interpolation with minority neighbors). The synthetic mass concentrates near the boundary, where the classifier's errors actually live, rather than in the heart of the minority cluster where nothing is at stake.
+
+**Cleaning undersampling.** Instead of deleting majority points at random, delete the *confusing* ones. A **Tomek link** (Tomek, 1976) is a pair $(x_i, x_j)$ with $y_i \neq y_j$ that are mutual nearest neighbors: either a borderline pair or outright noise. Removing the majority member of each link clears the boundary's no-man's-land. Edited-nearest-neighbors methods go further and remove majority examples whose own neighborhood majority label disagrees with them. In Batista, Prati and Monard's broad empirical study, the combinations **SMOTE + Tomek links** and **SMOTE + edited nearest neighbors** were the strongest resampling schemes — generation to fix the prior, cleaning to fix the boundary.
+
+**Undersampling ensembles.** Liu, Wu and Zhou's *exploratory undersampling* (EasyEnsemble) recovers the information that undersampling throws away: instead of one majority subset, draw many *disjoint* ones, pair each with the full minority set, train a cheap base learner per pair, and combine them — each learner sees a balanced set, and collectively they cover the majority class.
+
+**The evaluation trap.** Resampling changes the base rate, and every downstream number inherits that change. Two rules are absolute. First: **never evaluate on resampled data** — the test set must keep the natural class ratio, or precision, accuracy and calibration all measure a fictitious world. Second: resampling belongs *inside* the training loop (and inside each cross-validation fold, fitted on the training fold only); resampling before splitting puts near-duplicates of the same point on both sides of the split — a textbook leak. A model trained on balanced data also now estimates a *uniform* prior: its raw probabilities are shifted relative to the imbalanced deployment world, which matters whenever probabilities or hard thresholds are used (the *Threshold Tuning* and *Cost-Sensitive Learning* siblings handle that correction).
+
+## In context
+
+This node is the data-side child of the imbalance family; its siblings intervene in the objective (cost-sensitive learning) or the decision (threshold tuning), and the equivalence above shows why they trade off: random over/undersampling *is* reweighting with integer weights plus noise, so for models that accept per-example loss weights, reweighting is the cleaner instrument — while SMOTE-style synthesis is genuinely more than weighting, since it creates new inputs (the same escape from duplication that *MixUp* generalizes to all classes and soft labels). The empirical map: in the classical tabular regime, SMOTE and its cleaned variants are strong general-purpose defaults (with the high-dimensional caveat); in deep learning, Buda, Maki and Mazurowski's systematic study found oversampling — often via label-preserving augmentation, this family's other parent — generally beating undersampling, with threshold tuning mattering as much as any resampling. The neighbor machinery, the evaluation discipline, and the prior-shifting view connect this node outward to $k$-nearest neighbors, the splitting-family's leakage warnings, and decision theory respectively.
+
+## Further reading
+
+ADASYN (he-2008-adasyn), the systematic CNN study (buda-2018-systematic), Batista et al.'s comparison of balancing methods (batista-2004-study), Tomek's original 1976 paper (tomek-1976-two), and the EasyEnsemble paper (liu-2009-exploratory) live in `_literature/`; SMOTE itself (chawla-2002-smote) is filed in the family library one level up.

@@ -1,0 +1,198 @@
+---
+id: safe-exploration
+---
+# Safe Exploration
+
+## What it is
+
+Exploration is what makes reinforcement learning work — and also what
+makes it dangerous. To learn, an agent must try actions whose
+consequences it does not yet know; if some of those consequences are
+unacceptable (the robot breaks, the patient is harmed, the system
+crashes), then the learning process itself is unsafe, no matter how
+well-behaved the final policy would have been. Safe exploration is the
+study of constraining the *data collection*: methods that let an agent
+explore — gather the information it needs — while guaranteeing, or at
+least strongly biasing toward, the requirement that nothing
+irreversible happens along the way. It is the most demanding of the
+safe-RL positions: a constrained objective can average violations away,
+but this node's question is whether the agent can learn *at all* under
+the rule that violations are not permitted.
+
+## The idea
+
+There is a fundamental tradeoff hiding here, and it deserves to be
+stated plainly. Guarantees about a learned policy — convergence rates,
+regret bounds — describe where the agent ends up, not the path it takes
+getting there; an algorithm that is "safe in the limit" is allowed to
+do anything in the meantime. Safe exploration reorders the guarantee:
+the *path itself* must be safe, and the price is conservatism — the
+agent may have to forgo information (and hence the true optimum) that
+only unsafe probing could have bought. One can refuse the tradeoff in
+either direction: "explore then exploit" schedules accept early danger
+for eventual safety, while "exploit then learn" schedules start from a
+known-safe baseline policy and expand cautiously outward, growing the
+safe region as certainty grows. The serious methods in this node are
+all of the second kind, and they share one structural trick: they
+maintain an explicit model — Gaussian-process surrogates, stability
+certificates, formal-logic shields, learned action corrections — that
+can certify *before acting* that a candidate action stays inside the
+known-safe region. Exploration then happens only on the boundary of
+that region, which is why these methods discover less than their
+unconstrained cousins, and why their guarantees are only ever
+"optimal within the safely reachable set".
+
+## Formally
+
+**Safe bandits.** The cleanest setting strips the state away: an
+unknown function $f : \mathcal{D} \to \mathbb{R}$ is to be maximized
+over a domain $\mathcal{D}$, but every query $x_t$ must satisfy a
+safety constraint $f(x_t) \geq h$ for a known threshold $h$ — before
+$f$ is known. Sui, Gotovos, Burdick and Krause's SafeOpt (2015) gives
+the canonical solution shape: place a Gaussian-process prior on $f$,
+and at each round $t$ compute calibrated confidence bounds
+$\ell_t(x) \leq f(x) \leq u_t(x)$ (posterior mean $\pm$ a factor
+times the posterior standard deviation). The **safe set**
+$S_t = \{ x : \ell_t(x) \geq h \}$ collects the points that are safe
+with high probability; queries are drawn only from within reach of
+$S_t$ (so that smoothness — the GP kernel's Lipschitz-like regularity
+— can carry the guarantee across); each safe observation shrinks the
+uncertainty, expanding $S_t$ over time. The performance target is the
+**safe optimum** $f(x_S^\ast)$, where $x_S^\ast$ maximizes $f$ over
+the safely *reachable* region — deliberately not over all of
+$\mathcal{D}$ — and SafeOpt provably never violates the threshold
+(w.h.p.) and converges to the best value that safety permits. This is
+the "safe bandit" template: optimism in the face of uncertainty, but
+fenced.
+
+**Safe exploration in MDPs.** Lifting to sequential decisions, the
+crux is *recoverability*. Classical exploration analyses assume
+ergodicity — from any state, some policy reaches any other state —
+which real systems violate exactly in their failure modes (a broken
+robot does not un-break). Moldovan and Abbeel (2012) turn this into
+the definition of safety: a policy is safe if, with probability at
+least $1 - \delta$, the MDP remains *ergodic* under it — every visited
+state remains recoverable. Imposing this exactly is NP-hard, so they
+approximate: build confidence bounds on the (correlated) model
+uncertainty, and plan an exploration objective — any of the classic
+bonus-driven schemes, e.g. an adapted R-max — *subject to* the safety
+constraint, replanning after every step as the model updates. The
+guarantee: with high probability no unrecoverable state is ever
+entered, at the price of exploring only within the certified-safe
+region (their demonstration includes a Martian-terrain exploration
+grid where classical exploration strands the rover).
+
+**Model-based barriers and stability.** For continuous control,
+safety is often naturally a *stability* property. Berkenkamp,
+Turchetta, Schoellig and Krause (2017) define safety via Lyapunov
+stability: a policy has a certified region of attraction — a set of
+states from which the closed loop provably converges to a goal — and
+is safe wherever it can guarantee that the region's boundary is never
+crossed. Their algorithm bootstraps from an initially safe (e.g.,
+hand-tuned) policy, learns the dynamics with a Gaussian process, uses
+the GP's confidence bounds to certify a *high-probability* region of
+attraction, collects data strictly inside it, and alternates: better
+model $\to$ larger certified region $\to$ more data $\to$ better
+model. The inverted pendulum in their experiments never falls. The
+control-theoretic cousin that dominates safety filtering in robotics
+is the **control barrier function** (CBF — treated here in prose; the
+encyclopedia has no dedicated CBF node, as it is an import from
+control theory): a function $h$ defines the safe set
+$\mathcal{C} = \{ x : h(x) \geq 0 \}$, and the CBF condition
+$\dot{h}(x) \geq -\alpha(h(x))$ (for a class-$\mathcal{K}$ function
+$\alpha$) enforces forward invariance — trajectories starting in
+$\mathcal{C}$ cannot leave it. In practice this runs as a *safety
+filter*: at every step a quadratic program minimally modifies the
+learned controller's action subject to the linearized CBF condition
+(Ames et al., 2019) — a monitor that is agnostic to how the action
+was produced.
+
+**Shields and action correction.** Two further mechanisms work at the
+action interface itself, learner-agnostic. *Shielding* (Alshiekh et al.,
+2018) imports formal methods: the safety requirement is written as a
+temporal-logic specification, and from it (plus an abstraction of the
+environment) a *shield* is synthesized that observes the learner and
+corrects or pre-empts any action that would violate the specification
+— safety is guaranteed by construction for *any* learning algorithm,
+with interference minimized so the shielded learner still converges to
+the best shielded policy. *The safety layer* (Dalal et al., 2018)
+instead learns the fence: pre-train on logged transitions a linear
+model of each instantaneous constraint's sensitivity to the action,
+$g(s) \approx \partial c / \partial a$; then at every step, given the
+policy's proposed action $a$, solve the tiny program
+$\min_{a'} \tfrac{1}{2}\|a' - a\|^2$ subject to
+$c_i(s, a) + g_i(s)^\top (a' - a) \leq 0$ — a projection of the action
+onto the linearized constraint set, in closed form, differentiable, a
+few lines of code. On their continuous-control tasks it holds
+violations at zero, but the guarantee is one-step only: nothing is
+certified about the trajectory downstream.
+
+**The constrained-RL standardization.** The deep-RL community's
+pragmatic answer is to declare the CMDP (the sibling node) the
+standard formalism for safe exploration and to measure progress on
+benchmarks: Ray, Achiam and Amodei (2019) argue that constrained RL —
+separate reward and cost signals, budgets on expected cost — is the
+right interface, and release Safety Gym, a suite of continuous-control
+environments with hazard objects, tasks, and difficulty levels, with a
+three-part evaluation protocol: the final policy's task performance,
+its constraint satisfaction, and the *average cost incurred throughout
+training* — the metric that actually grades exploration. Their
+baseline result is a sobering one for theory: plain Lagrangian
+versions of PPO and TRPO often matched or beat the more sophisticated
+CPO on these tasks.
+
+**The honest state.** The guarantees above must be read with their
+assumptions attached. Every certified-safe method needs (i) a
+model-class assumption — GP smoothness, a given abstraction, a known
+Lyapunov or barrier function — that the real environment may not
+honor; (ii) a safe seed: an initial policy or set certified by some
+means outside the learning process; and (iii) the acceptance that
+optimum and safely-reachable optimum may differ. And the scale is
+candidly toy: certified-safe exploration is demonstrated on
+gridworlds, the inverted pendulum, low-dimensional control — not on
+the high-dimensional tasks where deep RL actually shines. No method
+certifies zero violations for a neural-network policy in a
+high-dimensional unknown environment; that is precisely why
+deployment practice relies on the surrounding scaffolding instead:
+train in simulation (moving the cost of exploration off the physical
+system), randomize the simulator to transfer (the sim-to-real
+sibling), initialize from an existing safe controller, pre-train
+offline from logged data, keep runtime monitors and human oversight,
+and expand the operating envelope gradually. Safety in the field is
+less a theorem than a culture — this node's theory is the part of
+that culture that can be written down.
+
+## In context
+
+The declared `reuses` edge to *Exploration in RL* records the division
+of labor stated from the other side by that branch as well: this node
+studies the *costs* of exploring, not its mechanism — every mechanism
+(bonuses, posteriors, intrinsic motivation) is imported from there,
+and re-fenced. The `informs` edge to *Robotics and Sim-to-Real* points
+at the deployment pipeline where safe-exploration ideas are actually
+exercised: simulation plus domain randomization is the industry's
+answer to "exploration is unsafe", and the barrier-and-filter
+literature (Berkenkamp et al., CBFs) is control theory's answer, with
+the two communities exchanging tools rather than proofs. Within the
+family, the Constrained MDPs sibling supplies this node's dominant
+formalism (the Ray et al. standardization), while the risk-sensitive
+sibling supplies the objective-level versions of "be careful"
+(weighting bad tails) that do not fence the process at all. What
+competes with the whole enterprise is the do-nothing alternative —
+train in simulation and hope the gap is small — which is cheap,
+scale-tested, and guarantees nothing about the physical system: the
+open problem of the field is that the methods with guarantees do not
+scale, and the methods that scale do not have guarantees.
+
+## Further reading
+
+Filed in `_literature/`: the ergodicity-based formulation of safe
+exploration in MDPs (Moldovan and Abbeel, ICML 2012); the safe-bandit
+foundation (Sui et al., ICML 2015); the stability-certified
+model-based line (Berkenkamp et al., NIPS 2017); formal shielding
+(Alshiekh et al., AAAI 2018); the CBF theory-and-applications survey
+(Ames et al., ECC 2019); the learned safety layer (Dalal et al., 2018);
+and the Safety Gym standardization (Ray et al., 2019). The
+constrained-RL toolbox this node leans on is filed with the sibling
+node's library; García and Fernández's survey of safe exploration
+(2015) is filed with this group's own.

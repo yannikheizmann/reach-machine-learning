@@ -1,0 +1,89 @@
+---
+id: gradient-based-optimization
+---
+# Gradient-Based Optimization
+
+## What it is
+
+Gradient-based optimization is how essentially every neural network is actually
+fitted: the training loop repeatedly computes, via backpropagation, the local
+slope of the loss with respect to every parameter, and moves each parameter a
+small step in the direction that reduces the loss. The loss surface over
+millions of parameters is never seen in full — each measurement is made on a
+small random sample of the data, so the signal is noisy. The entire field of
+optimizer design is the study of how to convert that *stream of noisy downhill
+measurements* into good parameter updates, and this group holds the whole
+lineage.
+
+Each child is one particular rule for that conversion, and the children are
+grouped here because they all stand in the same relation to the group: they
+are successive reinterpretations of the same primitive move.
+
+- **Stochastic gradient descent** — the base rule: step a fixed fraction of
+  the current noisy gradient, and the theory anchor that says what can be
+  guaranteed.
+- **Momentum methods** — the temporal extension: average the gradient stream
+  over time into a velocity, so persistent downhill directions accumulate and
+  noise cancels.
+- **Adaptive optimizers** — the per-coordinate rescaling: give every parameter
+  its own step size, computed from the history of that parameter's gradients.
+- **Adam and AdamW** — the combination of momentum and adaptive scaling that
+  became the field's default, plus the corrected way to add weight decay.
+- **Second-order and natural-gradient methods** — the curvature-aware branch:
+  use more than the local slope (Hessians, curvatures, statistical geometry)
+  to choose the step.
+- **Recent optimizers** — the 2020s search for better preconditioners
+  (Lion, Muon, and successors), which continues the same quest with new
+  tools.
+- **Line search** — the classical step-size rule, stated once for the whole
+  deterministic tradition: how far to move along the chosen direction, with
+  exact minimization and the inexact inequalities (Armijo, Wolfe) that
+  guarantee global convergence — and why the stochastic minibatch regime
+  abandons it, the negative-space explanation of the family's schedules.
+
+## The idea
+
+Why gradients at all? Because they are astonishingly cheap for the information
+they carry: backpropagation delivers the exact partial derivative of the loss
+with respect to *every* parameter for roughly the cost of one forward pass.
+And why *stochastic*? Because evaluating the loss on the whole dataset before
+every step is unaffordable at scale; a random minibatch gives an unbiased
+estimate of the direction at a fraction of the cost, and the noise — averaged
+over billions of steps by the optimizer itself — is a price worth paying.
+
+Every method in this group is built from the same three knobs:
+
+1. a **direction rule** — plain gradient, time-averaged gradient, or
+   per-coordinate rescaled gradient;
+2. a **step-size rule** — a single learning rate, one per coordinate, or a
+   trust ratio per layer;
+3. a **time rule** — how much of the past to average over, and how the step
+   size anneals as training proceeds.
+
+Plain SGD fixes the first two to their simplest choice; momentum refines the
+time rule; adaptive methods refine the step-size rule; Adam combines both
+refinements; the second-order family asks for richer direction information;
+and the recent optimizers automate the search for better such combinations.
+
+## In context
+
+This group reuses two pillars from learning theory. Its objective is supplied
+by empirical risk minimization: what these methods descend is the empirical
+risk — the average loss over a dataset — and every guarantee about them is a
+statement about that quantity. Its analysis is supplied by online convex
+optimization: the convergence rates and learning-rate schedules of the
+stochastic members are regret bounds imported from the online-learning
+literature.
+
+Inside training and optimization, the group is the engine that the rest of
+the family feeds: initialization hands it its starting point, learning-rate
+schedules modulate its step sizes over time, batch size sets the noise level
+of its signal, and the pathologies of deep networks explain why the plain
+version of the algorithm is rarely enough.
+
+## Further reading
+
+Survey-grade overviews of the whole lineage — Ruder's overview of gradient
+descent variants, Sun's survey of optimization for deep learning, and the
+Schmidt–Schneider–Hennig benchmark of the optimizer zoo — live in
+`_literature/`.

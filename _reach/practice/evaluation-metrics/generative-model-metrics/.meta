@@ -1,0 +1,201 @@
+---
+id: generative-model-metrics
+---
+# Generative Model Metrics
+
+## What it is
+
+Generative-model metrics score models that *produce* data —
+images, audio, molecules — rather than label it, and the scoring
+problem is unlike anything else in this family: there is no single
+"correct" output to compare against. A good generator must produce
+samples that look real (fidelity), cover the whole variety of the
+data (diversity), and place its mass in the right proportions
+(distributional match). The standard instruments — Inception
+Score, Fréchet Inception Distance, precision-and-recall for
+distributions, and CLIPScore for text-conditional generation —
+each measure a proxy for one of these, and each is known to fail
+in documented ways. The honest critique of this metric family is
+part of the metric family.
+
+## The idea
+
+There are two fundamentally different ways to judge a generator.
+The **likelihood** tradition asks the model's own question — how
+much probability does it assign to held-out real data — but many
+of the most successful generators (GANs, diffusion samplers) do
+not expose a tractable likelihood at all. So evaluation moved to
+the **sample-based** tradition: draw samples, push them through a
+fixed feature extractor, and score the resulting features against
+the features of real data.
+
+The Inception Score is the earliest popular member: a good set of
+samples should be individually *recognizable* (an image classifier
+should be confident about each one) and *collectively diverse*
+(the classifier's answers should spread across many classes).
+Those are two entropy terms, and the score is their difference in
+disguise. The Fréchet Inception Distance instead models the real
+and generated features as Gaussians and measures the distance
+between those Gaussians — a single number that rewards matching
+means (overall content) and covariances (variety and correlation
+structure) at once. Precision-and-recall splits the single number
+back into two: how many generated samples fall inside the region of
+real data (fidelity) and how much of the real region is covered
+(coverage — the metric that actually notices dropped modes).
+
+CLIPScore changes the question from "does this look real" to
+"does this match the prompt": embed the generated image and its
+conditioning text in a joint vision-language space and score their
+cosine similarity — reference-free evaluation for text-to-image
+and captioning, at the cost of inheriting the embedding model's
+blind spots.
+
+## Formally
+
+**Inception Score (IS).** Let $I$ be a fixed image classifier —
+the Inception-v3 network, by convention — and let $p(y \mid x)$ be
+its class-posterior on a generated sample $x$. Let $p(y)$ be the
+*marginal* posterior over the whole sample set,
+$p(y) = \mathbb{E}_{x \sim p_g}\, p(y \mid x)$. The score is
+
+$$
+\mathrm{IS} \;=\;
+\exp\Big(\mathbb{E}_{x \sim p_g}\big[\mathrm{KL}\big(p(y \mid x)\,\|\,p(y)\big)\Big]\Big),
+$$
+
+the exponential turning a sum of per-sample KL divergences into a
+geometric mean for readability. The KL term decomposes the score
+into its two design criteria:
+
+$$
+\mathbb{E}_x\big[\mathrm{KL}(p(y\mid x)\,\|\,p(y))\big]
+\;=\;
+H\big(p(y)\big) \;-\; \mathbb{E}_x\, H\big(p(y \mid x)\big),
+$$
+
+so IS rewards **low conditional entropy** (each image confidently
+classifiable — fidelity, as judged by one particular network) and
+**high marginal entropy** (the images collectively spread over
+classes — diversity). The marginal-covariance reading makes the
+failure mode visible: the score never compares against real data
+at all, so a model generating confident, varied nonsense — a
+class-imbalanced set of textbook-classifier images unlike anything
+in the training distribution — scores as well as a faithful one.
+
+**Fréchet Inception Distance (FID).** Map real and generated
+images to feature vectors (conventionally the 2048-dimensional
+pooling layer of Inception-v3) and summarize each set by its
+sample mean and covariance: $\mathcal{N}(\mu_r, \Sigma_r)$ for the
+real data, $\mathcal{N}(\mu_g, \Sigma_g)$ for the generator. The
+FID is the 2-Wasserstein distance between these Gaussians —
+
+$$
+\mathrm{FID} \;=\;
+\|\mu_r - \mu_g\|^2 \;+\;
+\operatorname{tr}\Big(\Sigma_r + \Sigma_g - 2\,(\Sigma_r \Sigma_g)^{1/2}\Big),
+$$
+
+lower is better, and the two terms do different jobs: the mean
+term $\|\mu_r - \mu_g\|^2$ scores overall content agreement, the
+trace term — the matrix generalization of
+$2\sqrt{\sigma_r^2 \sigma_g^2}$ — scores the agreement of the
+feature *spreads*, rewarding matched diversity and penalizing
+collapsed or over-concentrated feature distributions. Heusel,
+Ramsauer, Unterthiner, Nessler, and Hochreiter introduced the
+metric alongside the two-time-scale GAN training rule (TTUR), and
+it has since become the field's default headline number.
+
+**Precision and recall for distributions.** A single scalar
+conflates fidelity and coverage; the manifold-based metrics of
+Sajjadi, Bachem, Lucic, Bousquet, and Gelly split them. Model the support of
+each distribution by a region: *precision* is the fraction of
+generated samples that fall inside the region estimated from real
+samples (each fake looks like something real — fidelity), and
+*recall* is the fraction of real samples that fall inside the
+region estimated from generated samples (every part of the real
+distribution is covered — the anti-mode-drop metric). Kynkäänniemi,
+Karras, Laine, Lehtinen, and Aila's improved version replaces the
+explicit manifold with per-sample $k$-nearest-neighbor balls,
+which removes the sensitivity to how the region is estimated and
+made the pair practical for large-scale comparisons.
+
+**CLIPScore.** For text-conditional generation, let $E_t$ and
+$E_v$ be the CLIP text and image encoders (jointly trained so
+that matched pairs embed closely); for caption $c$ and generated
+image $v$,
+
+$$
+\mathrm{CLIPScore}(c, v) \;=\; w \cdot \max\big(\cos(E_t(c), E_v(v)),\, 0\big),
+\qquad w = 2.5,
+$$
+
+a reference-free score (no ground-truth image needed) whose
+correlation with human adequacy judgments for captioning was
+established by Hessel, Holtzman, Forbes, Le Bras, and Choi — with
+the rescaling constant $w$ chosen for calibration. Its blind spots
+are the embedding's: CLIP similarity is insensitive to details
+CLIP training never rewarded (counting, left/right, fine-grained
+attributes) and inherits every bias of the contrastive corpus.
+
+**The honest critique.** Every instrument above scores samples in
+the space of a fixed, pretrained network, and all the known
+failures trace back to that one design decision.
+
+- *Embedding sensitivity.* The scores rank models as seen by
+  Inception-v3 — a 2014 ImageNet classifier. Rankings change when
+  the feature extractor changes (different architectures, even
+  different image resizing or interpolation pipelines in the same
+  architecture produce materially different FIDs), so published
+  numbers are comparable only within one fixed implementation.
+- *Sample-size bias.* FID and IS computed from finitely many
+  samples are biased estimates of their population values, and —
+  Chong and Forsyth showed — the bias term depends on the model
+  being evaluated, so model A can beat model B purely by having a
+  smaller finite-sample bias, and no fixed sample size repairs the
+  comparison.
+- *Mode-collapse blindness.* FID's mean-and-covariance summary is
+  a second-moment sketch: a generator that produces each of the
+  real modes (with plausible intra-mode statistics) but in the
+  wrong proportions, or that memorizes training samples outright,
+  can achieve an excellent FID; a marginal statistic built from
+  confident single samples (IS) notices even less. Recall-style
+  measures were invented precisely because the standard scores do
+  not cover coverage.
+- *The decisive experiment.* Theis, van den Oord, and Bethge's
+  comparison — a note on the evaluation of generative models,
+  filed in the generative-models branch's library — showed that
+  likelihoods, IS, and visual sample quality can all point in
+  *opposite directions* for the same pair of models: a model with
+  excellent likelihoods can produce poor samples, and vice versa,
+  so no single axis measures "how good a generative model is".
+  Any reported evaluation should state which axis is being scored
+  — distributional fidelity, sample quality, or conditional
+  prompt-matching — and use the metric (or, better, the human
+  study) that measures that axis directly.
+
+## In context
+
+Sample-based metrics were born of necessity in the GAN world,
+where the training objective (a discriminator's opinion) is
+available but the likelihood is not; the declared edge to the
+Theis, van den Oord, and Bethge note records that lineage and its
+critique. They then followed generative modeling wherever it went:
+the diffusion branch reports FID (and its variants) as its
+headline number, the image-captioning and text-to-image branch
+adds CLIPScore, and the likelihood-based branches (VAEs, flows)
+additionally retain held-out likelihoods — the two traditions'
+disagreement is exactly the subject of the critique above. Within
+the evaluation-metrics family, this node is the sibling that
+cannot use anything resembling accuracy: there is no per-item
+label, only distributional comparison, which is why every metric
+here is a distance, a coverage fraction, or a similarity in a
+learned embedding space rather than a count of agreements. Its
+nearest structural relatives outside the family are the proper
+scoring rules of the probabilistic branch, which score whole
+distributions against observations — the principled alternative
+that sample-based metrics approximate precisely when likelihoods
+are unavailable.
+
+## Further reading
+
+The defining works live in `_literature/`.

@@ -1,0 +1,142 @@
+---
+id: sarsa
+---
+# SARSA
+
+## What it is
+
+SARSA is the on-policy temporal-difference algorithm for *control* —
+for learning not just how good states are, but which actions to take.
+Its name is the recipe: **S**tate, **A**ction, **R**eward,
+**S**tate, **A**ction. After taking action $a_t$ in state $s_t$,
+receiving reward $r_{t+1}$, arriving in $s_{t+1}$, and *already
+choosing* the next action $a_{t+1}$, the agent updates its value for
+$(s_t, a_t)$ toward $r_{t+1} + \gamma Q(s_{t+1}, a_{t+1})$ — the value
+of the action it actually chose. It learns the consequences of what
+it actually does, exploration included.
+
+## The idea
+
+Q-learning (its sibling, one folder over) asks: "what would the
+*best* next action be worth?" SARSA asks: "what will *my* next action
+— the one my current policy, exploration noise and all, is really
+going to take — be worth?" The difference sounds cosmetic. It is not.
+Because SARSA's update target contains the *actually sampled* next
+action, its value estimates describe the return the agent gets under
+its own behavior, and its policy improvement step therefore has to
+respect that behavior.
+
+The canonical demonstration is the **cliff**. An agent walks along
+the top edge of a gridworld; below the safe path runs a cliff, where
+falling costs hundreds of steps of reward. Both algorithms use an
+$\epsilon$-greedy policy that occasionally takes a random step.
+Q-learning, learning the value of the *best* action, discovers the
+optimal path — which runs exactly along the cliff edge — and walks
+it, occasionally stumbling over the edge on a random step.
+SARSA, having learned that edge positions are dangerous *because its
+own random steps keep dumping it off the cliff*, prefers the longer
+inland path. Q-learning's final policy is optimal for a perfect
+walker; SARSA's is optimal for the clumsy walker it actually is. Q
+is the courageous one — brave because it is allowed to be: being
+off-policy, its learning is untouched by the noise of the behavior
+policy. SARSA is the cautious one — cautious because it cannot lie to
+itself about its own future behavior. Neither is "wrong": SARSA
+converges to the best policy *among those its behavior can sustain*,
+and if the exploration rate is decayed as learning proceeds, both
+converge to the same optimal answer. The lesson that survives the
+toy: an on-policy method's values are predictions about the agent's
+own future conduct, and any exploration cost is priced in.
+
+SARSA was introduced by Rummery and Niranjan (1994) in a Cambridge
+technical report tellingly titled *On-line Q-learning using
+connectionist systems*, where it appears as a "modified Q-learning"
+using the actually-selected next action; the name "Sarsa" was given
+to it by Sutton. A useful refinement, **Expected SARSA** (van Seijen,
+van Hasselt, Whiteson and Wiering, 2009), replaces the sampled next
+action in the target with the *expectation over the policy's next
+actions*, $r_{t+1} + \gamma \sum_{a'} \pi(a' \mid s_{t+1})
+Q(s_{t+1}, a')$. This removes the variance the sampled action
+contributes to the target while keeping the update on-policy — and
+with a greedy target policy the formula *is* Q-learning, which is
+why Expected SARSA is best read as the bridge between the two
+algorithms: same family, one knob from either end.
+
+## Formally
+
+The state-action value function under a policy $\pi$ is
+$q_\pi(s,a) = \mathbb{E}_\pi[\sum_{k=0}^{\infty} \gamma^k r_{t+1+k}
+\mid s_t = s, a_t = a]$, estimated by a table $Q$. The **SARSA
+update**, after the transition $(s_t, a_t, r_{t+1}, s_{t+1},
+a_{t+1})$ with $a_{t+1} \sim \pi(\cdot \mid s_{t+1})$, is
+
+$$Q(s_t, a_t) \leftarrow Q(s_t, a_t) + \alpha \bigl[ r_{t+1} + \gamma
+Q(s_{t+1}, a_{t+1}) - Q(s_t, a_t) \bigr].$$
+
+The bracketed term is the TD error of the action-value estimate,
+$\delta_t = r_{t+1} + \gamma Q(s_{t+1}, a_{t+1}) - Q(s_t, a_t)$ —
+the same surprise signal as in prediction, now measuring surprise
+about action values. The update is a semigradient step on the squared
+TD error, exactly as for TD(0), with the indicator of $(s_t, a_t)$ in
+place of $\nabla \hat v$.
+
+SARSA is a **generalized policy iteration** scheme in the sense of
+the dynamic-programming family: each update is one stochastic
+policy-evaluation step for the *current* behavior policy, and the
+$\epsilon$-greedy re-greedying of the policy after each update is
+the improvement step. Because evaluation and improvement alternate
+continually — never quite finishing either — the two processes drive
+each other toward the optimal joint fixed point.
+
+**Convergence.** Under the standard stochastic-approximation
+conditions on the step sizes, and provided *every* state-action pair
+is visited infinitely often (e.g., the behavior policy is
+$\epsilon$-soft with fixed $\epsilon > 0$), tabular SARSA converges
+with probability one to $q_{\pi_\epsilon}$, the action-value function
+of its $\epsilon$-greedy behavior policy — and if $\epsilon$ is
+annealed to zero slowly (in the manner of the exploration schedules
+of the exploration family), $\pi_\epsilon \to \pi_\star$, so SARSA
+converges to the optimal policy. Singh, Jaakkola, Littman and
+Szepesvári (2000) prove the general result for single-step on-policy
+algorithms of this shape. The contrast with Q-learning is exact:
+Q-learning converges to $q_\star$ regardless of the behavior policy
+(sufficient exploration), SARSA converges to the value of the policy
+it *runs* — a guarantee that is weaker in one direction and more
+honest in another.
+
+**Expected SARSA** replaces the sampled term:
+$$Q(s_t, a_t) \leftarrow Q(s_t, a_t) + \alpha \bigl[ r_{t+1} +
+\gamma \textstyle\sum_{a'} \pi(a' \mid s_{t+1})\, Q(s_{t+1}, a') -
+Q(s_t, a_t) \bigr],$$
+a smaller-variance update (the expectation removes the sampling noise
+of $a_{t+1}$) at the cost of a sweep over the action set per update.
+Its analysis (van Seijen et al., 2009) shows it dominates one-step
+SARSA across step sizes precisely because of this variance reduction.
+
+## In context
+
+SARSA is the defining on-policy member of the temporal-difference
+family; the declared `reuses` edge to the on-policy-versus-off-policy
+node records that it instantiates that node's distinction — behavior
+policy and target policy are one and the same. Its instructive
+contrast with Q-learning is treated in that sibling's node (an edge
+from Q-learning declares the kinship); the cliff example lives in
+both stories, as does Expected SARSA's bridging position. Within the
+branch, SARSA's update is the on-policy critic inside actor-critic
+methods (the policy-gradient family), extended with eligibility
+traces it becomes Sarsa($\lambda$) (the traces node), and its
+"price in your own exploration" moral is the reason the deep RL of
+the value-based family overwhelmingly chose Q-learning — with a
+replay buffer, behavior and target policies are so different that
+on-policy updates become nearly impossible. What survives of SARSA
+in modern practice is the discipline it names: learn the value of
+what you actually do.
+
+## Further reading
+
+The three defining works live in this node's `_literature/`:
+Rummery and Niranjan's 1994 Cambridge technical report (the origin,
+as "modified Q-learning"), Singh, Jaakkola, Littman and Szepesvári's
+2000 convergence analysis of single-step on-policy algorithms, and
+van Seijen, van Hasselt, Whiteson and Wiering's 2009 Expected SARSA
+paper; the textbook treatment (Sutton and Barto, 2018) is filed with
+the reinforcement-learning branch library.

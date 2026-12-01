@@ -1,0 +1,215 @@
+---
+id: matrix-factorization-recsys
+---
+# Matrix Factorization
+
+## What it is
+
+Matrix factorization (MF) is the model that defined modern
+collaborative filtering: describe every user and every item by a
+short list of hidden numbers — a *latent vector* — and predict a
+user's opinion of an item by the inner product of their two
+vectors. The huge, mostly empty rating table is thereby explained
+by two thin matrices whose product approximates it: one row per
+user, one row per item, a few dozen columns of taste dimensions
+that no human ever named. If your vector and the movie's vector
+point the same way, you will probably like it.
+
+## The idea
+
+Why should a table of ratings be the product of two skinny
+matrices? Because taste is low-dimensional. A movie's appeal is
+captured, to first order, by where it sits on a few dozen
+unnamed axes — arthouse-vs-blockbuster, comedy-vs-drama, tense
+vs. calm — and likewise a viewer's preferences. The observed
+ratings are then (approximately) matches: high ratings happen
+precisely when the user's coordinates align with the item's.
+Factorization *discovers* those coordinates from the data alone,
+which is why it needs no content, no genres, no human labeling.
+
+The second reason is statistical. With 500,000 users and 20,000
+movies there are 10 billion cells but only ~100 million ratings;
+predicting the cells from a full table would be hopeless
+overfitting. A factorization with $d \approx 100$ latent
+dimensions has only $(|U| + |I|) \cdot d$ parameters and forces
+the model to explain all users with the same small set of
+patterns — a built-in, interpretable capacity control.
+
+The third reason is computational: with the inner product as the
+scorer, both training (SGD over observed cells) and serving (one
+dot product per candidate) are trivially parallelizable, and the
+model is a few megabytes. That is why MF is still the retrieval
+workhorse inside production systems even after a decade of
+neural successors — most of which are, on inspection,
+factorization models with a different scorer.
+
+## Formally
+
+Let $R \in \mathbb{R}^{n \times m}$ be the rating matrix with
+observed set $K$ (notation as in the collaborative-filtering
+parent). The model assigns each user $u$ a vector
+$p_u \in \mathbb{R}^d$ and each item $i$ a vector
+$q_i \in \mathbb{R}^d$, plus scalar biases $b_u, b_i$ and a global
+mean $\mu$, and predicts
+
+$$
+\hat r_{ui} \;=\; \mu + b_u + b_i + q_i^{\!\top} p_u .
+$$
+
+The biases absorb systematic effects orthogonal to taste — some
+users rate everything generously, some items are universally
+liked — so the inner product models only the interaction.
+
+**Objective.** Regularized squared error over the observed cells:
+
+$$
+\mathcal{L} \;=\; \sum_{(u,i) \in K}
+\bigl(r_{ui} - \hat r_{ui}\bigr)^2
+\;+\; \lambda \Bigl(\sum_u \|p_u\|^2 + \sum_i \|q_i\|^2
++ \sum_u b_u^2 + \sum_i b_i^2\Bigr).
+$$
+
+This is a **weighted, partially-observed low-rank
+approximation**: if all cells were observed with equal weight, it
+would be exactly truncated SVD of $R$; because most cells are
+simply absent (weight 0), fitting it is a different, harder
+problem that classical SVD does not solve — the declared edge to
+the classical dimensionality-reduction family records this
+connection.
+
+**SGD.** For each observed $(u,i)$, with error
+$e_{ui} = r_{ui} - \hat r_{ui}$, one sweeps all four parameter
+blocks in the direction of the negative gradient, e.g.
+
+$$
+q_i \leftarrow q_i + \gamma\bigl(e_{ui}\, p_u - \lambda q_i\bigr),
+\qquad
+p_u \leftarrow p_u + \gamma\bigl(e_{ui}\, q_i - \lambda p_u\bigr),
+$$
+
+with learning rate $\gamma$, and analogously for the biases. One
+epoch is $O(|K| d)$; the model updates only on what was observed,
+so absent cells cost nothing.
+
+**Alternating least squares (ALS).** Because the objective is
+biquadratic, it is convex in the user block $(\{p_u\}, \{b_u\})$
+with the item block fixed, and vice versa — so one can alternate
+closed-form minimizations, each a tiny independent ridge
+regression. Fix $\{q_i\}$ and all item biases: user $u$'s
+sub-problem is
+
+$$
+\min_{p_u, b_u}\;
+\sum_{i \in I_u}\bigl(r_{ui} - \mu - b_u - b_i - q_i^{\!\top} p_u\bigr)^2
++ \lambda n_u \bigl(\|p_u\|^2 + b_u^2\bigr),
+$$
+
+where $I_u = \{i : (u,i) \in K\}$ and $n_u = |I_u|$ (weighting the
+penalty by count is the "weighted-$\lambda$" of the
+large-scale Netflix-era implementations; it decouples the
+regularization from how many ratings a user happens to have).
+Augment each item vector with its bias,
+$\tilde q_i = (1, q_i) \in \mathbb{R}^{d+1}$, and the target with
+the offsets, $y_{ui} = r_{ui} - \mu - b_i$, so the sub-problem is
+an ordinary ridge regression
+$\min_{\tilde p_u} \sum_{i \in I_u}(y_{ui} - \tilde q_i^{\!\top}
+\tilde p_u)^2 + \lambda n_u \|\tilde p_u\|^2$, whose closed form is
+
+$$
+\tilde p_u \;=\;
+\Bigl(\sum_{i \in I_u} \tilde q_i \tilde q_i^{\!\top}
++ \lambda n_u I\Bigr)^{-1}
+\sum_{i \in I_u} y_{ui}\, \tilde q_i .
+$$
+
+It is a $(d{+}1)\times(d{+}1)$ solve per user — independent of the
+catalog size. The item step is symmetric: with
+$U_i = \{u : (u,i) \in K\}$, $m_i = |U_i|$,
+$y_{ui} = r_{ui} - \mu - b_u$,
+
+$$
+\tilde q_i \;=\;
+\Bigl(\sum_{u \in U_i} \tilde p_u \tilde p_u^{\!\top}
++ \lambda m_i I\Bigr)^{-1}
+\sum_{u \in U_i} y_{ui}\, \tilde p_u .
+$$
+
+Each full ALS sweep monotonically decreases $\mathcal{L}$, and the
+per-user and per-item solves are embarrassingly parallel — the
+property that made ALS the standard for distributed training
+(Zhou and colleagues' ALS-WR, below, ran it on the full Netflix
+dataset with 1000 factors).
+
+**Implicit feedback and confidence weighting (WMF).** With
+implicit data there are no $r_{ui}$, only binary engagement
+$p_{ui} \in \{0,1\}$, and every *unobserved* cell is an ambiguous
+mix of "not liked" and "never seen". Hu, Koren and Volinsky's
+weighted matrix factorization keeps the same least-squares
+geometry but weights each cell by a **confidence**
+$c_{ui} = 1 + \alpha\, w_{ui}$, where $w_{ui}$ is the raw
+interaction count (minutes watched, clicks):
+
+$$
+\mathcal{L}_{\text{WMF}} \;=\;
+\sum_{u}\sum_{i} c_{ui}\bigl(p_{ui} - q_i^{\!\top} p_u\bigr)^2
++ \lambda\Bigl(\sum_u \|p_u\|^2 + \sum_i \|q_i\|^2\Bigr).
+$$
+
+Observed cells get high weight; unobserved cells keep a small
+baseline weight $c_{ui} = 1$ — a *mild* guess of dislike rather
+than a hard negative. The sum is again biquadratic, so ALS
+applies verbatim with each solve becoming a confidence-weighted
+ridge system. The alternative one-class treatment (Pan and
+colleagues, below) subsamples the zero cells instead of
+down-weighting them. (The ranking-native treatment of implicit
+data — train on the *ordering* of items per user — is BPR,
+covered in the learning-to-rank node.)
+
+**Extensions.** Two refinements matter historically. *Temporal
+dynamics* (Koren, KDD 2009): biases — and even taste vectors —
+drift with time; replacing $b_u$ by $b_u(t)$ and $b_i$ by
+$b_i(t)$ with smooth or piecewise parameterizations captured the
+fact that a user's rating scale and an item's popularity move
+over months, and was decisive in the Netflix Prize endgame.
+*Neural collaborative filtering* (He and colleagues, WWW 2017):
+the inner product is a *choice*, not a necessity — replacing
+$q_i^{\!\top} p_u$ with a learned function
+$f_\theta(p_u, q_i)$ (an MLP on the concatenated vectors) gives
+a strictly more expressive scorer, at the cost of losing the
+ ALS structure and the ANN-searchability of inner products.
+
+## In context
+
+Matrix factorization is the middle layer of the family: it
+inherits the sparse interaction matrix from the
+collaborative-filtering parent; it competes with — and is
+deliberately blended with — the neighborhood child (Koren's
+"factorization meets the neighborhood" papers, filed there);
+its inner-product scorer is what the two-stage architecture
+serves through approximate nearest-neighbor indexes; and its
+implicit-feedback variants supply the exact objectives that the
+exposure-bias critique later reweights. Within the wider
+encyclopedia, it is applied low-rank approximation: the
+classical dimensionality-reduction family (PCA/SVD,
+non-negative matrix factorization) supplies the linear algebra,
+and the recsys setting contributes the sparsity, the confidence
+weights, and the scale. The Netflix Prize (2006–2009) is its
+founding crucible — Bell, Koren and Volinsky's retrospective
+(bell-2007-lessons) and Bennett and Lanning's dataset paper
+(bennett-2007-netflix) document it; the field's canonical
+exposition is Koren, Bell and Volinsky's *Matrix Factorization
+Techniques for Recommender Systems* (koren-2009-mf), filed with
+the application-domains family library.
+
+## Further reading
+
+The defining works live in `_literature/`: the Netflix Prize
+dataset paper (bennett-2007-netflix) and lessons-learned
+retrospective (bell-2007-lessons); Mnih and Salakhutdinov's
+probabilistic matrix factorization (mnih-2007-pmf), the Bayesian
+treatment with Gaussian priors; Zhou and colleagues' large-scale
+parallel ALS (zhou-2008-als); Hu, Koren and Volinsky's implicit-
+feedback WMF (hu-2008-implicit) and Pan and colleagues' one-class
+variant (pan-2008-occf); Koren's temporal-dynamics paper
+(koren-2009-temporal); and He and colleagues' neural
+collaborative filtering (he-2017-ncf).

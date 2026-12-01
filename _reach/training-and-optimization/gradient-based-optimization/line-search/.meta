@@ -1,0 +1,217 @@
+---
+id: line-search
+---
+# Line Search
+
+## What it is
+
+Line search is the classical answer to the second half of the
+optimization step. A descent method first chooses a *direction* — the
+negative gradient, a Newton step, a quasi-Newton direction — and then
+must decide **how far to move along it**. Line search is the sub-problem
+of choosing that distance: restrict the loss to the ray
+$\theta + \alpha d$, note that along the ray the loss is a function of
+the single scalar $\alpha$, and pick $\alpha$ well. The answer can be
+*exact* (minimize the one-dimensional restriction, at least
+approximately) or *inexact* — and the inexact versions, with their
+exact inequalities (Armijo, Goldstein, Wolfe), are among the most
+consequential small pieces of numerical analysis ever written: they
+cost almost nothing, they guarantee global convergence of the whole
+descent framework, and they keep quasi-Newton curvature models like
+L-BFGS mathematically coherent. They also mark the boundary of the
+classical and the modern world: the stochastic, minibatch regime of
+deep learning makes honest line search impossible, which is precisely
+why the deep-learning optimizers of this family abandoned it.
+
+## The idea
+
+Why is the step size hard? Because the direction is a *local* object —
+a straight arrow computed from first (or second) derivatives at one
+point — while the loss along that ray curves away from its linear
+approximation in ways the direction knows nothing about. Too long a
+step overshoots the valley and lands higher than where it started (the
+classic zigzag of naive gradient descent); too short a step wastes the
+computation that produced the direction. The one-dimensional
+restriction $\phi(\alpha) = \mathcal{L}(\theta + \alpha d)$ contains
+the answer, and minimizing it exactly would be ideal — the methods that
+can afford it (on a few parameters, or where $\phi$ is cheap to
+evaluate) get a genuinely optimal step. But exact minimization requires
+several evaluations of loss (and possibly gradient) per step, and the
+discovery of the 1960s was that it is unnecessary: a *good enough* step
+can be certified with one or two evaluations, using inequalities that
+test the two failure modes directly.
+
+The two tests. First, the step must actually decrease the loss — but by
+an amount that scales with the step: not just "it went downhill" but "it
+went downhill *in proportion to how far it moved and how steep the
+descent was*". This is the **sufficient decrease** (Armijo) condition;
+it rules out uselessly tiny steps dressed as progress. Second, the loss
+along the ray should be flattening — the slope at the accepted point
+should be materially less steep than at the start — so the step has
+landed in the ray's neighborhood of a local minimum rather than
+skipping over it. This is the **curvature** (Wolfe) condition; it rules
+out dramatically too-long steps. A backtracking procedure — start long,
+shrink by a constant factor until the conditions pass — implements the
+whole thing with a couple of function evaluations and never requires
+the minimizer of $\phi$ at all.
+
+The stochastic turn. Every piece of the line-search contract requires
+*honest* comparisons of function values — the same function, evaluated
+at different points. Minibatch training breaks the contract twice: the
+loss evaluated on different random subsets is a different function each
+time, so the inequalities test noise rather than the loss; and paying
+for full-dataset evaluations at every trial step destroys the very
+economy that made stochastic gradients attractive. Deep learning
+therefore replaced step-size selection *along the ray* with step-size
+selection *over time* — learning-rate schedules — and per-coordinate
+rescalings — adaptive optimizers. Line search survives where the
+objective is deterministic and exactly evaluated: the L-BFGS wing of
+this family, full-batch fine-tuning, and (as a backtracking safety
+net) trust-region policy updates in reinforcement learning.
+
+## Formally
+
+Let $\mathcal{L} : \mathbb{R}^d \to \mathbb{R}$ be smooth, $g =
+\nabla\mathcal{L}(\theta)$ the gradient at the current iterate, and $d$
+a descent direction ($g^\top d < 0$; for plain gradient descent $d =
+-g$, and $\phi(\alpha) = \mathcal{L}(\theta + \alpha d)$ with
+$\phi'(0) = g^\top d < 0$). The line search chooses
+$\theta^+ = \theta + \alpha d$.
+
+**Exact line search.** $\alpha^\ast = \arg\min_{\alpha > 0}
+\phi(\alpha)$ — the one-dimensional minimizer, in practice approximated
+by interpolation (quadratic or cubic fits through the evaluated
+points). Exact whenever $\phi$ is cheap relative to the value of the
+information, but generally not worth its evaluations inside an
+iterative method.
+
+**Sufficient decrease (Armijo, 1966).** Given $c_1 \in (0, 1)$
+(typically $10^{-4}$),
+
+$$
+\phi(\alpha) \;\le\; \phi(0) + c_1\, \alpha\, \phi'(0),
+\qquad\text{i.e.}\qquad
+\mathcal{L}(\theta + \alpha d) \;\le\; \mathcal{L}(\theta) + c_1\,
+\alpha\, g^\top d .
+$$
+
+The bound is the linear decrease the direction *promises*, discounted
+by $c_1$: tiny $\alpha$ trivially pass, so Armijo alone certifies
+almost nothing — it is paired with a lengthening or with a curvature
+condition.
+
+**Two-sided bounds (Goldstein, 1965).** The first inexact scheme:
+accept $\alpha$ only if
+
+$$
+\phi(0) + (1 - c)\, \alpha\, \phi'(0) \;\le\; \phi(\alpha) \;\le\;
+\phi(0) + c\, \alpha\, \phi'(0), \qquad c \in (0, \tfrac{1}{2}],
+$$
+
+squeezing the decrease from above (not too little progress) and below
+(not too much progress to be believable). The lower bound's flaw — it
+may exclude the true minimizer of $\phi$ — is what the Wolfe curvature
+condition repairs.
+
+**The Wolfe conditions (1969, with 1971 corrections).** Armijo's
+sufficient decrease **plus** the curvature condition
+
+$$
+\phi'(\alpha) \;\ge\; c_2\, \phi'(0),
+\qquad\text{i.e.}\qquad
+\nabla\mathcal{L}(\theta + \alpha d)^\top d \;\ge\; c_2\, g^\top d,
+\qquad c_1 < c_2 < 1,
+$$
+
+the slope along the ray having been reduced to a fraction $c_2$ of its
+initial (negative) value. The **strong Wolfe conditions** tighten this
+to
+
+$$
+\bigl|\nabla\mathcal{L}(\theta + \alpha d)^\top d\bigr| \;\le\; c_2\,
+\bigl|g^\top d\bigr|,
+$$
+
+excluding also points far *past* the ray's minimum where the slope has
+grown large positive. Typical constants: $c_1 = 10^{-4}$, $c_2 = 0.9$
+(general objectives) or $c_2 = 0.1$ (when curvature information matters
+most, as in L-BFGS). The interval of acceptable $\alpha$ is provably
+nonempty for smooth $\mathcal{L}$ (a point between the first Armijo
+failure and the first curvature satisfaction exists), so the
+backtracking/shrinking-then-expanding procedures terminate.
+
+**Why the theory cares: Zoutendijk's condition.** With Armijo plus
+backtracking, the accepted steps satisfy
+
+$$
+\sum_{k}\; \cos^2\theta_k \;\|\nabla \mathcal{L}(\theta_k)\|^2 \;<\; \infty,
+\qquad
+\cos\theta_k = \frac{-g_k^\top d_k}{\|g_k\|\,\|d_k\|},
+$$
+
+which forces $\|\nabla\mathcal{L}(\theta_k)\| \to 0$ whenever the
+directions stay uniformly away from orthogonality with the gradient —
+global convergence of the entire descent framework, from one cheap
+inequality. The curvature conditions add the deeper payoff: applied to
+the L-BFGS direction, the (strong) Wolfe conditions guarantee
+$y_k^\top s_k > 0$ at every accepted step, which is exactly the
+condition keeping the quasi-Newton curvature model positive definite —
+the line search is not a convenience inside L-BFGS but a *structural
+requirement* (the sibling entry develops the mechanics). And in
+trust-region policy optimization, a backtracking Armijo search over
+step lengths $\alpha \in \{1, 0.9, 0.8, \dots\}$ is the safety net that
+accepts only steps improving a surrogate objective while respecting a
+KL constraint — the trpo sibling's implementation detail.
+
+**Backtracking (the practical algorithm).** Start from
+$\alpha^{(0)}$ (often the previous step's $\alpha$, or $1$ — the
+Newton/quasi-Newton natural scale); while Armijo fails, set
+$\alpha \leftarrow \rho\,\alpha$ with $\rho \in (0.5, 0.9)$; accept.
+One gradient evaluation and typically one or two loss evaluations per
+step — the entire overhead.
+
+**The stochastic regime.** With a minibatch estimate
+$\widehat{\mathcal{L}}_B(\theta) = \tfrac{1}{|B|}\sum_{i \in B}
+\mathcal{L}_i(\theta)$, both conditions compare random variables: the
+Armijo test at step size $\alpha$ asks whether one sample of
+$\widehat{\mathcal{L}}_B(\theta + \alpha d) - \widehat{\mathcal{L}}_B(\theta)$
+happened to be negative — with per-evaluation noise of order the
+gradient variance, small true improvements are undetectable and false
+ones pass freely. The classical repairs are the same as for the
+curvature pairs of L-BFGS: evaluate both endpoints on the same
+subsample (correlated, but still biased), or grow the batch until the
+noise is smaller than the improvements being certified (at which point
+each line-search evaluation costs a full-data pass). The
+learning-rate-schedule branch of this family is the working
+replacement: the step size is fixed per round by a rule chosen before
+training, and the direction of the search shifts from space (along the
+ray) to time (across epochs).
+
+## In context
+
+Line search is the deterministic tradition's step-size half, and this
+group's other children supply everything it is paired with: it certifies
+the steps of the second-order members (the `informs` edge to the L-BFGS
+sibling — there the strong Wolfe conditions are a structural
+requirement, not an option), and its stochastic obsolescence is the
+negative-space explanation of why the family's deep-learning branch
+runs on schedules and adaptive rescalings instead (the
+learning-rate-schedules and adaptive-optimizers branches own the
+successors). The full classical theory — exact minimization, the
+Goldstein and Wolfe families, Zoutendijk, the interplay with conjugate
+gradient and quasi-Newton methods — is the line-search chapters of
+Nocedal and Wright's *Numerical Optimization*, which this project files
+with the calculus-essentials and L-BFGS libraries (the founding papers
+by Goldstein, Armijo and Wolfe are in `_literature/` here). The
+trust-region use — backtracking as the safety net on constrained
+policy-gradient updates — lives with the trpo-and-ppo group in the
+reinforcement-learning family (the second declared edge).
+
+## Further reading
+
+The founding papers live in `_literature/`: Goldstein (1965) for the
+first two-sided inexact scheme, Armijo (1966) for the sufficient-decrease
+condition, and Wolfe's two-part SIAM Review papers (1969; 1971
+corrections) for the curvature conditions that carry his name. The
+modern synthesis is Nocedal and Wright's *Numerical Optimization*
+(2006), filed elsewhere in the project as noted above.

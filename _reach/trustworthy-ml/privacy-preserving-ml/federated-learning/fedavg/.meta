@@ -1,0 +1,44 @@
+---
+id: fedavg
+---
+# FedAvg
+
+## What it is
+
+FedAvg is the algorithm that made federated learning practical, and the ancestor every federated optimizer descends from. The founding problem was communication: naive federated SGD — every client computes one gradient and ships it — spends more bits on synchronization than it earns in progress, because the uplink from a phone is slow and the model has millions of parameters. McMahan and colleagues' solution (2017, filed at the family level, mcmahan-2017-fedavg) was to trade computation for communication: let each client run *many* local update steps on its own data before sending anything, then have the server average the resulting local models — weighted by data size — and repeat. One averaging per round instead of one per step cut communication by an order of magnitude or more, at the price of a new failure mode, **client drift**, that the entire follow-up literature exists to manage. FedAvg remains the deployed default, the baseline every paper compares to, and the reference point for the round-structure vocabulary (server, client, round, local epoch) the whole field speaks.
+
+## The idea
+
+The objective is the federated one from the parent node — $\mathcal{L}_{\text{FL}} = \sum_k \frac{n_k}{n} \mathcal{L}_k$ — and the ideal optimization would use its true gradient: the data-weighted average of all clients' gradients. But computing that per step costs one communication round per step. FedAvg's wager: local SGD on $\mathcal{L}_k$ alone moves each client's parameters *roughly along* the global objective's direction for a while, so amortizing — many local steps, one averaging — buys most of the progress at a fraction of the synchronization cost. The wager holds in the original experiments (image classification, language modeling, with non-IID clients) up to the point where it breaks: run local steps too long on heterogeneous data and each client's model drifts toward its *own* optimum — the local objective's curvature and location differ across clients — so the average of the drifted models stops being a descent direction for the global objective. Heterogeneity, not communication, is the deep difficulty (the sibling node's subject): the parent's own paper had already observed the pathology with the per-client optimizers, and the convergence theory that followed quantifies exactly how the number of local steps $E$ and the heterogeneity measure interact.
+
+The algorithmic descendants all repair drift differently, and their taxonomy is this node's living content: **FedProx** adds a proximal term anchoring each client to the broadcast model; **SCAFFOLD** adds control variates that estimate and subtract the drift direction; server-side optimizers (**FedAdam/FedYogi**, Reddi and colleagues) give the server momentum to correct the averaged direction. The original paper's lesser-known second contribution — structured updates (low-rank or sparse parameterizations) — and Konečný and colleagues' companion strategies (clipping updates, sketching) live on in every system that ships model *deltas* instead of full models. The honest summary of the theory: FedAvg converges to the global optimum with rates matching centralized SGD when either heterogeneity is small or local epochs are few, degrades gracefully otherwise, and every drift-correction variant buys its improvement at a definable communication or memory cost.
+
+## Formally
+
+Notation as in the parent node: clients $k$ with datasets $D_k$ of size $n_k$, local objectives $\mathcal{L}_k(\theta)$, global objective $\mathcal{L}_{\text{FL}}(\theta) = \sum_k \frac{n_k}{n} \mathcal{L}_k(\theta)$.
+
+**FedAvg round.** Given participation fraction (or full participation) and hyperparameters $(E, B, \eta)$ — local epochs $E$, local minibatch size $B$, learning rate $\eta$:
+
+1. Server broadcasts $\theta_t$ to a client subset $S_t$.
+2. Each client $k \in S_t$ initializes $\theta_t^{(k)} = \theta_t$ and runs $\frac{E\, n_k}{B}$ local SGD steps on $\mathcal{L}_k$, minibatches drawn from $D_k$:
+$$\theta^{(k)} \leftarrow \theta^{(k)} - \eta\, \nabla_\theta \mathcal{L}_k(\theta^{(k)}; B_{k,j}), \qquad j = 1, \dots, \tfrac{E n_k}{B}.$$
+3. Server aggregates by data-weighted averaging:
+$$\theta_{t+1} = \sum_{k \in S_t} \frac{n_k}{\sum_{k' \in S_t} n_{k'}}\, \theta_t^{(k)}.$$
+
+$E=1, B=n_k$ recovers *one local step on all local data* — federated gradient descent, one round per step (the communication-naive extreme); large $E$ is the practical regime.
+
+**The drift term.** Writing the local steps as a perturbation of the global dynamics, the averaged update differs from the ideal $\theta_t - \eta \sum_k \frac{n_k}{n}\nabla \mathcal{L}_k(\theta_t)$ by a bias proportional to the heterogeneity of the clients' local optima and curvatures times the local-work depth: the convergence analyses (Li and colleagues, 2020) bound $\|\theta_t - \theta^\star\|^2$ by terms decaying in $t$ plus a heterogeneity- and $E$-dependent floor when local epochs are aggressive. The repairs in objective form:
+$$\text{FedProx: } \quad \min_\theta \; \mathcal{L}_k(\theta) + \tfrac{\mu}{2}\big\|\theta - \theta_t\big\|^2 \quad (\text{anchor at the broadcast model}),$$
+$$\text{SCAFFOLD: } \quad \theta^{(k)} \leftarrow \theta^{(k)} - \eta\big(\nabla \mathcal{L}_k(\theta^{(k)}) - c_k + c\big) \quad (\text{control variates } c_k \text{ per client, } c \text{ global; drift subtracted}).$$
+
+**Server optimizers.** Replace the plain averaging with an adaptive step on the aggregated "pseudo-gradient" $\Delta_t = \sum_k \frac{n_k}{n}\theta_t^{(k)} - \theta_t$: e.g. $m_{t+1} = \beta_1 m_t + \Delta_t$, second-moment estimates as in Adam/Yogi, $\theta_{t+1} = \theta_t - \eta\, m_{t+1}\big/\big(\sqrt{v_{t+1}} + \tau\big)$ — robustness to client-sampling noise and to the round-to-round variance that plain averaging inherits from partial participation.
+
+**Communication accounting.** Round cost is the model size (or the delta's compressed size — structured/sketched updates shrink it); total cost is rounds $\times$ per-round payload. FedAvg's contribution is the $E$-fold reduction in rounds; the drift floor is the corresponding price, and the practical hyperparameter problem — choose $E, B, \eta$ and the correction mechanism so the total time-to-accuracy is minimized under an uplink budget — is the deployment face of this whole formalism.
+
+## In context
+
+This node is the protocol child of the **Federated Learning** sibling pair: the parent carries the architecture, the threat analysis (the gradient-inversion attacks target this algorithm's transmitted updates directly), and the stack of defenses; the sibling **federated-heterogeneity** carries the statistical structure that this node's drift term formalizes and its children's methods repair. Its declared home in the training-and-optimization family is via the parent's edge to **distributed-training**; in prose the additional kinship is with **stochastic-gradient-descent** — FedAvg is SGD run at the wrong timescale, and its convergence theory is the SGD theory's local-step extension, with the same learning-rate-schedule hygiene applying inside the local loops. The privacy branch reads it twice: as *the thing to protect* (DP applied at the client level, per-update clipping before aggregation — the **dp-sgd** node's machinery with the client as the unit of adjacency) and as *the thing that leaks* (updates are the raw material of inversion attacks, so communication efficiency trades against attack surface: a compressed delta is still a gradient, and batched averages still identify some members). Deployed reality runs this algorithm under phone-battery constraints, hospital-approval constraints, and regulatory constraints simultaneously — the engineering continues, but the round structure it fixed in 2017 is the one the field still speaks.
+
+## Further reading
+
+The defining paper (mcmahan-2017-fedavg) is filed at the trustworthy-ML family level. The works not already filed live in `_literature/`: the communication strategies companion (konecny-2016-strategies), the convergence analysis on non-IID data (li-2020-fedavgconv), and the server-optimizer follow-up (reddi-2021-adaptivefo).

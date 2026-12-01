@@ -1,0 +1,54 @@
+---
+id: posterior-predictive-checks
+---
+# Posterior Predictive Checks
+
+## What it is
+
+A **posterior predictive check (PPC)** is the Bayesian way of asking the most basic scientific question: *does my model generate data that look like the data I actually saw?* The recipe: fit the model, simulate new datasets from it — each simulation drawn at a parameter value sampled from the posterior — and compare the simulated data with the observed data through a chosen **test statistic**. If the model's own simulated worlds routinely contain data shaped like yours, the model passes this check; if your data's statistic lands in the tail of the simulated distribution, the model has been caught. PPCs are **model criticism**, not model selection: they are how a Bayesian finds out *where* a model misfits so it can be improved, and they stand deliberately apart from the marginal-likelihood branch's job of ranking rival models. Together with prior predictive checks and simulation-based calibration, they form the audit layer of the entire Bayesian workflow.
+
+## The idea
+
+Every model is a generative story: "data are produced by these mechanisms, with these parameters, at these settings." After fitting, the story can be *run forward*. Take a draw $\theta^{(s)}$ from the posterior — one plausible world, given your data — and let the model simulate a fresh dataset $y^{\mathrm{rep}}$ from it. Repeat a few thousand times. The result is a gallery of parallel worlds, each consistent with everything the model believes after seeing your data. Now lay your actual dataset alongside the gallery and ask: could this model have produced *this*?
+
+The genius is in what is *not* compared. You do not compare your data to the single best-fit prediction — that is the route to overconfidence, because the best fit is by construction flattering. You compare to the model's **full predictive distribution**, uncertainty included, which is where misfit hides. And you compare through a **test statistic of your choosing** — a feature of the data you care about: the maximum, the count of zeros, the lag correlation, the skewness. The choice is the power and the honesty of the method: a model can fit means perfectly while getting extrema absurdly wrong, and a well-chosen $T$ will expose exactly that. Because the statistic can be anything, PPCs inherit the spirit of classical goodness-of-fit testing while escaping its central obstacle: the classical test needs the statistic's sampling distribution, which is unavailable for composite models, whereas the Bayesian simulation *manufactures* the reference distribution by construction — double-use of the data makes it conservative, which Box, Rubin, and Gelman argued is the right kind of caution for criticism.
+
+The double use deserves its plain statement: the same data that fit the model are compared against the model's simulations, so the check is biased in the model's favor — a misfit must be gross to be caught, and a passing grade is never proof of truth. Gelman's slogan fixes the interpretation: PPCs are for **model discovery, not model justification** — a $p$-value near 0.5 does not mean the model is right; a $p$-value near 0 means the model is wrong *in the direction the statistic measures*. The check ends in model expansion: the fitted failure suggests the next model, which is why PPCs sit inside an iterated workflow of building, fitting, criticizing, and expanding rather than at the end of it.
+
+## Formally
+
+**The posterior predictive distribution.** For a fitted model with posterior $p(\theta \mid y)$ on data $y$ (suppressing inputs $x$ for readability), the distribution of **replicated data** is
+
+$$
+p(y^{\mathrm{rep}} \mid y) \;=\; \int p(y^{\mathrm{rep}} \mid \theta)\, p(\theta \mid y)\, d\theta,
+$$
+
+the same integral that defines the posterior predictive distribution of a single new point — here taken over an entire dataset of the same size and design as $y$.
+
+**Test statistics and discrepancies.** A test statistic $T(y)$ maps a dataset to a real number; Gelman, Meng and Stern generalize to a **realized discrepancy** $D(y, \theta)$, which may depend on $\theta$ (e.g., a $\chi^2$ or likelihood-ratio fit measure), enabling checks of aspects a pure statistic cannot reach. The **posterior predictive $p$-value** is
+
+$$
+p_B \;=\; \Pr\!\big( D(y^{\mathrm{rep}}, \theta) \ge D(y, \theta) \;\big|\; y \big),
+$$
+
+computed by simulation: for $s = 1, \dots, S$, draw $\theta^{(s)} \sim p(\theta \mid y)$, then $y^{\mathrm{rep}(s)} \sim p(\cdot \mid \theta^{(s)})$, and estimate
+
+$$
+\hat p_B = \frac{1}{S} \sum_{s=1}^{S} \mathbb 1\!\Big[ D\big(y^{\mathrm{rep}(s)}, \theta^{(s)}\big) \ge D\big(y, \theta^{(s)}\big) \Big].
+$$
+
+Unlike the classical $p$-value, $p_B$ is not uniform under the null: because $\theta$ is estimated from the same $y$, $p_B$ concentrates toward $1/2$ — the conservatism built into the procedure. Values near $0$ or $1$ flag misfit; values near $1/2$ should not be read as acceptance.
+
+**Prior predictive checks.** Replacing the posterior with the prior simulates from the model *before* seeing the data, $p(y^{\mathrm{prior}}) = \int p(y \mid \theta) p(\theta)\, d\theta$ — the check Box advocated for model and prior *specification*: if prior-simulated datasets are absurd (negative counts, effects of impossible size), the prior or likelihood is wrong before any data analysis begins. This is the prior-choice node's diagnostic, and the complementary check to run at the *end* of an analysis is the posterior version above.
+
+**Simulation-based calibration (SBC).** PPCs check the model against data; **SBC checks the computation against the model**. Under a correct Bayesian computation, draws of $\theta$ from prior-then-posterior chains are distributionally consistent: for any scalar summary $h$, the rank of the true (prior-drawn) value among posterior draws is discrete-uniform. Repeated simulation of $(\tilde\theta, \tilde y, \{\theta^{(s)} \sim p(\theta \mid \tilde y)\})$ and inspection of rank histograms therefore validates the *inference engine* — MCMC, VI, or any sampler — exposing biased computation and implementation bugs that PPCs would silently absorb. It is the modern generalization of Cook–Gelman–Rubin software validation.
+
+**Choosing statistics.** The method's power comes from the statistic library: overall fit ($\chi^2$-type discrepancies), distributional shape (moments, quantiles), dependence (autocorrelations, cross-group contrasts), and application-specific quantities (excess zeros, extreme events, cluster sizes). Discrepancies can be tailored to the model's known soft spots — the check is most informative when $T$ targets exactly what the model is trusted least to do.
+
+## In context
+
+Within the Bayesian-inference family this node is the end of the loop that the updating node begins: priors are chosen, posteriors computed, models compared — and here the whole construction is confronted with data one last time, with failures feeding back into model expansion. Its declared kinship with the marginal-likelihood node marks the division of labor: *criticism* asks whether a single model fits adequately for purpose; *comparison* asks which of several models predicts better — conflation of the two is the classic workflow error. Its nearest computational relative is the MCMC branch (all formulas above reduce to sums over posterior draws, so checking rides for free on inference), and its nearest conceptual relatives outside the family are classical goodness-of-fit testing (Rubin's framing: what a Bayesian can honestly borrow from frequentist calculation), Tukey-style exploratory data analysis (filed with the foundations branch), and — most visibly in modern ML — the evaluation of generative models by comparing real and synthetic samples, where the deep-generative community's metrics operationalize the same compare-the-galleries idea; that connection is declared. Box's original framing remains the family's motto: the practice of statistics iterates *criticism* and *estimation*, and a model is never accepted — only not yet rejected.
+
+## Further reading
+
+The defining works live in `_literature/`: Box's founding paper on sampling and Bayesian inference in scientific modelling, Rubin's posterior-predictive $p$-values, the Gelman–Meng–Stern realized-discrepancy paper, Bayarri and Berger's analysis of the competing $p$-value proposals, the Talts et al. simulation-based calibration preprint, and the Bayesian-workflow paper that places checking inside the full modeling loop. Gelman et al.'s *Bayesian Data Analysis* (family bib) devotes its model-checking chapter to the same material.

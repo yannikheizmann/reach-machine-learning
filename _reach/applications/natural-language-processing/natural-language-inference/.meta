@@ -1,0 +1,42 @@
+---
+id: natural-language-inference
+---
+# Natural Language Inference
+
+## What it is
+
+Natural language inference (NLI) is the task of reading a *premise* and a *hypothesis* and deciding whether the hypothesis follows from the premise — *entailment* — contradicts it — *contradiction* — or neither — *neutral*. "The trophy doesn't fit in the suitcase" entails "the suitcase is too small for the trophy", contradicts "the trophy fits in the suitcase", and is neutral about "the suitcase is made of leather". NLP adopted this three-way judgment as its shared proxy for *reading comprehension in general*: search needs entailment (does this document imply my query?), summarization needs non-contradiction, extraction needs it too — so the field distilled all of those into one reusable labeled dataset, and for a decade NLI was the benchmark on which "does this model understand sentences?" was contested.
+
+## The idea
+
+The insight, due to Dagan and colleagues in the PASCAL Recognising Textual Entailment challenges of the mid-2000s, is that *the same meaning can be expressed by different texts* — so almost every language task secretly needs a component that decides inference between two snippets, and one can build a *generic* benchmark for it rather than one per application. The early challenges were binary (entails or not) and small; the neural era scaled it twice: SNLI put 570k premise–hypothesis pairs online by captioning images and asking crowdworkers to *write* hypotheses that are true given the caption, false given it, and maybe-true; MultiNLI repeated the recipe on ten genres of written and spoken text (400k pairs) so that "understanding" could not be memorized from caption-style language. A model is then a three-way classifier over a sentence pair — and this innocent-looking formulation turned out to be the perfect exhibition hall for both the strengths and the systematic blindnesses of learned text classification.
+
+The blindness came first in the dataset itself: crowdworkers who write hypotheses *from* a premise leak their generative process into the artifacts. Hypothesis-only models — classifiers that never see the premise — rival early full systems, because words like "sleeping" appear in entailment hypotheses far more often than in contradiction ones, and negation words cluster in contradictions. The bias audit (Gururangan and colleagues, filed below) became one of the most cited cautionary results of the decade: on these benchmarks, a good chunk of what looked like inference was genre detection. The line of work also produced the most useful transfer of the era: NLI pairs turned out to be excellent supervision for *sentence embeddings* (the InferSent result — the sibling node tells that story).
+
+## Formally
+
+Let a premise be $P$ and a hypothesis $H$, both token sequences; the label space is $\mathcal{Y} = \{\mathrm{entail}, \mathrm{contradict}, \mathrm{neutral}\}$. The task is a conditional distribution $p_\theta(y \mid P, H)$ — text classification over a *pair*, trained with the standard cross-entropy $\mathcal{L}(\theta) = -\sum_i \log p_\theta(y_i \mid P_i, H_i)$ (the loss machinery lives in its own node). Everything specific to NLI is the *pair encoding*:
+
+**Sentence-pair feature encoding (the InferSent era).** Encode each sentence separately with a shared encoder: $u = E_\theta(P)$, $v = E_\theta(H)$, then hand the classifier the concatenation with explicit comparison features,
+
+$$
+p_\theta(y \mid P, H) \;=\; \mathrm{softmax}\big( g_\theta\big( [u;\, v;\, |u - v|;\, u \odot v] \big) \big),
+$$
+
+with $g_\theta$ a small MLP — the absolute difference $|u-v|$ and elementwise product $u \odot v$ making similarity and divergence explicit before the softmax. This is the architecture that produced the first strong universal sentence embeddings as a by-product (the declared edge records it).
+
+**Cross-attention pair encoding (the Transformer recipe).** Fine-tuned encoders concatenate $[\mathrm{CLS}]\ P\ \mathrm{[SEP]}\ H$ into one attention stream, so every hypothesis token attends to every premise token in both directions; the classifier reads $p_\theta(y \mid P, H) = \mathrm{softmax}(W h_{[\mathrm{CLS}]} + b)$. Soft alignment — does "they" resolve to the people in the premise? does "animal" cover "dog"? — happens inside the attention, which is why cross-encoders dominate NLI accuracy and why they are too slow to use as similarity functions at scale (the bi-encoder/cross-encoder trade is the sentence-embedding node's subject).
+
+**What the labels mean.** Entailment here is *annotator judgment*, not logical consequence: $\mathrm{entail}$ means "a typical reader would most plausibly infer $H$ from $P$". That operational definition is what makes the task labelable at scale and also what makes it noisy — plausible-inference and validity part ways at the edges.
+
+**Bias, measured.** The diagnostic: train $p_\theta(y \mid H)$ alone — premise never seen. On SNLI, hypothesis-only baselines reach roughly two-thirds accuracy (near the majority-class rate but with real headroom above it, concentrated in telltale words); on MultiNLI similar artifacts appear per genre. Formally, if the joint distribution factorizes artifacts in — $\Pr(y, H)$ carries signal the classifier can harvest without $P$ — then empirical risk minimization *on the pair task* happily uses it; the honest reading is that NLI scores conflate inference with hypothesis-genre detection, and debiased training or adversarial filtering only partially removes it.
+
+**Evaluation and saturation.** Accuracy on held-out pairs (SNLI test, the MultiNLI matched/mismatched genre splits). Human accuracy on SNLI is around 90% (annotator disagreement over "neutral" accounts for most of the rest); pretrained-encoder systems passed that by 2019, and MultiNLI passed its reported human baselines the same year. GLUE built NLI into its anchor (the file below is filed with the text-classification node's library, where GLUE lives), and the saturated-benchmark conversation — what a 90%-accurate NLI model still gets wrong (quantifiers, negation scope, hard pronouns) — moved to adversarially collected suites; that conversation is the honest continuation of this task's history.
+
+## In context
+
+NLI sits at the family's center of gravity: it is text classification over pairs (reusing the loss and fine-tuning machinery, per the declared edges), it exported its supervision to sentence embeddings (the sibling node — InferSent trained on SNLI was the proof that transferable sentence representations could come from labeled inference data), and its datasets became the anchor tasks of GLUE, so the pretrain-fine-tune era was, to a first approximation, benchmarked *on this node's problem*. What it competes with and feeds: open-domain question answering runs an entailment-like judgment for answer verification; retrieval evaluation increasingly uses NLI-consistency checks for generated content; and the foundation-models family treats NLI-style judgments as prompting tasks — zero-shot entailment prompting now approaches fine-tuned accuracy on clean data, though the annotation artifacts documented here are exactly why those numbers need the bias audit before they are believed. The definitional program behind the task — formal semantics, where entailment is consequence in a logic — remains the reference point that the annotator-judgment version deliberately approximates.
+
+## Further reading
+
+The defining works live in `_literature/`: the PASCAL RTE challenge that defined the task, SNLI and MultiNLI that scaled it, and the annotation-artifacts audit that keeps its numbers honest.

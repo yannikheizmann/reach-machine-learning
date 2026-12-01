@@ -1,0 +1,24 @@
+---
+id: linear-recurrent-models
+---
+# Linear Recurrent Models
+
+## What it is
+
+Linear recurrent models are the second great branch of the post-Transformer sequence architectures: the direct revival of the recurrent neural network. Where the state-space lineage arrives at its recurrence from control theory, this family starts from the RNN itself and asks the modern question: *what is the simplest recurrent cell that trains in parallel on a GPU, carries a constant-size state, and still gates what it remembers?* The answer — a recurrence whose state update is linear in the previous state, armed with modern multiplicative gates — produced RWKV and xLSTM, the two architectures under this node, alongside the Linear Recurrent Unit (LRU) that showed the approach and the deep SSMs are, at bottom, the same machine.
+
+## The idea
+
+The old RNN's fatal defect was never the recurrence itself; it was the *nonlinear sequential* cell. The 2017-era diagnosis — recurrence cannot be parallelized, so Transformers win — turns out to be true only of nonlinear recurrences. A linear recurrence $h_t = A h_{t-1} + B x_t$ composes associatively: a parallel scan computes all its prefix states in $O(\log L)$ depth, and Martin and Cundy (2018) showed already that such nets train over million-step dependencies. Once the sequential bottleneck is gone, the constant-size state becomes a pure asset — the thing attention still lacks.
+
+What remained was to give the linear cell the *selectivity* that raw linearity lacks — the ability to decide, from the content of the token, what to write and what to keep. The revival took three routes. RWKV arms the linear-attention average with a learnable exponential decay per channel, turning "uniform mixing over the past" into "recency-weighted memory with trainable timescales". xLSTM re-engineers the original LSTM cell itself, replacing saturated sigmoid gates with exponential ones and upgrading the scalar cell state to a parallelizable matrix memory. And the analysis route — Orvieto et al.'s LRU (2023), building on signal-propagation theory — showed that carefully parameterized, properly initialized diagonal linear recurrences (no HiPPO, no continuous-time story needed) recover deep-SSM performance, proving the two branches of the beyond-Transformer group are kin: Gupta, Mehta and Berant's diagonal linear RNNs and the SSMs compute equivalent functions.
+
+The family's shared signature: **linear state update + multiplicative, input-computed gates + dual training/inference forms** (a parallel or chunked form for training, a constant-state recurrence for decoding).
+
+## In context
+
+This group *follows* the classic @recurrent-networks lineage — it is the RNN rebuilt with linear algebra and modern gating — and sits beside @state-space-models inside @beyond-the-transformer as the two routes to the same linear-recurrence substrate (the @linear-attention page, on the efficient-attention side, is the exact mathematical meeting point: linear attention, decay-armed, *is* a linear recurrent cell). Its members feed @hybrid-architectures, and their shared ceiling is the one Merrill et al. bounded at the parent node: fixed-size states cannot do exact retrieval — which is precisely the weakness the hybrids patch with attention. The children are the two defining architectures: @rwkv and @xlstm.
+
+## Further reading
+
+The group's library in `_literature/` holds the revival's anchors: Martin and Cundy (2018), the first parallel-scan training of linear recurrences; Orvieto et al.'s *Resurrecting Recurrent Neural Networks for Long Sequences* (2023), the LRU paper that showed signal-propagation design alone recovers SSM performance; and Gupta, Mehta and Berant's diagonal-linear-RNN analysis (2022) that established the equivalence of the two branches. RWKV's and xLSTM's own papers live in their respective nodes' folders.

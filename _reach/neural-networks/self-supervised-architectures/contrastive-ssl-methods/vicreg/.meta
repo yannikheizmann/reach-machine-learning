@@ -1,0 +1,59 @@
+---
+id: vicreg
+---
+# VICReg
+
+## What it is
+
+VICReg ("Variance-Invariance-Covariance Regularization", Bardes, Ponce, and LeCun, ICLR 2022) is the self-supervised architecture that made collapse prevention **explicit**. It keeps the joint-embedding chassis — two augmented views, two encoders, agreement loss — and adds two regularizers written directly on each branch's batch of embeddings: a **variance** term (a hinge that keeps the spread of every embedding dimension above a threshold) and a **covariance** term (which decorrelates dimension pairs). No negatives, no predictor, no stop-gradient, no momentum update, no shared weights required, not even any embedding normalization: every device the field had used to fend off collapse is replaced by two terms with clear statistics. VICReg's variance term also turned out to be a general-purpose stabilizer: dropped into other methods, it prevents their collapses too.
+
+## The idea
+
+The question VICReg set out to answer was BYOL's mystery in engineering form: *what, exactly, keeps a joint-embedding architecture from collapsing, and can we just write that down in the loss?* The answer is a decomposition of "collapse" into two distinct failure modes. **Dimensional collapse**: every embedding dimension goes (near-)constant across samples — the network outputs the same vector for everything. **Informational collapse**: the dimensions vary but all carry the same information, so the embedding is effectively one-dimensional in disguise. VICReg names a term for each: the variance hinge forbids the first (every dimension must keep a standard deviation of at least 1 across the batch), and the covariance penalty forbids the second (off-diagonal covariances of the *centered* embeddings are pushed to zero). On top of both sits the ordinary **invariance** term: mean-squared distance between the two views' embeddings. Hence the acronym.
+
+Two design choices distinguish it from Barlow Twins, its sibling. First, VICReg computes variance and covariance on *each branch separately*, rather than on the cross-correlation between branches — so the branches need not share weights, and the method applies to heterogeneous encoders. Second, because it uses raw (unnormalized) mean-square agreement instead of correlation, the scale of the embeddings is no longer protected implicitly; the variance hinge supplies that protection explicitly. Both choices trade a little elegance for robustness and interpretability, and the two methods perform comparably in practice.
+
+## Formally
+
+Let $v = t(x)$, $v' = t'(x)$ be two augmented views of an unlabeled image $x$ (the dataset is unlabeled), for each of $B$ images per batch. The two branches may use different encoders; embeddings are stacked into unnormalized matrices $Z, Z' \in \mathbb{R}^{B \times d}$. The VICReg loss is the weighted sum of three terms,
+
+$$
+\mathcal{L}(\theta)
+\;=\;
+\lambda\, s(Z, Z')
+\;+\;
+\mu\big(v(Z) + v(Z')\big)
+\;+\;
+\nu\big(c(Z) + c(Z')\big),
+\qquad
+\lambda = \mu = 25,\;\; \nu = 1,
+$$
+
+with:
+
+- **Invariance** — plain mean squared distance between paired embeddings, with *no* $\ell_2$ normalization:
+$$
+s(Z, Z') \;=\; \frac{1}{B}\sum_{b=1}^{B} \big\lVert z_b - z'_b \big\rVert_2^2 .
+$$
+
+- **Variance** — a hinge on the per-dimension standard deviation, computed over the batch independently for each embedding column $j$ (with a small constant $\epsilon$ for differentiability):
+$$
+v(Z) \;=\; \frac{1}{d}\sum_{j=1}^{d} \max\!\Big(0,\; 1 - \sqrt{\operatorname{Var}(z_{\cdot,j}) + \epsilon}\Big).
+$$
+The term is zero while a dimension's batch-standard deviation is $\ge 1$ and grows quadratically as it shrinks — collapse of any single dimension is *impossible at a minimizer*, because a constant column has standard deviation 0 and pays a penalty of exactly 1 (times $\mu$). This is the hinge structure the assignment's phrasing "the hinge variance term" refers to: penalize only the violation, never reward excess spread.
+
+- **Covariance** — the sum of squared off-diagonal entries of the batch covariance matrix $C(Z) = \frac{1}{B-1} Z_c^\top Z_c$, where $Z_c$ is $Z$ with column means subtracted:
+$$
+c(Z) \;=\; \frac{1}{d}\sum_{i \neq j} \big[C(Z)\big]_{ij}^2 .
+$$
+This is Barlow Twins' redundancy-reduction term, transplanted from the cross-correlation between branches to the auto-covariance of each branch, making the branches independent of one another.
+
+The three-term split also gives VICReg a clean information-theoretic reading (developed by Shwartz-Ziv et al., NeurIPS 2023): under an input-stochasticity assumption, the sum of the embedding's entropy-like terms $\log|\Sigma|$ (large when variances are maintained and covariances are small) plus the invariance term behaves as a mutual-information lower bound between the two views — the same "capture what survives the augmentations" quantity InfoNCE bounds, reached without negatives. Practically, the variance term is portable: added to BYOL or SimSiam in configurations where they collapse, it restores stable training, which is strong evidence that all the implicit anti-collapse devices across the family are doing variance maintenance of one kind or another.
+
+## In context
+
+VICReg completes the negative-free wing of *Contrastive SSL* and descends directly from *Barlow Twins* — same statistics, reorganized per-branch, with the missing scale term supplied by the variance hinge. It also inherits from the whitening-based self-supervision of Ermolov et al. (2021), which enforced unit-covariance embeddings through an explicit whitening operator; VICReg reaches the same decorrelated, full-rank embedding geometry without computing a whitening transform. Its follow-up VICRegL (Bardes, Ponce, and LeCun, 2022) applies the same criterion to *local* feature-map vectors (matched across views by pixel location or embedding proximity), showing the loss scales beyond global vectors to dense features for detection and segmentation. Within the family's storyline, VICReg is the point where "how do we prevent collapse?" stopped being answered by a mechanism (negatives, asymmetry) and started being answered by a *written-down term* — and it feeds directly into the JEPA line: LeCun's 2022 position paper (filed with I-JEPA) cites VICReg-style regularization as the principled collapse-prevention device for joint-embedding predictive architectures.
+
+## Further reading
+
+The defining paper (Bardes et al., 2022) is filed with the *Contrastive Self-Supervision* library in the Learning Paradigms branch, and the whitening precursor (Ermolov et al., 2021) with the *Barlow Twins* library here; `_literature/` for this node carries the local-features extension VICRegL (Bardes et al., 2022), the information-theoretic analysis (Shwartz-Ziv et al., 2023), and the spectral unification of Balestriero and LeCun (2022), which reads VICReg's criterion as a local spectral embedding method.

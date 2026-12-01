@@ -1,0 +1,94 @@
+---
+id: few-shot-learning
+---
+# Few-Shot Learning
+
+## What it is
+
+Few-shot learning is the problem of **recognizing something brand-new from a handful of examples**: typically $K$ = 1 or $K$ = 5 labeled examples per class, for classes that never appeared during training (the "one-shot" vocabulary goes back to Fei-Fei and colleagues' 2006 object-category work, this node's library). The standard protocol is called **N-way K-shot**: $N$ novel classes, $K$ labeled examples of each — a *support* set you may learn from — and then new *query* examples of the same classes you are scored on. The contrast class is ordinary supervised learning, where a deep network may consume hundreds or thousands of labeled images per class; the question of few-shot learning is where the missing information can possibly come from.
+
+## The idea
+
+**Why the naive approach fails.** A classifier trained on five examples cannot tell whether the five images of a "jaguar" show the animal or the car brand or the particular lighting; there is simply not enough signal in the task's own data. The information must come from *outside* the task — from **prior knowledge** — and every few-shot method is a claim about what kind of prior knowledge helps and how it is applied. That reframing is the lasting insight of the field, and it is the few-shot instance of the meta-learning view of this branch: tasks are drawn from a task distribution, and the learner is shaped by that distribution so that new tasks need only a few examples.
+
+**Two routes to bring in the prior.** The modern answer has two broad shapes:
+
+- **The episodic route (meta-learning).** Train the way you will be tested: on many small synthetic tasks (episodes) built from classes with abundant data, each with a support and a query set, optimizing performance *after adaptation to the support*. The model learns how to learn from few examples. This gave rise to the classic methods — prototypical networks, MAML — whose full mathematics this node develops below.
+- **The transfer route (the baseline).** Pretrain a representation on related classes with abundant labels, then fit something light on top of the support set — a linear classifier, a nearest-class-mean, a brief fine-tune. This is ordinary transfer learning, and a well-documented surprise is how strong it is: careful comparisons (Chen et al., 2019, this node's library) found a simple pretrain-then-adapt baseline competitive with — and under domain shift better than — the episodic meta-learners, especially as backbones got deeper. The field's center of gravity has accordingly moved toward *strong pretraining + light adaptation*, with episodic meta-learning remaining the cleanest formal statement of the problem and the design vocabulary (episodes, support/query, N-way K-shot) surviving in everything from benchmark suites to language-model prompting.
+
+## Formally
+
+**The setting.** Let there be *base* classes with abundant labeled data, and *novel* classes never seen in training. An episode is assembled as follows: pick $N$ novel classes; from each, draw $K$ labeled examples to form the **support set** $S = \{(x_i, y_i)\}_{i=1}^{NK}$ and further examples to form the **query set** $Q$. Write $\tau \sim p(\mathcal T)$ for the random choice of episode (its classes and examples), $S_\tau$ and $Q_\tau$ for its two parts.
+
+**The episodic meta-objective.** Let $u_\theta$ be an **adaptation operator**: a mechanism, with meta-parameters $\theta$, that maps a support set to a task-specific classifier. The meta-objective optimizes query performance *after* adaptation:
+
+$$
+\min_{\theta}\;\; \mathbb{E}_{\tau \sim p(\mathcal T)}
+\left[\; \frac{1}{|Q_\tau|} \sum_{(x, y) \in Q_\tau}
+\ell\bigl(\, f_{\theta'}(x),\, y \,\bigr) \right],
+\qquad \theta' = u_\theta(S_\tau),
+$$
+
+where $\hat{y} = f_{\theta'}(x)$ is the adapted model's prediction and $\ell$ is a classification loss (cross-entropy). Training on this objective — sampling fresh episodes each iteration — is **episodic training**: the gradient updates $\theta$ through the adaptation step $u_\theta$, so the meta-parameters are optimized *for the performance they produce after adaptation*, not for the support loss itself. The three meta-learning families of the parent node are three choices of $u_\theta$.
+
+**Metric-based: prototypical networks.** Snell and colleagues (2017; filed in the family library) take $u_\theta$ to be "compute class means in a learned embedding." The embedder $f_\theta$ maps each input to a vector. Each class $n$ (of the $N$ episode classes, with support subset $S_n$) becomes a **prototype**, the mean of its embedded support examples:
+
+$$
+c_n \;=\; \frac{1}{K} \sum_{(x_i,\, y_i) \in S_n} f_\theta(x_i).
+$$
+
+Classification is a softmax over *negative squared Euclidean distances* to the prototypes:
+
+$$
+p_\theta(y = n \mid x)
+\;=\;
+\frac{\exp\!\bigl(-\lVert f_\theta(x) - c_n \rVert_2^2\bigr)}
+     {\sum_{n'=1}^{N} \exp\!\bigl(-\lVert f_\theta(x) - c_{n'} \rVert_2^2\bigr)},
+$$
+
+and the episode loss is the negative log-likelihood on the query set, $\mathcal{L}_\tau(\theta) = -\frac{1}{|Q_\tau|} \sum_{(x,y) \in Q_\tau} \log p_\theta(y \mid x)$. Two features of this objective carry the meta-learning. First, the prototypes sit *inside* the loss: the gradient flows through $c_n$ back into the support examples, so $f_\theta$ is trained to make class means of few examples maximally discriminative — exactly the property a good few-shot embedding needs. Second, the classifier has a clean statistical reading: with squared Euclidean distance it is the MAP classifier for class-conditioned Gaussians with shared isotropic covariance (a nearest-class-mean classifier, linear in embedding space), so with $K = 1$ it degenerates to nearest-neighbor classification, and as $K$ grows the estimate of each class center improves — the few-shot curve is literally a variance-reduction story.
+
+**Optimization-based: MAML's bi-level objective.** Finn and colleagues (2017; filed in the family library) take $u_\theta$ to be "a few gradient steps." Each task thus involves *two nested optimizations*:
+
+- **Inner loop (adaptation).** Starting from the meta-parameters $\theta$, take $J$ small steps of gradient descent on the *support* loss $\mathcal{L}^{\mathrm{sup}}_\tau$:
+
+$$
+\theta_\tau^{(j+1)} \;=\; \theta_\tau^{(j)} - \alpha\, \nabla_\theta \mathcal{L}^{\mathrm{sup}}_\tau\bigl(\theta_\tau^{(j)}\bigr),
+\qquad \theta_\tau^{(0)} = \theta,
+$$
+
+with inner learning rate $\alpha$ and $J$ small (often 1–5). Write $\theta_\tau^{(J)}$ for the adapted parameters.
+
+- **Outer loop (meta-learning).** Choose $\theta$ to minimize the *query* loss *evaluated at the adapted parameters*, summed or averaged over tasks:
+
+$$
+\min_{\theta}\;\; \mathcal{L}(\theta) \;=\; \mathbb{E}_{\tau \sim p(\mathcal T)}
+\left[\; \mathcal{L}^{\mathrm{query}}_\tau\bigl(\theta_\tau^{(J)}\bigr) \right].
+$$
+
+The two levels justify the name *bi-level*: the inner loop solves each task from the current outer-level point; the outer loop then moves the starting point so that inner loops land well.
+
+**The meta-gradient.** The outer objective depends on $\theta$ *through* the inner update — $\theta_\tau^{(J)}$ is a function of $\theta$. For the one-step case ($J=1$, write $\theta' = \theta_\tau^{(1)}$), the chain rule through the inner update gives
+
+$$
+\nabla_\theta\, \mathcal{L}^{\mathrm{query}}_\tau(\theta')
+\;=\;
+\Bigl(\, I \;-\; \alpha\, \nabla_\theta^2 \mathcal{L}^{\mathrm{sup}}_\tau(\theta) \Bigr)\,
+\nabla_{\theta'} \mathcal{L}^{\mathrm{query}}_\tau(\theta'),
+$$
+
+a **second-order** expression: the Hessian $\nabla_\theta^2 \mathcal{L}^{\mathrm{sup}}_\tau(\theta)$ appears because $\theta'$ was reached by descending from $\theta$. This is MAML's price — computing the meta-gradient exactly requires differentiating through the inner-loop optimization. The **first-order approximations** drop the Hessian term and keep only $\nabla_{\theta'} \mathcal{L}^{\mathrm{query}}_\tau(\theta')$ (first-order MAML), or replace the whole expression by the *weight change* of the inner loop: Reptile (Nichol et al., 2018, this node's library) repeatedly adapts on a single sampled task and then nudges the initialization toward the adapted weights, $\theta \leftarrow \theta + \beta\,(\theta_\tau^{(J)} - \theta)$ — and matches full MAML on the standard benchmarks. What MAML learns is best read as a **learned initialization**: a point in parameter space close (in loss-landscape terms) to the solution of every task in the family, so that a new task is only a step away. It is transfer learning with the starting point itself as the learned object.
+
+**The transfer baseline, formally.** The non-episodic route is: pretrain $f_\theta$ on the base classes with ordinary cross-entropy; then, given the support set, fit a lightweight head — logistic regression on $f_\theta(x)$, or the nearest-class-mean rule (which *is* a prototypical network with a frozen backbone). The baseline studies found this matches or beats episodic training when the backbone is strong, with the caveat that episodic meta-learning tends to hold up better when episodes come from the *same* distribution, and the transfer baseline under *domain shift*.
+
+## In context
+
+This node is the branch's quantitative core: the task-distribution formalism and the episodic machinery live here, and the parent (*Meta-Learning*) supplies the concept's family taxonomy and history. The sibling **Zero-Shot Learning** is the same example-efficiency question pushed to $K = 0$, where support examples are replaced entirely by side information.
+
+The outward connections are dense. The metric-based family **reuses** *Metric Learning* — a prototypical network is a metric learner trained on episodes, and its sibling topics (siamese networks, contrastive losses) are the same machinery under other names. The baseline route **reuses** *Transfer Learning* wholesale, and the baseline critique sharpened the border between the two. The setting's landmark datasets trace its history: Omniglot (from Lake and colleagues' Bayesian program induction work, this node's library — the pre-neural probabilistic answer to one-shot classification) and miniImageNet (introduced with matching networks, this node's parent's library). The relation-based extension of the metric family (Sung et al., 2018, this node's library) learned the comparison rule itself instead of fixing a distance.
+
+The most consequential modern connection runs to the *foundation-models* branch. GPT-3's "Language Models are Few-Shot Learners" (Brown et al., 2020, filed in the foundation-models library) imported this node's vocabulary wholesale — few-shot now meant *examples in the prompt*, with no weight update at all: in-context learning (@in-context-learning-fm; @zero-and-few-shot-prompting). In the taxonomy of the parent node, that is the model-based family arrived at scale: the support set is absorbed into the model's activations, exactly the mechanism Santoro and colleagues' memory networks pioneered. Few-shot learning is thereby the paradigm's benchmark setting on both sides of that divide — measure adaptation *through* weight updates or *around* them.
+
+## Further reading
+
+The defining works live in `_literature/` here and at the family level. Here: Fei-Fei and colleagues' one-shot object-category learning (the setting's origin and its Bayesian analysis), Lake and colleagues' probabilistic program induction (the Omniglot lineage and the cognitive-science pole of the field), Wang and colleagues' survey (the standard map of the three problem families — data, model, algorithm), Sung and colleagues' relation networks (the learned-metric turn), and Chen and colleagues' *A Closer Look at Few-Shot Classification* (the baseline critique that realigned the field). MAML and prototypical networks are filed in the learning-paradigms family library.

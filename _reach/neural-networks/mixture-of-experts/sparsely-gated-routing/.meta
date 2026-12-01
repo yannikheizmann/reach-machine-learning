@@ -1,0 +1,60 @@
+---
+id: sparsely-gated-routing
+---
+# Sparsely-Gated Routing
+
+## What it is
+
+Sparsely-gated routing is the learned dispatch mechanism at the heart of every modern mixture-of-experts (MoE) model: a tiny network — the *router* — scores every input and selects the few *experts* (parameter groups) that will process it, so that the model's total knowledge is enormous while the compute per input stays small. "Sparse" refers to the gate: instead of blending *all* experts' outputs as the classic 1991 formulation did, the gate is (almost all) zeros, and only the top few experts run. Everything that makes this work — the noisy top-$k$ selection, the reweighting of the selected experts, the auxiliary losses that keep the load balanced, and the capacity limits that make routing fit finite hardware — is the subject of this node.
+
+## The idea
+
+The classic mixture of experts, as introduced by Jacobs, Jordan, Nowlan, and Hinton in 1991, was a *dense* mixture: a gating network produced a weight for every expert, and the output was the weighted sum of all experts' outputs. Every expert ran on every input; the gate merely decided how much each one's opinion counted. This learned division of labor — each expert gravitating toward the region of input space where the gate favored it — was the point, and the gate/expert pair was later given a clean probabilistic reading (a conditional mixture model, trainable by the EM algorithm in the hierarchical version of Jordan and Jacobs).
+
+The sparsely-gated version of Shazeer et al. (2017) keeps the committee-of-specialists picture but changes the economics: for each input, the gate computes a score for every expert and *keeps only the top $k$* (typically $k \in \{1, 2, \dots, 8\}$ of $N$ up to thousands of experts), discarding the rest. Only the surviving experts compute; their outputs are combined with weights renormalized over the survivors. Now the per-input cost is $k$ experts, not $N$ — so $N$, the model's knowledge capacity, can be scaled independently of $k$, the compute budget.
+
+Two problems shape everything else in this node:
+
+**Load balance.** A learned router is free to misbehave: early in training, one expert may happen to be slightly better, so the router sends it more tokens, so it improves faster, so it wins more still — a positive feedback loop (*routing collapse*) in which a few experts receive everything and the rest never train. Worse, once experts sit on separate devices, a popular expert becomes a throughput bottleneck. The fixes: inject noise into the router scores so the winners are not always the same (*the noisy top-$k$ trick*), and add small auxiliary losses that penalize imbalance — Shazeer et al.'s *importance* and *load* losses, Switch's *z-loss*.
+
+**Fixed capacity.** Hardware wants static tensor shapes. A router that sends an arbitrary number of tokens to each expert forces the system to allocate a *capacity* per expert: a fixed number of token slots, set by a *capacity factor* above the perfectly balanced load. Tokens beyond an expert's capacity are *dropped* — passed through the layer's residual path unprocessed. The capacity factor is a direct quality–efficiency dial: too low, and many tokens are dropped; too high, and memory and padding waste compute.
+
+The router designs that followed are variations on who does the choosing and how strictly balance is enforced: **BASE layers** cast token-to-expert assignment as a linear assignment problem solved optimally per batch (perfect balance, no auxiliary loss); **hash layers** throw the router away entirely and route by a fixed random hash of the token (surprisingly competitive); **expert-choice routing** inverts the roles and lets each expert pick its top tokens (exact capacity, no losses, but awkward for causal decoding); **Soft MoE** finally gives up the hard choice, sending every expert a learned weighted blend of all tokens — fully differentiable, nothing dropped, at the price of routing information across the whole sequence.
+
+## Formally
+
+**The classic dense mixture.** Let $x$ be an input and let there be $N$ experts $E_1, \dots, E_N$, each a feed-forward network, say $E_i(x) = W_2^{(i)} \varphi\!\big(W_1^{(i)} x + b_1^{(i)}\big) + b_2^{(i)}$ with pointwise nonlinearity $\varphi$. A gating network computes scores $z = W_g x$ (a pre-activation; $W_g$ the gate's weight matrix) and turns them into convex weights, and the 1991 mixture output is the full weighted sum:
+$$\mathrm{MoE}(x) \;=\; \sum_{i=1}^{N} G_i(x)\, E_i(x), \qquad G(x) = \mathrm{softmax}(z).$$
+All $N$ experts evaluate on every $x$; the gate only reweights. (This is a conditional-mixture model in the sense of the classical mixture-density literature — the group node records the kinship.)
+
+**The sparsely-gated top-$k$ router.** Shazeer et al. keep only the largest $k$ gate scores. To keep exploration alive, noise is added to each score first — the **noisy top-$k$ trick**. With router weights $W_g$ and noise weights $W_\sigma$, define noisy scores
+$$H(x, i) \;=\; (x W_g)_i \;+\; \varepsilon_i \cdot \mathrm{softmax}\!\big((x W_\sigma)_i\big), \qquad \varepsilon_i \sim \mathcal{N}(0, 1),$$
+so the *relative* noise scale per expert is itself learned. A keep function $\mathrm{KeepTopK}(v, k)$ sets every component of $v$ except the $k$ largest to $-\infty$, and the gate weights are the **softmax reweighting** over the survivors:
+$$G_\sigma(x) \;=\; \mathrm{softmax}\big(\mathrm{KeepTopK}(H(x), k)\big), \qquad y \;=\; \sum_{i=1}^{N} G_{\sigma,i}(x)\, E_i(x).$$
+Because the discarded components are $-\infty$ before the softmax, the surviving weights sum to one and the gradient flows (in exact arithmetic) only through the selected experts — the unselected receive none, which is the source of both the efficiency and the imbalance pathology.
+
+**Auxiliary losses of Shazeer et al.** For a batch $X$, the *importance* of expert $i$ is the total gate mass it receives, $I_i = \sum_{x \in X} G_{\sigma,i}(x)$; an importance loss penalizes the batch's coefficient of variation,
+$$\mathcal{L}_{\mathrm{importance}} \;=\; w_{\mathrm{importance}} \cdot \mathrm{CV}(I)^2, \qquad \mathrm{CV}(I) = \frac{\mathrm{std}(I_1, \dots, I_N)}{\mathrm{mean}(I_1, \dots, I_N)}.$$
+Importance can be perfectly uniform while load is not: one expert may hold large softmax weight on few tokens. So a second, *load* loss targets the expected number of tokens routed to each expert. Writing $P(x, i)$ for the smooth probability that expert $i$'s noisy score stays in the top $k$ — a Gaussian tail probability computed from the noise distribution — the load of expert $i$ is $L_i = \sum_{x \in X} P(x, i)$, and
+$$\mathcal{L}_{\mathrm{load}} \;=\; w_{\mathrm{load}} \cdot \mathrm{CV}(L)^2.$$
+Both are minimized (zero) exactly when every expert receives an equal share, and both act as tiny regularizers added to the main objective $\mathcal{L}(\theta)$, with hand-tuned weights (small enough not to distort learning, large enough to prevent collapse).
+
+**The router z-loss.** A separate pathology is *scale*, not balance: because the softmax is invariant to shifting all logits, the router's logits can drift to enormous magnitudes — routing decisions barely change while the exp grows — until finite-precision arithmetic (bfloat16) overflows and training diverges. Switch's fix is a penalty on the log-sum-exp of the router logits per token $t$:
+$$\mathcal{L}_z \;=\; \frac{1}{T} \sum_{t=1}^{T} \Big( \log \sum_{j=1}^{N} e^{z_j^{(t)}} \Big)^2,$$
+which pulls the logits toward zero without preferring any expert; combined with running the router in float32, it removed the loss divergences previously seen in large sparse runs. The ST-MoE study traced the divergences to such multiplicative interactions and router logit growth, and cemented this recipe.
+
+**Capacity factors and token dropping.** Let $T$ be the number of tokens in the batch and $N$ the expert count. The *expert capacity* reserves slots per expert:
+$$C \;=\; \left\lceil \frac{T}{N} \cdot c_f \right\rceil,$$
+with the **capacity factor** $c_f$ (typically $1.0$–$1.25$). Tokens assigned to an expert beyond its $C$ slots are *dropped*: they skip the expert computation and the layer output for them is just the residual connection (the input passed through). Balance losses keep the true loads near $T/N$ so that a modest $c_f$ suffices; at evaluation time $c_f$ can be raised (more memory, fewer drops) or lowered (less memory, more drops) without retraining — one of the practical dials of sparse serving.
+
+**Variants.** *BASE layers* (Lewis et al.): compute scores $S = (x W_g)_i$ for all token–expert pairs and solve the balanced linear assignment problem — each expert receives exactly $T/N$ tokens, each token exactly one expert (plus a learned scalar mixing the expert output into the residual), by an auction algorithm; no auxiliary losses, no capacity factor needed for balance. *Hash layers* (Roller et al.): route token $t$ to expert $h(\mathrm{id}(t)) \bmod N$ by a fixed random hash — no router parameters, no losses, and yet competitive with learned routing, a sobering result about how much of MoE's gain is *added parameters* rather than clever selection. *Expert choice* (Zhou et al.): transpose the assignment — each expert takes its top-$C$ tokens under the score matrix, guaranteeing exact capacity and near-uniform load by construction; the caveat is that a token's assignment depends on the other tokens in the sequence, which is natural for encoders but leaks future information in autoregressive decoding. *Soft MoE* (Puigcerver et al.): assign each expert $m$ *slots*, each slot a learned convex combination of all tokens, $X_i^{(s)} = \sum_j S_{i,j}^{(s)} x_j$, and return weighted combinations of expert outputs — fully differentiable, no token dropping, no balance losses, no routing instability, at the cost of full-sequence mixing.
+
+**Why experts specialize at all.** The router weights and the experts are trained jointly by gradient descent on the ordinary objective $\mathcal{L}(\theta)$: the gate's choice of who handles which tokens, together with the top-$k$ sparsity, partitions the data, and each expert's parameters are fitted only to its partition. Chen et al. gave the first formal model of this: on data with cluster structure that provably defeats a single expert, a top-$k$ MoE learns it, with the router provably acquiring the cluster-center features and the experts dividing the hard problem into simpler sub-problems.
+
+## In context
+
+This node is the mechanism child of the Mixture-of-Experts group: Switch Transformer is its direct simplification (top-1, z-loss, industrial scale) and DeepSeekMoE its refinement (what the experts should be, and how to balance them without auxiliary losses). The gate is a softmax over router logits, so the node reuses the softmax machinery; the scaling laws branch studies what happens when this kind of conditional computation is scaled, and the unified scaling laws of Clark et al. — showing that routed models follow their own, steeper base-loss-vs-compute curves but that the *routed* bonus partially fades without expert duplication — are the quantitative bridge. The legacy of the 1991 dense mixture and its probabilistic treatment (hierarchical mixtures of experts and the EM algorithm; Bayesian treatments by Waterhouse, MacKay, and Robinson, filed in the probabilistic-ML branch) is the ancestor this mechanism sparsified. The defining papers — GShard, which took the sparsely-gated layer into the transformer at very large scale, BASE, hash layers, expert choice, the ST-MoE stability study, Soft MoE, and the theory paper — live in `_literature/`; Shazeer et al. (2017), the founding paper of the sparsely-gated layer itself, is filed with the neural-networks family library.
+
+## Further reading
+
+The defining works live in `_literature/`.

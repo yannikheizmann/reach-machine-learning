@@ -1,0 +1,66 @@
+---
+id: bellman-equations
+---
+# The Bellman Equations
+
+## What it is
+
+The **Bellman equations** are the central identities of the MDP formalism: the value of a situation equals the reward of the immediate step plus the discounted value of the situation you land in. They come in two pairs — an **expectation** form that evaluates a fixed policy, and an **optimality** form that characterizes the best achievable values — and each is a *fixed-point* equation: the value function appears on both sides, defined in terms of itself. What keeps this circularity from being a fraud is the discount: the Bellman operator shrinks every discrepancy by a factor $\gamma$, so the equations have exactly one solution, and simply iterating the equation finds it. Virtually every algorithm in reinforcement learning — exact or learned — is a scheme for solving, approximating, or sampling one of these equations.
+
+The equations are named for Richard Bellman, who systematized them in 1957; the same fixed-point maneuver first appeared in Lloyd Shapley's 1953 analysis of stochastic games.
+
+## The idea
+
+The trick is divide-and-conquer *in time*. The value of a state is a statement about an unbounded future — infinite payoff stream, intractable as stated. Bellman's decomposition splits that future at the first step: everything that happens after leaving state $s$ is summarized by the value of wherever you land. So "the value here = reward now + discounted value there." But the right-hand side mentions values again — the definition eats its own tail. The equation is circular.
+
+Circularity is harmless here, for one reason: each trip around the loop is multiplied by $\gamma < 1$. Write the value in terms of the value in terms of the value, unroll forever, and the self-reference dissolves into a convergent geometric series — the infinite future becomes a finite computation, one step at a time. In operator language (below): the "one-step lookahead" map is a **contraction**, and a contraction on a complete space has exactly one fixed point which iteration reaches — the Banach fixed-point theorem. Existence, uniqueness, and an algorithm, all in one stroke; this is why the discount factor is not a mere accounting device but the load-bearing wall of the theory.
+
+The picture to keep is the **backup**: values flow backward along transitions, from successor states into their predecessors. Expectation backups average over what a fixed policy does (evaluation); maximization backups take the best action's value (optimization). The dynamic-programming algorithms are exact iterations of these backups; the learning algorithms of the rest of the field are the same iterations with the model's probabilities replaced by samples of experience.
+
+## Formally
+
+Fix a finite MDP $(\mathcal{S}, \mathcal{A}, P, R, \gamma)$ with transition kernel $P(s' \mid s, a)$ and one-step reward $r(s, a, s')$ (notation of the parent group), and a stochastic stationary policy $\pi(a \mid s)$.
+
+**The expectation equations** (evaluation of a given $\pi$):
+
+$$v_\pi(s) \;=\; \sum_{a} \pi(a \mid s) \sum_{s'} P(s' \mid s, a)\,\Big[\, r(s, a, s') + \gamma\, v_\pi(s') \,\Big],$$
+
+$$q_\pi(s, a) \;=\; \sum_{s'} P(s' \mid s, a)\,\Big[\, r(s, a, s') + \gamma \sum_{a'} \pi(a' \mid s')\, q_\pi(s', a') \,\Big].$$
+
+**The optimality equations** (characterization of $v_*$, $q_*$):
+
+$$v_*(s) \;=\; \max_{a}\; \sum_{s'} P(s' \mid s, a)\,\Big[\, r(s, a, s') + \gamma\, v_*(s') \,\Big],$$
+
+$$q_*(s, a) \;=\; \sum_{s'} P(s' \mid s, a)\,\Big[\, r(s, a, s') + \gamma \max_{a'} q_*(s', a') \,\Big].$$
+
+Each equation says exactly what the prose said: the value of now is the expected one-step reward plus $\gamma$ times the value of next — with "expected" meaning *averaged over the policy* in the first pair, and *maximized over the action* in the second.
+
+**The operator form.** Let $V$ be the space of all real functions on $\mathcal{S}$ with the sup norm $\lVert v \rVert_\infty = \max_s |v(s)|$. Define the **Bellman operators**
+
+$$(T^\pi v)(s) \;=\; \sum_{a} \pi(a \mid s) \sum_{s'} P(s' \mid s, a)\,\Big[\, r(s, a, s') + \gamma\, v(s') \,\Big],$$
+
+$$(T^* v)(s) \;=\; \max_{a}\; \sum_{s'} P(s' \mid s, a)\,\Big[\, r(s, a, s') + \gamma\, v(s') \,\Big].$$
+
+The four equations above now read $v_\pi = T^\pi v_\pi$, $q_\pi = T^\pi q_\pi$ (acting on $q$-space), $v_* = T^* v_*$, $q_* = T^* q_*$: the value functions are **fixed points** of their operators.
+
+**Why the fixed points exist and iteration finds them.** Both operators are $\gamma$-**contractions**: for any two candidate value functions $v, w$,
+
+$$\lVert T^\pi v - T^\pi w \rVert_\infty \;\le\; \gamma\, \lVert v - w \rVert_\infty,
+\qquad
+\lVert T^* v - T^* w \rVert_\infty \;\le\; \gamma\, \lVert v - w \rVert_\infty.$$
+
+Two elementary facts do the work: an average cannot amplify sup-norm distances ($|\sum_i c_i x_i| \le \max_i |x_i|$ when the $c_i$ are probabilities), and neither can a maximum ($|\max_a f(a) - \max_a g(a)| \le \max_a |f(a) - g(a)|$); the factor $\gamma < 1$ then shrinks whatever survives. This is the substance of Blackwell's 1965 analysis of discounted dynamic programming, and Denardo's 1967 paper generalized the contraction viewpoint into the very foundations of dynamic programming. Now invoke the **Banach fixed-point theorem**: $V$ with the sup norm is a complete metric space, and a contraction on a complete space has a *unique* fixed point, reached from *any* starting point by iteration, with a geometric error bound
+
+$$\lVert T^n v - v_{\text{fixed}} \rVert_\infty \;\le\; \frac{\gamma^n}{1 - \gamma}\, \lVert T v - v \rVert_\infty.$$
+
+So each Bellman equation pins down exactly one value function, and repeated backup is a provably convergent solver. The argument fails at $\gamma = 1$: with no shrinking factor, undiscounted infinite-horizon problems need separate treatment (episodic termination, transient chains, or average-reward criteria) — a reminder that the discount is doing real mathematical work, not just bookkeeping.
+
+**What solving them means.** Iterating $T^*$ from any initialization is **value iteration**; alternating an exact solve of $v_\pi = T^\pi v_\pi$ (evaluation) with a greedy-improvement step is **policy iteration** — both are exact algorithms for a fully known model, and they head the dynamic-programming group of this branch. The connection to learning is the same equations with expectations sampled instead of enumerated: a sampled expectation backup of $T^\pi$ is the temporal-difference update, and a sampled maximization backup of $T^*$ is Q-learning — the entire model-free half of the field is these fixed-point equations estimated from data. Combining the backups with function approximation and off-policy sampling, however, can break the contraction guarantee — the instability catalogued by the deadly triad node of the function-approximation branch.
+
+## In context
+
+Inside this group, the equations are the calculus that binds the other two children: the *policies* define what is averaged in the expectation operator, the *value functions* are the fixed points both equations characterize, and the greedy-policy link of the value-functions node is the optimality equation read as an action rule. The declared edges record the flow to the solvers: the dynamic-programming group is the exact computational content of these equations, with value iteration and policy iteration the two classical solvers — one per fixed point. The lineage runs older than Bellman: Shapley's 1953 stochastic games introduced exactly this style of contraction operator for two-player settings, a lineage continued by the multi-agent branch. The computational limits are the mirror image of the theory's tidiness: with the model in hand, solving the equations costs polynomially in $|\mathcal{S}|\,|\mathcal{A}|$ per sweep — but the state count itself is exponential in any compact description of the world (the "curse of dimensionality," explained in the dynamic-programming group), which is precisely why the sampled and approximated versions of these equations carry the rest of the field.
+
+## Further reading
+
+This node's `_literature/` files two works that established the equation itself as a mathematical object: Bellman's 1954 *The theory of dynamic programming* (the first published exposition of the functional-equation view — the Bellman equations avant la lettre), and Denardo's *Contraction Mappings in the Theory Underlying Dynamic Programming* (the general fixed-point theory). The two supporting landmarks — Shapley's *Stochastic Games*, where the operator first appeared, and Blackwell's *Discounted Dynamic Programming*, the contraction analysis — live in the sibling value-iteration node's library; Bellman's *Dynamic Programming* book is in the dynamic-programming group's library, with the textbook treatments (Puterman; Bertsekas; Sutton and Barto) distributed as noted there and in the branch library.

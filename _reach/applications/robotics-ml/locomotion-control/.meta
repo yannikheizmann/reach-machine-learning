@@ -1,0 +1,53 @@
+---
+id: locomotion-control
+---
+# Locomotion and Control
+
+## What it is
+
+Making a legged body move through the world — walk, trot, climb, jump — with a *learned* controller in place of a hand-engineered gait. A quadruped or humanoid is an unstable, underactuated mechanical system: its feet touch the ground intermittently, its contact dynamics are discontinuous, and staying upright is a constant control problem. Classical robotics solved this with model-based control (derive the dynamics, plan a gait, stabilize with feedback); the learning turn replaced much of that engineering with a policy trained by trial and error — mostly in simulation — that discovers how to balance and move *from experience*. The results are the most visible success of robot learning: learned controllers now run on commercial quadrupeds and humanoids crossing terrain that classical gaits could not handle, and they are the reference point for everything reinforcement learning claims about the physical world.
+
+## The idea
+
+**Why learning wins here.** Two reasons specific to legs. First, *contact*: every touchdown is a hybrid event — the equations of motion switch structure when a foot strikes or leaves the ground — and the friction parameters at the contact are unknowable at useful precision. A learned policy absorbs the messy statistics of contact instead of committing to wrong friction coefficients. Second, *perception coupling*: hard terrain needs the feet placed on specific footholds, so the controller must consume camera or LiDAR data — decades of hand-crafted perception pipelines, replaced by a network that maps vision and proprioception directly to joint commands.
+
+**The reward-design reality.** There is no natural reward for "walk well." The engineer writes a *shaped* objective: track the commanded velocity, don't fall, keep torques smooth, don't slam the feet, don't exceed current limits. Every term is a design decision, and the optimizer attacks each one's weaknesses — a policy rewarded for speed learns to lurch; a policy punished for joint stress learns to drag a leg. Reward design, not architecture, is where locomotion papers earn their results; the RL family's reward-shaping node owns the general theory, and this node's honest note is that locomotion is its most consequential applied case: the difference between a paper policy and one that ships is usually two seasons of reward-term debugging.
+
+**The two structural tricks.** *Privileged learning*: train in simulation where the ground-truth terrain and dynamics are visible, then distill the all-seeing teacher into a student that sees only what real sensors provide — the answer to partial observability (Lee and colleagues' terrain work made this the standard recipe). *Massive parallelism*: thousands of simulated robots step simultaneously on one GPU, turning weeks of training into minutes (Rudin and colleagues), which is what made iterative reward debugging practical at all. Perception then re-enters through learned belief: Miki and colleagues' quadrupeds fuse proprioception and elevation maps into a latent the policy can trust when the camera is occluded. The same pipeline, scaled and domain-randomized, recently stood a full-size humanoid up and walked it outdoors (Radosavovic and colleagues, 2024, all in this node's library).
+
+## Formally
+
+Reinforcement-learning notation is used, per the field's convention (a stated departure from this encyclopedia's generic letters): states $s_t$, actions $a_t$ (joint position or torque targets), policy $\pi_\theta(a \mid o_t)$ acting on *observations* $o_t$, reward $r_t$, discount $\gamma$.
+
+**1. The objective.** Locomotion is posed as reward maximization in a simulator $M$:
+
+$$
+\max_\theta \; \mathbb{E}_{\tau \sim \pi_\theta, M}\Big[\sum_{t} \gamma^t r(s_t, a_t, s_{t+1})\Big],
+$$
+
+and the design lives in $r$. A representative tracking reward (the Lee-and-colleagues recipe, cited in prose from the sim-to-real robotics library) is a weighted sum:
+
+$$
+r_t \;=\; c_v \, e^{-\|v^{\text{cmd}}_t - \hat{v}_t\|^2} \;+\; c_r \, e^{-\|\omega^{\text{cmd}}_t - \hat{\omega}_t\|^2} \;+\; c_z\, e^{-|z_t - z^{\text{target}}|} \;+\; \mathcal{R}_{\text{terms}},
+$$
+
+where $\hat{v}_t, \hat{\omega}_t$ are measured base linear and angular velocities and $\mathcal{R}_{\text{terms}}$ collects the penalties — joint torque $\sum_i |\tau_i|$, joint acceleration $\sum_i \|\ddot{q}_i\|$, foot slip, action rate $\|a_t - a_{t-1}\|$, contact with body parts that should never touch ground. Each $c_\bullet$ is a tuned knob; the exponential kernels make the gradient non-vanishing at zero error. The reward-shaping discipline applies directly: ad hoc terms can change the optimal policy arbitrarily, and the guarantee (Ng and colleagues 1999, cited in prose from the RL family library) holds only for potential-based terms $r' = r + \gamma \Phi(s') - \Phi(s)$ — which almost none of the locomotion terms are. Locomotion rewards are therefore validated empirically, which is exactly why fast training matters.
+
+**2. Privileged teacher–student distillation.** In simulation the full state $s_t$ (terrain class, friction, contact forces) is available, but the real robot observes only $o_t$ (proprioception, maybe vision). The standard recipe trains two networks:
+
+- a teacher $\pi^{\text{priv}}_\theta(a \mid s_t)$ trained by RL on privileged state — richer signal, easier optimization;
+- a student $\pi^{\text{stud}}_\phi(a \mid o_t)$ trained by *supervised regression* to match it,
+  $\min_\phi \; \mathbb{E}_{t}\big[\mathrm{KL}\big(\pi^{\text{priv}}_\theta(\cdot \mid s_t) \,\big\|\, \pi^{\text{stud}}_\phi(\cdot \mid o_t)\big)\big]$,
+  optionally with an encoder that reconstructs the privileged state from an observation history — a learned belief $\hat{s}_t = g_\psi(o_{t-k:t})$ that restores, from real sensor streams, the information the simulator handed the teacher for free.
+
+**3. Massively parallel training.** With $N$ environments simulated on one GPU ($N \sim 10^3$–$10^4$), the policy gradient at each iteration aggregates over all of them — the batch size of experience becomes $N$ episodes' worth of steps per rollout cycle, collapsing wall-clock training time from days to minutes (rudin-2021-parallel, this node's library). The practical consequence is procedural: reward terms can be tuned in a feedback loop a human actually completes. Domain randomization is applied over the simulator's parameters $\xi \sim p(\xi)$ as in the sim-to-real account (the RL-side node owns the objective).
+
+**4. Perceptive locomotion and belief.** When footholds matter, the observation gains an elevation map $E_t$ of the surroundings, and occlusion, latency and map error become part of the control problem. Miki and colleagues (miki-2022-perceptive, this node's library) train the student to *withhold trust*: the policy learns to move slowly and probe when its belief about terrain quality is uncertain — robustness to perception failure is trained for by randomizing the perception itself, not only the physics.
+
+## In context
+
+This node is the applied half of the reinforcement-learning branch's locomotion story: the RL-side sim-to-real node owns the transfer machinery and the scorecard (both Science Robotics quadruped papers are filed there, cited in prose above), and this node owns the day-to-day craft — reward terms, teacher–student distillation, parallel training rigs, perception-coupled control. The declared `reuses` edges record the three debts: to **reward-shaping** (the theory of what shaped rewards can and cannot preserve — the constraint every equation above flirts with), to **sim-to-real-robotics** (the randomization and transfer pipeline every result here runs), and to **learned-dynamics-models** (the actuator-net trick of Hwangbo and colleagues — modeling torque delays with a learned network instead of physics — is that branch's machinery used inside the simulator). Humanoids complete the story's current chapter: Radosavovic and colleagues' real-world humanoid locomotion (radosavovic-2024-humanoid) shows the same pipeline scaling from four legs to two, where balance is harder and falling is worse. What the field still lacks is generality across terrains *and* tasks without retraining — locomotion policies remain point solutions, and the generalist-policy bet (the vision-language-action sibling) has only begun to absorb them.
+
+## Further reading
+
+The defining works live in `_literature/`: massively parallel training (rudin-2021-parallel), perceptive locomotion in the wild (miki-2022-perceptive), and real-world humanoid locomotion (radosavovic-2024-humanoid). The two founding quadruped papers — Hwangbo and colleagues' agile skills and Lee and colleagues' terrain work — are filed at the RL branch's sim-to-real robotics node and cited in prose; the reward-shaping theory is filed with the RL family.

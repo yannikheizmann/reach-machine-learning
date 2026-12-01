@@ -1,0 +1,76 @@
+---
+id: cox-proportional-hazards
+---
+# Cox Proportional Hazards
+
+## What it is
+
+Cox proportional hazards is the workhorse regression model of survival analysis: it predicts an event *rate* from covariates while refusing to assume anything about how the rate depends on time. It says that each subject $i$ has a hazard of the form $h_0(t)\exp(\beta^\top x_i)$ — an unknown baseline time-shape $h_0(t)$, multiplied by a subject-specific risk factor that is *constant over time*. The exponential makes the multiplier positive and the coefficients interpretable: $e^{\beta_k}$ is the **hazard ratio** of a one-unit increase in covariate $k$, the number clinical papers report ("smokers have 1.8 times the mortality rate of non-smokers, at every age"). The model is **semiparametric** — the covariate effect is parametric, the baseline is left completely free — and this is the source of its success: it captures the covariate question without betting on a time shape, and it does so with a likelihood, Cox's **partial likelihood**, that needs only the *ordering* of events, which is exactly the information censoring preserves. Introduced by David Cox in 1972, it became one of the most cited papers in modern statistics and the default multivariable model of clinical prediction, credit risk, and reliability.
+
+## The idea
+
+The trick is to condition the likelihood on *when* things happen without *what the clock says*. Suppose subject $i$ dies at time $t_j$, while a set $R(t_j)$ of other subjects was still under observation — still at risk — at that moment. Conditional on the fact that exactly one event occurred among $R(t_j)$ at that point, what is the probability that it was subject $i$ who died? Under the model, each at-risk subject's hazard carries the factor $\exp(\beta^\top x)$, so the answer is the softmax of the risk scores over the risk set:
+
+$$\mathbb{P}(\text{this subject, given one event in the risk set}) \;=\; \frac{\exp(\beta^\top x_i)}{\sum_{\ell \in R(t_j)} \exp(\beta^\top x_\ell)}.$$
+
+Multiply these probabilities over all observed events and you have the partial likelihood — a genuine likelihood about *who* dies at each event time, with the unknown baseline $h_0(t)$ cancelled out of every factor, because it multiplies numerator and denominator equally. Censored subjects enter through the risk sets (they belong to every denominator before their censoring time) and nowhere else — their contribution is exactly the information they carry. Fitting is then ordinary maximum likelihood on this objective: Newton–Raphson, concave in $\beta$, no different in kind from fitting logistic regression.
+
+This construction also names the model's signature assumption. The risk multiplier $\exp(\beta^\top x)$ is *constant over time*: the ratio of hazards between any two fixed subjects is the same at every moment — **proportional hazards**. It is the assumption the field's diagnostics exist to check (Schoenfeld residuals), the assumption the accelerated-failure-time family trades away for a different scale, and the assumption the modern neural variants (DeepSurv) inherit rather than repair.
+
+## Formally
+
+**Model.** With covariates $x_i \in \mathbb{R}^p$ and event/censoring notation as in the censoring node,
+
+$$h(t \mid x_i) \;=\; h_0(t)\,\exp(\beta^\top x_i),$$
+
+with $h_0(t) > 0$ an unspecified baseline hazard and $\beta \in \mathbb{R}^p$ the regression coefficients. There is no intercept — it would be absorbed into $h_0$ — and the model implies, via the identities of the censoring node, $\Lambda(t \mid x) = \Lambda_0(t)\exp(\beta^\top x)$ and hence $S(t \mid x) = S_0(t)^{\exp(\beta^\top x)}$: the survival curve of a subject with score $s = \beta^\top x$ is a *power* of the baseline curve, which is why, when PH holds, any two subjects' survival curves never cross.
+
+**Partial likelihood.** Let $t_1 < \dots < t_m$ be the distinct event times and $R(t_j) = \{\ell : \tilde T_\ell \ge t_j\}$ the risk set. Cox's partial likelihood is
+
+$$L_p(\beta) \;=\; \prod_{j=1}^{m} \frac{\exp\bigl(\beta^\top x_{(j)}\bigr)}{\sum_{\ell \in R(t_j)} \exp\bigl(\beta^\top x_\ell\bigr)},$$
+
+where $x_{(j)}$ is the covariate vector of the subject having the event at $t_j$ (with several tied events, see below). Cox's 1975 paper justifies $L_p$ as a likelihood in its own right — each factor is the conditional probability of the observed event *given* the event count and timing — and Efron's 1977 analysis showed the partial likelihood retains nearly all the information about $\beta$ contained in the full censored likelihood of the censoring node, which is why discarding the event times' spacing costs so little. The log-partial-likelihood is concave; its score function and information matrix have the risk-set-averaging form
+
+$$U(\beta) \;=\; \sum_{j=1}^{m} \Bigl(x_{(j)} - \bar x(\beta, t_j)\Bigr), \qquad \bar x(\beta, t_j) \;=\; \frac{\sum_{\ell \in R(t_j)} x_\ell\, e^{\beta^\top x_\ell}}{\sum_{\ell \in R(t_j)} e^{\beta^\top x_\ell}},$$
+
+$$I(\beta) \;=\; \sum_{j=1}^{m} \mathrm{Var}_{\beta, t_j}(x) \qquad (\text{weighted variance over the risk set}),$$
+
+and $\hat\beta$ solves $U(\hat\beta) = 0$ by Newton–Raphson. Every piece is a weighted average or variance over the current risk set — the same softmax structure as the logistic-regression log-likelihood, applied risk set by risk set instead of observation by observation. At $\beta = 0$, the two-group score test *is* the log-rank statistic of the Kaplan–Meier node — Cox regression strictly generalizes it.
+
+**Tied event times.** Real data has ties, and the conditional argument becomes subtle when several subjects die at the same $t_j$ (let $D_j$ be the set of them). The **Breslow approximation** (the historical software default) treats each death as if the full risk set were still at risk for all of them:
+
+$$L_{\mathrm{B}} \;=\; \prod_j \; \frac{\prod_{i \in D_j} e^{\beta^\top x_i}}{\Bigl(\sum_{\ell \in R(t_j)} e^{\beta^\top x_\ell}\Bigr)^{|D_j|}}.$$
+
+**Efron's approximation** removes the tied deaths fractionally from the denominators, using for the $l$-th of the $d_j$ deaths
+
+$$\sum_{\ell \in R(t_j)} e^{\beta^\top x_\ell} \;-\; \frac{l-1}{d_j}\sum_{i \in D_j} e^{\beta^\top x_i},$$
+
+which is closer to the exact discrete likelihood and is the modern default (R's `coxph`, for instance). The exact method conditions on all possible orderings of the tied deaths; the differences matter only with heavy ties on small risk sets.
+
+**Recovering the baseline and the survival prediction.** Once $\hat\beta$ is fitted, the baseline cumulative hazard comes out by the Breslow estimator,
+
+$$\hat\Lambda_0(t) \;=\; \sum_{j \,:\, t_j \le t} \frac{d_j}{\sum_{\ell \in R(t_j)} \exp(\hat\beta^\top x_\ell)},$$
+
+the Nelson–Aalen sum with the risk-set sizes replaced by *risk-set weighted risk scores* (Breslow's 1974 covariance-analysis paper). Predictions follow from the power relation: $\hat S(t \mid x) = \exp\bigl(-\hat\Lambda_0(t)\, e^{\hat\beta^\top x}\bigr) = \hat S_0(t)^{\exp(\hat\beta^\top x)}$ — pick a baseline curve, then re-power it for each subject.
+
+**Interpretation.** $\exp(\beta_k)$ is the hazard ratio for a one-unit increase in $x_k$ with others held fixed: $\exp(\beta_k) = 2$ means the event rate doubles, uniformly over time. This time-constancy is the PH assumption, and it is testable.
+
+**Diagnostics: Schoenfeld residuals and the PH check.** For the event at $t_j$, the **Schoenfeld residual** is the centered covariate vector
+
+$$r_{(j)} \;=\; x_{(j)} \;-\; \bar x(\hat\beta, t_j),$$
+
+the difference between who actually died and the risk-set average the model expects to die. Under proportional hazards the residuals are mean-zero and *uncorrelated with time*; a covariate whose effect actually fades (or grows) leaves a drift in its residuals over $t$. Grambsch and Therneau turned this into the standard test: scale the residuals (they are scaled by the information matrix, giving residuals approximating $\beta(t_j) - \beta$), plot them against time or a transform of it, and test the slope — per covariate and globally. Remedies when PH fails: **stratification** (a separate unspecified $h_0$ per stratum of the offending factor, fitting the rest of $\beta$ on top), time-varying covariates ($x_k \cdot g(t)$ terms that let the effect bend with time), and time-varying coefficients; the neural Cox-Time model in the ML node automates the last of these. Martingale residuals (observed-minus-expected events, $1 - \exp(-\hat\Lambda(\tilde T_i \mid x_i))$ against covariates) play the analogous role for *functional form* of a continuous covariate.
+
+**Penalized Cox for high dimensions.** With $p$ large relative to $n$ — omics data being the canonical case — the partial likelihood is regularized exactly as the classical linear models are: Tibshirani's 1997 paper applied the lasso to the partial log-likelihood, and the coordinate-descent path algorithm of Simon, Friedman, Hastie and Tibshirani made penalized Cox routine software. The objective is simply
+
+$$\max_\beta \;\; \log L_p(\beta) \;-\; \lambda \sum_k \bigl(\alpha |\beta_k| + \tfrac{1-\alpha}{2}\beta_k^2\bigr),$$
+
+with the elastic-net tradeoff; the machinery of regularization carries over unchanged because the partial likelihood is smooth and concave.
+
+## In context
+
+Cox regression is the pivot of the whole branch: below it are the censoring node's likelihood machinery and the descriptive tools of Kaplan–Meier; above it are the modern ML survival models, which keep its partial likelihood and replace only its linear score with a forest or a network — DeepSurv is literally this substitution. Its partial likelihood is algebraically the conditional logistic likelihood of matched case-control studies — each event a "case" matched to its risk set — so the model is a direct relative of logistic regression in the linear-models family, fitted risk set by risk set rather than observation by observation; it shares the exponential-family form of the GLM world. Its PH assumption is the axis on which the field's model comparison turns: the accelerated-failure-time family is the alternative that abandons the hazard scale for the time scale precisely when proportional hazards fails (crossing survival curves), and the two families intersect only at the Weibull. In application, it is the default instrument of clinical prediction — hazard ratios with confidence intervals, covariate-adjusted survival curves, and the base of the TRIPOD-style validation pipeline evaluated by the survival-evaluation node with concordance indices and calibration. The declared relations record these ties.
+
+## Further reading
+
+The defining works live in `_literature/`: Cox's 1972 paper (the model) and 1975 paper (the partial likelihood's justification), Breslow's covariance-analysis paper (the baseline estimator and the early ties convention), Efron's efficiency analysis (the information content of the partial likelihood, and the better ties rule), Schoenfeld's residuals, Grambsch and Therneau's weighted-residual diagnostics, Tibshirani's Cox lasso and the coordinate-descent paper that made it practical, and Therneau and Grambsch's book, the practitioner's synthesis of everything the model extends to.

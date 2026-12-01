@@ -1,0 +1,54 @@
+---
+id: vector-databases
+---
+# Vector Databases
+
+## What it is
+
+A vector database is the storage engine of retrieval-augmented generation: a system that holds millions or billions of embedding vectors and answers "which stored vectors are closest to this query vector?" in milliseconds. It cannot answer exactly — exact nearest-neighbor search at that scale is computationally hopeless — so its entire engineering discipline is the approximation: *approximate nearest-neighbor* (ANN) indexes trade a small, tunable amount of recall for orders of magnitude more speed, and the field is the study of that trade-off triangle: recall, latency, and memory.
+
+## The idea
+
+The query side of RAG ends with a vector: the question, embedded. The corpus side is a mountain of chunk vectors. The retrieval step asks for the top-$k$ most similar chunks, and similarity is a dot product or Euclidean distance in $\mathbb{R}^{768}$ or $\mathbb{R}^{1536}$ or whatever dimension the embedding model speaks. The naive algorithm — compare the query against every stored vector — is a linear scan, hopeless at billions of points and barely acceptable at millions. And classical exact data structures from low-dimensional geometry — $k$-d trees, range trees — collapse in high dimensions, where distance contrast vanishes (the *curse of dimensionality*; see the **nearest-neighbor-search** node in the classical-models family, where that theory lives).
+
+The escape is to give up exactness. An ANN index organizes the vectors so that a query touches only a small part of the mountain, in exchange for occasionally missing a true neighbor. Three organizational principles dominate:
+
+- **Partition (inverted files).** Cluster the vectors — classically with $k$-means — into $n_{\text{list}}$ cells; at query time, compare only against the few cells whose centroids are nearest to the query. The index resembles a book's index: the query "looks up" a handful of cells rather than the whole book. IVF is the canonical structure in FAISS, the library that industrialized vector search (Johnson, Jégou, and colleagues' billion-scale GPU work, and the Faiss library paper — both filed with the **nearest-neighbor-search** node; Douze and colleagues' faiss paper, douze-2024-faiss, is filed here).
+- **Traverse (graphs).** Build a graph over the vectors where each node links to a handful of nearby nodes, engineered so that greedy descent — repeatedly move to the neighbor closest to the query — reaches the target neighborhood in a small number of hops. HNSW is the standard: a hierarchy of layers where upper layers are sparse "express lanes" that let the search skip across the space before descending into dense, accurate lower layers (Malkov and Yashunin's HNSW paper is filed with the classical-models family). Navigation mimics how one drives: highway, then arterial, then local streets.
+- **Compress (quantization).** Storing a billion float vectors of 1024 dimensions costs terabytes. Product quantization (Jégou and colleagues, filed with the **nearest-neighbor-search** node) splits each vector into subvectors, quantizes each against a small learned codebook, and stores only codebook indices — 100× compression at the price of approximate distances. Index and compression compose: IVF+PQ is the classic billion-scale recipe.
+
+At interactive scale this is all in memory. At web scale, memory becomes the binding constraint, and the frontier works move the index to solid-state drives while keeping just enough in RAM to route queries: Subramanya and colleagues' DiskANN (subramanya-2019-diskann) stores a Vamana graph on SSD with PQ-compressed vectors in memory, serving a billion points from a single 64 GB workstation; Chen and colleagues' SPANN (chen-2021-spann) keeps inverted-list centroids in memory and the (huge) posting lists on disk, using balanced clustering and query-aware pruning to keep disk accesses low. Both prove the same surprising point: a commodity SSD, accessed in a disciplined, batched way, is fast enough for single-digit-millisecond nearest-neighbor search.
+
+The product category — dedicated vector databases — emerged because these indexes are only half of a system: the other half is streaming inserts and deletes (documents change), filtered search ("only chunks from 2024 contracts"), metadata, hybrid sparse+dense query, sharding, and replication. An ANN index plus these systems features is a vector database.
+
+## Formally
+
+**The ANN problem.** Given points $P = \{p_1, \dots, p_M\} \subset \mathbb{R}^d$, a query $q$, and $k \in \mathbb{N}$, the exact answer is $N_k(q) = \operatorname{arg\,top\text{-}k}_{p \in P} \lVert p - q \rVert$ (or maximal inner product). An ANN index returns $\hat{N}_k(q)$; its quality at recall level $a$ satisfies
+
+$$
+\frac{|\hat{N}_k(q) \cap N_k(q)|}{k} \ge a
+$$
+
+for (most) queries. The evaluation axis is the recall–latency curve: for a target recall $a$, how much query time and memory does the index need? Recall@$k$ here is computed against brute-force ground truth, not human labels — it is a pure index-quality metric, upstream of the relevance-labeled recall used to evaluate retrieval quality (see **the-rag-recipe**).
+
+**IVF.** Partition $P$ into cells $\{S_1, \dots, S_{n_{\text{list}}}\}$ with centroids $\{\mu_1, \dots, \mu_{n_{\text{list}}}\}$ (k-means). A query compares against all centroids — cost $O(n_{\text{list}} d)$ — selects the $n_{\text{probe}}$ nearest cells, and scans only their members: expected work
+
+$$
+W \approx n_{\text{list}} d + \frac{n_{\text{probe}}}{n_{\text{list}}} \cdot M d .
+$$
+
+The knobs $n_{\text{probe}}$ (and $n_{\text{list}}$) sit exactly on the recall–latency frontier: probe more cells, miss less.
+
+**HNSW (mechanics).** A layered proximity graph: layer $\ell$ contains a nested random subset of points (a point survives to layer $\ell$ with probability $\beta^{-\ell}$, $\beta > 1$), each with up to $M$ links. Search starts at the top layer's entry point and greedily descends: at each layer, repeatedly move to the link closest to $q$ until no link improves, then drop a layer; at layer 0, instead of a single greedy path, maintain a beam of $ef$ candidates. Search cost is roughly logarithmic in $M$ per layer; recall is controlled by $ef$ and $M$; construction — inserting each point by descending to its neighborhood and linking mutually close neighbors — is the expensive, offline phase. The navigable-small-world property that makes logarithmic search possible descends from Malkov and colleagues' NSW work (filed with the **nearest-neighbor-search** node).
+
+**Product quantization.** Split $p \in \mathbb{R}^d$ into $m$ subvectors $p^{(1)}, \dots, p^{(m)} \in \mathbb{R}^{d/m}$; learn $m$ codebooks $C_j = \{\mu^{(j)}_1, \dots, \mu^{(j)}_{256}\}$ (256 = one byte per code). Encode $p$ by nearest codebook entry per subvector: $\operatorname{code}(p) = (\arg\min_i \lVert p^{(1)} - \mu^{(1)}_i \rVert, \dots)$. Distances are computed from codes via precomputed lookup tables of codebook-to-centroid distances (asymmetric distance computation), giving $\tilde{s}(q, p) \approx s(q, p)$ with $\log_2 256^m = 8m$ bits stored per vector instead of $32d$ bits. Memory drops two orders of magnitude; recall degrades gracefully; and — decisive at billion scale — the *compressed* index can live in RAM while the graph or posting lists that route to it sit on SSD: this is exactly DiskANN's architecture (PQ sketches in memory, Vamana graph on disk, beam search batching SSD reads).
+
+**What a query actually costs.** End-to-end query latency decomposes as vector-encode (the embedding model — often the dominant term!) + index traversal (IVF probe or graph hops) + distance computations + rerank of the shortlist. Production tuning is empirical: sweep $(n_{\text{probe}}, ef, M, n_{\text{bits}})$, plot recall@10 against p99 latency at the working set's size, and choose the knee of the curve.
+
+## In context
+
+This node is the index stage of **the-rag-recipe**, and the sibling of **chunking-and-reranking** on the corpus side: chunking decides *what* to index, this node decides *how to search it*. The mathematical content is not new to the foundation-model era — it is the classical approximate nearest-neighbor problem, whose theory (LSH, quantization, graph indexes, the curse of dimensionality) lives in the classical-models family's **nearest-neighbor-search** node; the era's contribution is scale, an engineering ecosystem (FAISS, and the graph-index libraries HNSW descends from, filed there), and demand: RAG made embedding search a load-bearing component of nearly every deployed language-model system, which is why the last-decade works filed here (DiskANN, SPANN, the Faiss library paper) are systems papers about SSDs, memory, and recall budgets rather than modeling papers. The competing pressure comes from the **long-context** family: as context windows grow, one can always ask "why index at all?" — and the answer remains the budget equation of the chunking node: even million-token windows hold one document, while an index holds a billion.
+
+## Further reading
+
+The defining works live in `_literature/`: DiskANN (subramanya-2019-diskann) for SSD-resident billion-point search and the Vamana graph; SPANN (chen-2021-spann) for the memory–disk inverted-list architecture; and the Faiss library paper (douze-2024-faiss) for the modern toolkit's design space. HNSW, NSW, product quantization, GPU-scale FAISS, LSH, and the curse-of-dimensionality theory are filed with the classical-models family's **nearest-neighbor-search** and branch literature, and are cited in prose above.

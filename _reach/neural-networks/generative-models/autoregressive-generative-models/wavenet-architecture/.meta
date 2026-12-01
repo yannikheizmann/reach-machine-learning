@@ -1,0 +1,60 @@
+---
+id: wavenet-architecture
+---
+# WaveNet
+
+## What it is
+
+WaveNet (van den Oord et al., 2016) is the autoregressive model that generates **raw audio one sample at a time** — not words, not phonemes, but the individual 16,000-per-second pressure numbers that a loudspeaker plays. Predicting the very next sample from the thousands already generated, it draws waveforms directly, and the result was a shock: human listeners rated its synthesized speech as dramatically more natural than the best previous text-to-speech systems, which assembled audio from pre-recorded fragments or crude hand-engineered rules. For the first time a single learned model produced the sound itself — voice, speaker, breath and all — and a trained WaveNet could imitate many different speakers, or generate music, from the same weights. Its architectural signature, **dilated causal convolutions**, is a general recipe for any sequence model that must see a long past cheaply; its weakness, generation being far slower than real time, set off an entire research program on fast sampling.
+
+## The idea
+
+Audio is the most brutal test of the chain rule: a second of speech is ~16,000 sequential predictions, and the context that determines the next sample — the pitch and identity of the voice, the phoneme being spoken, the room's echo — can stretch back tens of thousands of samples. The two standard ways of carrying context both struggle: a plain feed-forward causal convolution would need a layer per sample of history; a recurrent network must process 16,000 steps per second of audio during training. WaveNet's answer is the **dilated causal convolution**: a stack of convolution layers whose kernels are spread over exponentially growing gaps — skipping $1, 2, 4, 8, \dots$ samples between taps — so each layer doubles the reach of the previous one. A handful of layers then covers thousands of samples: the receptive field grows *exponentially* with depth while the parameter count grows linearly, and, crucially, training on a known waveform is fully parallel across time (teacher forcing again — the whole sequence is present, so every next-sample prediction in it can be computed at once).
+
+Because the raw samples are 16-bit numbers (65,536 values, strongly peaked near silence), WaveNet first compresses them with the telephony-standard **$\mu$-law quantization** to 256 categories, turning each conditional into a 256-way classification — exactly the categorical output a softmax head computes. The network itself is a deep stack of residual blocks with **gated activations** (a tanh-filtered signal multiplied by a sigmoid gate — the LSTM-style gating that PixelCNN++ adopted the same year), and the design is fully **conditional**: for text-to-speech, linguistic features of the text are upsampled to the audio rate and injected at every layer, so the model samples audio *for* a given sentence; a speaker identity can be injected as a global embedding, which is how one model switches voices. Sampling, as always in the autoregressive family, is strictly sequential — 16,000 network evaluations per second of audio — and that cost is the chapter's second half: Parallel WaveNet (van den Oord et al., 2018) distilled a slow trained WaveNet into a fast parallel student, and WaveRNN (Kalchbrenner et al., 2018) shrank the per-step cost itself.
+
+## Formally
+
+Let $x = (x_1, \dots, x_T)$ be a raw waveform, sampled at rate $f$ (typically $f = 16{,}000$ Hz) and quantized to 256 levels. Each conditional is a categorical distribution over the next sample:
+
+$$
+p(x_t \mid x_{<t}, h) \;=\; \mathrm{softmax}_k\big(f_\theta(x_{<t}, h)\big)_k, \qquad k \in \{0, \dots, 255\},
+$$
+
+where $h$ denotes side information (linguistic features, a speaker embedding) and $f_\theta$ is the network. The loss is the exact negative log likelihood summed over time — a plain cross-entropy per sample, evaluated for all $t$ in parallel during training.
+
+**$\mu$-law quantization.** Raw 16-bit amplitudes $u \in [-1, 1]$ are companded before quantization,
+
+$$
+\tilde{u} \;=\; \frac{\mathrm{sign}(u)\,\ln\!\big(1 + \mu\,|u|\big)}{\ln(1 + \mu)}, \qquad \mu = 255,
+$$
+
+then $\tilde{u}$ is discretized to 256 equally spaced levels. The logarithm spends resolution where hearing spends its sensitivity — near silence, where most speech samples live — so 256 categories suffice for natural sound; the sign function preserves phase. Quantization makes the likelihood both tractable and honest: the reported probability of the waveform is exact.
+
+**Dilated causal convolutions.** A causal convolution only taps past positions. A *dilated* one spreads its $k$ taps over a dilation $d$: positions $t, t-d, t-2d, \dots, t-(k-1)d$. WaveNet stacks such layers in blocks whose dilations double per layer, $d = 1, 2, 4, \dots, 2^{m-1}$; stacking $B$ such blocks gives the receptive field
+
+$$
+R \;=\; 1 \;+\; B \,(k-1)\,\big(2^{m} - 1\big) \;\;\text{samples},
+$$
+
+so with kernel size $k = 2$, ten doubling dilations ($2^{m}-1 = 1023$) and three blocks, a network of 30 thin layers reaches $R = 3070$ samples — about a fifth of a second of audio, and each added block doubles it. Every tap of every layer is a free parameter applied at every time position, so the whole history is modeled with $\mathcal{O}(L)$ parameters for $\mathcal{O}(2^{L})$ context: the exponential receptive field is the architecture's entire point.
+
+**Gated blocks.** Each layer computes
+
+$$
+a \;=\; \tanh\big(W_{f} \ast x\big) \;\odot\; \sigma\big(W_{g} \ast x\big),
+$$
+
+with causal-dilated kernels $W_f, W_g$, elementwise product $\odot$, and $a$ the block's output before the $1\times1$ residual and skip projections ($z$ and $a$ denote pre-activation and activation). The multiplicative gate lets the network suppress or pass the context selectively — used instead of plain rectified units, and reported to matter for audio quality.
+
+**Conditioning.** *Local* conditioning features $h$ (e.g., phoneme-and-pitch features per 10 ms frame) are upsampled to the sample rate by transposed convolutions and injected inside every block ($W_f \ast x + V_f \ast h$); *global* conditioning (a speaker class) enters as an embedding added per layer. Conditioning preserves the factorization — $p(x \mid h)$ is still an autoregressive product — while letting one model serve many tasks.
+
+**Results and the speed problem.** Trained for text-to-speech, WaveNet was rated by human listeners as significantly more natural than the best parametric and concatenative systems, in both English and Mandarin; a single model captured many speakers with equal fidelity, and models trained on music generated novel, often realistic fragments. But sampling is sequential: one second of audio is 16,000 forward passes, orders of magnitude slower than real time. **Parallel WaveNet** resolves the paradox with *probability density distillation*: train a feed-forward student (an inverse autoregressive flow — the normalizing-flows family, wearing autoregressive weights) to match the WaveNet teacher's per-sample distributions, keeping the teacher's quality while generating a whole waveform in parallel — over 20× faster than real time, deployed to serve Google Assistant voices. **WaveRNN** instead shrinks the sequential step: a single GRU layer with a dual softmax for 16-bit output, sparsified and batched so that real-time neural audio runs on a phone's CPU.
+
+## In context
+
+WaveNet is the audio child of the autoregressive family — the one-dimensional twin of PixelCNN, built by the same group in the same year, sharing the categorical outputs, gated activations, and exact likelihood, with time itself supplying the ordering that the raster scan supplies for images. It superseded the LSTM-based speech and language models of the recurrent era (which predicted spectral features or text, not waveforms) and its contemporary SampleRNN (Mehri et al., 2017) — a multi-rate RNN generating samples at several clock speeds — defined the alternative route; after WaveNet, waveform generation belonged to convolutional and hybrid models. Against the sibling families the usual trades apply: GANs and VAEs could be adapted to audio but offered no likelihood with which to score or compress waveforms, while flows kept exactness only by restricting their architectures; WaveNet's exact, honest likelihood is what made the distillation to a parallel student well-posed at all. Its dilated causal convolutions outlived the model — they became a standard block of temporal convolutional networks, and the gated block re-appears across sequence models — while neural audio subsequently moved toward learned codecs and transformer-based audio models, i.e., the same convergence of autoregression and attention seen on the images side. The defining WaveNet paper (van den Oord et al., 2016) is currently filed in the *Applications* family library, next to the speech-recognition and TTS works that first deployed it.
+
+## Further reading
+
+The defining works live in `_literature/`: Mehri et al. (2017) for the recurrent alternative SampleRNN, van den Oord et al. (2018) for Parallel WaveNet's density distillation, and Kalchbrenner et al. (2018) for WaveRNN and the engineering of fast sequential sampling. The WaveNet paper itself (van den Oord et al., 2016) is filed in the Applications family library.

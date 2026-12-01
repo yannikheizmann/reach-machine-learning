@@ -1,0 +1,28 @@
+---
+id: graph-transformers
+---
+# Graph Transformers
+
+## What it is
+
+A graph transformer is a neural network that processes a graph the way the original Transformer processes a sentence: every vertex looks directly at every other vertex in a single attention step, instead of exchanging messages hop by hop along the edges. This group collects the architectures that make that idea work — and, more importantly, the machinery they cannot live without. The founding observation (Dwivedi and Bresson, 2020) is disarming: the Transformer was never sequence-specific. Attention computes over the *complete graph* of tokens — every word attends to every word — and a sentence is simply the special case of a path. Read that way, porting the Transformer to arbitrary graphs means deleting an inductive bias the language version quietly enjoyed (word order, the ready-made positional index) and re-injecting the bias graphs actually have (arbitrary connectivity). Everything in this group is organized around that exchange: what global attention fixes, and what it must be given back.
+
+## The idea
+
+**What attention fixes.** A message-passing GNN communicates along the edges: information needs $L$ layers to travel $L$ hops, neighborhoods blow up exponentially with depth, and the number of edge-disjoint paths between two graph regions becomes a hard information bottleneck (@over-squashing). A graph transformer deletes the geometry problem: every vertex pair is one attention step apart, the receptive field is the whole graph from layer one, and training parallelizes across vertices exactly as it does across tokens. Depth stops being the currency of long-range reasoning.
+
+**What it must relearn.** The price is that the attention block is *permutation-invariant*: applied to an unordered set of vertex vectors, it cannot tell one wiring of the graph from another. In message passing, structure **is** the computation graph — who talks to whom. In a graph transformer, everyone talks to everyone, so the structure must become **data**: numbers attached to vertices (positional and structural encodings), or biases attached to vertex *pairs* (distance and edge terms added to the attention logits). Getting those numbers right — computable, permutation-consistent, informative — turns out to be the whole research problem, and it is where nearly every named architecture in this group differs from its siblings. A second, quieter lesson concerns trainability: these models inherit the Transformer's optimization sensitivities (layer-norm placement, warm-up schedules — see @the-transformer), which bite harder on small, structurally repetitive inputs like molecules.
+
+**The children, one per axis of the same exchange:**
+
+- **Positional Encodings for Graphs** — the feature menu: Laplacian-eigenvector coordinates and their sign/basis ambiguity (with the invariant-network fixes), random-walk and diffusion statistics, shortest-path distances; what "position" can even mean when there is no canonical vertex order.
+- **Graphormer** — the proof of concept that convinced the field: a nearly vanilla Transformer whose entire graph knowledge enters as three additive encodings, and the first attention-only architecture to top the OGB molecular leaderboards.
+- **Hybrid Message-Passing/Attention Architectures** — the reconciliation with cost: attention over all pairs is quadratic, so the mature designs interleave a local message-passing module with a global attention module in every block; this child also carries the honest benchmark picture (on many molecule tasks a plain GIN still competes; on long-range tasks the global-receptive-field models win).
+
+## In context
+
+This group *reuses* the attention-and-transformers branch of the neural-networks family: the block itself is imported unchanged, and the graph-specific work is entirely in the encodings and biases layered onto it (the vision transformer is the parallel story for images — @vision-transformer). It *follows* the message-passing lineage: graph transformers extend the GNN program to its global-attention limit, and the declared `limits` edge from the Message Passing Networks group records exactly where locality stops paying. It *informs* the graph-rewiring perspective of the pathologies branch: connecting all vertices to all vertices and re-injecting the original topology as bias is the most extreme rewiring there is, and the milder rewiring toolbox of @graph-rewiring is best understood against this extreme. Within graph learning, the group sits between theory and practice: with structural features in hand, attention-based models can sometimes separate graphs on which the Weisfeiler–Leman test fails (@gnn-expressive-power), while the benchmark literature keeps the enthusiasm calibrated — the long-range benchmark results live with the hybrid child, as does the sober observation that on many small-molecule tasks, carefully tuned message-passing baselines remain competitive.
+
+## Further reading
+
+The founding paper (Dwivedi and Bresson, 2020) and the field survey (Müller, Galkin, Morris and Rampášek, 2023) live in this group's `_literature/`. The defining system paper — Ying and colleagues' Graphormer (*Do Transformers Really Perform Bad for Graph Representation?*, 2021) — is filed with the family-level `_literature/`, and the scalable-architecture synthesis (the GPS recipe, Rampášek and colleagues, 2022) with the hybrid child.

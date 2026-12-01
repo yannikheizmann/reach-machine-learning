@@ -1,0 +1,42 @@
+---
+id: stacking
+---
+# Stacking
+
+## What it is
+
+**Stacking** — Wolpert's *stacked generalization* (1992) — is the ensemble scheme where the combination rule is itself learned. Instead of many copies of one model merged by a fixed rule (a vote, an average), you train a set of *heterogeneous* level-0 models — a regularized linear model, a random forest, a boosted tree, a nearest-neighbor classifier — on the same dataset $D = \{(x_i, y_i)\}_{i=1}^n$, and then train a **meta-learner** that takes the base models' *predictions* as its input features and outputs the final prediction: it learns, from evidence, whom to trust and where. The single most important technical content of the method is how those meta-inputs are produced: they must be **cross-validated, out-of-fold predictions** of the base models, never the base models' in-sample outputs, because the meta-learner must learn to correct *generalization* errors, and in-sample predictions lie about how well each model generalizes. Stacking is the standard way to squeeze the last few percent of accuracy out of a diverse model pool, and it is the ancestor of both the "super learner" in statistics and the final ensembling step of AutoML systems.
+
+## The idea
+
+Different model families make *different kinds* of mistakes. A linear model is globally smooth but blind to interactions; a tree is locally sharp but jagged at the edges of its boxes; a nearest-neighbor classifier is flexible where data is dense and lost where it is sparse. A fixed merge rule (majority vote) treats them as equals everywhere. The meta-learner instead sees, for every training point, what each expert predicted — and what actually happened — so it can learn the *pattern of their fallibilities*: "when the forest and the linear model disagree, the data is near a decision boundary and the boosted tree is the one to believe." Stacking is thus a layer of supervised learning on top of supervised learning, one model managing a portfolio of models.
+
+The design question that makes or breaks the scheme is the honesty of the training signal for that manager. If you feed the meta-learner the base models' predictions *on the very data they were trained on*, every expert looks nearly infallible (a forest can reach 100% training accuracy), and the meta-learner degenerates into over-trusting whichever model happened to fit the training set best — the stacking equivalent of data leakage. Wolpert's original paper already saw the fix: build the meta-inputs from predictions on *held-out parts* of the training data, via cross-validation. Every modern stacking recipe is that idea with the cross-validation protocol chosen for statistical efficiency (K-fold, leave-one-out) or for scale (hold-out "blending", greedy library selection).
+
+## Formally
+
+**Level 0 and level 1.** Let $A_1, \dots, A_M$ be learning algorithms; applying $A_m$ to a training set $T$ produces a model $A_m(T)$. The naive (and leaky) construction of the meta-dataset uses in-sample predictions $z_{im} = A_m(D)(x_i)$ — each base model evaluated on the very points it was fitted to.
+
+**Cross-validated meta-inputs.** Partition the row indices $\{1, \dots, n\}$ into $K$ folds $V_1, \dots, V_K$. For each base model $m$ and each fold $k$, train on the complement, $f_m^{-k} = A_m\big(D \setminus V_k\big)$, and predict the fold's rows. The meta-feature for row $i$ (in fold $k(i)$) is the **out-of-fold prediction**
+$$z_{im} \;=\; f_m^{-k(i)}(x_i), \qquad i = 1, \dots, n, \quad m = 1, \dots, M,$$
+a model that never saw $(x_i, y_i)$ answering for it. Stack the $M$ answers into the meta-input vector $z_i = (z_{i1}, \dots, z_{iM})$ and form the meta-dataset $D_{\mathrm{meta}} = \{(z_i, y_i)\}_{i=1}^n$. Train the meta-learner $g$ on $D_{\mathrm{meta}}$ — its input space is the $M$-dimensional cube of base-model outputs — and define the full stacked predictor
+$$\hat{y}(x) \;=\; g\big(f_1(x), \dots, f_M(x)\big),$$
+where the $f_m$ used at prediction time are retrained on all of $D$ (standard practice; the out-of-fold models were scaffolding for the meta-inputs). Why the protocol is essential, in one sentence: the meta-learner's job is to approximate $\mathbb{E}[\,\text{error of } f_m \text{ on unseen points}\,]$ for every $m$, and only the $z_{im}$ are (approximately unbiased) draws of $f_m$'s behavior on unseen points. The same reasoning is why the K-fold scheme — not a single hold-out — is preferred when $n$ is small: every row contributes one honest meta-example, and no rows are wasted.
+
+**Breiman's stacked regressions.** For squared-loss regression, Breiman (1996) restricted the meta-learner to a *linear* combiner with nonnegativity constraints:
+$$g(z) = \sum_{m=1}^{M} w_m z_m, \qquad w_m \ge 0,$$
+fit by constrained least squares (his paper used leave-one-out residuals) — a convex combination that, in-sample, is at least as good as the best single member (by the variance law of the theory sibling, a nonnegative-weighted average is never worse than the average member). His finding that *nonnegativity itself* improved out-of-sample performance anticipated the modern default: keep the meta-learner simple, because a flexible $g$ re-fits the meta-dataset's noise. The modern standard stacker for regression is a small ridge-regularized linear model; for classification, regularized logistic regression on the base models' class-probability outputs. Ting and Witten's systematic study fixed the two practical "black art" choices: use the base models' *confidences* (probability estimates), not just labels, as meta-features, and use a multi-response linear meta-learner.
+
+**The super learner guarantee.** Van der Laan, Polley and Hubbard (2007) cast stacking as loss-based estimation with a theorem: choose any finite library of candidate algorithms, combine them with weights that minimize the *V-fold cross-validated risk* over the convex hull, and the resulting **super learner**'s risk satisfies an oracle inequality of the form
+$$\mathrm{Risk}(\mathrm{SL}) \;\le\; \min_{m} \mathrm{CV\text{-}risk}(A_m) \;+\; O\Big(\frac{\log K}{n^{1/2}}\Big)\text{-shaped remainder},$$
+i.e. it performs asymptotically as well as the best candidate *selected in hindsight*, up to a penalty that vanishes with $n$. Stacking is thereby not a heuristic but an asymptotically optimal model-selection procedure that never has to select a single model.
+
+**Greedy library selection.** Caruana and colleagues' ensemble selection scales the same idea to thousands of base models: start with an empty ensemble, and greedily add — with *replacement*, so a good model can be added many times and implicitly earn a large weight — whichever library member most improves the ensemble's performance on the metric of choice (accuracy, AUC, cross-entropy), on a validation hillclimb set; bagging the whole selection procedure tames its variance. It is stacking with a discrete, metric-agnostic, and highly robust combiner, and it became the final ensembling step of practical AutoML pipelines.
+
+## In context
+
+Stacking is the third way of the ensemble branch: against bagging's and boosting's *homogeneous* committees with *fixed* merge rules, it trades theoretical tidiness for the learned, input-dependent combination of *heterogeneous* experts — the same accuracy-diversity trade, but with the diversity coming from the algorithms rather than from randomized data (`reuses` edge records the debt to K-fold cross-validation, whose protocol is the method's load-bearing component). Its descendants run far beyond the classical family: the **mixture-of-experts** architecture internalizes the meta-learner as a differentiable gating network over experts, trained end-to-end with the whole committee (`informs` edge), and modern **AutoML systems** build their final model as a stack or greedy selection over the entire library their search produced (`informs` edge). In competitions, the hold-out-flavored variant ("blending") is standard wherever K-fold retraining is too expensive. Wolpert's 1992 founding paper, Breiman's stacked regressions, the Ting–Witten study, the super-learner paper, and Caruana's ensemble selection are all filed in this node's `_literature/`.
+
+## Further reading
+
+This node's `_literature/` holds the complete defining chain of the topic: Wolpert's 1992 founding paper, Breiman's 1996 stacked regressions, Ting and Witten's practical study, van der Laan, Polley and Hubbard's super-learner theory, and Caruana and colleagues' greedy ensemble selection.

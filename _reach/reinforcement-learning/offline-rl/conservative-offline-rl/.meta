@@ -1,0 +1,97 @@
+---
+id: conservative-offline-rl
+---
+# Conservative Offline RL
+
+## What it is
+
+This is the branch of offline reinforcement learning that answers the
+distributional-shift problem with **pessimism**. Offline Q-learning
+fails because the max over actions finds the most *overestimated*
+out-of-distribution action; the conservative family turns that
+mechanism around: never let the value of an action the dataset did not
+contain outrank the values of actions it did. "Conservative" here does
+not mean politically cautious — it means *conservatively biased
+estimates*: values deliberately pushed toward the low side wherever the
+data cannot vouch for them, so that the greedy or sampled policy has
+nothing fictitious to exploit.
+
+## The idea
+
+**The diagnosis being answered.** Two papers framed the problem.
+Fujimoto et al. (2019) showed that standard off-policy deep RL is
+*incapable* of learning from a fixed batch of unrelated data, because of
+extrapolation error at actions with no data support; Kumar et al. (2019)
+(BEAR) sharpened it into the bootstrapping-error story: the value errors
+at out-of-distribution actions are not stationary noise but *errors that
+the algorithm propagates into its own targets*, so they compound over
+update steps exactly as the deadly triad predicts. The cure must
+therefore intervene in the learning rule itself.
+
+**Two flavors of the cure.** Every conservative method is a way of
+keeping the learning process anchored to the dataset, and they split
+into two comparable strategies.
+
+*Policy-side constraint.* Force the *policy* to stay close to the data.
+BCQ (Fujimoto et al., 2019) restricts the action set to what a
+generative model of the dataset would produce — the policy may only
+choose among "dataset-like" actions. BEAR (Kumar et al., 2019) relaxes
+this to a support constraint: the learned policy must place its mass on
+actions provably near the dataset's support (enforced with a
+maximum-mean-discrepancy penalty), not merely close to the *average*
+behavior. BRAC (Wu, Tucker and Nachum, 2019) unified the whole family as
+one regularized objective — a Lagrangian penalty on the divergence
+between learned policy and behavior policy — showing that most
+proposals differ only in which divergence they penalize and where they
+apply it. The deliberately crude endpoint of this line is TD3+BC
+(Fujimoto and Gu, 2021): take an online algorithm (TD3), normalize the
+data, and simply add one behavior-cloning term — which embarrassingly
+often matches the elaborate methods, a standing warning against
+over-engineered pessimism.
+
+*Value-side pessimism.* Do not constrain the policy; make the *values*
+themselves safe. This is where the branch's flagship algorithms live:
+CQL (Kumar et al., 2020) adds a regularizer that pushes *down* the
+estimated value of every action outside the dataset while pushing *up*
+the values of dataset actions, so the max operator is fought with its
+own weapon; IQL (Kostrikov, Nair and Levine, 2022) goes further and
+removes the max over out-of-distribution actions entirely, replacing
+it with an asymmetric expectile regression computed only from dataset
+actions. Both are conservative in the same sense — the learned Q
+underestimates where the data is silent — but IQL achieves it
+*implicitly*, without ever evaluating an unseen action.
+
+**Pessimism as the dual of optimism.** Online RL spent decades
+engineering *optimism in the face of uncertainty* to drive exploration;
+offline RL is the mirror image. With no possibility of verification,
+the rational response to uncertainty is to assume the worst — which is
+exactly what a lower bound on the value function provides. A
+deliberately pessimistic value function turns the greedy policy into
+one that *provably cannot be lured off the data* — the price paid is
+performance that can be too cautious (in data-rich regimes pessimism
+is pure loss, and TD3+BC's success shows the price is sometimes not
+worth paying).
+
+## In context
+
+The branch is the conservative answer to the diagnosis the deadly
+triad makes: function approximation bootstrapped off-policy data
+diverges, and the offline setting is that triad with no safety net, so
+the learning rule itself must carry a counterweight. Within the
+offline RL family it competes with the return-conditioned branch, which
+avoids the problem rather than biasing against it — the trade is
+pessimism's guarantees (which hold under weak assumptions) against
+conditioning's simplicity (which holds only when the data already
+shows what you want to achieve). It feeds on the off-policy
+actor-critic machinery (SAC is the substrate of both CQL and IQL), and
+its policy-constraint flavor shades into imitation learning, the limit
+where the constraint becomes exact cloning. The defining works live in
+`_literature/`: the support-constraint (BEAR), regularization-framework
+(BRAC), and minimalist-baseline (TD3+BC) papers; CQL and IQL each have
+their own nodes with their own libraries, and the founding
+extrapolation-error analysis (Fujimoto et al., 2019) is filed under
+the parent offline RL node.
+
+## Further reading
+
+The defining works live in `_literature/`.

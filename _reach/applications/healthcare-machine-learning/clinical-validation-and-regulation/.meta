@@ -1,0 +1,107 @@
+---
+id: clinical-validation-and-regulation
+---
+# Validation and Regulation
+
+## What it is
+
+The discipline between "my model scored well on my data" and "this software
+may treat patients": the evidence standards a clinical model must satisfy, and
+the regulators — the U.S. FDA, the European CE-marking regime — who check
+them. It is the child of the healthcare family that is not an application
+*area* but an application *gate*: every model from the imaging, prediction,
+and NLP branches passes through here on its way to a patient. Its single most
+important sentence is also its oldest: retrospective performance is not
+clinical utility.
+
+## The idea
+
+A model with a strong AUROC on one hospital's archived data has shown almost
+nothing. It has not shown that the score transfers to another hospital's
+patients, scanners, and documentation habits (case mix and prevalence shift);
+it has not shown that its probabilities mean what they say (calibration); and
+above all it has not shown that *using it changes patient outcomes for the
+better*. The field responded by building an evidence ladder:
+
+1. **Internal validation** — apparent performance on the training data is
+   meaningless; optimism-corrected estimates (bootstrap) or honest temporal
+   splits within one institution are the floor.
+2. **External validation** — a different hospital, geography, or time period
+   (TRIPOD types 2–3): most published models fail here, which is why the
+   PROBAST tool exists to audit *why* (participants, predictors, outcome,
+   analysis).
+3. **Prospective, silent-mode evaluation** — the model runs live, predicts,
+   and is scored against outcomes, but nobody acts on it; Hyland et al.'s
+   circulatory-failure score is the template.
+4. **Clinical utility** — does acting on the model beat the status quo?
+   Measured with decision-curve analysis in retrospective settings and
+   controlled studies where feasible; the imaging meta-analysis of Liu et al.
+   (2019) found deep-learning systems matching professionals in the studies
+   that existed — and that almost none were prospective.
+
+The regulators are the enforcement arm of this ladder. In the U.S. a model
+that informs clinical decisions about an individual patient is typically a
+medical device ("software as a medical device," SaMD), classified by risk
+into classes I–III; the FDA's 2019 discussion paper proposed the central
+innovation for ML — *predetermined change control plans* that let a locked
+model be updated under agreed procedures, because unlike a pill, software
+wants to learn after approval. Europe's CE marking, under the Medical Device
+Regulation, performs the same gate with a different mechanism. The
+responsible-deployment node carries the deployment/monitoring side of this
+story; the specific regulatory reality of medicine is this node's subject.
+
+## Formally
+
+**Calibration.** Let the model output risks $\hat{p}_i$ for patients $i$.
+Fit the logistic recalibration model
+$$P(y_i = 1 \mid \hat{p}_i) = \sigma\!\left(\alpha + \gamma \cdot \mathrm{logit}(\hat{p}_i)\right)$$
+on the validation cohort. The intercept $\alpha$ (with $\gamma$ fixed at 1)
+is *calibration-in-the-large* — whether average predicted risk matches
+observed event rate; the slope $\gamma$ is the *calibration slope* — whether
+risks are spread too wide ($\gamma < 1$) or too narrow ($\gamma > 1$). Perfect
+calibration is $\alpha = 0, \gamma = 1$. Van Calster et al. (2016) rank the
+hierarchy from utopian (fully pre-specified) to empirical recalibration.
+Discrimination (AUROC) and calibration are orthogonal: a model can rank
+patients perfectly while every predicted risk is inflated.
+
+**Net benefit and decision curves.** For a threshold probability $\tau$
+(where a patient/clinician would act, e.g. biopsy if risk $\ge \tau$), the
+net benefit of a strategy $s$ on $n$ patients is
+$$\mathrm{NB}_s(\tau) = \frac{\mathrm{TP}_s}{n} - \frac{\mathrm{FP}_s}{n}\cdot\frac{\tau}{1-\tau},$$
+where $\tau/(1-\tau)$ converts false positives into true-positive units
+using the harm-benefit ratio implied by $\tau$. Plot $\mathrm{NB}(\tau)$ over
+clinically plausible $\tau$ for (i) use the model, (ii) treat all,
+(iii) treat none: the model is useful on a range of thresholds, not at a
+single AUROC (Vickers & Elkin 2006). This is the formal statement of
+"AUROC is not utility": two models with identical AUROC can occupy opposite
+sides of the treat-all line, and the one with *lower* AUROC but better
+calibration can carry the higher net benefit.
+
+**Optimism-corrected internal validation.** The apparent performance on the
+derivation data is inflated because the same data chose and fitted the model.
+The bootstrap correction: draw $B$ resamples of $D$, refit in each, record
+performance on the resample and on the original sample; optimism is the mean
+gap, and the corrected estimate is apparent minus optimism. A model is
+*transportable* only after this and the external-cohort step agree — the
+PROBAST framing asks whether they even could: it audits the four domains
+(participants, predictors, outcome, analysis) in which a prediction study
+buries its bias.
+
+## In context
+
+This node is the healthcare-specific form of the practice family's honest
+splitting and leakage discipline — but with the evaluator's, not the
+engineer's, vocabulary. It reuses responsible-deployment (monitoring,
+updates, the organizational machinery of shipping a model), and its two
+deepest statistical debts are outside its subtree: sampling-and-selection
+bias, whose healthcare canon is the Obermeyer cost-proxy case (the entry
+`obermeyer-2019-dissecting` is filed there), and dataset shift — a deployed
+clinical model drifts as scanners, coding practices, and the upstream
+epidemics change, and the regulator's change-control plan is drift
+governance in legal form. Its honest close: the gap between the published
+record (thousands of models, most never externally validated) and the
+deployed reality (a small set of cleared devices) is the entire subject.
+
+## Further reading
+
+The defining works live in `_literature/`.

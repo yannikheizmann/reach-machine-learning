@@ -1,0 +1,52 @@
+---
+id: credit-assignment
+---
+# The Credit Assignment Problem
+
+## What it is
+
+When a reward arrives long after the actions that caused it, the learner faces a question with no echo anywhere in supervised learning: **which of the many earlier decisions deserve the credit — or the blame?** A chess game ends in a win; some sixty moves happened, most of them quiet, and exactly one scalar number arrives at the end. That number is consistent with a hundred different stories about which moves mattered. The **credit assignment problem** — the phrase is Marvin Minsky's, from his 1961 essay *Steps toward Artificial Intelligence* — is the problem of distributing the outcome of a whole sequence back onto the individual decisions inside it. In reinforcement learning, where rewards are delayed by construction, it is not one difficulty among many; it is *the* central difficulty of learning from consequences, and the field's main algorithms are best understood as different answers to it.
+
+## The idea
+
+Two flavors of the problem exist, and separating them cleans up the history. **Structural credit assignment**: a single decision is produced by many internal components — the weights inside a network, the rules inside a system — and when the decision's outcome is graded, which component should change? **Temporal credit assignment**: a single long course of behavior is produced by many decisions in sequence, and when the outcome arrives at the end, which decision should change? Minsky's 1961 statement covered both. Structural assignment is the problem on which the perceptron era foundered (a multi-layer network could *represent* the answers, but the error at the output did not say which interior weights to blame) and it is the problem backpropagation solved with the chain rule — that history is told in the encyclopedia's neural-networks branch. Temporal assignment is what delayed rewards make unavoidable in RL, and it is this node's subject.
+
+Why is delayed reward so poisonous? Because the only evidence — the outcome — is a mixture. The win at chess is the joint effect of every move made, every reply by the opponent, and plain luck; the outcome never isolates any single decision's contribution. A learning rule that simply reinforces whatever was done before a win will happily reinforce coincidences and unimportant moves along with the two or three decisions that mattered. And the naive cure — wait for the outcome, then grade each earlier action by the return that followed it — works in principle but badly in practice: the return following move 5 is dominated by the consequences of moves 6 through 60, which move 5 did not cause. The signal is drowning in noise the agent itself created.
+
+The oldest workable idea is **eligibility**: a decision stays *eligible* to receive credit for a reward in proportion to how recently it was made — recency standing in for causal relevance, on the reasoning that a reward arriving soon after an action was more plausibly caused by it. This is Thorndike's law of effect made computational, and it is the seed of the eligibility-trace machinery below. The field's mature answers sharpen this heuristic into two mechanisms: learn *predictions* of future reward so that every step gets a local error signal (temporal-difference learning), and keep a decaying memory of recent decisions so that late rewards find the decisions that were their candidates (eligibility traces).
+
+## Formally
+
+Let the loop (see *The Agent-Environment Loop*) generate a trajectory $s_0, a_0, r_1, \dots$ with rewards concentrated late — the win at step $T$, near-zero before. Learning must adjust the policy $\pi_\theta$ (or its value estimates) using this stream. The ideal quantity for each decision $a_k$ is the **counterfactual advantage**: the difference in expected return between taking $a_k$ and the policy's alternatives in $s_k$, everything else held fixed. This is never observed — the agent sees one realized trajectory, not the forked ones. Credit assignment is the art of estimating these counterfactual advantages from single trajectories.
+
+**Return-weighted assignment (Monte Carlo).** The direct approach grades each action by the return that followed it:
+
+$$ G_k \;=\; \sum_{j \ge k} \gamma^{\,j-k} r_{j+1}, $$
+
+so that the outcome flows back onto every earlier action, geometrically attenuated. In policy-gradient form this is the REINFORCE estimator (Williams, 1992; filed in the RL family library):
+
+$$ \nabla_\theta J(\theta) \;=\; \mathbb{E}_{\pi}\!\left[\, \sum_{t} G_t\, \nabla_\theta \log \pi_\theta(a_t \mid s_t) \,\right], $$
+
+and its weakness is the problem stated formally: the same scalar $G_t$ — one noisy sample containing the consequences of *every* later action and of the environment's stochasticity — weights the gradient of each decision. The estimator is unbiased but its variance grows with the delay between decision and outcome; long games are precisely the games where the naive signal is unusable. (Variance-reduction — subtracting a baseline $V(s_t)$ to form advantage estimates — mitigates but does not remove the issue.)
+
+**Prediction-based assignment (temporal difference).** The alternative converts the long-horizon question into a chain of short-horizon ones. Learn a value function $V(s) \approx \mathbb{E}[G_t \mid s_t = s]$, and grade each *transition* by the temporal-difference error
+
+$$ \delta_t \;=\; r_{t+1} + \gamma V(s_{t+1}) - V(s_t), $$
+
+the recursive return identity of *Rewards, Returns, and Discounting* with the unknown future replaced by a learned estimate. Each state's value is updated from its successor's value, so a late reward first moves the value of the states immediately before it, then — through repeated updates — the influence propagates *backward through the trajectory one step at a time*. Credit becomes local: the agent need not remember which move 5 was; the value function carries the accumulated judgment forward for it. The declared edge to *Temporal-Difference Learning* marks this construction; the branch treats it fully, including the TD error node that dissects $\delta_t$.
+
+**Eligibility-trace assignment.** Traces mechanize the eligibility heuristic exactly. Maintain alongside the values a decaying memory of recently visited states or taken actions — for instance a trace per state,
+
+$$ e_{t+1}(s) \;=\; \gamma \lambda\, e_t(s) + \mathbf{1}[s = s_t], $$
+
+with trace-decay $\lambda \in [0,1]$ — so that each visited state remains *eligible* for a duration set by $\gamma\lambda$. When a TD error or reward arrives at time $t$, it is delivered to every still-eligible state in proportion to its trace, rather than only to the immediately preceding one. The parameter $\lambda$ interpolates between pure one-step assignment ($\lambda = 0$) and pure return-weighted assignment ($\lambda = 1$); intermediate values keep much of the return's information with far less of its variance. The declared edge to *Eligibility Traces* marks the full treatment.
+
+**The neural counterpart.** The same structure appears in biology: a synapse whose activity tagged it by spike-timing plasticity remains modifiable for a window of time, so that a delayed dopamine signal arriving seconds later can strengthen precisely the synapses whose firing plausibly *caused* the reward — Izhikevich's 2007 solution sketch of the "distal reward problem" is eligibility assignment in neurons, and the dopamine neurons themselves appear to broadcast a TD-like prediction error (Schultz, Dayan and Montague, 1997; filed in the *Learning Paradigms* library).
+
+## In context
+
+Within the branch, this node names the problem that the two declared edges answer: *Temporal-Difference Learning* supplies the per-step credit signal, and *Eligibility Traces* supply the memory that couples credit back onto the decisions most eligible for it; actor–critic architecture (which originated precisely as a credit-assignment device — Barto, Sutton and Anderson's 1983 associate-search element driven by a learned predictive element) inherits both, and the branch's deep-RL methods are these answers composed with function approximation. The structural flavor of the problem is owned by the neural-networks branch (backpropagation), with the historical failure story told in the encyclopedia's perceptron-era node; Minsky's 1961 coining of the term is filed in this group's parent library. The concept's biography runs from Thorndike's law of effect through Klopf's heterostatic theory and Sutton's 1984 dissertation — whose title is this node's — to the dopamine literature; the phrase "reward is enough" (the paradigm family's position paper) is, read carefully, the claim that credit assignment, not reward specification, is the bottleneck of intelligence.
+
+## Further reading
+
+The defining works live in `_literature/`: Sutton's 1984 doctoral thesis *Temporal Credit Assignment in Reinforcement Learning* (the work that made the term and the problem central to the field, and introduced the actor–critic resolution), Barto, Sutton and Anderson's 1983 paper on neuronlike adaptive elements (the first working system in which a learned critic assigned credit to an actor's actions), and Izhikevich's distal-reward model (credit assignment at the synapse, linking eligibility to dopamine). Minsky's 1961 essay — the coining — is filed one level up, in the group's library.

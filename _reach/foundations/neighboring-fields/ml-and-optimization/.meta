@@ -1,0 +1,78 @@
+---
+id: ml-and-optimization
+---
+# Machine Learning and Optimization
+
+## What it is
+
+Optimization is the mathematics of finding the best available option — minimizing a function over a set of allowed choices — and it is machine learning's computational engine. Training a model, whatever the model, means solving an optimization problem: adjust the parameters until the model's errors are as small as possible. Machine learning borrowed its solvers from optimization (gradient methods, convex analysis, stochastic approximation), and then handed optimization back a class of problems so unusual — enormous, noisy, nonconvex — that a substantial research community now works on nothing else. Yet learning is *not* just optimization: the function a learner can actually minimize is a stand-in for the one it cares about, and a learner's success is measured on data it never saw, not on how small it made its objective. This node explains the mapping from learning problems to optimization problems, and the precise points where the analogy breaks: scale and stochasticity, nonconvexity, the sufficiency of approximate solutions, and fully online problems.
+
+## The idea
+
+The bridge is the loss. To learn from a dataset $D = \{(x_i, y_i)\}_{i=1}^n$ with a parametric model $f_\theta$, one defines a loss $\mathcal{L}(\theta)$ — a number measuring how badly the model with parameters $\theta$ performs on the training data, for instance by averaging a per-example error $\ell(f_\theta(x_i), y_i)$ over the dataset. Learning then *is* the optimization problem "find $\theta$ that minimizes $\mathcal{L}(\theta)$", and everything a practitioner feels as "training" — epochs, learning rates, convergence — is optimization vocabulary.
+
+The debt to optimization theory is total on this view. If $\mathcal{L}$ is convex, the minimum is findable reliably, with rates and guarantees; the convexity analyses developed for operations research and numerical mathematics told the early statistical-learning community exactly what could be promised about their algorithms. And the single most important object in modern machine learning — stochastic gradient descent, the method that trains every deep network — descends from stochastic approximation, a line of optimization mathematics from the 1950s.
+
+But four features of machine learning's problems break the classical mold, and each break defines a research field.
+
+**Scale and stochasticity.** Classical optimization assumes evaluating the objective is cheap. In machine learning one evaluation of the training loss sweeps the entire dataset; with billions of examples this is impossible per step. So the gradient itself is *estimated* from a small random minibatch — the objective becomes noisy, and convergence analysis must handle random directions that are only correct *on average*. Surprisingly, this forced compromise turned out to be essential to generalization, not merely a budget version of full gradient descent.
+
+**Nonconvexity.** Neural network objectives have landscapes with enormous numbers of saddle points and local minima; convexity theory guarantees nothing about them. Classical optimization would declare such problems hopeless — yet in practice, gradient methods on these landscapes train models that transform industries. Explaining that gap (saddle points dominate and can be escaped; overparametrization makes nearby minima plentiful and benign) is a live research area, and the theory that explains generalization from these flat-but-nonoptimal solutions is statistical, not optimization-theoretic.
+
+**Approximate is enough.** An optimizer's job ends at the minimum. A learner's does not: minimizing the *training* error perfectly can be worse than stopping partway, because the true target is performance on unseen data, and imperfect optimization acts as regularization. Where to stop is a statistical question — an interplay of optimization error with estimation error that has no counterpart in classical optimization theory.
+
+**Online problems.** Sometimes there is no dataset at all to minimize over: data arrives as a stream and predictions must be made along the way, possibly against an adversarial sequence. Here learning is formalized not as converging to a minimizer but as keeping one's cumulative loss close to the best fixed choice in hindsight — a guarantee called *regret* — and this reformulation of learning as optimization is one of the field's most fertile exports: many learning-theoretic results are really optimization guarantees in regret form.
+
+Where the boundary runs today: the solvers and their theory live in optimization; the questions of *what* to optimize, *how well* to optimize it, and *why* imperfect optimization generalizes live in machine learning. The traffic flows constantly in both directions — ML is now optimization's largest source of problems, and optimization is ML's most-cited mathematical toolbox after linear algebra and probability.
+
+## Formally
+
+**Learning as optimization.** The learner's true target is the *risk*
+
+$$
+R(\theta) \;=\; \mathbb{E}_{(x,y) \sim P}\big[\ell\big(f_\theta(x),\, y\big)\big],
+$$
+
+the expected loss of model $f_\theta$ on a fresh draw from the unknown data distribution $P$. Since $P$ is unknown, one minimizes the *empirical risk* on the dataset, usually with a regularization term:
+
+$$
+\hat{\theta} \;=\; \arg\min_{\theta \in \Theta} \; \underbrace{\frac{1}{n} \sum_{i=1}^{n} \ell\big(f_\theta(x_i),\, y_i\big)}_{\hat R(\theta)} \;+\; \lambda\, \Omega(\theta).
+$$
+
+Everything is now an optimization problem — but note the first break already: the function being minimized is a *proxy*, exact minimization of which does not minimize $R$. The classical optimization question "was the minimum found?" is subordinated to the statistical question "does the minimizer generalize?"
+
+**Stochasticity.** Writing $J$ for the objective above, gradient descent is $\theta_{t+1} = \theta_t - \eta_t \nabla J(\theta_t)$. With a minibatch $B_t$ drawn from the data, the *stochastic* update is
+
+$$
+\theta_{t+1} \;=\; \theta_t - \eta_t \, \hat{g}_t, \qquad \hat{g}_t \;=\; \frac{1}{|B_t|} \sum_{i \in B_t} \nabla_\theta\, \ell\big(f_\theta(x_i),\, y_i\big) \big|_{\theta = \theta_t},
+$$
+
+an unbiased estimate: $\mathbb{E}[\hat{g}_t] = \nabla J(\theta_t)$. For convex objectives, stochastic approximation attains an expected suboptimality of order $\mathcal{O}(1/\sqrt{T})$ after $T$ steps, improving to $\mathcal{O}(1/T)$ in the strongly convex case — versus $\mathcal{O}(1/T^2)$ for deterministic accelerated gradient descent on smooth convex problems. The slower rates are the price of noise; the winning trade is that each stochastic step costs a minibatch, not the whole dataset, so for a fixed compute budget stochastic methods dominate at scale.
+
+**The error decomposition that separates learning from optimization.** For a learner stopped after $T$ steps, the risk decomposes approximately as
+
+$$
+\mathbb{E}\big[R(\theta_T)\big] \;\approx\; \underbrace{\min_{f \in \mathcal{H}} R(f)}_{\text{approximation}} \;+\; \underbrace{\text{estimation error}}_{\text{finite data}} \;+\; \underbrace{\mathbb{E}\big[J(\theta_T) - J(\theta^*)\big]}_{\text{optimization error}},
+$$
+
+where $\theta^*$ minimizes $J$. Classical optimization cares only about the third term; learning theory exists because the first two do not vanish when it does — and because driving the third term to zero can *increase* the second (overfitting by exhaustive fitting, or its modern counterexample, benign interpolation in the double-descent regime).
+
+**Nonconvexity.** For deep networks, $J$ is nonconvex in $\theta$; guarantees can then only concern stationary points (where $\nabla J = 0$), and the landscape's stationary points are overwhelmingly saddle points rather than local minima in high dimension — which is why the practical failure of gradient methods is stalling on bad saddles, not converging to bad minima, and why algorithms were redesigned to exploit exactly that structure.
+
+**Online learning as regret minimization.** In the online setting, examples $z_t = (x_t, y_t)$ arrive one at a time; the learner predicts with $\theta_t$ chosen *before* seeing $z_t$, and competes against the best fixed predictor in hindsight:
+
+$$
+\mathrm{Regret}_T \;=\; \sum_{t=1}^{T} \ell\big(f_{\theta_t}(x_t),\, y_t\big) \;-\; \min_{\theta^* \in \Theta} \; \sum_{t=1}^{T} \ell\big(f_{\theta^*}(x_t),\, y_t\big).
+$$
+
+For convex losses, online gradient-type algorithms achieve $\mathrm{Regret}_T = \mathcal{O}(\sqrt{T})$ — hence average loss tending toward the best fixed choice — *with no stochastic assumptions at all*, even for adversarial sequences. This is the cleanest case where "learning problem" and "optimization problem" are provably the same object: online convex optimization *is* online learning, and conversely.
+
+Two further caveats delimit the analogy. First, some learning is not optimization-shaped even approximately: the Bayesian posterior is an integral over the hypothesis space (a weighted average of models, not a single minimizer), although optimization returns at the point where variational and sampling methods approximate it. Second, no-free-lunch results show that no optimization algorithm can guarantee generalization on all problems — the guarantees above always charge the learner for its hypothesis space $\mathcal{H}$, whether through convexity, dimension counts, or regret bounds. Optimization supplies the *how*; statistics supplies the *whether*.
+
+## In context
+
+This node is the boundary marker between machine learning and optimization, and the front door to the encyclopedia's training family: the declared edges point into *Training and Optimization* — whose gradient-based-optimization subtree treats stochastic gradient descent and its descendants as first-class nodes — and into *Online Convex Optimization*, where the learning-equals-regret-minimization identification is developed with full proofs. The statistical side of the error decomposition above is the business of statistical learning theory, which the two-cultures node frames historically. The optimizer-design questions raised by nonconvexity (adaptive step sizes, saddle-escape structure) are treated in the optimizer-nodes of the training family rather than here.
+
+## Further reading
+
+The defining works live in `_literature/`.

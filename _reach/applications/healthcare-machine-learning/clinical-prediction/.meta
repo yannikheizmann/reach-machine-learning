@@ -1,0 +1,107 @@
+---
+id: clinical-prediction
+---
+# Clinical Prediction and EHR
+
+## What it is
+
+Predicting patients' futures from their electronic health records (EHR): will
+this patient deteriorate in the next 12 hours, be readmitted within 30 days,
+survive this hospital stay? The input is the messy longitudinal record — lab
+values, vital signs, medications, billing codes — and the output is a risk
+probability that a clinician can act on. This is the tabular, time-series face
+of medical AI: no images, just numbers and codes, and a prediction horizon
+attached to a decision (escalate care, dispatch a nurse, start a therapy).
+
+## The idea
+
+The EHR is not a dataset; it is a byproduct of treatment and billing, turned
+into a dataset after the fact. Three consequences shape everything.
+
+**Irregular sampling.** A lab value exists only when a doctor ordered it.
+Vitals are charted every few hours; a creatinine might appear twice a day for
+one patient and once a week for another. The "time series" of clinical data
+has no common grid, and — worse — the *timing itself is informative*: a doctor
+who orders more tests is a doctor who is worried. A naive imputation that
+fills the gaps destroys this signal. The standard encoding is therefore not
+imputation but *representation*: each variable carries its last observed
+value, a missingness mask, and the time since it was measured, letting the
+model treat "measured 30 minutes ago" and "measured 30 days ago" as different
+inputs. The deeper theory of why clinical missingness is informative (and when
+imputation is the wrong answer) lives in the missing-data node.
+
+**Label construction is the experiment.** Nobody hands you $y$; you must
+define a prediction time $t_0$ and a window $(t_0, t_0 + w]$, then extract the
+outcome from the record itself. Every feature must be computed strictly before
+$t_0$ — a single order placed after the outcome occurred turns the task into
+leakage (a model that reads the discharge summary "confirmed sepsis" to
+predict sepsis wins every leaderboard and kills no sepsis).
+
+**Two audiences.** A risk model either drives a *workflow* (an alert, an
+outreach list) or informs a *clinician at the bedside*. The latter wants a
+score one can compute mentally — which is why the points-based clinical risk
+score, invented for Framingham with pencil and paper, still rules the clinic
+even when a deep model has better discrimination underneath.
+
+The emblematic systems: MIMIC-III, the openly shared critical-care database
+that made this whole subfield reproducible (Johnson et al. 2016); *Deep
+Patient*, the unsupervised representation of the whole record (Miotto et al.
+2016); the end-to-end deep EHR pipelines of Rajkomar et al. 2018 (filed at
+the applications-family level); direct modeling of missingness in clinical
+time series (Lipton et al. 2016); and the first deployment-grade machine
+learning early-warning score for circulatory failure (Hyland et al. 2020),
+which ran as a silent prospective evaluation before ever alerting anyone.
+
+## Formally
+
+**The data.** Patient $i$ is an event stream
+$\{(t_{ij}, c_{ij}, v_{ij})\}_j$: at time $t_{ij}$ a code $c_{ij}$ (a lab
+identifier, a medication, an ICD billing code) produced a value $v_{ij}$. To
+learn from this, discretize time into bins of width $\Delta t$ (say one hour)
+and encode each variable $k$ at bin $t$ as a triple
+$$x_{k,t} = \big(\underbrace{v_{k,t^*}}_{\text{last value}},\ \underbrace{m_{k,t}}_{\text{observed?}},\ \underbrace{t - t^*}_{\Delta t \text{ since observed}}\big),$$
+where $t^*$ is the last time variable $k$ was measured before $t$. An
+RNN/transformer over this sequence, or a gradient-boosted tree over its
+flattened window summary, completes the model $f_\theta$.
+
+**The probability model and the risk score.** The workhorse is logistic:
+$P(y = 1 \mid x) = \sigma(\beta_0 + \sum_k \beta_k x_k)$ with $\sigma(u) =
+1/(1+e^{-u})$, fit on $D$ by maximum likelihood. The clinically deployable
+form is the *points score*. Choose a scale $B$: the number of points that
+corresponds to a doubling of the odds of the outcome. Define points for each
+predictor level $k$ by
+$$\mathrm{Points}_k = \mathrm{round}\!\left(\frac{\beta_k\, B}{\ln 2}\right),$$
+and the total $S = \sum_k \mathrm{Points}_k$. If rounding is ignored, the
+odds of the outcome at score $S$ are exactly
+$$\mathrm{odds}(S) = e^{\beta_0} \cdot 2^{S/B},$$
+i.e. every $B$ additional points double the odds — the property that lets a
+clinician reason with the score. The rounding error is absorbed by fitting a
+final calibration from $S$ to risk on the derivation cohort (the Framingham
+construction; Sullivan et al. 2004). Continuous predictors enter as categories
+first, so that each bin of, say, age contributes its own point value.
+
+**Time-to-event outcomes.** When the outcome is "time until death/relapse" and
+patients are censored (alive at the end of observation), the label is not a
+class but a pair $(T_i, \delta_i)$ — observed time and an indicator whether it
+is the event or censoring. The proportional-hazards model
+$h(t \mid x) = h_0(t)\,\exp(w^\top x)$ and its machinery (partial likelihood,
+Kaplan–Meier) are the classical-models survival-analysis node; every serious
+EHR model of mortality is measured against that Cox baseline, and modern
+versions (deep survival, random survival forests) generalize it.
+
+## In context
+
+This node is the tabular sibling of medical imaging: same stakes, different
+modality. It reuses the missing-data and imputation theory (because its
+missingness is informative), the calibration-metrics machinery (because a
+risk estimate that a clinician cannot trust at face value is unusable — a
+model can have excellent AUROC and still be recalibrated away at the
+bedside), and the time-series-classification machinery. Its honest limits
+are exactly the validation node's subject: retrospective AUROC on one
+hospital's records says little about utility at another hospital — the
+external-cohort and decision-curve evidence standard was built for these
+models.
+
+## Further reading
+
+The defining works live in `_literature/`.

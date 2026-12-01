@@ -1,0 +1,144 @@
+---
+id: dueling-networks
+---
+# Dueling Networks
+
+## What it is
+
+The dueling architecture — Wang, Schaul, Hessel, van Hasselt,
+Lanctot and de Freitas, ICML 2016 — is a factorization of DQN's
+value head. Instead of one stream that must learn a separate
+number for every action from scratch, the network splits into two
+streams after the shared convolutional body: one estimates the
+**state value** $V(s)$ — how good is this situation, whatever I do
+— and one estimates the **advantage** $A(s,a)$ — how much better
+than the situation's baseline is this particular action — and
+their sum is the action value $Q(s,a)$. The point is not accuracy
+of $Q$ for its own sake but *generalization*: information that is
+true for all actions in a state gets learned once, in $V$, instead
+of being re-learned separately for each action.
+
+## The idea
+
+Consider a driving game where you cruise a straight empty road.
+Nothing you can do — accelerate, brake, steer left — changes much;
+the state is simply good. A standard DQN head must discover this
+independently for every action: its network has to push the value
+of *each* button toward "fine" through gradient steps that, on
+this frame, may only concern the action you happened to take. The
+dueling architecture lets the network say it once: the $V$-stream
+learns "this state is good"; the advantage stream only has to sort
+out the small *differences* between actions — and on that straight
+road it needs to learn almost nothing, since no action stands out.
+Advantage learning is easier than value learning because the
+signal left over after subtracting the baseline is smaller,
+smoother across actions, and shared.
+
+The name is historical: the factored quantity $A(s,a) = Q(s,a) -
+V(s)$ is the **advantage function**, introduced by Leemon Baird in
+1993 as "advantage updating" (the technical report is filed here) —
+a learning scheme designed to learn *advantages* directly because
+they behave better than raw values in continuous-time problems.
+Baird's idea survived everywhere: actor-critic methods subtract
+the value baseline from returns to slash gradient variance, and
+generalized advantage estimation (Schulman et al.) is the
+policy-gradient family's polished version of the same subtraction.
+The dueling paper's contribution is to move the factorization
+*inside the network*: not a better update rule, a better
+*parameterization* of the same Q-learning loss. The convolutional
+body is shared; the head forks; nothing about the training loop
+changes — the same replay buffer, the same target network, the
+same loss. That is why it composes so cleanly with everything else
+in the refinements family.
+
+There is one subtlety, and it is the paper's real technical
+contribution: the decomposition is *unidentifiable*. Given any
+network with streams $V$ and $A$, you can add any
+state-dependent constant to $V$ and subtract it from every $A$
+and get exactly the same $Q$ — so nothing in the standard loss
+pins the two streams down, and they are free to drift against each
+other in ways that make learning unstable. The fix is to build a
+centering into the recombination, forcing the advantages to have
+a known anchor — the trick below.
+
+## Formally
+
+After the shared convolutional body, two streams
+$V(s; \theta_V) \in \mathbb{R}$ and $A(s, a; \theta_A) \in
+\mathbb{R}^{|\mathcal{A}|}$ produce, per state, one scalar and one
+vector of per-action advantages. The naive composition is
+
+$$Q(s, a; \theta) = V(s; \theta_V) + A(s, a; \theta_A),$$
+
+which defines the same function for a whole equivalence class of
+stream settings: for any $c(s)$,
+
+$$V(s) + c(s) + \bigl[A(s, a) - c(s)\bigr] = V(s) + A(s, a),$$
+
+so the loss does not identify $V$ and $A$ individually — the
+**identifiability problem**. The network could, for instance, let
+$V$ grow by a large constant while advantages shrink to
+compensate; nothing in the Q-learning objective penalizes it,
+while the internal dynamics lose their division of labor. The fix
+is to force the advantages to be *centered* at each state, using
+one of two recombination rules that differ in how they aggregate
+the stream that must cancel:
+
+$$Q(s, a; \theta) = V(s; \theta_V) + A(s, a; \theta_A) -
+\max_{a'} A(s, a'; \theta_A)$$
+
+or the version the family standardly uses, averaging,
+
+$$Q(s, a; \theta) = V(s; \theta_V) + A(s, a; \theta_A) -
+\frac{1}{|\mathcal{A}|} \sum_{a'} A(s, a'; \theta_A).$$
+
+Both rules restore identifiability by construction. The mean
+version has the cleaner semantics: it forces
+$\mathbb{E}_{a}\bigl[A(s, a)\bigr] = 0$ at every state, so $V(s)$
+*is* the expectation of $Q$ over actions — the true state value —
+and $A$ measures each action's deviation from it; subtracting the
+max instead would force $V(s) = \max_a Q(s, a)$, the raw
+greedy value. Note what the centering does **not** change: the
+*ordering* of actions is identical under both rules — adding a
+constant (per state) to all action values cannot reorder them —
+so the greedy policy is exactly the greedy policy of the
+underlying $Q$; the centering shapes only what each stream learns
+and how stably. The result in the paper: better policy
+evaluation especially where many actions have similar values —
+the case where an uncentered stream has to resolve tiny
+differences between large numbers — and a new state of the art on
+the Atari benchmark, combined with prioritized replay.
+
+One architectural detail matters for DQN specifically: since the
+network must output all actions' values in a single forward pass
+(for the inner $\max$ and for cheap action selection), the
+dueling head computes the full advantage vector and value scalar
+per state and combines them *inside* the network — the centering
+is a layer, not a post-hoc computation.
+
+## In context
+
+Declared edges: this node `amends` DQN — like Double DQN it keeps
+the whole recipe and swaps one part, here the head rather than
+the target. Its concepts cut across the graph: the advantage
+function it factors is the same quantity actor-critic methods use
+as their low-variance policy signal (the advantage *baseline* idea
+is the shared root, with Baird's 1993 report the origin); and it
+is a stock component of Rainbow, which adopted the dueling head
+(and the mean-centering) wholesale. What it competes with:
+nothing architectural, really — it is cheap, orthogonal to the
+update-rule fixes, and combines with them; that orthogonality is
+why the inventory style of the refinements family works at all.
+The state-branch of the head ($V$) is also the natural place
+where distributional value prediction (the distributional-rl
+node) later re-attached: Rainbow's head is dueling *and*
+distributional at once.
+
+## Further reading
+
+Filed here: the defining paper (Wang et al., ICML 2016) and the
+origin of the advantage decomposition (Baird's 1993 *Advantage
+Updating* report). The general advantage-function story in
+policy-gradient methods is told with the actor-critic and
+policy-gradient family of nodes; Rainbow's use of the
+architecture is documented in the Rainbow node below.

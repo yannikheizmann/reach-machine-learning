@@ -1,0 +1,51 @@
+---
+id: text-augmentation
+---
+# Text Augmentation
+
+## What it is
+
+Images survive being flipped and recolored; sound survives being slowed down. Text is the hard case. A sentence is a short, discrete, deeply entangled object where a one-word edit — insert "not", swap "good" for "bad" — can flip the label entirely, and where most mechanical edits produce something no fluent speaker would write. **Text augmentation** is the set of methods that manufacture additional training text anyway: round-tripping a sentence through machine translation (back-translation), applying light random edits (EDA's synonym swaps, insertions, deletions), and — the modern default — asking a large language model to paraphrase the sentence while preserving its meaning and, crucially, its label. The field's history here is the history of getting progressively better at respecting the one constraint that matters: the *meaning* must survive the transform.
+
+## The idea
+
+Every augmentation scheme is a bet that certain transformations preserve the label. For images, the safe transformations are physical — viewpoint, lighting — and easy to write down as formulas. For text, the safe transformations are *semantic* ("same meaning, different words"), and nobody has ever written down a formula for that: paraphrase is an act of understanding, not a function. That single fact organizes the whole node. The classical attempts approximate paraphrase from below, with mechanical edits that are cheap, grammatical-ish, and only *approximately* meaning-preserving; the modern approach outsources the paraphrase to a language model that actually models the meaning equivalence — and inherits a new set of obligations (provenance, contamination, distribution shift) that belong to the foundation-models family's synthetic-data concerns.
+
+Why bother at all, when pretrained language models are famously data-hungry but rarely starved? Because text augmentation pays precisely where labels are scarce and classes are skewed: low-resource classification tasks, rare languages, underrepresented slices of a taxonomy — the regime where a few hundred extra trustworthy paraphrases per class measurably move the model, and the same regime where class-imbalance methods meet data augmentation.
+
+## Formally
+
+Treat text as a token sequence $x = (w_1, \dots, w_T)$ with label $y$. An augmentation is a stochastic edit $\tilde x \sim \mathcal A(\cdot \mid x)$, and the working requirement is approximate label preservation,
+$$
+\Pr\bigl[\, y(\tilde x) \neq y(x) \,\big|\, \tilde x \sim \mathcal A(\cdot \mid x) \,\bigr] \;\approx\; 0,
+$$
+together with the fluency requirement that $\tilde x$ remain a plausible sentence of the language. What makes text hard is how *cheaply* this probability fails: negation ("not good"), antonymy, sentiment-bearing intensifiers, and aspect (which of two entities did what) are all one-edit-away from a label flip — whereas an image needs a genuinely drastic transform to leave its class.
+
+**Back-translation** (Sennrich, Haddow and Birch, ACL 2016) is the founding trick, and the most elegant: paraphrase by detour through another language. Let $T_{A}$ translate from the task's language $L_1$ into a pivot language $L_2$, and $T_{B}$ translate back:
+$$
+\tilde x \;=\; T_{B}\bigl(\,T_{A}(x)\,\bigr),
+$$
+a composition of two learned translators whose output is a fluent restatement of the original with high probability — meaning preservation is inherited from translation quality, and fluency comes free because both maps produce natural text. Its original purpose was not augmentation of classifiers but of *parallel corpora*: for neural machine translation from $L_1$ to $L_2$, take abundant monolingual $L_2$ text, back-translate it into synthetic $L_1$, and add the synthetic pairs to the parallel training data — the move that first showed unlabeled monolingual data could be converted into supervised signal in NMT, and the direct ancestor of every consistency-based semi-supervised NLP method that followed (back-translation is the text perturbation of choice inside UDA and its descendants, filed in the semi-supervised-learning family).
+
+**EDA** (Wei and Zou, EMNLP 2019) is the classic mechanical menu — four edit operators, each applied $m$ times (or with per-token probability $p$):
+- *Synonym replacement*: choose $m$ non-stopword positions and replace each $w_t$ with a WordNet synonym;
+- *Random insertion*: pick a token, take a WordNet synonym, and insert it at a random position;
+- *Random swap*: exchange two random positions;
+- *Random deletion*: drop each token independently with probability $p$.
+The operators respect almost nothing — syntax is only incidentally preserved, semantics only statistically — and their measured benefits are real but narrow: consistent gains on *small* training sets (order of hundreds of examples per class), shrinking toward zero as pretrained models and large datasets take over the error budget. EDA is best read as the controlled experiment proving that even crude, cheap invariance to surface word choice buys something in the low-resource regime.
+
+**Contextual augmentation** (Kobayashi, NAACL 2018) is the intermediate step on the way to LLMs: replace words not with any synonym but with *contextually plausible* ones, sampled from a bidirectional language model's predictions at each position — optionally restricted to words compatible with the training label. The edit stops being a dictionary lookup and becomes a distributional, context-aware proposal: grammaticality and label compatibility both improve at once.
+
+**LLM paraphrase generation** — the modern default. Sample
+$$
+\tilde x \;\sim\; p_\phi\bigl(\,\cdot \mid \operatorname{prompt}(x, y)\,\bigr)
+$$
+from a foundation model $\phi$ instructed to rewrite $x$ preserving its meaning *and its label* $y$; generate $k$ paraphrases per example (optionally conditioned on class labels to target underrepresented classes — augmentation as targeted oversampling, the interface to the class-imbalance family). This route is the first to actually model the meaning-equivalence itself, which is why it dominates the alternatives wherever the base model is competent in the language and domain. But it is no longer just "augmentation": it is *synthetic data*, with everything the foundation-models family says that entails — provenance tracking (which examples are machine-written), contamination risk (an LLM asked to paraphrase may have memorized the benchmark whose test set one is about to evaluate on), poisoning surface, and a distribution shift toward machine-written text that must be measured, since the deployed inputs are usually human-written. Those obligations are exactly the *synthetic-data-and-provenance* family's subject, which this node leans on.
+
+## In context
+
+Within the augmentation family, this node is the counterexample child: it shows the invariance view reaching its limit, and its own history is the escape — translation (back-translation), then distributional semantics (contextual augmentation), then generative paraphrase, each stage modeling the meaning-equivalence more faithfully, at rising cost and, in the last step, with the synthetic-data obligations described above. Its strongest consumers are the semi-supervised NLP methods (back-translation as the perturbation inside consistency regularization) and the low-resource corners of classification, where it overlaps both the class-imbalance family (targeted generation of rare-class text) and the data-side of NMT training. Feng et al.'s survey (feng-2021-survey) maps the whole space — lexical, syntactic, semantic, and back-translation families — and its taxonomy is the working map of the field.
+
+## Further reading
+
+Back-translation (sennrich-2016-backtranslation), EDA (wei-zou-2019-eda), contextual augmentation (kobayashi-2018-contextual), and the survey of NLP augmentation approaches (feng-2021-survey) live in `_literature/`.

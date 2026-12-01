@@ -1,0 +1,70 @@
+---
+id: reward-shaping
+---
+# Reward Shaping
+
+## What it is
+
+Reward shaping is the practice of *adding* reward terms to a reinforcement-learning task so that learning does not have to wait for the rare moments of genuine success. The true objective — reach the goal, finish the race, solve the puzzle — might only produce a reward once every few thousand episodes; a shaped reward pays out continuously along the way, nudging the agent in the right direction step by step. It is one of the oldest and most intuitive ideas in the field, and it carries a sharp double edge: done in one specific mathematical form it is provably *harmless* — it changes how fast the agent learns and nothing about what is optimal — while done in any other form it silently *rewrites the task*, and the agent will happily optimize the rewriting. The whole theory of shaping is one theorem that draws this line, plus a zoo of famous agents that demonstrate what happens when you step over it.
+
+## The idea
+
+The problem shaping solves is **credit assignment**. When reward arrives only at the end of a long sequence of actions, the learning algorithm has to figure out which of the many earlier decisions deserve the credit — and until the first reward ever arrives, it has no signal at all. Shaping is credit assignment done by hand: the designer, who *knows* the task, distributes intermediate rewards on the states and transitions that she considers progress. A maze agent gets a little reward for moving toward the exit; a racing agent gets a little reward for covering track distance; a robot gets a little reward for lifting the object it must eventually place.
+
+The danger is immediate. The agent does not know the shaping rewards are "guidance" — it cannot distinguish them from the real objective. To the algorithm, the shaped reward *is* the task, and it will find the best behavior for the shaped task, not the intended one. The folklore is full of shaped agents that learned to stand in the one spot where guidance rewards accrue forever, or to drive in circles collecting "progress" bonuses without ever crossing the finish line. What these failures expose is the most basic distinction in the entire reward-specification family: **reward is not utility**. The return — the discounted sum of reward — is what the agent maximizes; the utility, what the human actually cares about, lives outside the program. The designed reward is always at best a proxy for the utility, and shaping is the most common way of *modifying that proxy* — which is exactly why its theory matters: it identifies the one class of modifications guaranteed not to move the induced optimum, i.e. guaranteed to keep the proxy pointing at the same target while making it easier to follow.
+
+The theory is due to Andrew Ng, Mariko Harada and Stuart Russell (1999), whose paper — *Policy invariance under reward transformations: theory and application to reward shaping*, filed in the reinforcement-learning family library — is cited here in prose because its home is there, alongside the other field-defining works.
+
+## Formally
+
+Let the environment be a Markov decision process $(\mathcal{S}, \mathcal{A}, P, r, \gamma)$: states $\mathcal{S}$, actions $\mathcal{A}$, transition kernel $P$, base reward $r : \mathcal{S} \times \mathcal{A} \times \mathcal{S} \to \mathbb{R}$, discount factor $\gamma \in [0, 1)$. A policy $\pi$ collects return $G = \sum_{t \ge 0} \gamma^t r(s_t, a_t, s_{t+1})$, and the goal is a policy maximizing its expectation $J(\pi) = \mathbb{E}[G]$.
+
+**Shaped rewards.** *Reward shaping* replaces $r$ with a *modified* reward
+
+$$
+r'(s, a, s') \;=\; r(s, a, s') \;+\; F(s, s'),
+$$
+
+an additive extra term $F$ over the transition. The shaping question: which $F$ leave the optimal behavior unchanged?
+
+**Potential-based shaping.** The answer: let $\Phi : \mathcal{S} \to \mathbb{R}$ be any bounded function on states — a **potential**, read informally as "how promising this state looks". The potential-based shaping term is
+
+$$
+F(s, s') \;=\; \gamma\,\Phi(s') \;-\; \Phi(s).
+$$
+
+**The policy-invariance theorem.** *For every potential $\Phi$, the shaped MDP $(\mathcal{S}, \mathcal{A}, P, r', \gamma)$ has the same optimal policies as the original, and the same ordering of policies altogether.* The proof is a telescoping sum. Along any trajectory $s_0, a_0, s_1, a_1, \dots, s_T$ the accumulated shaping is
+
+$$
+\sum_{t=0}^{T} \gamma^t \big(\gamma\,\Phi(s_{t+1}) - \Phi(s_t)\big)
+\;=\; \gamma^{T+1}\,\Phi(s_{T+1}) \;-\; \Phi(s_0),
+$$
+
+every interior term cancelling between adjacent steps. With $\Phi$ bounded and $\gamma < 1$, the first term vanishes as $T \to \infty$, so the shaped return of *any* policy equals its unshaped return minus the same constant $\Phi(s_0)$:
+
+$$
+J'(\pi) \;=\; J(\pi) \;-\; \Phi(s_0) \qquad \text{for every policy } \pi.
+$$
+
+An additive constant cannot reorder policies, so $\pi_1$ beats $\pi_2$ under $r'$ exactly when it does under $r$. Shaping changes *when* rewards arrive — how dense the learning signal is — but not *where the total reward points*: the agent is guided through the landscape, and the summit is untouched.
+
+**The converse.** The theorem's stronger half is that this form is essentially *necessary*. In deterministic environments (for stationary deterministic policies, with the usual condition that the agent cannot reset to the start state), any additive $F$ that preserves the ordering of policies for *every* base reward must itself be potential-based up to a constant. The intuition: a non-potential $F$ creates a state $s$ where simply *returning* to a transition cycle yields unbounded shaped income — a "reward pump" — and a pump changes behavior. Potential-basedness is exactly the condition that every shaped income is cancelled by an equal shaped expenditure, leaving no pumps.
+
+**Equivalence with initialization.** Wiewiora's equivalent reading: adding $F(s,s') = \gamma\Phi(s') - \Phi(s)$ does the same thing to learning dynamics as simply initializing the action-value estimate $Q(s,a) \leftarrow \Phi(s)$ and then learning on the *unshaped* reward. Shaping, optimistic initialization, and Q-value priors are one mechanism wearing three outfits — all of them bias the learner's early optimism in a way that provably washes out in the limit.
+
+**The pathologies: non-potential shaping in the wild.** The classic failures are both empirical landmarks and one-line proofs that their shaping terms are not potential-based:
+
+- *The circling bicycle* (Randløv and Alstrøm, 1998). A simulated bicycle is rewarded for approaching a target, with the shaping term written as a distance reduction. The agent learns to steer in a small circle around the goal: the distance to the target decreases on the approach half of every loop, so circling harvests shaping reward indefinitely — while the task, actually *reaching* the target, is never completed. The shaped objective has a better optimum than the task, and the optimizer finds it.
+- *The looping race car* (Ng, Harada and Russell's example). An agent on a circular track is rewarded for progress, with the natural intent that progress reward *stands in for* the true objective of finishing laps. The shaped agent learns to drive the loop forever, collecting progress reward without end, because the reward pays per unit of progress rather than per completed objective — the proxy decouples from the utility the moment the two disagree about loops.
+
+Both failures are the same statement in different costumes: the shaping term $F$ rewarded *differences* without enforcing the telescoping cancellation, so some behavioral loop has positive net shaped income. Once such a loop exists, the shaping term is not guidance but a new task — the first documented species of the reward-hacking phenomenon treated in the sibling node.
+
+**Beyond static potentials.** The theorem extends: potentials may depend on time — $\Phi_t$, with the term $\gamma\,\Phi_{t+1}(s') - \Phi_t(s)$ preserving invariance — which allows shaping that switches guidance off as learning progresses (Devlin and Kudenko's dynamic shaping), and a modern application turns the theorem around: since potential-based transformations leave the optimal policy untouched, a *learned* reward model (whose arbitrary scale and offsets are otherwise meaningless) can be *normalized by shaping* into a human-readable form without changing what it rewards — the trick behind recent work preprocessing reward models for interpretability.
+
+## In context
+
+Within its family, shaping is the classical engineering answer to the reward-specification problem, and the sibling relations tell the rest. The sparse-reward sibling is its complement: sparsity is what remains when you decline to shape, and its remedies (curricula, bonuses, hindsight) attack the same exploration burden without touching the objective. The hacking sibling is its dark consequence, generalizing the looping bicycle and race car: the shaping pathologies were the first systematically studied cases of optimizing the written reward against the intended one. Two declared edges reach across branches. To **Intrinsic Motivation** (in the exploration family) the edge is `limits`: intrinsic-reward bonuses are reward shaping by self-generated design, and the invariance theorem *limits* what they can claim — a bonus that provably preserved the sparse task's optimal policy would be useless exactly in the tasks where that optimum cannot be found, so every working intrinsic bonus deliberately moves the optimum, taking on the burden of pointing where the task cares (the noisy-television failure is the price of that responsibility). To **The Credit Assignment Problem** (in the RL-problem group) the edge is `reuses`: shaping *is* credit assignment performed manually — the designer pre-assigns credit to intermediate states in exactly the way the credit-assignment problem says must otherwise be learned from delayed consequences, and the two-loop circling failures are precisely what happens when the manual assignment contradicts the true credit structure. Wiewiora's equivalence also hands the theorem to the function-approximation family's initialization lore — an unclaimed but real bridge. Ng, Harada and Russell's paper itself is filed in the reinforcement-learning family library, the natural home for the field-defining works of the whole branch.
+
+## Further reading
+
+The defining works live in `_literature/`: Randløv and Alstrøm's bicycle experiment (the canonical pathology), Wiewiora's equivalence of shaping and Q-value initialization, Grześ and Kudenko's theoretical and empirical analysis of the technique in practice, Devlin and Kudenko's dynamic potential-based shaping, and Jenner and Gleave's use of shaping to preprocess reward models for interpretability. The policy-invariance theorem itself (Ng, Harada and Russell, 1999) is filed in the reinforcement-learning family library and cited in prose above.

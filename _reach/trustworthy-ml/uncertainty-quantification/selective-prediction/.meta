@@ -1,0 +1,43 @@
+---
+id: selective-prediction
+---
+# Selective Prediction and Abstention
+
+## What it is
+
+Standard classification is compulsory: the model must answer every question, however ill-posed. Selective prediction removes that requirement. A selective classifier is allowed to **abstain** — to say "no answer" on the inputs it would probably get wrong — and is then judged by a new trade-off: how often it still answers (its **coverage**) versus how accurate it is on what it dares to answer (its **selective risk**). The idea goes back to Chow's 1970 reject rule in pattern recognition, long before machine learning had deep networks; it became urgent again exactly when deep learning met high-stakes deployment, because a classifier forced to answer everywhere *must* be confidently wrong somewhere, and the harm of a wrong medical triage or fraud flag dwarfs the cost of escalation to a human. This node is the uncertainty family's action branch: every other node in the subtree produces a signal of doubt; this one decides what to do about it.
+
+## The idea
+
+The design object is a pair, not a single function: a classifier $f$ and a **selection function** $g$ that decides, per input, whether to answer or reject. Two knobs matter. First, the *ranking*: on what evidence does $g$ reject? The classical answer is the model's own confidence (Chow: reject when the most probable class falls below a threshold); the modern answers include softmax response scores, ensemble disagreement, and OOD scores from the sibling node. Second, the *operating point*: a stricter threshold rejects more, answering on a smaller but easier subset — the full family of choices traces a **risk–coverage curve**, the field's report card. A model whose confidence ranks its errors well can reach near-zero risk at decent coverage; a model whose confidence is garbage (or miscalibrated — see below) buys almost nothing by abstaining. The deep-learning era added two further twists: train the rejection decision *jointly* with the classifier (the network learns its own limits), and guarantee the risk *empirically* — hold out data and certify "risk at most $\varepsilon$ at coverage at least $c$" with confidence bounds. The abstention side also connects naturally to the conformal sibling, whose set-valued outputs are abstention with a provable error level instead of a heuristic one.
+
+## Formally
+
+Let $D = \{(x_i, y_i)\}_{i=1}^n$ with $y_i \in \{1, \dots, C\}$, a classifier $f_\theta$, and a selection function $g : \mathcal{X} \to \{0, 1\}$ ($g(x) = 1$ means "answer"). The selective predictor answers $f_\theta(x)$ when $g(x) = 1$ and rejects otherwise. With $\ell$ the 0/1 loss and $(X, Y) \sim p$:
+
+**Coverage and selective risk.**
+$$
+\Phi(f_\theta, g) = \mathbb{E}\bigl[g(X)\bigr], \qquad
+\mathcal{R}(f_\theta, g) = \frac{\mathbb{E}\bigl[\ell\bigl(f_\theta(X), Y\bigr)\, g(X)\bigr]}{\Phi(f_\theta, g)}.
+$$
+The **risk–coverage (RC) trade-off** is the set of achievable pairs $(\mathcal{R}, \Phi)$; sweeping the threshold of any score-based $g$ traces one RC curve, and the area under it (AURC) summarizes a ranker's quality. The two extremes are standard classification ($g \equiv 1$: full coverage, ordinary risk) and total abstention ($g \equiv 0$: zero coverage, undefined risk).
+
+**Chow's rule.** Suppose the true posterior $p(y \mid x)$ were known and rejection costs the same, fixed price $r$ everywhere. The Bayes-optimal decision rejects exactly when the expected cost of answering exceeds $r$; with 0/1 loss that expected cost is $1 - \max_y p(y = c \mid x)$, so the optimal reject region is
+$$
+\text{abstain} \iff \max_{c}\, p(y = c \mid x) \;\le\; 1 - r .
+$$
+That is: threshold the top posterior. This optimality is the reason thresholded confidence became the default — and the reason its failures are instructive, because a *learned* model's softmax is not the posterior: the rule is only as good as the probabilities, and a miscalibrated softmax misranks the errors.
+
+**Softmax-response selective classification.** Geifman and El-Yaniv's deep-era instantiation sets $g(x) = \mathbf{1}\{\max_c p_\theta(y = c \mid x) \geq \tau\}$ and chooses $\tau$ from held-out data to guarantee, with high probability over the holdout sample, that selective risk stays below a target $\varepsilon$ — converting an abstention rule into a *certified* one. Their theoretical companion (El-Yaniv and Wiener) defines the RC-optimal frontier: in the realizable setting, the "consistent selective" strategy — reject exactly the points on which the hypotheses consistent with the training data do not vote unanimously — is optimal for perfect learning, and its guaranteed coverage shrinks as $\frac{1}{n}$, an early impossibility result: *some* inputs must be rejected, since no data there pins the answer down.
+
+**Learning to reject.** SelectiveNet (Geifman, Uziel and El-Yaniv) trains a three-headed network — prediction, selection, and auxiliary — under a *coverage constraint*: minimize selective risk subject to $\Phi \geq c$ for a requested coverage $c$, by alternating optimization rather than by sweeping a post-hoc threshold. The rejection decision becomes part of the hypothesis space $\mathcal{H}$ rather than a filter after it.
+
+**Guaranteed abstention.** The conformal sibling supplies the distribution-free version: Sadinle's least-ambiguous set-valued classification (filed there) outputs sets with a bounded error level, and the empty-set / full-set semantics are precisely "reject as too ambiguous".
+
+## In context
+
+The lineage runs Chow (1970) → the learning-theoretic treatment of reject options (El-Yaniv and Wiener) → the deep-selective era (Geifman and colleagues), with the modern survey literature folding it into "classification with rejection". Within the subtree, this node consumes everything upstream: the epistemic/aleatoric decomposition says *what* to rank by (epistemic disagreement flags the rejectable), deep ensembles provide the disagreement signal, OOD detection supplies the "this is not even my problem" rejects, and conformal prediction certifies the abstention level (the declared edges of those siblings point here; the practice family's **Calibration Metrics** node — declared `reuses` here — is the discipline this node's thresholds silently depend on, since thresholded confidences only order inputs correctly if the confidences are calibrated). On the deployment side, abstention is the hinge of every human-in-the-loop design: the triage that escalates 10% of cases to a clinician, the fraud system that routes uncertain flags to an analyst, the foundation model that should have said "I don't know" — the responsible-deployment sibling turns this node's coverage dial into an operational policy question: who answers the rejects, and what does that cost.
+
+## Further reading
+
+The defining works live in `_literature/`: Chow's founding reject rule (chow-1970-reject), the learning-theoretic foundations (el-yaniv-2010-noisefree), deep selective classification with risk guarantees (geifman-2017-selective), and the integrated rejection architecture (geifman-2019-selectivenet).

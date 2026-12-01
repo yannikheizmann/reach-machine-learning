@@ -1,0 +1,65 @@
+---
+id: agent-environment-loop
+---
+# The Agent-Environment Loop
+
+## What it is
+
+Every reinforcement-learning system, no matter how large, is built on one small cycle: at each step, a learner — the **agent** — observes the current situation, chooses an **action**, and the world — the **environment** — answers with two things: a new situation and a **reward**. Observe, act, be answered; observe again. That cycle, repeated over a lifetime of interaction, is the *agent–environment loop*, and it is the entire structure of reinforcement learning: the loop defines what the learner can see (only what the loop carries to it), what the learner can do (only actions), and where the learner's information comes from (only its own experience inside the loop). Fixing this structure precisely is the first job of the whole RL branch, because every algorithm in the field is defined in terms of the loop's three signals.
+
+## The idea
+
+Think of a baby learning to reach for a toy, a chess program learning by playing, or a thermostat's smarter descendant learning to run a data center. In each case there is a decision-maker inside a world that responds to it. The learner does not get a manual for the world, nor a tutor saying what the right move is. It gets consequences: the toy ends up in the hand or it doesn't; the game is won or lost; the temperature settles or spikes. Trial and error — act, observe what happened, adjust — is the only way in.
+
+Three points about the loop are worth internalizing before any formalism.
+
+First, **the loop is the only channel of communication.** State flows one way (environment to agent); action and nothing else flows the other (agent to environment); reward flows back with the next state. Anything not expressible in these signals is invisible to the learner. This thinness is what makes RL hard — and what makes it general: the same interface serves a game, a robot, and a recommendation system.
+
+Second, **the boundary between agent and environment is a modeling decision, not a physical fact.** The standard rule (due to Sutton and Barto): the agent is what the designer can control arbitrarily — the computation that chooses actions; the environment is *everything not under the agent's direct control*, including parts physically attached to it (a robot's noisy motors and cables are environment) and excluding things physically far away that it may nevertheless influence through its actions. The reward signal itself is computed inside the environment: from the agent's point of view, the score arrives from the world, and it cannot be edited by wishing.
+
+Third, **the loop is closed**. In supervised learning the data is fixed before learning starts, and the learner's outputs never change which examples it sees. In the loop, the next state depends on the action just taken: the agent manufactures its own data. A weak chess program only reaches the positions a weak chess program reaches. Everything downstream in this encyclopedia's RL branch — exploration, off-policy learning, the instability of learning while your data distribution shifts under you — is a consequence of this closure.
+
+## Formally
+
+Reinforcement learning's established notation departs from the encyclopedia's general table ($D$, $f_\theta$, $\hat{y}$): the field's objects are not input–output pairs but a loop, and its symbols ($s$, $a$, $r$, $\pi$, $\gamma$) are fixed by decades of use. The departure is declared here, once, and used consistently throughout the RL branch.
+
+Time is discrete, $t = 0, 1, 2, \dots$. There is a set of **states** $\mathcal{S}$, sets of available **actions** $\mathcal{A}(s) \subseteq \mathcal{A}$ for each state $s$, and a set of **rewards** $\mathcal{R} \subseteq \mathbb{R}$. One step of the loop:
+
+- the agent observes the state $s_t \in \mathcal{S}$ and selects an action $a_t \in \mathcal{A}(s_t)$;
+- the environment responds with a reward $r_{t+1} \in \mathcal{R}$ and a next state $s_{t+1} \in \mathcal{S}$.
+
+**The agent is its policy.** Formally the agent is a *policy* $\pi$: a mapping from states to a probability distribution over actions,
+
+$$ \pi(a \mid s) \;\ge\; 0, \qquad \sum_{a \in \mathcal{A}(s)} \pi(a \mid s) \;=\; 1, $$
+
+so that acting according to the agent means sampling $a_t \sim \pi(\cdot \mid s_t)$. Everything the agent "is" — its knowledge, its memory, its learning algorithm — can affect the world only through this map; to the environment, the agent is a black box emitting actions. (In the most general form the policy may depend on the whole observed history $h_t = (s_0, a_0, r_1, s_1, \dots, s_t)$ rather than the current state alone; writing $\pi(a \mid s)$ assumes the current state summarizes what matters.)
+
+**The environment is a conditional distribution.** The world's side of the loop is a single one-step transition distribution
+
+$$ p(s', r \mid s, a) \;=\; \Pr\{\, S_{t+1} = s',\ R_{t+1} = r \;\mid\; S_t = s,\ A_t = a \,\}, \qquad \sum_{s' \in \mathcal{S}} \sum_{r \in \mathcal{R}} p(s', r \mid s, a) = 1. $$
+
+The expected reward of a state–action pair is read off directly: $r(s, a) = \sum_{s', r} r \, p(s', r \mid s, a)$. In general $p$ may depend on more than the last state and action (on the entire history); the special case where the pair $(s_t, a_t)$ suffices is the **Markov property**, and imposing it turns this loop into a *Markov decision process* — the sibling node that carries the branch's mathematics.
+
+![The agent-environment loop: the policy inside the agent emits an action, the environment returns a reward and next state](diagram-agent-environment-loop.svg)
+
+*The only traffic across the boundary: the agent's policy $\pi(a \mid s)$ sends $a_t$ out, the environment's $p(s', r \mid s, a)$ answers with $r_{t+1}$ and $s_{t+1}$, which become the $r_t$ and $s_t$ of the next step at the dashed line.*
+
+**The loop generates a trajectory.** Running the loop produces the agent's entire experience, the sequence
+
+$$ (s_0,\ a_0,\ r_1,\ s_1,\ a_1,\ r_2,\ s_2,\ a_2,\ \dots), $$
+
+whose probability (in the Markov case, with initial distribution $p(s_0)$) is
+
+$$ \Pr\{\text{trajectory}\} \;=\; p(s_0) \prod_{t \geq 0} \pi(a_t \mid s_t)\, p(s_{t+1}, r_{t+1} \mid s_t, a_t). $$
+
+This is all the data a reinforcement learner ever sees: no held-out set, no i.i.d. assumptions — one realized path, generated jointly by the agent's choices and the environment's responses.
+
+Two refinements of the interface matter in practice. **Partial observability**: the agent may receive only an observation $o_t$ related to the true state ($o_t \sim \Omega(\cdot \mid s_t)$) — a camera image instead of the robot's full physical state, a partial map instead of the game's state. The loop still runs; the policy maps observations (or belief states over them) to actions, and the branch treats this fully in *Partially Observable Markov Decision Processes*. **Episodic versus continuing**: some loops have terminal states (checkmate, game over) after which the interaction restarts — an *episode* of length $T$, giving finite trajectories $(s_0, a_0, r_1, \dots, s_T)$; other loops never terminate (a server that must run forever), and the questions "how long is the game?" and "how is the total scored?" become nontrivial — the business of the sibling node *Rewards, Returns, and Discounting*.
+
+## In context
+
+This node defines the interface; the branch immediately builds on it. The declared edge to *Markov Decision Processes* records the handoff: adding the Markov assumption to $p(s', r \mid s, a)$ is exactly what turns the loop into an MDP, where value functions, Bellman equations, and all the solution machinery live. The loop has a long intellectual lineage: Wiener's cybernetics (1948) — the general science of feedback and control, filed in this encyclopedia's ML prehistory library — supplied the idea of systems steered by their own outcomes; Michie and Chambers' BOXES experiment (1968) engineered a complete learning loop for pole balancing, discretizing the physical state into "boxes" so that a program could learn through trial and error in real time; Klopf's 1972 heterostatic theory recast neurons as goal-seeking elements in a feedback loop with their environment, an argument that revived reinforcement learning within AI at a time when supervised-style learning dominated; and Kaelbling's monograph *Learning in Embedded Systems* (1993) studied the loop from the embedded-agent side — a learner coupled to a physical environment that will not pause, rewind, or label anything. The paradigm-level meaning of the closed loop (data that depends on the learner) is developed in the *Learning Paradigms* family; here it is the formal fact that $\pi$ and $p$ together induce the distribution over visited states, and the agent optimizes using samples from a distribution it is itself disturbing.
+
+## Further reading
+
+The defining works live in `_literature/`: Michie and Chambers' BOXES paper (the first complete engineered instance of the loop), Klopf's heterostatic theory (the feedback-loop view of reinforcement that rekindled the field), and Kaelbling's *Learning in Embedded Systems* (the loop from the embedded agent's side). The canonical modern statement of the agent–environment interface is chapter 3 of Sutton and Barto's textbook, filed in the RL branch's family library.

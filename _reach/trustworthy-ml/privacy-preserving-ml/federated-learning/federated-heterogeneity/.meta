@@ -1,0 +1,49 @@
+---
+id: federated-heterogeneity
+---
+# Non-IID Heterogeneity and Personalization
+
+## What it is
+
+Federated learning's defining statistical fact is that its data is not a sample from one distribution: a phone's keyboard history is *one user's* language, a hospital's records are *one population's* diseases — the clients of a federated system each own a different slice of the world, and the naive hope that one global model serves them all is exactly as good as the overlap between those slices. **Non-IID heterogeneity** is the name for this structure and its consequences — the client-drift optimization pathology (the FedAvg sibling's convergence floor), the free-rider and slow-client asymmetries, and the accuracy losses a single global model inflicts on minority clients — and **personalization** is the response agenda: architectures and algorithms that let each client keep a private part of the model, use federation for the shared parts, and evaluate honestly on *per-client* accuracy rather than pooled averages. The node is the statistical conscience of the federated branch: it is where "average performance" stops being an acceptable metric.
+
+## The idea
+
+The measurement that set the agenda is simple to state: Hsu and colleagues (2019) trained federated models across the spectrum from IID shards to fully user-partitioned data and found that heterogeneity degrades accuracy and *stability* — with the per-client optima spread out, the global optimum is nobody's optimum, and the FedAvg average drifts into a model that is mediocre everywhere and notably bad for atypical clients. The diagnosis has a learning-theoretic face: one model for $K$ distributions is worth its worst client, and if the distributions disagree, the pooled objective's minimizer may be far from every $\mathcal{L}_k$'s minimizer. The pathologies compound at the systems level: clients with small data or extreme distributions contribute unstable gradients, so heterogeneity also shows up as variance in the aggregated update (the drift corrections of the FedAvg node are treating the symptom; this node asks what the right objective even is).
+
+The response spectrum, from least to most local:
+
+**Robust global optimization.** Accept one shared model, but make the aggregation robust to the heterogeneity: FedProx's proximal anchor, SCAFFOLD's control variates (both filed with the FedAvg sibling as drift repairs), and variance-reduction in the aggregation — the aggregation is the only place the server has leverage, so it is where quantile-style robustness (aggregate the median client update rather than the mean, resisting outlier clients) enters.
+
+**Partial personalization.** Split the model: a shared representation trained by federation, plus a small per-client head trained (and kept) locally. This covers both the classical and modern instances — local fine-tuning of a federated base model (the pragmatic default), and *representation + head* architectures in which federation does the transfer learning and the head does the individualization.
+
+**Fully personalized objectives.** Model each client's optimum as its own but correlated with the others': Fallah, Mokhtari and Ozdaglar's **pFedMe / Model-Agnostic Personalized FL** formalizes the bi-level objective — a global regularizer plus a per-client Moreau-envelope term that makes each client's optimal head provably close to the global model; Smith and colleagues' **federated multi-task learning** (2017, predating the FL name) is the same idea via clustered task relationships — clients' models are related through a shared prior but not constrained equal. Clustering methods sit here too: group clients by distribution (via update similarity) and federate *within* groups.
+
+**Evaluation.** The discipline this node forces on the field: report per-client accuracy distributions (worst client, deciles), not pooled averages — a pooled average can look fine while the median client loses to local-only training, which is the real baseline (if federation helps nobody *individually*, the architecture is spending its users' goodwill for a pooled statistic).
+
+## Formally
+
+With clients $k \in \{1, \dots, K\}$, each holding data from its own distribution $P_k$ (so $D_k \sim P_k$ i.i.d. *within* client but $P_k \neq P_{k'}$ in general), the classical federated objective is the pooled one; the heterogeneous-aware alternatives replace it.
+
+**The pooled objective and its failure.** $\mathcal{L}_{\text{FL}}(\theta) = \sum_k \frac{n_k}{n} \mathcal{L}_k(\theta)$ with $\theta_k^\star = \arg\min \mathcal{L}_k$; heterogeneity is the dispersion of $\{\theta_k^\star\}$ (and of the local curvatures $\nabla^2 \mathcal{L}_k$). The pooled optimum $\theta_{\text{FL}}^\star$ satisfies no per-client optimality: $\|\theta_{\text{FL}}^\star - \theta_k^\star\|$ is bounded by the dispersion of the optima divided by the pooled curvature, and the *worst-client* excess risk is what actually matters:
+$$\max_k \; \mathbb{E}_{D_k}\big[\mathcal{L}(\theta_{\text{FL}}^\star; x, y)\big] - \mathcal{L}_k(\theta_k^\star) \quad \text{grows with} \quad \max_k \|\theta_k^\star - \bar\theta\|.$$
+
+**Personalization as bi-level objective (Model-Agnostic Personalized FL).** With per-client parameters $\theta_k$ coupled to a shared $\theta$ through a proximal regularizer:
+$$\min_{\theta} \; \Big( F(\theta) := \sum_k \frac{n_k}{n} \min_{\theta_k} \Big\{ \mathcal{L}_k(\theta_k) + \tfrac{\lambda}{2}\|\theta_k - \theta\|^2 \Big\} \Big),$$
+client $k$ deploys its *personal* $\hat\theta_k$; the Moreau-envelope structure gives $F$ smoothness inherited from the $\mathcal{L}_k$ (that is the point of the envelope), $\lambda$ tunes the global-local trade-off, and the deployed model beats both the pooled optimum (for heterogeneous-enough clients) and local-only training (for small-enough local datasets) with the regret analysis quantifying the crossover.
+
+**Federated multi-task learning.** Stack the client models as rows of a $K \times d$ matrix $\Theta$ and regularize by task similarity:
+$$\min_\Theta \; \sum_k \mathcal{L}_k(\Theta_k) + \eta\, \Omega(\Theta), \qquad \Omega(\Theta) = \mathrm{tr}\big(\Theta M \Theta^\top\big) \;\text{or}\; \|\Theta\|_{\text{F}}^2 \text{ with learned task-clustering structure},$$
+where $\Theta_k$ is the $k$-th client's model — personalized by construction, federated through the coupling.
+
+**Clustered federation.** Partition clients into groups $G_1, \dots, G_m$ (learned by update-similarity clustering or hypothesis testing across rounds), then $\mathcal{L}_G(\theta) = \sum_{k \in G} \frac{n_k}{n_G} \mathcal{L}_k$ per cluster — the pooled objective's structure repeated one level down.
+
+**The evaluation metric.** The honest benchmark reports, for each client, the deployed model's test risk on the client's *own* held-out data, against the two baselines: the pooled global model and a local model trained only on $D_k$ — personalization wins when $n_k$ is too small for local-only training to generalize *and* $P_k$ too far from the pool for the global model to fit.
+
+## In context
+
+This node is the statistical half of the **Federated Learning** sibling pair: where the **fedavg** node formalizes the protocol and its drift term, this node supplies the *reason* drift exists (the client optima genuinely differ) and the alternatives to forcing them equal. Its content is the direct import of two older traditions into the federated setting — the learning-paradigms family's **meta-learning** (a personalized head fit from few local samples is few-shot learning, which is why MAML-style personalization analysis runs through the personalized-FL literature) and **multi-task learning**, plus the **transfer-learning** family's theory of what transfers between related distributions; its declared kinships belong to those families and are noted in the manifest. Within the trustworthy-ML branch, heterogeneity is where fairness and privacy concerns interlock: the worst-client accuracy question is the **fairness** sibling's subgroup-performance analysis applied across clients, and personalized heads (kept locally, never uploaded) are also a privacy affordance — the part of the model that sees your data stays on your device, complementing the **dp-sgd** and secure-aggregation defenses in the branch's stack. The **responsible-deployment** sibling's use cases (a federation of hospitals) are exactly the cross-silo setting where the worst-client metric decides adoption: the pooled model that helps the average hospital and harms the small one is a governance failure, not a statistical one.
+
+## Further reading
+
+The works not already filed live in `_literature/`: the heterogeneity measurement study (hsu-2019-measuring), federated multi-task learning (smith-2017-fedmultitask), the Model-Agnostic personalized-FL theory (fallah-2020-personfed), and the proximal-anchor optimizer whose objective the personalized line generalizes (li-2020-fedprox).

@@ -1,0 +1,52 @@
+---
+id: chatbot-arena
+---
+# Chatbot Arena and Preference Evaluation
+
+## What it is
+
+**Chatbot Arena** (Chiang and colleagues, 2024, the LMSYS platform) is the dynamic answer to the benchmark crisis: a live website where anyone chats with two anonymous models side by side, votes for the better reply, and only then learns which models were playing. Millions of such pairwise votes are aggregated into a single leaderboard via an **Elo/Bradley-Terry rating**: every model gets a number, and the difference between two numbers is the predicted log-odds of one beating the other. Because the prompts are fresh user queries, the votes are human, and the models are anonymized, the arena resists the two killers of static benchmarks — contamination (nothing is fixed to memorize) and rubric mismatch (real users bring real requests). It became the field's de facto ranking. Its lesson, though, is double-edged: preference evaluation is *measurement of what people like*, which correlates with but is not identical to capability, and the arena's own statistics — rating uncertainty, vote correlations, private pre-release testing — became a research field of their own.
+
+## The idea
+
+The design is a **paired comparison tournament**. Each battle yields a ternary outcome $o \in \{\text{win}, \text{tie}, \text{loss}\}$ between two anonymized models on one real user prompt; ties (including both-good and both-bad) are split or dropped. The aggregation model is a century old — Bradley-Terry (1952) for the statistical model, Elo (1978) for the chess-style sequential updating that made such ratings famous — and the modern platform estimates all ratings jointly by logistic regression over the vote log, then converts to the familiar Elo scale ($\times$ 400 / ln 10 + 1000). Three design choices carry the weight. **Anonymity** neutralizes brand bias: a vote for "Model A" cannot be a vote for a logo. **Fresh prompts** mean the "test set" is regenerated continuously by users themselves. **Scale** provides the statistical mass that individual human evaluations never had.
+
+The 2024–2025 refinements answered its three systematic problems. First, *style confounds*: voters favor longer, nicely formatted answers, so the platform added **style control** — regression controls for answer length and markdown density — and later variants (Arena-Hard, an automatic arena-derived benchmark; length-controlled AlpacaEval, filed under *Reward Overoptimization*) debiased in the same spirit. Second, *arena-specific gaming*: Singh and colleagues (2025, "The Leaderboard Illusion") documented providers testing many private variants before release and retracting the losers — selective disclosure that inflates the published top scores — plus data-access asymmetries that make arena data itself a training advantage. Third, *statistical honesty*: rating differences are estimates with confidence intervals; adjacent models on the leaderboard are usually statistically tied, and the platform's own analyses depend on treating them that way.
+
+## Formally
+
+**The Bradley-Terry model.** Give each model $i$ a real strength parameter $r_i$. The probability that $i$ beats $j$ in one battle is the logistic of the rating gap:
+
+$$
+P(i \succ j) = \sigma(r_i - r_j) = \frac{1}{1 + e^{-(r_i - r_j)}},
+$$
+
+so ratings live on a *log-odds* scale: a 100-Elo-point gap (after the standard $400/\ln 10 \approx 173$ scaling of the logit) means the stronger model wins about 64% of the time. With a vote log of $B$ battles $\{(i_b, j_b, o_b)\}_{b=1}^{B}$ — ties mapped to half-wins or modeled with an extra tie parameter — the ratings are estimated by maximum likelihood,
+
+$$
+\hat r \;=\; \arg\max_{r \in \mathbb{R}^M} \sum_{b=1}^{B} \Big[ \mathbb{1}[o_b = i_b]\ln\sigma(r_{i_b} - r_{j_b}) + \mathbb{1}[o_b = j_b]\ln\sigma(r_{j_b} - r_{i_b}) \Big],
+$$
+
+a logistic regression on $M$ models with one dummy per model; identifiability requires a gauge constraint (e.g. $\sum_i r_i = 0$). **Elo's online update** is the sequential approximation: after model $i$ plays $j$ with expected score $E_i = \sigma(r_i - r_j)$ and realized score $S_i \in \{0, \tfrac12, 1\}$,
+
+$$
+r_i \leftarrow r_i + K\,(S_i - E_i), \qquad r_j \leftarrow r_j - K\,(S_i - E_i),
+$$
+
+with step size $K$; the joint MLE is preferred at the arena's scale because online updates make early votes count differently depending on arrival order.
+
+**Uncertainty and significance.** $\hat r_i - \hat r_j$ has sampling noise, so the platform reports bootstrap confidence intervals over resampled battles: two models whose intervals overlap are *tied*, and the correct decision procedure for "is $i$ really better than $j$" is a paired test over the battles both models share (they are the same prompts, voted by the same population) — the arena's votes are *paired human data*, so the machinery is exactly the *Paired Significance Tests* family's: binomial/sign tests on shared battles, bootstrap over vote clusters. **Style control** adds regression covariates: fit
+
+$$
+\mathrm{logit}\, P(i \succ j) = (r_i - r_j) + \beta^\top (\mathbf{u}_{ij}),
+$$
+
+where $\mathbf{u}_{ij}$ collects confounders (length difference, markdown density, position), and read off the $r$'s as *capability conditional on style* — the same covariate-adjustment trick as length-controlled AlpacaEval. **The gaming model.** If a provider tests $T$ private variants and publishes only $\max_t \hat r_t$, the published rating is a biased order statistic: with rating noise $\hat r \sim \mathcal{N}(r, \tau^2)$, the selection bias is roughly $\tau \cdot \Phi^{-1}(1 - 1/T)$ upward — a handful of points at arena noise levels, but at the frontier a leaderboard's worth.
+
+## In context
+
+Within *Evaluating LLMs*, this node is the dynamic sibling of *Benchmark Families* and the human-grounded counterpart of *LLM-as-Judge* — the judge protocols below were validated precisely against arena and human preferences (MT-Bench, AlpacaEval, both filed with *Language and Generation Metrics*). The declared `reuses` edge to *Paired Significance Tests* is structural: the whole ranking lives or dies by treating battles as paired categorical data with proper uncertainty, and the Leaderboard Illusion critique is at bottom a point about multiple comparisons and selective reporting. The Elo/Bradley-Terry model itself descends from the *Reinforcement Learning* family's preference-learning literature (Bradley-Terry is the reward model of RLHF, filed there with bradley-1952-rank), which is the deep reason arena ratings and RLHF rewards rhyme: both are logistic strength models over pairwise human preference. Preference-based evaluation also measures what RLHF optimized — helpfulness-as-voted — so arena rank is partly a measure of alignment, not raw capability; the agentic benchmarks are the corrective.
+
+## Further reading
+
+`_literature/` collects the two works this node leans on beyond the platform paper itself: Elo's book (elo-1978-rating), the sequential-rating lineage the leaderboard borrows its name and scale from, and the Leaderboard Illusion audit (singh-2025-leaderboardillusion). The defining platform paper (chiang-2024-arena) is filed at the foundation-models family level; the judge protocols validated against it (zheng-2023-judging) with *Language and Generation Metrics*.

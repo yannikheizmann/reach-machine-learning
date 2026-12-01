@@ -1,0 +1,56 @@
+---
+id: proxy-based-losses
+---
+# Proxy-Based Losses
+
+Replacing pair and triplet mining with a small set of learned proxy points, so metric learning becomes a softmax over similarities — the classification view of the distance.
+
+## What it is
+
+Training a deep metric with pairwise and triplet losses means deciding, at every step, which of the astronomically many pairs or triplets to train on — and that mining problem, not the objective, is what makes the siamese approach slow and noisy. **Proxy-based losses** remove the mining entirely. Each class gets one (or a few) **proxies**: auxiliary embedding vectors $p_1, \dots, p_K$ that live in the same space as the data, are learned jointly with the network, and stand in for the classes. Every training point is scored against *all* proxies at once through a **softmax over negative distances**, and the objective is ordinary cross-entropy: pull each point toward its own class's proxy, push it away from the rest — but smoothly, in one closed-form expression, with $O(K)$ terms per point instead of $O(n)$ pairs or $O(n^2)$ triplets. The insight that gives the family its name and its power (Movshovitz-Attias, Toshev, Leung, Ioffe, Singh & Anguelov, 2017): a proxy-based triplet loss is a *tight upper bound* on the data-based one, so optimizing against proxies optimizes the metric you actually care about.
+
+The same mathematics exposes a deeper fact: a softmax over similarities to one proxy per class *is* a classification layer whose rows are class prototypes. Metric learning and classification turn out to be two readings of one objective — the **softmax-relaxation view**.
+
+## The idea
+
+**Why mining hurts.** A batch of $n$ embeddings contains $n^3$ triplets; almost all are already satisfied and contribute zero gradient. The informative ones are the *hard* ones — but the hardest negatives are hard precisely because they are genuinely near the anchor, and among near points lurk mislabeled examples and duplicate images, so hard mining injects noise precisely where the gradient is largest. FaceNet needed careful semi-hard schedules to stay stable. The pathologies are structural: the loss is defined on *pairs of data points*, so its cost and its noise are both quadratic.
+
+**Proxies fix the algebra, not just the speed.** Introduce $K \ll n$ learned points, one per class. Now every anchor has exactly $K$ "negatives" to beat — its own proxy and the other $K-1$ — and those proxies are *parameters*, smoothed over the whole class rather than being one noisy sample of it. Two bonuses: the softmax over the proxies is a probability distribution (so training becomes maximum-likelihood), and because every point in the batch pulls on the same few proxies, the gradients *aggregate across the batch* — the class's proxy is the meeting point where all its points' gradients sum, which is exactly the structure classification training had all along.
+
+**The relaxation view.** Put one proxy per class next to a softmax classification layer and squint: the classifier's weight rows *are* proxies, the logits *are* (negative) similarities, and cross-entropy *is* a smooth ranking loss. This is not an analogy but a correspondence, made precise by Qian et al. (2019): softmax classification is equivalent to a *smoothed triplet loss* with a single center per class. The traffic flows both ways — metric learning can be trained as classification (Zhai & Wu, 2019, showed plain classification is a strong baseline for retrieval), and classification can borrow metric learning's open-set benefits by treating its weight rows as class centers.
+
+## Formally
+
+Let $f_\theta$ map inputs to embeddings $z_i = f_\theta(x_i)$ (as in *Siamese Networks*: $z$ denotes the embedding, the field's standard usage), and let $p_1, \dots, p_K \in \mathbb{R}^e$ be learnable proxies, $p_{c_i}$ the proxy of $x_i$'s class. Let $\delta > 0$ be an inverse-temperature scaling factor.
+
+**Proxy-NCA** (Movshovitz-Attias et al., 2017). Define the probability that point $i$ "is retrieved as" proxy $k$, softmax over negative scaled distances:
+
+$$
+\mathbb{P}(k \mid z_i) \;=\; \frac{\exp\!\big(-\delta \, d(z_i, p_k)^2\big)}{\sum_{k'=1}^{K} \exp\!\big(-\delta \, d(z_i, p_{k'})^2\big)},
+\qquad
+\mathcal{L}_{\text{PNCA}}(i) \;=\; -\log \mathbb{P}(c_i \mid z_i),
+$$
+
+with $d$ Euclidean distance and normalization of embeddings customary. The lineage is explicit in the name: replace the data points in **Neighbourhood Components Analysis**'s softmax-over-distances with learned proxies and this is the expression you get — NCA's non-convex expected-accuracy objective, re-born as a cross-entropy that sees the whole class inventory in one softmax. The per-point cost is $O(K)$, gradients flow both into $\theta$ (through $z_i$) and directly into every proxy $p_k$, and the original paper proves the key property: the proxy-based triplet loss *upper-bounds* the data-based triplet loss tightly (each data point's loss against the proxies dominates its loss against the points those proxies represent), so the proxy optimum is not a compromise. Teh, DeVries & Taylor (2020) later showed the temperature is the load-bearing constant: with $\delta$ chosen *low* (aggressive scaling of the squared distances), plus global max pooling and fast-moving proxies, ProxyNCA++ lifted retrieval accuracy by tens of points — the softmax's flatness at high temperature was silently starving the loss of signal.
+
+**N-pairs** (Sohn, 2016). The same softmax move applied to the contrastive loss: compare one anchor $z$ against one positive $z^+$ and $N-1$ negatives in a single softmax over inner products,
+
+$$
+\mathcal{L}_{\text{Npairs}} \;=\; -\log \frac{\exp(z^\top z^{+})}{\exp(z^\top z^{+}) + \sum_{k=1}^{N-1} \exp(z^\top z^{-}_{k})},
+$$
+
+— many negatives per anchor, one closed-form loss, and the recognition that a *list* of candidates is what a similarity ranking actually faces at test time.
+
+**The softmax-relaxation correspondence** (Qian, Shang, Sun, Hu, Li & Jin, 2019). Analyze the ordinary cross-entropy layer $-\log \frac{\exp(w_y^\top z)}{\sum_k \exp(w_k^\top z)}$ with the class weight vectors $w_k$ read as class centers: it is equivalent to a *smoothly relaxed* triplet loss in which the anchor competes against all classes through their centers — the log-sum-exp is the smooth minimum over negatives, replacing the hard max of $[\,\cdot\,]_+$. The relaxation costs a rigid assumption — **one center per class** — which fails for multi-modal classes (a class of birds with many poses). SoftTriple restores metric-learning flexibility on the classification side: give each class $K_c$ proxies, take a softmax *within* the class over its proxies (a soft, differentiable nearest-center selection), then a softmax *across* classes, and train — classification and metric learning merged in one objective, with no sampling at all.
+
+**Proxy Anchor** (Kim, Kim, Cho & Kwak, 2020). A hybrid that keeps proxies (fast, batch-aggregated, noise-robust) but restores the data-to-data interaction the pure proxy losses lack: logits are computed between anchors and *positive* proxies (same class) and anchors and *negative* proxies, then combined through a log-sum-exp with a margin — $-\log\!\big(1 + \sum_{\text{neg}} e^{\alpha - s(z,p)}\big) - \log\!\big(1 + \sum_{\text{pos}} e^{-\alpha + s(z,p)}\big)$ for similarity $s$ and temperature-like slope $\alpha$. Because every anchor's gradient flows to its class proxies, pairs of same-batch points *interact* through the shared proxies — the strength of pair-based methods — while convergence stays proxy-fast.
+
+## In context
+
+This node is the third child of *Metric Learning*: it inherits the siamese branch's deep embedding and pull-push geometry and replaces the loss's data-to-data comparisons with data-to-proxy softmaxes. Its **ancestry** runs through NCA (the softmax-over-distances form, now with proxies for points — hence *Proxy*-NCA) and the triplet loss (the upper-bound argument is stated against it); its machinery is **cross-entropy on similarity logits**, which is why plain classification keeps reappearing as its baseline and its twin. Its nearest conceptual relatives: **$k$-means**, whose cluster centers play exactly the proxies' role (learnable points summarizing regions of the space) — proxies are class centroids trained jointly with the metric that measures them — and **few-shot learning's prototypical networks**, where class prototypes are computed from support examples rather than learned, and classification is done by distance: the few-shot setting simply has too little data to *learn* the proxies, so they are read off the samples instead.
+
+What it **limits**: the proxy family's one-proxy-per-class assumption compresses each class to a point (or a few points) in embedding space, which can be too coarse for hierarchical or very heterogeneous classes — SoftTriple's multiple proxies per class exist precisely for this — and the learned proxies memorize the *training* class inventory, so the open-set comparison "is this new item close to class $c$?" is only as good as the embedding geometry they induced. The family's measured standing: after *A Metric Learning Reality Check* (Musgrave et al., 2020, filed at the parent node) corrected the benchmarking record, proxy losses — not the newer sampling-based schemes — remained the strongest simple baselines in deep metric learning: the mining-free softmax design is not just easier to train, it is genuinely competitive.
+
+## Further reading
+
+The defining works live in `_literature/` here: the ProxyNCA paper (the no-fuss founding statement, with the upper-bound proof), Sohn's N-pairs loss, SoftTriple (the classification-as-smoothed-triplet analysis), Zhai & Wu's classification baseline study, Proxy Anchor, and ProxyNCA++ (the temperature fix). Goldberger et al.'s NCA — the objective ProxyNCA adapts — is filed under *Classical Metric Learning*; Schroff et al.'s FaceNet, the triplet-era baseline all of these replace, at the family level.

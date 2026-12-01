@@ -1,0 +1,63 @@
+---
+id: adaboost
+---
+# AdaBoost
+
+## What it is
+
+**AdaBoost** — *adaptive boosting* — is Freund and Schapire's 1997 algorithm for turning a stream of barely-better-than-random classifiers into one strong committee. It maintains weights over the training examples $D = \{(x_i, y_i)\}_{i=1}^n$ (binary labels $y_i \in \{-1, +1\}$ here); at each round it fits a **weak learner** on the weighted data, measures that learner's weighted error, gives it a vote weight $\alpha$ that grows as its error shrinks, and then *upweights exactly the examples the learner got wrong*. The next weak learner is thereby forced to concentrate on the residue the current committee still fails. After $T$ rounds the final prediction is the sign of the weighted vote. Two results made it historic: a training-error bound that decays *exponentially* in the number of rounds whenever each weak learner beats random guessing — the constructive proof of Schapire's 1990 theorem that weak learnability implies strong learnability — and the empirical discovery, later explained by margin theory, that test error often keeps *falling* long after the training error has hit zero.
+
+## The idea
+
+The name "boosting" comes from the PAC-theory question Schapire answered in 1990: if all you can extract from data is a hypothesis slightly better than coin-flipping — a "weak learner" — can you computationally recycle many of them into an arbitrarily accurate "strong" one? Schapire's first constructions were filters of many stages; AdaBoost, the practical convergence of that line with Freund's, is almost embarrassingly simple: run the weak learner repeatedly, and each time, pay more attention to what it got wrong. The adaptive part is that the algorithm tunes the difficulty of the next round to the *current* committee's failures, so successive members are specialists in ever different, ever harder regions — genuinely diverse by construction, which is why boosting, unlike pure averaging, also chips at bias: what one member systematically gets wrong, the next is trained to fix.
+
+The second act of the AdaBoost story is statistical. Friedman, Hastie and Tibshirani showed in 2000 that the reweighting scheme is not an ad hoc trick at all: AdaBoost is exactly *forward-stagewise additive modeling* — greedy, one-term-at-a-time fitting of an additive model — under the **exponential loss** $e^{-y F(x)}$. This single identification (i) explains the algorithm's resistance to overfitting via margins, (ii) exposes its weakness — exponential loss punishes badly misclassified points (e.g., mislabeled) ruthlessly, so AdaBoost is noise-sensitive — and (iii) opened the door to replacing the exponential loss by any differentiable loss, which is precisely the gradient-boosting generalization treated in the sibling node.
+
+## Formally
+
+**The algorithm.** Initialize weights $w_i^{(1)} = 1/n$. For rounds $t = 1, \dots, T$ (the boosting literature's established notation for the number of rounds; the sibling nodes' $B$ for committee size plays the same role):
+
+1. Fit a weak learner $h_t : \mathcal{X} \to \{-1, +1\}$ from a hypothesis space $\mathcal{H}$ by minimizing the weighted training error $\epsilon_t = \sum_{i=1}^n w_i^{(t)}\, \mathbb{1}\{h_t(x_i) \ne y_i\} \big/ \sum_i w_i^{(t)}$; assume $\epsilon_t \le \tfrac12$ ("better than random") for all $t$.
+2. Give the learner its vote weight
+$$\alpha_t = \frac{1}{2}\,\ln\!\frac{1 - \epsilon_t}{\epsilon_t} \quad (> 0 \iff \epsilon_t < \tfrac12),$$
+large when the learner is strong, near $0$ when barely better than random.
+3. Update multiplicatively and renormalize:
+$$w_i^{(t+1)} \;\propto\; w_i^{(t)}\, e^{-\alpha_t\, y_i\, h_t(x_i)}, \qquad \sum_i w_i^{(t+1)} = 1 .$$
+Since $y_i h_t(x_i) = +1$ when member $t$ is right and $-1$ when wrong, correctly classified points are downweighted by $e^{-\alpha_t}$ and misclassified ones upweighted by $e^{+\alpha_t}$ — the examples the committee got wrong scream for attention in round $t+1$.
+
+Output the weighted-vote classifier
+$$f(x) = \operatorname{sign}\Big(\sum_{t=1}^{T} \alpha_t\, h_t(x)\Big).$$
+
+**The exponential training-error bound.** One line of algebra per round shows the per-round normalization factor is
+$$Z_t = \sum_i w_i^{(t)} e^{-\alpha_t y_i h_t(x_i)} = 2\sqrt{\epsilon_t(1-\epsilon_t)},$$
+and multiplying the round-wise bounds telescopes the training error of the running committee into
+$$\frac{1}{n}\sum_{i=1}^n \mathbb{1}\{f(x_i) \ne y_i\} \;\le\; \prod_{t=1}^{T} Z_t \;=\; \prod_{t=1}^{T} \sqrt{1 - 4\gamma_t^2} \;\le\; \exp\Big(-2 \sum_{t=1}^{T} \gamma_t^2\Big), \qquad \gamma_t = \tfrac12 - \epsilon_t .$$
+If every weak learner has a uniform edge $\gamma_t \ge \gamma > 0$, the training error decays as $e^{-2\gamma^2 T}$: *exponentially in the number of rounds* — the constructive weak-to-strong theorem, and the reason the algorithm could afford to demand only $\epsilon_t < 1/2$ of its base learners.
+
+**AdaBoost is forward-stagewise additive modeling under exponential loss.** Let $F(x) = \sum_{t=1}^T \alpha_t h_t(x)$ be the additive committee score and consider the empirical exponential risk
+$$\mathcal{L}(F) = \sum_{i=1}^{n} e^{-y_i F(x_i)} .$$
+Forward stagewise fitting adds one term per round, never revisiting earlier ones:
+$$(\alpha_t, h_t) = \arg\min_{\alpha,\, h \in \mathcal{H}} \sum_{i=1}^n \exp\big[-y_i\big(F_{t-1}(x_i) + \alpha\, h(x_i)\big)\big], \qquad F_t = F_{t-1} + \alpha_t h_t .$$
+The key observation is that the factor $e^{-y_i F_{t-1}(x_i)}$ — the *current* committee's per-example loss — does not depend on the new candidates, so with weights $w_i = e^{-y_i F_{t-1}(x_i)}$ the round objective is
+$$\sum_{i=1}^n w_i\, e^{-\alpha\, y_i h(x_i)} .$$
+For $\{-1,+1\}$-valued $h$, split the sum by correctness: with $\epsilon = \big(\sum_{h(x_i) \ne y_i} w_i\big) \big/ \big(\sum_i w_i\big)$,
+$$\sum_i w_i e^{-\alpha y_i h(x_i)} = e^{+\alpha} \sum_{h(x_i) \neq y_i} w_i + e^{-\alpha} \sum_{h(x_i) = y_i} w_i \;\propto\; e^{\alpha}\,\epsilon + e^{-\alpha}\,(1-\epsilon).$$
+Minimizing over $h$ first: the best weak learner is the one with the smallest $\epsilon$ — the smallest weighted error, exactly AdaBoost's step 1. Minimizing the resulting expression over $\alpha$ by setting its derivative $e^{\alpha}\epsilon - e^{-\alpha}(1-\epsilon)$ to zero gives $e^{2\alpha} = \frac{1-\epsilon}{\epsilon}$, i.e.
+$$\alpha = \frac{1}{2}\ln\frac{1-\epsilon}{\epsilon}$$
+— *exactly* AdaBoost's vote weight. The multiplicative update of step 3 is nothing but propagating the weights to the next stage, $w_i^{(t+1)} \propto w_i^{(t)} e^{-\alpha_t y_i h_t(x_i)} = e^{-y_i F_t(x_i)}$. AdaBoost is thereby *fully identified* with greedy stagewise minimization of exponential loss: the reweighting that looked like a clever hack is gradient-free steepest descent in the space of additive models, each member fitting the direction that reduces the exponential loss most.
+
+**What exponential loss buys and what it costs.** Exponential loss is convex in the margin $u = y\,F(x)$, which makes the stagewise problem tractable; its population minimizer is half the log-odds,
+$$F^{*}(x) = \frac{1}{2}\,\ln\frac{P(y = +1 \mid x)}{P(y = -1 \mid x)} ,$$
+so the AdaBoost score estimates log-odds and its sign estimates the Bayes classifier — the committee is estimating conditional class probabilities. The cost is visible in the same formula: as $u \to -\infty$, $e^{-u}$ blows up exponentially, so a single badly negative-margin example — say, a mislabeled one — dominates the empirical risk and receives ever-increasing weight. Exponential loss punishes outliers far more than, say, logistic loss $\ln(1 + e^{-u})$, and this is the standard explanation of AdaBoost's noise sensitivity. Substituting other convex, margin-monotone losses (logistic: LogitBoost; squared: L2Boosting; smoothed versions: real and gentle AdaBoost) and adding per-round shrinkage $\nu\,\alpha_t$ are the classic remedies, and the full substitution principle is the gradient-boosting node.
+
+**Margins and why overfitting is delayed.** The normalized margin of the committee is
+$$\mathrm{mg}_i \;=\; \frac{y_i \sum_{t=1}^{T}\alpha_t h_t(x_i)}{\sum_{t=1}^{T}\alpha_t} \;\in\; [-1, +1],$$
+the weighted vote share for the correct label. Training error vanishes once all margins are positive, yet AdaBoost keeps improving test error after that point — because it keeps pushing the *magnitude* of the margins up. Schapire, Freund, Bartlett and Lee (1998) proved test-error bounds of the form $P(\mathrm{test\ error}) \le P_{\mathrm{train}}(\mathrm{mg} \le \theta) + O\big(\sqrt{\text{complexity}/(n\theta^2)}\big)$: performance is governed by the margin *distribution*, not by committee size, so adding members that only increase margins does not overfit. The margin bounds, their strengths and their gaps are the subject of the margin-theory node in the learning-theory branch (`informs` edge); AdaBoost is its canonical case. The last piece is statistical honesty: Bartlett and Traskin (2007) showed AdaBoost stopped at $T_n = O(n^{1-\varepsilon})$ rounds is universally consistent — it does eventually overfit if run forever (Jiang's 2002 example), so *early stopping is its regularizer*.
+
+## In context
+
+AdaBoost descends from the weighted-majority and Hedge algorithms of prediction with expert advice — Freund and Schapire devised it while studying multiplicative-weights online learning, and the update in step 3 is exactly the Hedge exponent (`follows` edge to the learning-with-expert-advice node; Littlestone and Warmuth's weighted-majority algorithm and Vovk's aggregating strategies, filed in the learning-theory and online-learning families respectively, are that ancestry). The Friedman–Hastie–Tibshirani statistical reinterpretation is the hinge of the branch: once boosting is seen as stagewise loss minimization, the exponential loss is just one choice, and the sibling gradient-boosting node — whose `.edges` declares the `follows` — is the systematic development of that observation. Against the averaging siblings, AdaBoost is the bias-attacking half: it typically uses *very* weak members (depth-1 stumps) whose individual errors are large but unshared, and it remains the best-understood example of a phenomenon the pure variance story cannot explain. Its limits are the price of its loss: label noise inflates a few weights without bound; robust variants and shrinkage exist but gradient boosting with a robust loss usually wins there. The founding papers — Schapire's weak-learnability theorem, the Freund–Schapire AdaBoost paper, and the margin, statistical-view, and consistency papers — are split between the classical-models family library (the 1997 algorithm paper) and this node's `_literature/`, and the full boosting story through 2012 is in Freund and Schapire's monograph.
+
+## Further reading
+
+The 1997 AdaBoost paper is filed with the classical-models family library; this node's `_literature/` holds the PAC-theory origin (Schapire 1990), the margin explanation (Schapire, Freund, Bartlett and Lee 1998), the statistical view (Friedman, Hastie and Tibshirani 2000), the consistency result (Bartlett and Traskin 2007), and Freund and Schapire's book-length treatment (2012).

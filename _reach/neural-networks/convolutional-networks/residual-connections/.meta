@@ -1,0 +1,56 @@
+---
+id: residual-connections
+---
+# Residual Connections
+
+## What it is
+
+A residual connection — a skip connection, identity shortcut — is an architectural shortcut that changes what a block of layers is asked to learn. Instead of producing its output directly, the block produces a *correction* that is added to its own input:
+
+$$y = \mathcal{F}(x, W) + x.$$
+
+Information now always has a clean path through the network — the identity — and the learned part only has to describe how the output should differ from the input: the residual. Introduced in *Deep Residual Learning for Image Recognition* (He et al., 2016) as the answer to the observation that plain stacks beyond twenty layers trained *worse* than shallow ones, this one addition made networks of a hundred and more layers routine, won ILSVRC 2015, and became the default skeleton of deep learning: nearly every modern architecture — transformers, graph networks, diffusion models — wraps its computation blocks in exactly this pattern.
+
+## The idea
+
+Depth was known to be good — more layers, more expressive power — yet plain networks kept getting *worse* with depth, and not from overfitting: 56-layer networks had higher *training* error than 20-layer ones. The diagnosis: gradient-based optimization has trouble learning identity-like mappings through deep nonlinear stacks. When the best thing a block of layers could do is pass information through unchanged, a plain architecture had no easy way to express that — "do nothing" is not a configuration it can readily reach.
+
+The residual reframe fixes the expressiveness problem at the root. Suppose the desired mapping of a block is $H(x)$. Ask the block to learn $\mathcal{F}(x) = H(x) - x$ instead, and add $x$ back on top. If the optimum is to change nothing, the block only has to push its weights toward zero — the easiest function to learn — and any useful deviation is a small correction on top of a carried signal. The same identity acts as a **gradient highway** during training: in backpropagation, the gradient flowing to an early layer picks up a $+1$ term straight from the loss, one that no stack of learned weights can attenuate. What the plain network had to force through dozens of multiplicative layers, the residual network gets for free as an additive path.
+
+## Formally
+
+**The residual block.** Let $x$ be a block's input feature map and $\mathcal{F}(x, W)$ its stacked transformation — in the original two-layer convolutional form, $\mathcal{F}(x, W) = W_2\, \sigma(W_1\, x)$ with a nonlinearity $\sigma$ between the convolutional weight tensors $W_1, W_2$. The block computes
+
+$$y = \mathcal{F}(x, W) + x,$$
+
+and when a block must change dimensions (more channels, a stride), the shortcut becomes a learned linear projection $y = \mathcal{F}(x, W) + W_s\, x$. (Here $y$ denotes the block's output, not a data label — the notation of the network-layer literature.)
+
+**The gradient highway.** Write the network as the recursion $x_{l+1} = x_l + \mathcal{F}(x_l, W_l)$ for blocks $l = 0, \dots, L-1$. Unfolding from any shallow layer $l$ to the top layer $L$ gives
+
+$$x_L = x_l + \sum_{i=l}^{L-1} \mathcal{F}(x_i, W_i),$$
+
+a deep *additive* composition — no block ever multiplies another's output. Differentiating the loss $\mathcal{L}(\theta)$ through it,
+
+$$\frac{\partial \mathcal{L}}{\partial x_l} = \frac{\partial \mathcal{L}}{\partial x_L} \left( 1 + \frac{\partial}{\partial x_l} \sum_{i=l}^{L-1} \mathcal{F}(x_i, W_i) \right),$$
+
+so every layer's gradient carries the untouched term $\frac{\partial \mathcal{L}}{\partial x_L}$ — a direct highway from the loss to any depth — plus a learned correction: information and gradients can pass from any layer to any other through a path with no multiplicative weights to shrink or blow up. This is the identity-mapping analysis of the follow-up paper (He, Zhang, Ren & Sun, 2016b), and it also pins down the fine print: the highway survives only while the shortcut stays a clean identity. Gating the shortcut — as the highway-network precursor does — or attaching extra operations to it reintroduces multiplicative attenuation. Their recommended *pre-activation* ordering (normalize and rectify before the convolutions, addition last) is the arrangement that keeps the path clean, and with it a 1001-layer network trained to 4.62% error on CIFAR-10.
+
+**Why depth needed this.** Depth multiplies the length of every chain-rule product, and the classical pathologies — vanishing and exploding gradients — thin or destroy the learning signal as it travels; the analysis lives in the vanishing-gradients entry, and batch normalization (Ioffe & Szegedy, 2015) had already removed part of the obstacle. The residual shortcut removes the structural part: whatever the blocks learn, the additive identity path guarantees a well-scaled gradient reaches every layer, so depth stops being a liability and becomes a usable resource. A refinement of the mechanism: in plain deep rectifier networks the gradients of different examples *decorrelate* exponentially with depth — they shatter into white noise — while skip connections keep them structured, their correlation decaying only sublinearly (Balduzzi et al., 2017); residuals fix not just the size but the *structure* of the gradient signal. The empirical record: plain networks stalled in the twenties of layers; the original residual networks went to 152 on ImageNet and won ILSVRC 2015, and follow-ups trained hundreds to a thousand layers routinely.
+
+**The follow-ups that mapped the design space.**
+
+- *Highway networks* (Srivastava, Greff & Schmidhuber, 2015), the LSTM-inspired precursor: a gated shortcut $y = T(x)\,\mathcal{F}(x) + (1 - T(x))\,x$ with learned transfer gates $T$. Hundreds of layers became trainable — but the gates proved unnecessary for supervised vision, and the gate-free residual form won.
+- *The ensemble-of-paths view* (Veit, Wilber & Belongie, 2016): a residual network of $L$ blocks is an implicit ensemble of $2^L$ paths of differing lengths ($\binom{L}{k}$ of length $k$), and the training gradient flows overwhelmingly through the *short* paths — long ones contribute almost nothing. Deleting individual blocks barely hurts performance: the network behaves as a collection of shallow networks, not one deep one.
+- *Stochastic depth* (Huang, Sun, Liu, Sedra & Weinberger, 2016): randomly drop entire residual blocks per minibatch during training (the shortcut remains), effectively training a shallower sampled network while testing the deep one — faster training, better accuracy, residual networks beyond 1200 layers, and evidence that individual blocks are to a degree redundant.
+- *Width over depth* (Zagoruyko & Komodakis, 2016): a 16-layer *wide* residual network outperforms thin thousand-layer ones — depth is not the only capacity axis, and moderate depth with wider blocks trains better.
+- *Dense connectivity* (Huang, Liu, van der Maaten & Weinberger, 2017): DenseNet connects every layer to every later layer by concatenation — the residual idea taken to its limit, $\tfrac{L(L+1)}{2}$ shortcuts instead of $L$, with feature reuse made explicit; fewer parameters, stronger propagation.
+- *Normalization-free residuals.* The identity path interacts with normalization in instructive ways: with a carefully rescaled initialization (Fixup; Zhang, Dauphin & Ma, 2019), residual networks train stably *without* batch normalization even at 10,000 layers; and gating each residual branch with a single scalar initialized to zero (ReZero; Bachlechner et al., 2020) preserves the gradient highway at arbitrary depth — both are evidence that the highway, not the normalization, is the load-bearing structure.
+- *Aggregated residuals* (Xie, Girshick, Dollár, Tu & He, 2017): ResNeXt sums a set of parallel transformations inside one block, introducing *cardinality* — the number of branches — as a capacity axis alongside depth and width.
+
+## In context
+
+The residual connection follows directly from the depth-trainability problem that the vanishing-gradients entry analyzes — it is the architectural countermeasure, the "+1" that keeps the gradient signal alive. Within the family it is the hinge of the classification lineage: ResNet is the landmark that ended the era of "how deep can we train", and every later convnet is built from residual blocks in one of the variants above. The pattern then escaped vision entirely: each transformer block wraps its attention in the identity shortcut, so the residual stream is literally the backbone of modern sequence models — the connection is part of why attention-based stacks could grow deep in turn. Its precursors and companions round out the story: the gated highway form it simplified, and batch normalization, the earlier trainability fix it composes with. What it does *not* solve is worth noting: residuals make depth trainable, not necessarily *useful* — the ensemble-of-paths and stochastic-depth findings both whisper that much of a very deep residual network's capacity is never seriously used.
+
+## Further reading
+
+The founding paper, *Deep Residual Learning for Image Recognition* (He et al., 2016), is filed with the neural-networks family library; the landmark follow-ups — the identity-mapping analysis (He et al., 2016b), stochastic depth (Huang et al., 2016), width (Zagoruyko & Komodakis, 2016), the ensemble-of-paths view (Veit et al., 2016), DenseNet (Huang et al., 2017) and ResNeXt (Xie et al., 2017) — are held by the ResNet entry of the classification lineage they built; the mechanism works in `_literature/` here are the highway precursor (Srivastava et al., 2015), the shattered-gradients analysis (Balduzzi et al., 2017), and the normalization-free residual training of Fixup (Zhang, Dauphin & Ma, 2019) and ReZero (Bachlechner et al., 2020).

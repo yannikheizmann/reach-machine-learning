@@ -1,0 +1,172 @@
+---
+id: cross-entropy-loss
+---
+# Cross-Entropy
+
+## What it is
+
+Cross-entropy is the loss function that virtually all of modern classification
+training runs on. A classifier that outputs probabilities is scored by the
+cross-entropy between the true label's distribution and the predicted
+distribution: charging $-\log$ of the probability the model assigned to the
+correct class. If the model says the right answer has probability $0.9$, it pays
+a small penalty; if it says $10^{-6}$, it pays an enormous one — the penalty is
+the model's *surprise* at the truth. Minimizing average surprise is exactly
+maximum likelihood, exactly information-theoretic coding efficiency, and — when
+paired with the softmax output layer — produces the cleanest gradient in deep
+learning: the error signal fed back through the network is simply
+$\hat{y} - y$, predicted probabilities minus target probabilities. The same
+formula, restricted to two classes, is the **log loss** of logistic regression;
+the names "cross-entropy loss", "log loss", "logistic loss", and "negative
+log-likelihood" all circle this one function.
+
+## The idea
+
+To train a classifier you must translate "got it right" into a number a gradient
+can shrink. Counting mistakes (0–1 loss) is the honest score, but it is flat
+almost everywhere: an answer that is 51% correct and one that is 99% correct
+both count as one clean hit, so the loss cannot tell the optimizer which
+direction is better. The fix is to charge the *probability* the model assigned to
+the truth. The right transformation is the logarithm, and the reason is
+information theory (Shannon 1948, filed with the information-theory family): the
+number of bits needed to encode an event of probability $p$ is $\log_2(1/p)$, so
+$-\log p$ is the *code length* the model's beliefs force on the truth. Training
+on cross-entropy therefore means training the model to be a short, honest code
+for its data: confident when right (nearly zero bits), expensive when wrong.
+
+Cross-entropy is "cross" because it scores a distribution against *another*
+distribution: $\mathrm{H}(t, p) = -\sum_k t_k \log p_k$ for a target
+distribution $t$ and a prediction $p$. Splitting it as
+$\mathrm{H}(t, p) = \mathrm{H}(t) + \mathrm{KL}(t \,\|\, p)$ (Kullback and
+Leibler 1951, filed with the information-theory family) shows what minimizing it
+does: the target's own entropy is a constant, so the optimizer drives the KL
+divergence from truth to prediction to zero — the model is pushed to *be* the
+true conditional distribution, not merely to rank correctly. That is why
+cross-entropy trains calibrated probabilities in principle — and why its
+unmodified use in over-parameterized networks tends to overshoot into
+overconfidence, the practical problem that label smoothing and the focal loss
+(each a small edit of this loss) exist to repair.
+
+## Formally
+
+A classification dataset $D = \{(x_i, y_i)\}_{i=1}^n$ with labels
+$y_i \in \{1, \dots, K\}$ over $K$ classes. Write the one-hot target as a vector
+$t_i \in \{0,1\}^K$ with $(t_i)_k = \mathbf{1}\{y_i = k\}$, and let the model
+output class probabilities via a softmax on the pre-activation logits
+$z = (z_1, \dots, z_K)$:
+
+$$p_k \;=\; p_\theta(y = k \mid x) \;=\; \operatorname{softmax}(z)_k
+\;=\; \frac{e^{z_k}}{\sum_{j=1}^{K} e^{z_j}}.$$
+
+**Definition.** The cross-entropy loss of one example is
+
+$$\ell_{\mathrm{CE}}(t, p) \;=\; -\sum_{k=1}^{K} t_k \log p_k
+\;=\; -\log p_\theta(y_i \mid x_i),$$
+
+and training minimizes
+$\mathcal{L}(\theta) = \frac{1}{n}\sum_i \ell_{\mathrm{CE}}(t_i, p_i)$. As the
+last expression shows, this is *exactly* the categorical negative
+log-likelihood: minimizing cross-entropy is maximum likelihood estimation of
+$\theta$ under the model $p_\theta(y \mid x)$.
+
+**The gradient.** With the softmax in place, the derivative with respect to the
+logits collapses to one line:
+
+$$\frac{\partial \ell_{\mathrm{CE}}}{\partial z_k}
+\;=\; p_k - t_k.$$
+
+The proof is three facts: $\partial \log p_k / \partial z_j = \mathbf{1}\{j{=}k\} - p_j$,
+the chain rule through $\ell = -\sum_j t_j \log p_j$, and $\sum_j t_j = 1$. The
+error signal backpropagated into the last layer of the network is therefore just
+*prediction minus target* — large when the model is wrong, exactly zero when the
+model's softmax output matches the one-hot target. This is the historical
+reason softmax-plus-cross-entropy became the standard head for classification
+(Bridle 1990, filed with the softmax entry): among output representations it is
+the one whose error signal never saturates.
+
+**Why not squared error on probabilities?** Training $\sum_k (p_k - t_k)^2$
+through a softmax produces gradients $\propto p_k(1-p_k)$ that vanish as $p_k$
+approaches 0 or 1 — precisely the confidently-wrong region where the gradient is
+most needed. Cross-entropy's gradient $p_k - t_k$ stays at full strength there;
+this non-saturation, more than any statistical argument, is what made it the
+default for deep networks.
+
+**The binary case: log loss is logistic loss.** With $K = 2$, writing
+$p = p_\theta(y = 1 \mid x) = \sigma(z) = (1 + e^{-z})^{-1}$ and $t \in \{0,1\}$,
+
+$$\ell_{\mathrm{CE}} \;=\; -\bigl[t \log p + (1 - t)\log(1 - p)\bigr]
+\;=\; \log\!\bigl(1 + e^{-s}\bigr) \quad\text{with } s = (2t - 1)z,$$
+
+which is the **logistic loss** $\log(1 + e^{-s})$ on the margin-like score $s$:
+the identity is why "log loss" (statistics) and "logistic loss" (optimization)
+name the same object, and why logistic regression (whose node in the classical
+models family is this loss's historical home, from Cox 1958 onward) is just
+Gaussian-free maximum likelihood for binary outcomes.
+
+**Properness: why the minimizer is honest.** For a fresh point with true
+conditional class distribution $q$ on $\{1,\dots,K\}$, the expected
+cross-entropy $\mathbb{E}_{y \sim q}[-\log p(y)]$ equals
+$\mathrm{H}(q) + \mathrm{KL}(q \,\|\, p)$, minimized uniquely by $p = q$
+(Gibbs' inequality). The log score is therefore a *strictly proper scoring
+rule*: a model minimizes expected penalty by reporting its true beliefs, never
+by hedging or exaggerating. This gives cross-entropy its double life as a
+*measurement* device (weather-forecast verification, proper scoring rules —
+Good 1952; Savage 1971; Gneiting and Raftery 2007, filed with the branch node on
+likelihoods) and explains why its uncalibrated behavior in deep networks is a
+property of the estimator, not of the loss.
+
+**Label smoothing.** The one-hot target is an extreme belief: probability 1 to a
+single class. **Label smoothing** replaces it with
+$t^{(\epsilon)} = (1 - \epsilon)\, t + \epsilon\, u$ for a small
+$\epsilon$ (typically $0.1$) and the uniform distribution $u$, and keeps
+cross-entropy against this softened target. The model can now attain zero loss
+with a finite, non-extreme probability vector, which prevents the logit — and
+hence weight — magnitudes from growing without bound and reduces the
+overconfidence that unsmoothed cross-entropy induces; the full treatment lives
+in the label-smoothing entry of the regularization family.
+
+**Numerical stability.** Direct evaluation of $-\log p_k$ overflows for large
+logits. The stable identity is the **log-sum-exp trick**: subtract the running
+maximum inside the exponential and add it back outside,
+$\log \sum_j e^{z_j} = m + \log \sum_j e^{z_j - m}$ with $m = \max_j z_j$,
+computing $\ell = \log\text{-}\mathrm{sumexp}(z) - z_{y}$ without ever forming
+$e^{z}$ naively; this is the standard pairing of this loss with the
+numerical-stability entry of the training family.
+
+**Temperature and soft targets.** Replacing $z$ by $z/T$ with a temperature
+$T > 1$ softens the predicted distribution without changing its ranking — the
+mechanism behind knowledge distillation, where cross-entropy is taken against a
+*soft* teacher distribution $t$ (Hinton, Vinyals and Dean 2015, filed with the
+distillation branch) instead of a one-hot vector, so that the student learns the
+teacher's dark knowledge of wrong-class similarities.
+
+## In context
+
+Cross-entropy sits at the crossing of four threads. Statistically it is the
+categorical negative log-likelihood — the likelihood dictionary's classification
+entry, and the estimation side is developed in the *Losses as Negative
+Log-Likelihoods* branch node. Information-theoretically it is expected code
+length, and its relatives (entropy, KL divergence, mutual information) live in
+the information-theory family; the equivalence of divergence-minimization and
+Bayes-risk properties of the log loss is systematized by Reid and Williamson
+(2011). Architecturally it is welded to the softmax, whose entry owns the
+output-layer side of the pairing (Bridle 1990). And within this loss family it
+is the base material for its siblings: the focal loss reshapes its weighting to
+survive class imbalance, label smoothing edits its target from inside the
+regularization family, and its overconfidence in deep networks is the subject of
+the calibration literature (Guo et al. 2017, filed with the practice family).
+Against the hinge loss it offers the classic trade: cross-entropy yields
+probabilities and a dense solution with non-vanishing gradients everywhere;
+the hinge yields sparse support-vector solutions that stop pushing once the
+margin is met.
+
+## Further reading
+
+The defining works live in `_literature/`: the divergence-risk theory of the
+log loss (Reid and Williamson 2011) and the standard treatise on categorical
+models where the multinomial NLL is worked out in full (Agresti's *Categorical
+Data Analysis*). The surrounding canon is filed elsewhere in this encyclopedia:
+Shannon (1948) and Kullback–Leibler (1951) with the information-theory family,
+Bridle (1990) with the softmax entry, the distillation and label-smoothing
+papers with their own nodes, and the calibration study with the practice
+family.

@@ -1,0 +1,59 @@
+---
+id: fp-growth
+---
+# FP-Growth
+
+## What it is
+
+FP-growth ("frequent-pattern growth") is Jiawei Han, Jian Pei and Yiwen Yin's SIGMOD 2000 algorithm for mining all frequent itemsets *without candidate generation*. Where Apriori repeatedly scans the database to test level after level of proposed candidates, FP-growth reads the database twice, once and for all: first to rank the items, then to compress every transaction into a prefix tree — the **FP-tree** — that shares storage among transactions with common prefixes. All further mining happens inside this compressed structure, depth-first: pick an item, gather the tree paths that lead to it, compress *those* into a smaller conditional tree, and recurse. No candidate is ever proposed and tested; each pattern is grown from patterns already known frequent. The original evaluation reported roughly an order of magnitude over Apriori, and pattern growth became the standard strategy of the field — the base of most practical frequent-pattern miners since.
+
+## The idea
+
+Apriori's costs come from its discipline: it is generate-and-test, so it pays for candidate sets (explosive at level two) and for one full database scan per level. FP-growth's bet is that the database itself is the most expensive thing in the room — so shrink it once, hard, and never touch it again. The compression is a prefix tree: transactions that begin with the same items share a path, and each node merely counts how many transactions pass through it. Two moves make the tree small: drop infrequent items outright (they cannot occur in any frequent itemset — anti-monotonicity again, used as a preprocessing filter rather than a pruning fence), and order items by *descending* frequency so that transactions — which skew toward popular items — agree on their prefixes as often as possible.
+
+Mining then works from the bottom of the frequency ranking upward. Every frequent itemset has a *last* item in that ranking, so the algorithm asks, item by item: what does the pattern inventory look like *around this item*? The answer is the item's **conditional pattern base** — the prefix paths that lead to its nodes in the tree, each weighted by the node's count — which is a small sub-database describing exactly the transactions that contain the item. That sub-database is compressed into its own conditional FP-tree and mined recursively. The divide-and-conquer is what the name means: instead of extending candidate itemsets in a huge shared search space, each suffix pattern gets its own shrunken problem, and the recursion bottoms out when the conditional tree empties. The item never chosen as an extension in one branch is simply never counted there — work is spent only where frequency survives.
+
+## Formally
+
+The setting is the market-basket one defined at the family's parent: items $I = \{i_1, \dots, i_m\}$, transactions $D = \{T_1, \dots, T_n\}$ with $T_t \subseteq I$, absolute support $\sigma(A) = |\{t : A \subseteq T_t\}|$, and a threshold $\mathrm{minsup}$.
+
+**FP-tree construction.** Pass 1: count $\sigma(\{i\})$ for every item, drop the infrequent ones, and order the survivors by decreasing $\sigma$ (ties broken by any fixed order) into the frequency list $F$. Pass 2: for each transaction $T_t$, let $T'_t$ be its frequent items sorted in $F$-order, and insert $T'_t$ into the tree as a path from the root: walk existing nodes while the prefix matches, then create nodes for the remainder; increment the count of every node visited. A **header table** stores, for each item, its support and the head of a **node-link**: a linked list chaining all tree nodes holding that item, in insertion order.
+
+*Example.* With $n = 5$, $\mathrm{minsup} \cdot n = 3$, and
+$$
+T_1 = \{\text{milk}, \text{bread}, \text{butter}\},\quad
+T_2 = \{\text{milk}, \text{bread}\},\quad
+T_3 = \{\text{milk}, \text{bread}, \text{butter}, \text{jam}\},\quad
+T_4 = \{\text{bread}, \text{butter}\},\quad
+T_5 = \{\text{milk}, \text{bread}\},
+$$
+pass 1 gives bread: 5, milk: 4, butter: 3, jam: 1 — jam is dropped — and $F$ orders items bread $>$ milk $>$ butter. Pass 2 inserts five paths; bread and milk agree on their prefix, so the tree is root $\to$ bread(5) $\to$ milk(4) $\to$ butter(2), with a side branch bread $\to$ butter(1). The tree is a *lossless* compression: every transaction is recoverable as a root-to-node path with its count, restricted to frequent items.
+
+**Structural facts.** (i) *Completeness:* the FP-tree contains all frequency information about frequent-item co-occurrence — every frequent pattern's support equals the sum of counts on the node-threads of its lowest-ranked item. (ii) *Compactness:* it contains no infrequent items and shares prefixes, so its size is bounded by $n \cdot m$ nodes but is typically a small fraction of $n$; prefix sharing is why the items are ordered by frequency.
+
+**Mining by conditional pattern bases.** For an item $x$, the **conditional pattern base** of $x$ is the multiset of prefix paths obtained by following $x$'s node-link: for each tree node of $x$, the path from the root to $x$'s parent, weighted by the node's own count. Formally it is a sub-database
+$$
+\mathrm{Base}(x) \;=\; \bigl\{\, (\mathrm{prefix}(u),\; c(u)) \;:\; u \in \mathrm{nodes}(x) \,\bigr\},
+$$
+where $\mathrm{prefix}(u)$ is the sequence of items on the path to $u$ and $c(u)$ the count at $u$; supports in the base are the sums of the path weights. Build the **conditional FP-tree** $\mathrm{Tree}(x)$ by re-running the construction procedure on $\mathrm{Base}(x)$ with the same $\mathrm{minsup}$ (its items are those with base support $\geq \mathrm{minsup} \cdot n$).
+
+**The pattern-growth recursion.** For each item $x$ in *ascending* support order:
+1. Output the singleton $\{x\}$ with $\sigma(\{x\})$.
+2. Construct $\mathrm{Base}(x)$ and $\mathrm{Tree}(x)$.
+3. Recursively mine $\mathrm{Tree}(x)$: for each frequent item $y$ in it, the pattern $\{y\} \cup P$ inherits support counts, and the recursion continues in $y$'s conditional base *within* $\mathrm{Base}(x)$.
+
+*Example, continued.* Mining starts with butter, the least frequent item. Its conditional pattern base is $\{(\text{bread}, \text{milk}), 2\}$ and $\{(\text{bread}), 1\}$: in the base, bread has support 3 but milk only 2, so milk is dropped and the conditional tree is the single path bread(3). Recursing there outputs $\{\text{bread}, \text{butter}\}$: 3 — and, with the single path known complete, the recursion emits every combination of the path's items with $x$ directly rather than re-branching. Next, milk's base is $\{(\text{bread}), 4\}$, giving $\{\text{bread}, \text{milk}\}$: 4; bread closes alone. The full inventory: bread, milk, butter, $\{\text{bread}, \text{milk}\}$, $\{\text{bread}, \text{butter}\}$ — found with two database passes and no candidate set ever enumerated.
+
+**Correctness and completeness.** Two lemmas carry the algorithm. *Partition:* every frequent itemset containing $x$ decomposes as $\{x\} \cup P$ where $P$ is a frequent itemset in $\mathrm{Base}(x)$ — because the transactions supporting $\{x\} \cup P$ are exactly those whose $x$-terminated prefixes support $P$, with multiplicities preserved. *Non-redundancy:* processing items in ascending order and recursing only in conditional bases makes every frequent itemset get output exactly once, charged to its lowest-ranked (least frequent) item. Together they give that pattern growth returns exactly the frequent itemsets, each once.
+
+**Cost.** Two database scans total (construction), then work proportional to the conditional bases actually built: the recursion is depth-first over at most $m$ suffixes, and each conditional tree is no larger than its parent. No candidate generation means the $\binom{m}{2}$ blow-up of Apriori's level two never occurs. The worst case remains bad — with no prefix sharing the tree degenerates toward the size of the database, and dense, low-support data still has exponentially many frequent patterns to *output*, which no algorithm avoids.
+
+**The wider family tree.** Because the *output* itself can be exponential, the practical line moved to concise representations: an itemset is **closed** if no proper superset has the same support, and **maximal** if no proper superset is frequent at all; the closed (CLOSET, Pei, Han and Mao; FPclose of Grahne and Zhu; Uno, Asai, Uchida and Arimura's LCM) and maximal (FPmax*) variants of pattern growth return only the representatives, from which everything else follows by support arithmetic. The second major branch is the **vertical** re-indexing of Eclat (Zaki): each item stores its set of transaction ids, itemsets are computed by tid-list intersection, and the same depth-first enumeration runs over intersections instead of trees — with the diffset refinement shrinking lists as patterns grow. Grahne and Zhu's array technique reduced FP-tree traversal to near-array speed, and Borgelt's implementation (the engine inside the common open-source toolkits) made FP-growth the practical default it remains.
+
+## In context
+
+Within the association-rule-mining family, FP-growth is Apriori's direct successor: it answers the same problem — the complete set of frequent itemsets — with the anti-monotone fact put to work as a preprocessing filter and a completeness argument instead of a generate-and-test loop, and it displaced levelwise mining on dense and moderately dense data; the `supersedes` edge is declared from here, while Apriori survives as the simpler, still-taught baseline on sparse data where trees compress poorly. Eclat, filed in this node's library, is the same generation's cousin: the same depth-first goal reached by vertical re-indexing instead of prefix trees. The family's ordered child inherits directly — **sequential pattern mining** declares a `reuses` edge into this node, because PrefixSpan is pattern growth applied to sequences, with prefix-projected databases replacing conditional pattern bases — and in the wider data-mining literature the pattern-growth template generalized further, to trees and graphs. In the modern landscape, FP-growth is the algorithm actually running inside today's toolkits (SPMF, mlxtend, Spark's frequent-pattern module): the research frontier moved on once the counting problem was solved, but the winner of the algorithm race became infrastructure — the quiet standard that answers "which items co-occur" whenever that question is asked.
+
+## Further reading
+
+The defining works live in `_literature/`: the SIGMOD 2000 paper and its journal version (Han, Pei, Yin and Mao), Zaki's Eclat for the vertical branch, CLOSET for closed itemsets, LCM for the closed-representation frontier, Grahne and Zhu's prefix-tree engineering, and Borgelt's reference implementation.

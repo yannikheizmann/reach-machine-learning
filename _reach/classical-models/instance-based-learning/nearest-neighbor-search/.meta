@@ -1,0 +1,85 @@
+---
+id: nearest-neighbor-search
+---
+# Exact and Approximate Nearest-Neighbor Search
+
+The data-structure discipline underneath instance-based learning: preprocess a set of points so the closest stored examples to a query can be found fast — exactly in low dimension, and, once the curse of dimensionality makes exactness unaffordable, approximately, via kd-trees, locality-sensitive hashing, navigable graphs, and compressed codes.
+
+## What it is
+
+Every method in this family answers a query — "classify this", "find similar items" — by first finding the stored points nearest to the query. Doing that by brute force costs one distance computation against *every* stored point, every time. **Nearest-neighbor search** is the algorithms field that asks whether memory can be organized so the nearest points can be found without touching all of it: a data structure is built once (the index), and each query then examines only a small part of it.
+
+The answer splits cleanly by dimension. In low dimension, exact answers are cheap: space-partitioning trees prune the search so effectively that a query touches a handful of points, in time logarithmic in the size of the store. In high dimension — the regime of modern embeddings, images, and feature vectors — the same pruning quietly collapses into brute force, a phenomenon known as the curse of dimensionality, and *no* index family is known that escapes it exactly. The field's decisive move, opening in 1998 with Indyk & Motwani's "towards removing the curse of dimensionality", was to relax the problem: return a point that is *nearly* nearest — within a factor $c$ of the true distance — which turns out to admit provably sublinear-time algorithms in *any* dimension. Approximate nearest-neighbor (ANN) search is today the computational basis of k-nearest-neighbor classification at scale, of vector databases and semantic retrieval, and of any system that ranks stored content by similarity.
+
+## The idea
+
+**Why exact search dies in high dimension.** A partition tree prunes a region when it can prove the region cannot contain anything closer than the best candidate found so far — the proof is geometric: the region lies entirely outside the ball of radius $\delta$ around the query, where $\delta$ is the current best distance. The trouble is that in high dimension, almost every region of any partition intersects a thin shell around the query, because almost all of a high-dimensional set's volume sits near its boundary. So almost nothing can be pruned, the search backtracks through nearly every region, and the tree is just an expensive way of enumerating all points. The geometry is honest: as long as the answer must be *exactly* nearest, an adversarial or merely high-dimensional dataset leaves little to exploit. (The same distance-concentration phenomenon — nearest and farthest neighbors becoming almost equidistant — is treated with the foundations' distance nodes.)
+
+**The relaxation.** Ask instead for a point within factor $c > 1$ of the nearest distance, or, in the top-$k$ form used by retrieval systems, for a list whose *recall* — the fraction of true nearest neighbors returned — is close to 1 but not exactly 1. The gap between exact and approximate is precisely where algorithms can be fast: the three great ANN families buy speed in different currencies.
+
+*Trees* (1975–1998) buy speed with **dimensionality**: kd-trees split space recursively and answer exact queries in logarithmic expected time — but only while the dimension $d$ stays small (roughly up to the low tens); the pruning argument above explains why. Their theory is complete for fixed $d$, including $(1+\varepsilon)$-approximate schemes with optimal trade-offs.
+
+*Hashing* (1998–2015) buys speed with **probability**. Locality-sensitive hashing (LSH) uses random hash functions under which nearby points collide often and distant points rarely. Many independent hash tables guarantee that a true near neighbor will surface in some bucket, while each bucket stays small because distant points rarely collide — so the query inspects $n^\rho$ points with $\rho < 1$, in any dimension, with the quality of the hash family summarized in a single exponent $\rho$. This family carries the deepest theory in the field: the optimal exponents are known, first for data-independent hashing, then — by letting the hash family adapt to the stored data — strictly better ones.
+
+*Graphs* (2014–2018) buy speed with **navigation**. Build a proximity graph — each stored point linked to a handful of near points, plus some long-range links — then answer a query by *walking*: start anywhere, repeatedly step to the neighbor closest to the query, and one is funneled toward the answer. Hierarchical navigable small-world graphs (HNSW) give the walk a multi-level structure borrowed from skip lists: sparse long-range links at the top for coarse travel, dense layers below for the final approach — logarithmic query time in practice, and the state of the art on real workloads.
+
+*Compression* (2011) buys speed with **memory**: product quantization (PQ) represents each stored vector by a few bytes (a code of small cluster indices) so that a billion vectors fit in RAM and their approximate distances to a query are looked up in small precomputed tables rather than computed from scratch. In production these ideas stack: a coarse quantizer prunes, a graph or LSH index navigates, and PQ codes score.
+
+## Formally
+
+**The problem.** Given a set $S = \{x_1, \dots, x_n\} \subset (\mathcal{X}, \operatorname{dist})$ of stored points in a metric space and a query $q$, the **nearest-neighbor problem** is to return $\operatorname{NN}(q) = \arg\min_i \operatorname{dist}(q, x_i)$; the top-$k$ variant returns the $k$ nearest, and the $r$-near-neighbor variant returns any point within distance $r$ if one exists. The relaxed **$(c, r)$-ANN** decision problem: if some stored point lies within $r$ of $q$, return one lying within $c\, r$ (approximation factor $c > 1$); and the **$(1+\varepsilon)$-approximate NN** promise problem: return any $\hat{x}$ with $\operatorname{dist}(q, \hat{x}) \le (1+\varepsilon) \operatorname{dist}(q, \operatorname{NN}(q))$. Brute force is $O(dn)$ per query; the entire field is the study of doing better with preprocessing.
+
+**Partition trees: kd-trees.** Bentley (1975) introduced the kd-tree: recursively split the points at the median along one coordinate (cycling through coordinates, or the one of largest spread), producing a balanced binary tree over axis-aligned boxes, built in $O(n \log n)$ with $O(n)$ space. The exact-NN algorithm of Friedman, Bentley & Finkel (1977) is branch-and-bound: descend to the leaf whose box contains $q$ to obtain a first candidate distance $\delta$; then backtrack, descending into any subtree whose box comes within $\delta$ of $q$ and skipping those that provably cannot beat the incumbent (bounding boxes make this test $O(d)$). For benign distributions and fixed small $d$, the expected number of boxes visited is $O(\log n)$; the intuition is that the query's ball of radius $\delta$ intersects few boxes. As $d$ grows the guarantee decays to $\Theta(n)$ — and practice follows theory: beyond roughly $d \approx 10$–$20$, backtracking visits most of the tree. The fixed-dimension theory is sharp: Arya, Mount, Netanyahu, Silverman & Wu (1998), with balanced box-decomposition (BBD) trees that also cut out "don't care" inner regions, solve $(1+\varepsilon)$-approximate NN in $O\big(\tfrac{1}{\varepsilon}^{d-1} \log n\big)$ query time with near-linear space — the definitive fixed-dimension trade-off, and exponentially sensitive to $d$: the tree family's ceiling is the curse itself, made precise.
+
+**Locality-sensitive hashing.** Indyk & Motwani (1998) defined the scheme. A family $\mathcal{H}$ of hash functions is $(r, cr, p_1, p_2)$-**sensitive** for $(\mathcal{X}, \operatorname{dist})$ if for random $h \in \mathcal{H}$ and all $x, y$,
+
+$$
+\operatorname{dist}(x, y) \le r \;\Longrightarrow\; \mathbb{P}[h(x) = h(y)] \ge p_1, \qquad
+\operatorname{dist}(x, y) \ge cr \;\Longrightarrow\; \mathbb{P}[h(x) = h(y)] \le p_2,
+$$
+
+with $p_2 < p_1$. The construction amplifies the gap in two stages: an **AND** stage concatenates $\ell$ functions into $g(x) = (h_1(x), \dots, h_\ell(x))$, driving far-pair collisions to $p_2^\ell$ and near-pair collisions to $p_1^\ell$; an **OR** stage builds $L$ independent tables, so a near neighbor survives somewhere with high probability while per-table buckets stay small. Tuning $\ell, L$ makes the query examine $O(n^\rho)$ points — hash buckets plus candidates — and use $O(n^{1+\rho})$ space, where the **LSH exponent**
+
+$$
+\rho \;=\; \frac{\log (1/p_1)}{\log (1/p_2)}
+$$
+
+summarizes the family entirely: smaller $\rho$, faster search. The canonical families and their provable $\rho$:
+
+- *Hamming / $\ell_1$*: random bit-sampling (Indyk & Motwani) achieves $\rho \le 1/c$, and this is tight for data-independent hashing.
+- *$\ell_2$*: the same bound $\rho \le 1/c$ was the original result; Datar, Immorlica, Indyk & Mirrokni (2004) made $\ell_2$ practical with $p$-stable projections (project onto random lines with $p$-stable coefficients — Gaussian for $p = 2$ — and bucket the result), a scheme still at $\rho \approx 1/c$; Andoni & Indyk (2006) closed the data-independent theory at $\rho \le 1/c^2$ (up to $o(1)$ terms), with matching lower bounds (Motwani–Naor–Panigrahy; O'Donnell–Wu–Zhou) — the worst-case exponent for Euclidean LSH is exactly $1/c^2$.
+- *Angular / cosine*: Charikar's SimHash (2002) — the sign of a random projection, $\mathbb{P}[h(x) = h(y)] = 1 - \theta(x,y)/\pi$ for the angle $\theta$ — is the standard family for cosine similarity, and its counts estimate the angle directly.
+
+**Data-dependent hashing.** Letting the hash family depend on the stored set breaks the $1/c^2$ barrier in $\ell_2$: Andoni & Razenshteyn (2015) decompose the data into pseudo-random pieces and hash each with a scaled scheme, achieving
+
+$$
+\rho \;=\; \frac{1}{2c^2 - 1},
+$$
+
+which matches the lower bound (also applicable to data-dependent schemes) and strictly improves $1/c^2$ for every $c > 1$ (for $\ell_1$/Hamming the data-dependent exponent is $1/(2c-1)$). This is the settled frontier of the hashing line: what LSH can do worst-case is now known.
+
+**Navigable graphs: NSW to HNSW.** The graph family grows from the observation that a proximity graph — each point linked to some of its nearest neighbors — supports **greedy routing**: from any start, step to the neighbor closest to $q$, and iterate. If short- and long-range links coexist, the walk homes in from far away — the "navigable small-world" property, introduced for ANN by Malkov, Yashunin, Ponomarenko & Logvinov (2014). The hierarchical navigable small-world graph (HNSW; Malkov & Yashunin 2018, filed at the family level and developed here in prose) makes the navigation explicit and hierarchical:
+
+- *Structure.* Each stored point is assigned a maximum layer $\ell$ with geometrically decaying probability — $\mathbb{P}[\text{layer} > L] = (1/M)^L$ for the degree parameter $M$ — so the top layers hold a sparse subgraph of long-range links and layer $0$ holds the full dense proximity graph. The analogy is a skip list over distances.
+- *Query — greedy traversal.* From a fixed entry point at the top layer, run greedy search: move to any neighbor strictly closer to $q$ until none is (a local minimum of distance on that layer); descend one layer and repeat. On layer $0$, replace the pure greedy walk with best-first beam search maintaining a candidate list of size $ef$ (the recall dial): keep the $ef$ closest candidates seen, expand the best, stop when the best unexplored candidate is farther than the worst of the $ef$ results. Query time grows roughly as $O(\log n)$ in practice; $ef$ trades recall against speed continuously.
+- *Construction.* Insert points one at a time: sample the layer, greedy-descend the upper layers, then on each layer collect the $ef_{\mathrm{Construction}}$ nearest candidates by beam search and select the $M$ to link — with a diversity-aware choice that also keeps points that are not among the $M$ closest but reach directions not yet covered (this is what preserves navigability); degrees are capped at $M$ (upper layers) and $2M$ (layer $0$).
+
+Empirically HNSW dominates LSH and tree methods on most real workloads and is the default ANN index in contemporary vector libraries; its guarantees are empirical rather than worst-case — the worst-case theory belongs to the LSH line above.
+
+**Compressed memory: product quantization.** Jégou, Douze & Schmid (2011) compress the store so a billion vectors fit in RAM. Split each $x \in \mathbb{R}^d$ into $m$ subvectors $x^1, \dots, x^m \in \mathbb{R}^{d/m}$; learn a codebook $C_j \subset \mathbb{R}^{d/m}$ of $2^8 = 256$ centroids per position by k-means on a training sample; encode $x$ by the codebook indices $i_j(x) = \arg\min_{a} \operatorname{dist}(x^j, C_j[a])$, i.e. the byte string $(i_1(x), \dots, i_m(x))$ — $m$ bytes replacing a $4d$-byte float vector. Distances to a query $q$ are then *looked up*, not computed: in the **asymmetric distance computation** (ADC), precompute the $m \times 256$ table $T_j[a] = \operatorname{dist}(q^j, C_j[a])$ once per query ($O(d \cdot 256)$), and score every stored code as
+
+$$
+\operatorname{dist}(q, x) \;\approx\; \sum_{j=1}^{m} T_j\big[i_j(x)\big] ,
+$$
+
+$m$ table lookups and adds per stored vector. The **IVF** wrapper makes it sublinear: a coarse quantizer (a few thousand k-means centroids) partitions the store into cells; each point stores its *residual* code (PQ applied to $x$ minus its coarse centroid); a query computes distances only to the $n_{\mathrm{probe}}$ nearest coarse cells, scoring their residual codes. IVF-ADC was the first billion-scale RAM index and remains the pattern for compressed ANN: recall tuned by $n_{\mathrm{probe}}$, accuracy by $(m, 256)$, memory $m$ bytes per vector.
+
+**Systems: GPU brute force and the modern stack.** Johnson, Douze & Jégou (2017, the FAISS paper) showed that with an efficient top-$k$ selection kernel running at a large fraction of GPU peak, *brute force itself scales* in hardware terms: exact kNN over 95 million vectors in minutes, a billion-point kNN graph build in under half a day on four GPUs, with PQ-based approximate and compressed-domain searches optimized alongside. The practical lesson inverts the taxonomy: whether to index (HNSW, IVF, LSH) or to scan (GPU brute force) is a benchmarked systems decision — and modern engines routinely hybridize, e.g. HNSW graphs over IVF-partitioned, PQ-compressed stores.
+
+## In context
+
+This node is the engineering sibling of k-nearest neighbors in the instance-based family: the statistical guarantees of the vote presume the neighbors can actually be found, and at web scale the search is the binding constraint, not the statistics. Its exports reach across the encyclopedia: vector databases are this node's structures wrapped in an API (the retrieval-augmented-generation stack consumes them directly); recommender systems rank by similarity over embedding spaces; the kNN graphs used by clustering and label-propagation methods are built by these algorithms wholesale; and metric learning interacts with it as both customer and constraint — a learned metric changes what "near" means, but an index is built for one metric, so retraining the metric invalidates the index (the tension is the `limits` edge below). Historically the field is the confluence of three communities with three agendas: computational geometry (trees, exactness, fixed-dimension optimality — Bentley 1975 onward), theoretical computer science (LSH and its now-complete exponent landscape, 1998–2015), and the systems and vision communities (navigable graphs and quantization, 2011–2018, whose tools run today's retrieval infrastructure).
+
+## Further reading
+
+The defining works live in `_literature/`: Bentley's kd-tree paper, the Friedman–Bentley–Finkel search algorithm, Arya et al.'s fixed-dimension optimality, the founding LSH paper of Indyk & Motwani, the VLDB LSH paper of Gionis, Indyk & Motwani, Charikar's SimHash, the $p$-stable scheme of Datar et al., the near-optimal Euclidean LSH of Andoni & Indyk, the optimal data-dependent hashing of Andoni & Razenshteyn, the navigable-small-world precursor of Malkov et al., Jégou, Douze & Schmid's product quantization, and the FAISS paper of Johnson, Douze & Jégou. Malkov & Yashunin's HNSW paper is filed at the classical-models family level.

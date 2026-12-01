@@ -1,0 +1,32 @@
+---
+id: training-and-scaling-gnns
+---
+# Training and Scaling GNNs
+
+## What it is
+
+This group is about what happens when a graph neural network must be trained on a graph that is too large for the naive recipe. The naive recipe is inherited from every other model in this encyclopedia: collect a mini-batch of examples, compute the loss, take a gradient step, repeat. On a table that works because a row is an independent, self-contained example — any slice of rows is a valid batch. **On a graph, the example is not the vertex — it is the vertex plus everything the model must read to embed it**: its neighbors, its neighbors' neighbors, and so on for as many layers as the network has. Mini-batching a graph is therefore not mini-batching a table. The batch unit itself becomes a large, irregular, overlapping subgraph, and defining that unit — statistically, computationally, and architecturally — is the entire subject of this branch.
+
+## The idea
+
+The problem has three faces, all rooted in the same recursive definition of a GNN (each vertex's representation is computed from representations of its neighbors, layer by layer):
+
+- **The memory wall.** A full-batch GNN such as vanilla GCN computes *every* vertex's embedding at every layer, because the loss on a handful of labeled vertices propagates through the aggregation chain to the entire graph. All of those intermediate activations must exist simultaneously — on a billion-edge graph, they do not fit on any single device.
+- **The cost wall.** Each layer costs a full sparse pass over the whole graph ($O(|E|\,d)$ per layer, with feature dimension $d$), paid again at every training step even though the gradient signal of one step touches only a small corner of the graph. Most of that work is redundant.
+- **The inference wall.** Even a fully trained model inherits the problem: predicting for one vertex still requires gathering and embedding its multi-hop neighborhood, and embedding *all* vertices — the usual deployment mode — is a full-graph pass.
+
+The children of this group are the three fundamental answers, and they are siblings because each answers the same question — *what may one training step be allowed to touch?* — in a different register:
+
+- **Neighbor Sampling** answers it *statistically*: make the batch a random subgraph, with a fixed budget of neighbors per hop, and accept the estimator's variance as the price of independence from graph size. This is the founding move (GraphSAGE) and the one every production trainer implements.
+- **Scalability Techniques** answers it *architecturally*: change what is computed *when* — precompute the (parameter-free) propagation once and cache it, decouple propagation from prediction so the training loop never sees the graph, or keep stale historical embeddings so each step recomputes only a small correction. No randomness in the batch; the batch is small by construction.
+- **Transductive vs Inductive** answers it at the level of the *setting*: before choosing a trainer, decide what "new data" even means. A transductive pipeline may legitimately re-embed the whole (fixed) graph after every change; an inductive deployment must score vertices it has never seen, on graphs that did not exist at training time — and that requirement dictates which training schemes are even admissible.
+
+What does *not* belong here: the parallelism machinery itself (data, model, pipeline, ZeRO splits — that is the distributed-training family's subject), and the GCN-specific derivations of the sampler formulas, which are worked out in full at *Scaling GCN Beyond Full Graphs* in the convolutional family. This group owns the general theory: the cost arithmetic of receptive fields, the variance and bias analysis of sampled aggregation, the complexity menu of sampling-free designs, and the setting definitions that everything downstream silently assumes.
+
+## In context
+
+Two declared edges knit this group into the rest of the encyclopedia. The `reuses` edge to **Distributed Training** (training-and-optimization family) marks the borrowed half: once a batch is defined, graph training consumes the standard machinery — gradient accumulation to grow effective batch size, data-parallel replication, mixed precision, activation checkpointing — unchanged; the graph-specific difficulty lives entirely *upstream* of that machinery, in the definition of the batch. The `reuses` edge to **Scaling GCN Beyond Full Graphs** (convolutional family) marks the first written chapter of the same story: that node works out the sampler schemes — fanout, importance, partition, subgraph — as concrete instantiations against the GCN layer, with the cost models attached; the children here generalize and extend that treatment, which is why its edges point into this subtree. The systems side of the group — the libraries that made sampled mini-batching routine (PyTorch Geometric, filed with the graph-representation node; DGL and AliGraph, filed in this group's library) — is the industrial proof that the theory composes, and the concurrency analysis of Besta and Hoefler is the survey-grade map of how parallelism and GNN computation actually fit together.
+
+## Further reading
+
+The group-level library holds the survey-grade anchors of the field: Besta and Hoefler's in-depth concurrency analysis of parallel and distributed GNN computation, and the two defining systems papers of the sampled-mini-batch era — Deep Graph Library and Alibaba's AliGraph platform. Each child holds its own defining works.

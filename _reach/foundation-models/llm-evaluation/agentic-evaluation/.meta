@@ -1,0 +1,42 @@
+---
+id: agentic-evaluation
+---
+# Agentic Evaluation
+
+## What it is
+
+**Agentic evaluation** scores a language model by the *outcomes of real work* rather than by answers to questions: can it resolve an actual GitHub issue in an actual repository (SWE-bench), complete a task on a live website (WebArena), run a simulated customer-service workflow with tools and a user in the loop (τ-bench), or pass an environment-suite of OS, database, and knowledge-work tasks (AgentBench)? The unit of measurement stops being a token the model produces and becomes the world-state the model brings about: tests pass, the booking is made, the file is where it should be. This is the evaluation philosophy behind the "benchmark ≠ capability" complaint — a model can quote the right API in a QA item and still fail to fix a bug that requires finding the file, editing it, and running the tests — and it is the closest the field has come to measuring the thing people actually mean by "capable."
+
+## The idea
+
+Three design moves distinguish agentic evaluation from the static suites of *Benchmark Families*. **End-to-end trajectories:** the model-under-test is not asked a question but dropped into an environment (a git repository, a simulated browser, an OS shell) with a goal, and it must *act* — call tools, observe results, recover from errors — possibly for dozens of steps. **Objective, mechanical grading:** the environment decides success, not a human or a judge — repository tests run, a functional check of the website passes, the user simulator's goal state is reached. **Task realism over coverage:** suites are built from real artifacts (real GitHub issue–PR pairs with the linked test patches; real websites cloned into a sandbox) rather than written by benchmark authors, which both raises authenticity and makes paraphrase-style contamination harder — you cannot memorize "how to fix issue #42" without also learning to fix bugs.
+
+The canonical example, SWE-bench (Jimenez and colleagues, 2024, filed with *Computer-Use and Code Agents*): each instance is a real resolved issue from a popular Python repository — the issue text, the repository snapshot, and the *human-written tests that the real fix had to pass* (fail-to-pass tests). A model gets a docker environment and must produce a patch; resolved means the fail-to-pass tests now pass *and* the previously passing tests still do. The scores were sobering: models that looked near-frontier on MMLU resolved only a few percent of instances initially, and each jump in SWE-bench numbers — scaffolds, then agentic training, then reasoning models — marked a genuine capability event, which is exactly what a benchmark is supposed to detect. WebArena, AgentBench, and τ-bench generalize the pattern beyond code, and τ-bench adds the cruelest dimension: a *simulated user* whose instructions are underspecified, so the agent must ask clarifying questions — measuring interaction, not just action.
+
+## Formally
+
+**The task as an environment.** An agentic benchmark is a set of environments implementing an MDP-like interface without explicit dynamics: an initial state $s_0 \sim P(\text{task})$, an action interface $\mathcal{A}$ (tool calls, file edits, browser operations), a transition $s_{t+1} = \mathrm{env}(s_t, a_t)$, and a **functional success predicate** $\mathrm{succ}: \mathcal{S} \to \{0,1\}$ that inspects the *final world state*, not the agent's utterances:
+
+$$
+\mathrm{score}(\theta) = \Pr_{s_0}\!\left[\mathrm{succ}\big(s_T\big) = 1 \;\middle|\; \text{policy } f_\theta \text{ ran for } T \text{ steps}\right],
+$$
+
+estimated by the empirical resolve rate over $n$ instances — the same binomial statistic as benchmark accuracy (so the same interval arithmetic applies, and pass@$k$-style best-of-$k$ variants exist here too).
+
+**SWE-bench's two-sided test requirement** is the load-bearing formal detail: a patch resolves instance $i$ iff
+
+$$
+\forall\, t \in \mathrm{F2P}_i:\ \mathrm{test}(t, s_T) = 1 \quad \wedge \quad \forall\, t \in \mathrm{P2P}_i:\ \mathrm{test}(t, s_T) = 1,
+$$
+
+where $\mathrm{F2P}$ (fail-to-pass) are the tests that failed at $s_0$ and encode the fix's required behavior, and $\mathrm{P2P}$ (pass-to-pass) guard against degenerate fixes — deleting a function passes its own tests only by deleting the tests' subject matter, and regressing previously working behavior is not a fix. This two-sided predicate is why SWE-bench resists the rubric-gaming that plagues judged evaluations: the reward is **verifiable**, the same property the *RL with Verifiable Rewards* node exploits for training.
+
+**The benchmark–capability gap, made precise.** Let $c(\theta)$ be latent task capability and $b(\theta)$ the benchmark score. The gap has two sources, both measurable in agentic settings. (i) *Elicitation:* the agent's policy is $f_\theta$ plus a scaffold (system prompt, tool descriptions, step budget, retry logic), so $b$ measures the *system*, and the same $\theta$ moves tens of points across scaffolds — an uncertainty the static suites hide inside "prompt format." (ii) *Trajectory fragility:* success is a conjunction over $T$ steps, so with per-step reliability $p$, $\mathrm{score} \approx p^{T}$ and differences that look small per-step compound into the reported gap — long-horizon tasks are exponentially harder, which is the formal content of "agentic evaluation finds failures that QA-style probes cannot."
+
+## In context
+
+Within *Evaluating LLMs*, this node is the corrective end of the arc: static suites saturate and contaminate (*Benchmark Contamination*), judged and voted comparisons measure preference with known biases (*LLM-as-Judge*, *Chatbot Arena*), and agentic benchmarks return to objective, outcome-based measurement at the cost of environment-building effort and narrower task coverage. A declared `informs` edge to *Agents and Tool Use* marks the feedback loop: these benchmarks are the measuring instrument of that branch, and their scores drove the agentic-training wave it documents. The SWE-bench instance pattern (verifiable outcome, real artifact, two-sided tests) is the same recipe as the reasoning family's verifiable rewards, on the evaluation side; τ-bench's user-in-the-loop pushes toward the preference-style measurement the arena represents, but with objective end states instead of votes.
+
+## Further reading
+
+`_literature/` collects the environment-suite trio: AgentBench (Liu and colleagues), WebArena (Zhou and colleagues), and τ-bench (Yao and colleagues). The defining SWE-bench paper (jimenez-2024-swebench) is filed with *Computer-Use and Code Agents*, which covers it from the capability side; this node covers it from the measurement side.

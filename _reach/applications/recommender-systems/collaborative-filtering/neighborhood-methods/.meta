@@ -1,0 +1,197 @@
+---
+id: neighborhood-methods
+---
+# Neighborhood Methods
+
+## What it is
+
+Neighborhood methods are the other great family of collaborative
+filtering: predict what a user will like by looking at their
+*neighbors* — people with similar taste histories, or items that
+attract similar audiences. Instead of compressing the whole rating
+table into latent vectors, they keep the table itself and reason
+locally: "you loved these five films; here are more films loved by
+the same crowd." They are the method behind the classic "customers
+who bought X also bought Y" and, famously, behind Amazon's
+item-to-item recommender that ran the storefront for a generation.
+
+## The idea
+
+Two symmetric questions define the family:
+
+- **User–user**: find users whose ratings resemble yours, and
+  recommend what they liked that you have not seen. This is
+  literally automating word of mouth — "people like you also
+  enjoyed…".
+- **Item–item**: find items whose audiences resemble the audience
+  of something you liked, and recommend those. "Bought together,
+  watched together, loved by the same people."
+
+Both reduce prediction to a **similarity-weighted average of
+known opinions**. The method is transparent (a recommendation can
+be explained: "because you liked…"), needs no training phase in
+its simplest form, and updates incrementally as ratings arrive.
+
+Why did industry overwhelmingly prefer the item–item variant?
+Three reasons. *Stability*: there are fewer items than users, and
+item statistics are denser — a popular item has thousands of
+ratings, so item–item similarities are estimated from much more
+evidence than user–user ones. *Explainability*: "because you
+watched X" is a better sales pitch than "stranger #4829 agrees
+with you". *Precomputation*: the item–item similarity table can be
+computed offline and queried in milliseconds, which is what
+page-request latency demands. The catch is scale: a naive
+similarity table is $O(m^2)$ in the number of items, so
+production systems prune it aggressively — keep only the top-$k$
+most similar items per item, which also *improves* quality by
+dropping noisy long-range similarities.
+
+The modern twist is to stop *defining* similarity and start
+*learning* it: SLIM and FISM (below) treat the item–item weight
+matrix itself as the model, constrained sparse or factorized low-
+rank. That is the point where neighborhood methods meet the
+factorization family — and where the boundary of this node lies.
+
+## Formally
+
+Notation as in the collaborative-filtering parent: rating matrix
+$R$, observed set $K$, and per-user/per-item means. Write
+$\bar r_u$ for user $u$'s mean observed rating.
+
+**Similarities.** Between users $u, v$ (over co-rated items
+$I_{uv}$), the Pearson correlation
+
+$$
+s_{uv} \;=\;
+\frac{\sum_{i \in I_{uv}}
+(r_{ui} - \bar r_u)(r_{vi} - \bar r_v)}
+{\sqrt{\sum_{i \in I_{uv}} (r_{ui}-\bar r_u)^2}\,
+ \sqrt{\sum_{i \in I_{uv}} (r_{vi}-\bar r_v)^2}}
+\;\in\; [-1, 1],
+$$
+
+corrects for each user's personal rating scale. Between items
+$i, j$ (over co-rating users $U_{ij}$), the cosine of the rating
+columns,
+
+$$
+s_{ij} \;=\;
+\frac{\sum_{u \in U_{ij}} r_{ui}\, r_{uj}}
+{\sqrt{\sum_{u \in U_{ij}} r_{ui}^2}\,
+ \sqrt{\sum_{u \in U_{ij}} r_{uj}^2}},
+$$
+
+treats ratings as vectors and measures raw co-occurrence of
+positive opinion. Many variants exist — adjusted cosine
+(centering per user before the dot product), conditional
+probability $s_{ij} = |U_i \cap U_j| / |U_i|$, shrinkage toward
+zero when $|U_{ij}|$ is small (since a correlation from three
+co-ratings is noise) — but all reduce to a score table.
+
+**User–user prediction.** With $N_k(u)$ the $k$ users most
+similar to $u$, predict on deviations from personal means:
+
+$$
+\hat r_{ui} \;=\;
+\bar r_u \;+\;
+\frac{\sum_{v \in N_k(u)} s_{uv}\,(r_{vi} - \bar r_v)}
+     {\sum_{v \in N_k(u)} |s_{uv}|}.
+$$
+
+Predicting *deviations* rather than raw ratings neutralizes the
+fact that different users anchor their scales differently.
+
+**Item–item prediction.** With $N_k(i)$ the $k$ items most similar
+to $i$ (or $N_k(i; u)$ the subset the user has already rated),
+using the baseline decomposition $\mu + b_u + b_j$ from the
+matrix-factorization sibling:
+
+$$
+\hat r_{ui} \;=\;
+\mu + b_u + b_i \;+\;
+\frac{\sum_{j \in N_k(i;u)} s_{ij}\,(r_{uj} - \mu - b_u - b_j)}
+     {\sum_{j \in N_k(i;u)} |s_{ij}|}.
+$$
+
+For **top-$N$ recommendation** on implicit data there are no
+ratings to average — the profile is a set. The standard score for
+candidate $i$ is a similarity-weighted profile match:
+
+$$
+\hat x_{ui} \;=\; \sum_{j \in L_u} s_{ij},
+$$
+
+where $L_u$ is the user's interacted-item set; rank candidates by
+$\hat x_{ui}$ and keep the top $N$. This is exactly the shape of
+Amazon's item-to-item method: precompute $s_{ij}$ offline, and at
+request time sum the similarity rows of everything the user just
+touched.
+
+**Learned similarities.** The heuristic tables above can be
+replaced by solving a regression per item. SLIM (Ning and Karypis)
+learns a sparse, non-negative item–item matrix $S$ by
+
+$$
+\min_{S \ge 0}\; \|R^{\!\top} - R^{\!\top} S\|_F^2
++ \lambda_1 \|S\|_1 + \lambda_2 \|S\|_F^2,
+\quad \text{s.t.} \quad \operatorname{diag}(S) = 0,
+$$
+
+so column $i$ of $S$ predicts item $i$'s column from the other
+columns — the sparsity ($\ell_1$) plays the role of keeping only
+neighbors, and $\operatorname{diag}(S)=0$ forbids the trivial
+self-copy. FISM (Kabbur and colleagues) instead factorizes the
+similarity itself, $S \approx P Q^{\!\top}$, scoring
+$\hat x_{ui} = \frac{1}{|L_u|^\alpha}\sum_{j \in L_u}
+p_j^{\!\top} q_i$ — item–item structure in $O(d)$ per candidate
+rather than a lookup in an $m \times m$ table, with graceful
+handling of the sparse-data regime where raw co-occurrence is
+rare. A user-side analogue exists too (factorized user–user
+models), but item-side dominates practice.
+
+**The bridge to factorization.** Koren's "Factorization Meets the
+Neighborhood" line (KDD 2008, with the "Factor in the Neighbors"
+sequel) adds the neighborhood term directly into the factorized
+predictor,
+$\hat r_{ui} = \mu + b_u + b_i + q_i^{\!\top} p_u + \rho^{\!\top}
+\hat \delta_{ui}$,
+where $\hat\delta_{ui}$ collects baseline-normalized neighbor
+residuals and $\rho$ (local, per-item weights) is learned jointly
+with the factors — a single model in which global latent
+structure and local neighborhood structure each cover what the
+other misses. The declared same-family edge records this
+convergence.
+
+## In context
+
+Neighborhood methods are the parent's "locally correlated table"
+intuition made concrete; their competitor-turned-partner is the
+matrix-factorization sibling, and the Koren and FISM/SLIM lines
+are the two halves of the convergence. Within the wider
+encyclopedia they are **instance-based learning** on a
+transposed dataset — $k$-nearest-neighbors where the neighbors
+are rows or columns of the rating matrix and the similarity is
+co-rating agreement; the declared edge records that reuse. Their
+serving path is a nearest-neighbor-search problem over item
+profiles. Their weaknesses are the mirror image of their
+strengths: predictions are only as good as local co-occurrence
+evidence (so brand-new items and sparse regions of the table are
+invisible — the cold-start node), and the $O(m^2)$ similarity
+computation must be pruned to scale. Historically, the GroupLens
+system (see the parent) was user–user; Sarwar and colleagues'
+WWW 2001 paper (below) established the item–item variant and its
+precomputation, Linden, Smith and York described the Amazon
+production system, and Deshpande and Karypis systematized top-$N$
+evaluation of item-based models.
+
+## Further reading
+
+The defining works live in `_literature/`: Sarwar and colleagues'
+item-based collaborative filtering paper
+(sarwar-2001-itembased); Linden, Smith and York's Amazon
+item-to-item paper (linden-2003-amazon); Deshpande and Karypis's
+item-based top-$N$ algorithms (deshpande-2004-topn); Koren's
+"Factorization Meets the Neighborhood" (koren-2008-fmn), the
+model that fused this family with matrix factorization; Ning and
+Karypis's SLIM (ning-2011-slim) and Kabbur, Ning and Karypis's
+FISM (kabbur-2013-fism), the learned-similarity successors.

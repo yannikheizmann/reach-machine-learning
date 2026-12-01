@@ -1,0 +1,49 @@
+---
+id: zero-sharding
+---
+# ZeRO Sharding
+
+## What it is
+
+**ZeRO** (the **Z**ero **R**edundancy **O**ptimizer, Rajbhandari et al., 2020 — filed with the training-and-optimization family library) removes the hidden waste of data parallelism: under plain data parallelism, every one of the $N_d$ devices holds a *full copy* of the parameters, the gradients, and the optimizer states — $N_d$ identical copies of the largest tensors in the run. ZeRO keeps the data-parallel *program* exactly as the user wrote it but **partitions the training state** across the data-parallel group, in three cumulative stages: optimizer states first, then gradients, then the parameters themselves. Memory per device falls from the full 16 bytes per parameter to $16/N_d$; the communication volume stays within $1.5\times$ of plain data parallelism.
+
+## The idea
+
+The observation: the *state* a data-parallel worker keeps is mostly idle. A worker only ever *updates* its own shard of the parameters (the update is elementwise); the optimizer statistics for a parameter only ever touch that parameter; and the full parameters are only needed *transiently*, layer by layer, during the forward and backward pass. So instead of replicating everything statically, partition everything statically and materialize the pieces *on demand*: reduce each layer's gradients to the one worker that owns them (reduce-scatter instead of all-reduce), let that worker update its shard, and all-gather the updated parameters layer by layer as the next forward pass reaches for them. Nothing in the user's training loop changes — no tensor is split, no layer is rewritten — and yet the memory behaves like model parallelism. That is the paper's slogan in substance: the efficiency of data parallelism with the memory of model parallelism.
+
+## Formally
+
+**The memory arithmetic of a replicated Adam run.** Let $\psi$ be the number of parameters. Under the standard mixed-precision layout (@mixed-precision-training) with Adam, a single device holds:
+
+| tensor | precision | bytes |
+|---|---|---|
+| parameters | fp16 | $2\psi$ |
+| gradients | fp16 | $2\psi$ |
+| master copy of parameters | fp32 | $4\psi$ |
+| Adam first moment $m_t$ | fp32 | $4\psi$ |
+| Adam second moment $v_t$ | fp32 | $4\psi$ |
+| **total model states** | | $16\psi$ |
+
+For a **1-billion-parameter model this is 16 GB** — on *every* device, before a single activation is stored. Training the same model in full fp32 costs $4\psi + 4\psi + 12\psi = 20\psi$, i.e. **20 GB per billion parameters**; and since activations, fused fp32 communication buffers, and fragmentation claim the rest, a 32 GB device can host barely a billion parameters of *state* — which is exactly the ZeRO paper's observation that plain data parallelism exhausts a 32 GB GPU somewhere around 1.4 B parameters, so every larger model of the era needed model parallelism instead. The message to internalize: *the model is small; the training state is what does not fit.*
+
+**The three stages.** ZeRO partitions across the $N_d$ data-parallel workers, cumulatively:
+
+1. **$P_{os}$ — optimizer-state partitioning.** Each worker owns $1/N_d$ of the fp32 master copy and of $m_t, v_t$, and updates only its parameter shard. Memory: $2\psi + 2\psi + 12\psi/N_d \to 4\psi$ asymptotically — a **4×** reduction. The updated shards must be shared back, so the step ends with one all-gather of the parameters — replacing the all-reduce of plain data parallelism.
+2. **$P_{os+g}$ — gradient partitioning.** Gradients, too, are sharded: as each layer's gradient becomes available in the backward pass it is *reduce-scattered* to its owner and the rest is discarded. Memory: $2\psi + 14\psi/N_d \to 2\psi$ — an **8×** reduction.
+3. **$P_{os+g+p}$ — parameter partitioning.** Each worker stores only its $1/N_d$ slice of the fp16 parameters, all-gathering (and discarding) each layer's parameters just before the layer's forward pass, and again for its backward pass. Memory: $16\psi/N_d$ — a reduction by the full factor $N_d$.
+
+For the 1B model with $N_d = 64$: 16 GB $\to \approx 4.2$ GB $\to \approx 2.2$ GB $\to$ **0.25 GB** of model states per device. The paper's own table runs the same arithmetic to a trillion parameters: $16\,\psi = 16$ TB of model states, which over 1024 devices is 16 GB each — a trillion-parameter model trainable on hardware of the day.
+
+**The communication price.** Plain data-parallel all-reduce is bandwidth-optimal (see the ring analysis in @data-parallelism): a reduce-scatter ($\psi$ per worker) plus an all-gather ($\psi$ per worker) $= 2\psi$ per step. Stages 1 and 2 of ZeRO *reuse exactly this traffic* — they simply drop the copies it was producing. Only stage 3 adds: the parameter all-gather happens once in the forward pass and once in the backward pass, adding $2\psi$, for a total of $3\psi$ per step — **1.5×** plain data parallelism, the single cost of sharding everything, and overlappable with compute because the gathers are scheduled per layer.
+
+**Why ZeRO-3 approaches model parallelism without the user noticing.** Partitioning parameters ($P_{os+g+p}$) *is* a form of model parallelism — the parameters live distributed across devices and are gathered transiently — but it is driven entirely by the collective-scheduling runtime: the user's script remains an ordinary data-parallel loop, every tensor shape inside a layer is untouched, and the same code runs at $N_d = 1$ or $N_d = 512$ with only a configuration flag changed. ZeRO's own honest caveat completes the picture: *activation* memory is untouched by sharding model states, so at very large scale ZeRO combines with model and pipeline parallelism (and with @activation-checkpointing) rather than replacing them.
+
+**The continuation line.** ZeRO-Offload (Ren et al., 2021) extends the same partitioning across the *device–CPU* boundary, keeping optimizer states on CPU memory with a carefully overlapped schedule — billion-parameter training on a single GPU. ZeRO-Infinity (Rajbhandari et al., 2021) extends it to NVMe storage with bandwidth-based partitioning ("breaking the GPU memory wall"), and PyTorch FSDP (Zhao et al., 2023) is the native framework implementation that unified sharded data parallelism with mixed precision, activation checkpointing, and the other memory knobs in one API.
+
+## In context
+
+ZeRO amends @data-parallelism — it is data parallelism minus the redundancy that node identified as the axis's worst cost — and its arithmetic is built on @mixed-precision-training's layout (the fp16-parameters/fp32-optimizer split is what makes the constant exactly 16 bytes per parameter). Among the siblings it is the axis that requires no model surgery at all: contrast @model-parallelism (which rewrites layers) and @pipeline-parallelism (which cuts the network and manages a schedule); this is why ZeRO became the default first step for anyone whose model does not fit. At the frontier all four compose — tensor parallelism within nodes, pipeline parallelism across them, ZeRO-1 across replication groups (the 530B MT-NLG recipe) — and the pretraining runs that consume all of this live under @pretraining in the foundation-models branch, while the *inference-side* memory problem of large models is a different discipline (@compression-and-serving). The defining paper is deliberately filed one level up, with the training-and-optimization family library, because it is the group's shared reference; this node's `_literature/` holds the three continuation works.
+
+## Further reading
+
+ZeRO-Offload, ZeRO-Infinity, and PyTorch FSDP live in `_literature/`; the founding ZeRO paper lives in the family library above this group.

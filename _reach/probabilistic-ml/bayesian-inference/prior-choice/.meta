@@ -1,0 +1,69 @@
+---
+id: prior-choice
+---
+# Prior Choice and Elicitation
+
+## What it is
+
+Before any data arrives, a Bayesian model must state $p(\theta)$ — the **prior distribution** over its parameters $\theta$. The prior is the model's inductive bias made explicit: what parameter values are plausible, how plausible, and why. **Prior choice** is the discipline of constructing that statement on principled grounds instead of arbitrary ones, and **elicitation** is the craft of turning a human expert's actual knowledge into a probability distribution. This node surveys the main principled families — invariance-based, information-based, reference, weakly informative, complexity-penalizing, and shrinkage priors — the connections between priors and regularization, and the honest questions every applied Bayesian now asks about the step that Bayes' theorem itself leaves completely free.
+
+## The idea
+
+Bayes' theorem tells you exactly what to do with a prior and exactly nothing about where it should come from — the rule is a carburetor, not a fuel policy. Yet the choice matters: it determines the posterior when data are scarce, the marginal likelihood always (that node's Lindley–Bartlett paradox is a prior-choice failure), and the behavior of hierarchical models at their top level. The field's answer has evolved through several schools, and the survey below is best read as a pendulum.
+
+The **objective** school wants the prior to add no information at all — to let the data speak. Its tools are elegant: choose the prior that is invariant under reparametrization (Jeffreys), or the one that maximizes entropy subject to stated constraints (Jaynes), or the one that maximizes the expected information the experiment will deliver (reference priors). The catch is that "no information" is not a well-defined concept — several of these recipes disagree with each other on the same problem, and none escapes the fact that a flat prior in one parametrization is a curved, informative prior in another.
+
+The **weakly informative** school — the modern applied default — gives up on emptiness and asks for something more modest: a prior that is *scaled to the problem*, rules out the absurd (logistic-regression coefficients of magnitude 50, variance components larger than any plausible effect), and then steps aside and lets the likelihood dominate. The full-information extreme, **elicitation**, takes an expert and constructs the distribution matching what they really believe — expensive, bias-prone, indispensable in high-stakes modeling.
+
+The newest principled family, **PC priors**, makes the penalty explicit rather than implicit: define a base model, define complexity as the information distance from it, and build priors that penalize complexity at a constant rate — turning "keep it simple" into a distributional assumption one can inspect and argue about. **Shrinkage priors** are the sparse cousin: priors that pile probability near zero while leaving heavy tails for the few signals — the horseshoe being the canonical shape. And the unifying ML reading: a prior is a regularizer. A Gaussian prior on weights *is* the ridge penalty; MAP estimation with a prior *is* penalized maximum likelihood; the entire vocabulary of the regularization branch is the prior, written in a different notation.
+
+## Formally
+
+Throughout, $\theta$ parameterizes a model with likelihood $p(D \mid \theta)$ for data $D = \{(x_i, y_i)\}_{i=1}^n$.
+
+**Jeffreys priors (invariance).** Let $I(\theta) = -\mathbb E_D[\nabla^2 \log p(D \mid \theta)]$ be the Fisher information. Jeffreys's rule sets
+
+$$
+p(\theta) \;\propto\; \det I(\theta)^{1/2},
+$$
+
+which is invariant under one-to-one reparametrization $\phi = g(\theta)$ (the Fisher determinant transforms as a density). Canonical instances: $\mathrm{Beta}(\tfrac12, \tfrac12)$ for a binomial probability; $p(\mu, \sigma) \propto 1/\sigma$ for a normal location–scale pair. For multiparameter problems the full-rule Jeffreys prior is often improper or badly behaved, and Jeffreys himself recommended the *independent* version (each parameter's one-dimensional rule separately).
+
+**Maximum entropy (Jaynes).** Among all distributions consistent with known constraints $\mathbb E[t_k(\theta)] = c_k$, choose the one that could least be distinguished from uniform — formally the maximizer of the entropy $H(p) = -\int p(\theta) \log p(\theta)\, d\theta$. Lagrange duality gives the solution as an exponential family:
+
+$$
+p(\theta) \;\propto\; \exp\Big( -\lambda_0 - \textstyle\sum_k \lambda_k\, t_k(\theta) \Big),
+$$
+
+so maxent is a *machine for generating priors*: no constraint gives uniform; a known mean and variance give a Gaussian; a known positive mean gives an exponential. The prior is exactly as informative as the constraints, and no more.
+
+**Reference priors (Berger–Bernardo).** Choose the prior that maximizes, asymptotically, the expected Kullback–Leibler divergence from prior to posterior — the information the experiment is expected to deliver — typically ordering parameters by inferential interest and applying the recipe sequentially. This generalizes Jeffreys (they coincide for one parameter) with better multiparameter behavior; it is the formal sense of "let the data dominate".
+
+**Weakly informative priors.** The Gelman et al. logistic-regression default illustrates the recipe: standardize inputs; put independent $\mathrm{Student}\text{-}t_3(0, 2.5)$ priors on the non-intercept coefficients and a very wide prior on the intercept; and expect the prior to contribute regularization worth a few observations — enough to stabilize, not enough to bias. The design principle: the prior should be **scaled to the measurement**, provide a *weak* ceiling on effect sizes, and be checked against the prior predictive distribution $p(y_*) = \int p(y_* \mid \theta) p(\theta)\, d\theta$ — if it simulates absurd datasets, it is wrong.
+
+**PC priors (penalizing complexity).** Fix a base (simplest sensible) model with density $p(\theta \mid \zeta = 0)$ and let the model's flexibility be indexed by $\zeta$. Define the complexity of $\zeta$ as the KL divergence from the base: $\mathrm{KL}(\zeta) = \mathbb E_{p(\cdot \mid \zeta)} \log \frac{p(\cdot \mid \zeta)}{p(\cdot \mid 0)}$, transform to the distance-like scale $d(\zeta) = \sqrt{2\,\mathrm{KL}(\zeta)}$, and postulate a constant-rate decay of prior belief,
+
+$$
+p(\zeta) \;\propto\; \exp\!\big( -\delta\, d(\zeta) \big)\, |d'(\zeta)|, \qquad \delta > 0.
+$$
+
+The prior mass on complexity decays exponentially in information distance from the base model. This single principle re-derives known good priors (e.g., the exponential prior on an inverse-count precision parameter, the half-normal family for scale parameters) and composes cleanly in structured additive models.
+
+**Shrinkage priors.** For sparse high-dimensional $\beta \in \mathbb R^p$, a prior should shrink noise coefficients to (near) zero without truncating signals. Global–local scale mixtures do this: $\beta_j \mid \tau, \lambda_j \sim \mathcal N(0, \tau^2 \lambda_j^2)$, with a global shrinkage parameter $\tau$ and per-coefficient scales $\lambda_j$; the **horseshoe** of Carvalho, Polson and Scott puts $\lambda_j \sim C^+(0, 1)$ (half-Cauchy), giving each coefficient a horseshoe-shaped posterior — an atom-like spike at zero *and* Cauchy-like tails that leave large effects essentially untouched.
+
+**Priors as regularizers.** MAP estimation makes the identification exact:
+
+$$
+\hat\theta_{\mathrm{MAP}} = \arg\max_\theta \; \log p(D \mid \theta) + \log p(\theta)
+\;=\; \arg\min_\theta\; \mathcal L(\theta) + \text{(penalty)},
+$$
+
+a Gaussian prior is an $L_2$ penalty (ridge), a Laplace prior an $L_1$ penalty (lasso), and the prior's scale is the regularization hyperparameter — except that the Bayesian can place a hyperprior on it and learn it, which is the hierarchical-models node's whole move. **Improper priors** ($\int p(\theta) d\theta = \infty$, e.g., flat on a location) survive as formal devices for posteriors but wreck the marginal likelihood and must never be used where normalization is audited.
+
+## In context
+
+Within the Bayesian-inference family, this node decides the input that the updating node consumes and whose entire shape the marginal-likelihood node feels; the hierarchical-models node then asks the same questions one level up (hyperpriors are priors over priors). Its declared kinship with the regularization branch is the fastest route for an ML reader: the prior is the Bayesian form of preference bias, as the inductive-bias node already records. In practice, the modern consensus is workflow-shaped rather than school-shaped — Gelman, Simpson and Betancourt's position that a prior can only be understood in the context of the likelihood, checked with prior predictive simulation, and revised in the light of posterior predictive checks — which makes this node the supplier for the checking node at the far end of the same loop. The elicitation literature (O'Hagan and colleagues) carries the applied, expert-in-the-room version of everything above.
+
+## Further reading
+
+The defining works live in `_literature/`: Berger and Bernardo's reference-prior program, Gelman et al.'s weakly-informative logistic paper, Simpson et al.'s PC priors, Carvalho et al.'s horseshoe, O'Hagan et al.'s elicitation handbook, and Gelman–Simpson–Betancourt on priors in the context of likelihoods. Jaynes's maxent foundation paper is filed with the exponential-family node of the probability-foundations family; Jeffreys's *Theory of Probability* — the founding text for invariance priors — with the marginal-likelihood node; and Jaynes's book-length development with this family's grouping node.

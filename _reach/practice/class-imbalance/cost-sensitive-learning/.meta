@@ -1,0 +1,66 @@
+---
+id: cost-sensitive-learning
+---
+# Cost-Sensitive Learning
+
+## What it is
+
+Resampling changes the data; **cost-sensitive learning** changes the price of mistakes. The observation is that not all errors are equal: missing a tumor is not the same as a false alarm, flagging a good customer as fraud is not the same as letting one through, and a defective part shipped is not the same as a good part inspected twice. Ordinary training ignores this — the loss treats every example's mistake the same. Cost-sensitive learning makes the asymmetry explicit and puts it *into the learning*: minority errors become expensive in the objective (class-weighted losses, specialized losses like the focal loss), or the entire prediction becomes an expected-cost calculation over an explicit cost matrix (decision theory), or an ordinary classifier is wrapped so that its output minimizes cost without ever seeing a resampled dataset (MetaCost). One dial, three mechanisms.
+
+## The idea
+
+Why does a model ignore a 1% class? Because in the training loss, that class *is* 1% of what matters. The most direct fix is therefore arithmetic: multiply each example's loss by a weight for its class, so a rare-class error costs as much as many majority errors. This one change — a $w_y$ factor inside the sum — subsumes random resampling (which, as the resampling sibling shows, is just noisy integer reweighting) and is the mechanism behind the familiar `class_weight='balanced'` setting in scikit-learn (pedregosa-2011-scikit, filed in the family library): weight each class by inverse frequency, and the effective training distribution is uniform.
+
+But weighting is only the training-time half of the idea. There is a second, decision-theoretic half, older and cleaner: if you know what each mistake *costs*, then classification is not "predict the most probable class" but "choose the action with the least expected cost" — and for a two-class problem this collapses to a single threshold that is almost never $0.5$. Elkan's *The Foundations of Cost-Sensitive Learning* (filed in the probabilistic-ML family) is the formal statement of that equivalence, and it is why this node and *Threshold Tuning* are siblings: the decision half of cost-sensitive learning *is* threshold tuning with a cost matrix.
+
+## Formally
+
+**Class-weighted empirical risk.** The generic training-time mechanism replaces the objective
+$$
+\mathcal{L}(\theta) \;=\; \sum_{i=1}^{n} \ell\bigl(f_\theta(x_i),\, y_i\bigr)
+\qquad\text{with}\qquad
+\mathcal{L}_{\text{cs}}(\theta) \;=\; \sum_{i=1}^{n} w_{y_i}\; \ell\bigl(f_\theta(x_i),\, y_i\bigr),
+$$
+where $w_c \ge 0$ is the cost of misclassifying class $c$ (up to a shared scale factor: only the *ratios* $w_+/w_-$ matter). The dominant heuristic, exposed by every mainstream library as `balanced`, sets
+$$
+w_c \;=\; \frac{n}{K \cdot n_c}
+$$
+for $K$ classes with counts $n_c$ — inverse-frequency weighting, which makes the effective class priors uniform. More refined schemes replace raw counts with "effective" ones, correcting for the redundancy of frequent classes' examples: the class-balanced loss (Cui et al., filed at *Focal Loss*) weights by $(1-\beta)/(1-\beta^{\,n_c})$, the inverse of an effective sample volume that saturates as $n_c$ grows.
+
+**The deep-learning caveat.** For over-parameterized networks, weighting is weaker than it looks: Byrd and Lipton showed that on (linearly) separable training data, the influence of importance weights *fades over successive epochs* — SGD on networks that can eventually fit everything approaches a weight-agnostic solution, and the intended prior shift survives only early in training or in the presence of capacity constraints such as weight decay (batch normalization restores some effect; dropout does not). Class weights are therefore a real but imperfect instrument in deep learning, another reason the field moved toward loss *shaping* rather than loss *weighting*:
+
+**The focal-loss connection.** The focal loss (Lin et al., filed at *Focal Loss*) rewrites the weight as *data-dependent* rather than class-dependent:
+$$
+\mathcal{L}_{\text{focal}}(\theta) \;=\; -\,\bigl(1 - p_t\bigr)^{\gamma} \log p_t, \qquad p_t = f_\theta(x)\,[\,y\,],
+$$
+so an example's cost decays as the model gets it right with confidence. This kills two birds: the rare class is up-weighted *because* it is the one whose examples start with low $p_t$, and the majority's torrent of easy, near-saturated examples stops drowning the gradient. It is the most successful cost-sensitive loss in practice — born in object detection, where "foreground" is a rare class by construction — and this node is its conceptual ancestor: the $(1-p_t)^\gamma$ factor is a learned, per-example cost matrix entry.
+
+**MetaCost** (Domingos) makes *any* classifier cost-sensitive without touching its internals: estimate the posterior $\hat P(y \mid x_i)$ for each training example by bagging the base learner (breiman-1996-bagging, filed in the classical-models library), relabel each example with the cost-minimizing class
+$$
+y_i^{\text{new}} \;=\; \arg\min_{a \in \mathcal{Y}}\; \sum_{y} \hat P(y \mid x_i)\, C(a, y),
+$$
+and retrain the base learner on the relabeled data. The base algorithm stays a black box; the cost sensitivity lives entirely in the labels. Cost-proportionate example weighting (Zadrozny, Langford and Abe) is the same idea done by weighting rather than relabeling — and is the theoretical bridge to resampling, since deterministic weighted ERM equals expected behavior of cost-proportional rejection sampling. Cost-sensitive boosting (Ting's comparison of AdaCost and relatives) pushes the same principle inside the boosting loop, letting expensive examples keep elevated influence across rounds.
+
+**Decision theory: expected-cost minimization.** The formal core, in the form Elkan gave it. Fix a cost matrix $C(a, y) \ge 0$ — the cost of predicting label $a$ when the true label is $y$, with correct predictions free, $C(y,y) = 0$. The Bayes-optimal prediction at input $x$ minimizes *conditional expected cost*:
+$$
+\hat y^{*}(x) \;=\; \arg\min_{a \in \mathcal{Y}}\; \mathbb{E}\bigl[\,C(a, y) \mid x\,\bigr] \;=\; \arg\min_{a \in \mathcal{Y}}\; \sum_{y} P(y \mid x)\, C(a, y).
+$$
+For binary classification with false-positive cost $c_{\text{FP}} = C(-, +)$ and false-negative cost $c_{\text{FN}} = C(+, -)$, this rule says: predict $+$ exactly when
+$$
+P(y = + \mid x)\; c_{\text{FN}} \;>\; P(y = - \mid x)\; c_{\text{FP}}
+\qquad\Longleftrightarrow\qquad
+\frac{P(y = + \mid x)}{P(y = - \mid x)} \;>\; \frac{c_{\text{FP}}}{c_{\text{FN}}},
+$$
+the **posterior odds must exceed the cost odds ratio** — and, as a threshold on the posterior, choose $+$ iff
+$$
+P(y = + \mid x) \;>\; \tau^{*} \;=\; \frac{c_{\text{FP}}}{c_{\text{FP}} + c_{\text{FN}}}.
+$$
+Three consequences follow. The optimal threshold depends only on the *cost ratio*, not on the class frequencies — a 1:1 fraud problem with a 10:1 cost ratio and a 1:1000 imbalance with the same costs demand the same threshold (the imbalance is already inside the posterior). With asymmetric costs the threshold is dramatically far from $0.5$: if a missed positive is nine times worse than a false alarm, predict positive whenever $P(y=+\mid x) > 0.1$. And the whole apparatus presumes calibrated posteriors — which is why the practical chapters of this story continue in *Threshold Tuning*, where the threshold is tuned empirically on a validation curve when calibration cannot be trusted, and in the calibration-metrics family.
+
+## In context
+
+Cost-sensitive learning is the objective-side child of the imbalance family. It is exactly dual to *Resampling Techniques* (weights in the loss vs. counts in the data — the same effective objective for the random variants, cleaner for weighting; only SMOTE-style synthesis has no weighting equivalent), and it splits its decision-theoretic half with *Threshold Tuning*: with a calibrated model and a known cost matrix, the two are the same procedure, and Elkan's formula is the bridge between them. Downstream, its reweighting idea reappears across the field: as the focal loss in the loss-functions family (this node informs it), as the class-balanced loss, and — under the name importance weighting — in domain adaptation, causal inference, and off-policy reinforcement learning, wherever the data's distribution is not the distribution one is optimizing for. The recurring practical caveat travels with it: weighting fixes *what is optimized*, not *what the scores mean*, and a reweighted model's raw probabilities are probabilities under a fictitious uniform world — the correction is a threshold, again.
+
+## Further reading
+
+MetaCost (domingos-1999-metacost), cost-proportionate weighting (zadrozny-2003-costsensitive), and the importance-weighting analysis for deep networks (byrd-2019-importance) live in `_literature/`; the cost-sensitive boosting line (AdaCost and Ting's comparison of it against its relatives) is a prose pointer to the ensemble family's literature. Elkan's *The Foundations of Cost-Sensitive Learning* is filed in the probabilistic-ML family's decision-theory library, and the focal loss lives at its own node in the loss-functions family.

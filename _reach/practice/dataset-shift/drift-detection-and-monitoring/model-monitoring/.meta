@@ -1,0 +1,161 @@
+---
+id: model-monitoring
+---
+# Model Monitoring
+
+## What it is
+
+Model monitoring is the discipline of watching a deployed model using only
+what production actually offers — inputs and predictions immediately,
+ground-truth labels late, expensively, or never. It is the alarm system
+that runs while the model serves traffic: a rolling comparison of *what
+the world looks like now* against *what the world looked like when the
+model was trained*, on inputs, outputs, and prediction confidences, with
+thresholds calibrated so that the pager fires when it matters. Its
+instruments are old — the credit-scoring industry had to prove to
+regulators for decades that its scorecards still fit the applicant
+population — and its pains are universal: too many metrics chase too few
+labels, and the honest answer to "is the model still accurate?" is often
+"we will know in six months."
+
+## The idea
+
+Monitoring rests on a simple consequence of the shift taxonomy (this
+family's root): every kind of shift is visible *somewhere* in the joint
+distribution of inputs and predictions, even before any label arrives.
+So the production loop watches three distribution families:
+
+- **Inputs** — the population the model faces. If the applicant pool, the
+  sensor mix, or the user base changes shape, the model is being applied
+  outside the population it was validated on, whether or not its labels
+  have moved yet.
+- **Outputs** — the distribution of predictions. A model that suddenly
+  predicts "default" twice as often is either facing a changed population,
+  a changed concept, or both; the prediction histogram is the cheapest
+  place to notice.
+- **Confidences** — the distribution of the model's own uncertainty.
+  Confidence is available at prediction time for free, and it moves early:
+  inputs the model finds unfamiliar (covariate shift into new regions,
+  out-of-distribution traffic) show up as a sag in the confidence
+  distribution long before anyone pays to label them.
+
+None of these tells whether the model is *wrong* — only labels can do
+that — but together they answer the deployable question: *is the
+population still the one this model was trained for, and is the model
+still acting like itself?*
+
+## Formally
+
+Fix a reference window $R$ — the training sample itself, or a clean,
+representative production window — and a current window $C$ of recent
+traffic. Let a feature (or the model's score, or its confidence) be binned
+into $B$ bins by fixed, reference-quantile cut points; let
+
+$$p_j = \frac{|\{x \in R : x \in \text{bin } j\}|}{|R|}, \qquad
+q_j = \frac{|\{x \in C : x \in \text{bin } j\}|}{|C|}$$
+
+denote the reference and current proportions in bin $j$.
+
+**The Population Stability Index (PSI).** The industry-standard input
+monitor is the symmetrized, binned divergence
+
+$$\mathrm{PSI} \;=\; \sum_{j=1}^{B} \big(p_j - q_j\big)\,
+\ln\!\frac{p_j}{q_j},$$
+
+which is exactly the Jeffreys divergence
+$D_{\mathrm{KL}}(p \,\|\, q) + D_{\mathrm{KL}}(q \,\|\, p)$ computed on
+the binned distributions — the KL divergence between the two windows in
+both directions, so that swapping reference and current changes nothing
+(the plain Kullback–Leibler divergence
+$D_{\mathrm{KL}}(q \,\|\, p) = \sum_j q_j \ln(q_j / p_j)$ is the
+asymmetric alternative; both are window-distance cousins of the two-sample
+tests used in drift detection). Its readings are interpreted against a
+rule of thumb inherited from credit scoring: $\mathrm{PSI} < 0.1$ —
+population stable; $0.1 \le \mathrm{PSI} < 0.25$ — a shift worth
+investigating; $\mathrm{PSI} \ge 0.25$ — a significant shift, the model's
+validity is in question. The thresholds are heuristics, not exact tests:
+the PSI scales with sample size (with enough data, any wiggle becomes
+"significant"), which is why its statistical properties — its asymptotic
+behavior, its relationship to the chi-square goodness-of-fit statistic —
+have been worked out explicitly (Yurdakul and Naranjo, filed below).
+
+**Output and confidence monitors.** The same window machinery applies to
+the model's predicted-class histogram (watching each class's share of
+predictions) and to summaries of the confidence distribution — the mean
+softmax, or the mass below a low-confidence threshold. The
+confidence-based monitor connects monitoring to the out-of-distribution
+detection literature (trustworthy-ml): the maximum-softmax baseline —
+flag inputs whose predicted-class probability falls below a threshold set
+on the reference distribution — is simultaneously an OOD detector and a
+monitoring statistic, and it is the standard first answer to "watch the
+model's familiarity with its inputs."
+
+**The alert-threshold calibration problem.** A production model is not
+monitored once; it is monitored on hundreds of features, several
+statistics, and windows recomputed hourly or daily. Any single monitor
+run at false-alarm rate $\alpha$ produces $\alpha$ false alarms per
+window per feature — a hundred features at $\alpha = 0.05$ and a daily
+window is *several spurious pages per month*, and the operational
+response to a false-positive storm is the worst possible one: the alerts
+get muted, and the real drift is then missed. The calibration discipline
+is therefore multiple-testing-aware: correct per-feature thresholds
+(Family-wise error control such as Bonferroni, or false-discovery-rate
+control when the feature count is large), demand *persistence* (a metric
+must breach its threshold for $k$ consecutive windows, a hysteresis
+against noise), and validate the whole pipeline empirically — replay
+historical, known-stable periods and tune until the alert rate fits the
+on-call budget. The threshold that is statistically honest is the one
+calibrated on the system's own history.
+
+**The ground-truth-delay problem (deferred feedback).** The monitors
+above are proxies precisely because the direct quantity — live accuracy —
+is unavailable: labels for a loan default mature over years, a churn
+label requires waiting, a patient outcome takes a treatment course, and
+for the *rejected* applicants (the counterfactual population) the label
+never arrives at all. This is the deferred-feedback reality: the
+distribution monitors fire in hours, the accuracy truth arrives in
+months, and the two can disagree. Production practice lives inside that
+gap — maintain *delayed-metric* dashboards on whatever labels do mature
+(sampled, expedited, or purchased), keep a small randomized holdout that
+is scored but not acted on so that at least part of the population gets
+labels, and treat the proxy alarms as *triggers for investigation* rather
+than proof of failure. The measurement chain — proxy alarm, investigated
+sample, delayed ground truth — is also why monitoring belongs to the
+deployment loop: the decision "retrain now" is made under a cost model
+with stale information, and a false alarm spends a retraining cycle while
+a missed alarm compounds quietly.
+
+## In context
+
+Monitoring is the quiet half of the deployment loop: its alerts are what
+**deployment patterns** acts on, its cost calculus is the one that
+motivates the model-maintenance technical-debt literature, and its
+threshold discipline is applied multiple-comparison correction — the
+statistical-methodology family's toolkit, pointed at a pager. Its PSI
+instrument is inherited wholesale from credit scoring (Siddiqi's
+scorecard handbook, filed below, is the industry reference; the
+regulatory requirement that scorecards be revalidated is why the tool is
+so polished). The confidence-based monitors borrow from
+**out-of-distribution detection** in trustworthy-ml, and slice-level
+monitoring — watching fairness-relevant subgroups separately, because a
+pooled PSI of zero can hide a subgroup collapse — is where this
+discipline touches **fairness**. The label-free side of drift detection
+(this node's sibling, concept drift) is the sequential-detector cousin of
+the same problem: the drift school watches a stream with change-point
+statistics, monitoring watches windows with divergence statistics, and a
+mature system runs both, one on top of the other.
+
+## Further reading
+
+The defining works live in `_literature/`: Siddiqi's *Credit Risk
+Scorecards* (siddiqi-2005-scorecards), the industry handbook where the
+PSI and its thresholds were standardized; Yurdakul and Naranjo's
+*Statistical Properties of the Population Stability Index*
+(yurdakul-2020-psi), the formal treatment of the statistic behind the
+rule of thumb; and Hendrycks and Gimpel's *A Baseline for Detecting
+Misclassified and Out-of-Distribution Examples in Neural Networks*
+(hendrycks-2017-baseline), the maximum-softmax confidence monitor that
+monitoring and OOD detection share. Sculley and colleagues' *Hidden
+Technical Debt in Machine Learning Systems* — the case for why
+monitoring is most of the cost of a deployed model — lives in the
+practice family's shared bundle.

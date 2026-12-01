@@ -1,0 +1,204 @@
+---
+id: actor-critic-methods
+---
+# Actor-Critic Methods
+
+## What it is
+
+Policy-gradient methods in which the weight of the gradient estimator
+is produced by a *learned value function* rather than by raw sampled
+returns. One agent, two learners: the **actor** is the policy
+$\pi_\theta(a \mid s)$, learning to behave; the **critic** is a value
+estimate $v_w(s)$, learning to predict how good each state's future
+is. The critic is trained by ordinary temporal-difference learning;
+the actor follows the policy gradient with the critic's evaluations in
+the weight slot. The architecture is the field's standing answer to
+REINFORCE's variance problem, and its lineage runs from Barto, Sutton
+and Anderson's 1983 neuronlike adaptive elements — the first working
+system in which a learned predictor assigned credit to an actor's
+decisions — through Konda and Tsitsiklis's convergence theory, to the
+algorithms that today optimize everything from robot gaits to
+language-model behavior.
+
+## The idea
+
+REINFORCE asks, of each action: *how good was the entire future that
+followed?* — and answers with one noisy sample. The actor-critic idea
+is to ask a sharper question that a learning system can answer
+accurately: *did this step go better or worse than expected?* To ask
+it, the agent needs an expectation to compare against — a standing
+prediction of the future from every state. That prediction is the
+critic. The comparison is the TD error
+$\delta_t = r_{t+1} + \gamma v_w(s_{t+1}) - v_w(s_t)$: positive when
+the transition went better than predicted, negative when worse. Used
+as the actor's gradient weight, this surprise is an estimate of the
+**advantage** — how much better the chosen action was than the
+policy's average behavior in that state. The same one-step
+"surprise signal" trains both halves: it nudges the critic's
+prediction toward the observed outcome *and* nudges the actor toward
+whatever it just did when the outcome beat the prediction. Nothing
+waits for the episode to end; learning proceeds step by step, online,
+in continuing tasks as well as episodic ones.
+
+The gain is the variance/bias trade of the temporal-difference
+branch, purchased inside the gradient estimator: the bootstrapped
+weight $\delta_t$ has the randomness of one transition instead of the
+whole remaining episode (huge variance reduction), at the cost of
+bias whenever the critic is wrong (which it always is, somewhat).
+Two structural consequences organize the architecture. First, the
+critic chases a moving target — the actor's changes keep altering what
+every state's future is worth — so the two learners must run on
+**two timescales**: the critic fast, so that its estimates stay
+approximately current while the slow actor climbs a nearly-fixed
+gradient field. Second, the coupling is not a nuisance but the
+convergence story: because the weight's bias is controlled by the
+critic's accuracy, actor-critic is the one RL architecture with
+convergence theorems under function approximation, proved exactly by
+two-timescale stochastic approximation (Konda and Tsitsiklis, 1999).
+The origin predates all of this: Barto, Sutton and Anderson's 1983
+system (an "actor" driven by a learned predictive "critic" that solved
+credit assignment for it — the paper is filed at the branch's
+credit-assignment node) was later recognized as estimating precisely
+this actor-critic decomposition; the theorem arrived after the
+architecture, and explained what the two networks had been doing all
+along.
+
+## Formally
+
+Notation as in the siblings: states $s$, actions $a$, rewards $r$,
+discount $\gamma$; the policy's parameters are $\theta$, the critic's
+are $w$ (the RL family's lowercase convention for value-function
+weights — a stated departure from this project's $W, b$ table). The
+critic approximates $v_\pi(s)$ with $v_w(s)$ — the value-functions
+node's object.
+
+**The update, in one display.** At every transition
+$(s_t, a_t, r_{t+1}, s_{t+1})$:
+
+$$\delta_t \;=\; r_{t+1} + \gamma\, v_w(s_{t+1}) - v_w(s_t),$$
+$$w \leftarrow w + \alpha_w\, \delta_t\, \nabla_w v_w(s_t)
+\qquad \text{(critic: TD semigradient, per the TD-error node)},$$
+$$\theta \leftarrow \theta + \alpha_\theta\, \delta_t\,
+\nabla_\theta \log \pi_\theta(a_t \mid s_t)
+\qquad \text{(actor: policy gradient with TD weight)}.$$
+
+**Why the actor's weight is an advantage estimate.** Define the
+advantage of the value-functions node,
+$A_\pi(s,a) = q_\pi(s,a) - v_\pi(s)$: how much better than the
+policy's average the action is, in expectation. The theorem permits
+$Q^\pi$ to be replaced by $A_\pi$ (subtracting the state value is a
+baseline — the REINFORCE node's zero-mean identity
+$\sum_a \pi_\theta \nabla_\theta \log \pi_\theta = 0$ — so the
+expected update is unchanged). Now feed the exact value into the TD
+error: with $v_w = v_\pi$,
+$$\mathbb{E}\big[\delta_t \mid s_t = s, a_t = a\big]
+= \mathbb{E}\big[r_{t+1} + \gamma\, v_\pi(s_{t+1}) \mid s, a\big]
+- v_\pi(s) = q_\pi(s,a) - v_\pi(s) = A_\pi(s,a),$$
+using $v_\pi(s) = \mathbb{E}[r_{t+1} + \gamma v_\pi(s_{t+1}) \mid s]$
+and expanding the conditional expectation over $s_{t+1}$. The TD error
+is therefore a *one-step-bootstrapped, sample-based advantage
+estimate*: the actor's update is the policy gradient theorem with
+$A_\pi$ in the weight slot. The general lesson is the theorem's
+linearity property: *any* weight whose conditional expectation equals
+$Q^\pi$ or $A_\pi$ yields an unbiased gradient — the critic's job is
+to make that expectation right with low variance.
+
+**The bias, honestly.** With $v_w \ne v_\pi$ the actor's expected
+update is the true gradient plus an error term governed by the
+critic's accuracy — the same semigradient-style bias the TD branch
+accepts, here transplanted into the policy gradient. What keeps it
+safe is not wishful thinking but the two-timescale structure below
+plus one classical guarantee. **Compatible function approximation**
+(Sutton, McAllester, Singh and Mansour 1999; Konda and Tsitsiklis
+1999): if the critic represents values with features
+$\nabla_\theta \log \pi_\theta(a \mid s)$ — the same score the actor
+uses — and minimizes the corresponding squared advantage-estimation
+error, then the actor's direction is the *exact* policy gradient
+whenever that error is zero; in general the approximation error
+bounds the gradient error. No other value-based RL architecture has
+a comparably clean function-approximation guarantee, which is why
+this branch, not Q-learning, owns the theory of RL with function
+approximation.
+
+**Two timescales, formally.** Choose step sizes with
+$\alpha_\theta / \alpha_w \to 0$ (both satisfying the Robbins–Monro
+conditions). The coupled iteration is then a two-timescale
+stochastic-approximation scheme: over the critic's fast timescale the
+actor is quasi-static, so the critic approximately solves its own
+value-estimation problem for a fixed policy; over the actor's slow
+timescale the critic has effectively converged, so the actor climbs
+(approximately) the gradient field of its *current* policy. Konda and
+Tsitsiklis's convergence proof for actor-critic is exactly this
+argument made rigorous; the natural-gradient variants of Bhatnagar,
+Sutton, Ghavamzadeh and Lee (2009 — filed with the TRPO sibling,
+whose natural-gradient lineage they extend) carry the analysis to the
+incremental, feature-based setting. The practical reading: *keep the
+critic faster than the actor* — an
+estimation loop that lags the optimization loop feeds the optimizer
+stale gradients.
+
+**Interpolating the weight.** The one-step $\delta_t$ is the
+lowest-variance, most-bias member of a family: $n$-step and
+$\lambda$-weighted combinations
+$\hat{A}_t = \sum_{k \ge 0} (\gamma\lambda)^k \delta_{t+k}$
+trade variance against bootstrap bias exactly as TD($\lambda$) does
+for prediction — the generalized-advantage-estimation paper (filed
+with the trust-region children) is the policy-gradient-side
+treatment, and the
+eligibility-trace node owns the prediction-side machinery.
+
+**Where the rest of the family attaches.** The display above is
+*on-policy* (the data comes from the current $\pi_\theta$) and
+unconstrained (the actor's step is a plain gradient step). The
+children specialize exactly these two coordinates: A2C makes it
+batched and deep; the trust-region methods bound the actor's step so
+a noisy estimate cannot wreck the policy; the off-policy group
+(DDPG, TD3, SAC) lets the weight be computed from *other* policies'
+data — by deterministic policies, importance corrections, or
+entropy-regularized objectives. An entropy bonus — a term
+$\beta\, H(\pi_\theta(\cdot \mid s))$ added to the objective so that
+the actor is rewarded for staying stochastic — is standard everywhere
+in the deep era; its gradient contributes the sampled term
+$-\beta \log \pi_\theta(a_t \mid s_t)\, \nabla_\theta \log
+\pi_\theta(a_t \mid s_t)$ to the actor's update (using the score
+identity $\mathbb{E}_{a \sim \pi_\theta}[\nabla_\theta \log
+\pi_\theta] = 0$), and it is treated with the A2C child.
+
+## In context
+
+The three `reuses` edges record the imports: the TD error (one
+surprise signal trains both halves — this is the TD-error node's
+$\delta_t$ reused as an advantage estimate), temporal-difference
+learning itself (the critic is a TD value learner; the architecture
+is the generalized-policy-iteration loop with a bootstrapped critic
+replacing whole-episode evaluation, and a gradient improvement step
+replacing the argmax — improvement becomes gentle and incremental
+rather than greedy), and the value-functions node (the critic *is*
+$v_\pi$'s approximation; the advantage is that node's difference of
+the two value flavors). Within the branch, the node is the middle
+rung of a variance-reduction ladder whose rungs are otherwise
+sibling and child: REINFORCE's $G_t$ → $G_t - b(s_t)$ with a learned
+baseline → $\delta_t$ with bootstrapping — and Greensmith, Bartlett
+and Baxter (filed with the REINFORCE node) show that the baseline
+and the critic are both control variates, one family of variance
+reductions. Historically the flow runs the other way: the
+architecture (1983) predates the theorem (1999), and the credit-
+assignment node tells the origin story — the critic was invented
+*as* a credit-assignment device before anyone knew it was estimating
+an advantage. Downstream, this node's children are the standard
+equipment of applied deep RL.
+
+## Further reading
+
+Konda and Tsitsiklis's *Actor-Critic Algorithms* (NIPS 1999) lives
+in `_literature/`; the incremental natural actor-critic analysis of
+Bhatnagar, Sutton, Ghavamzadeh and Lee (Automatica 2009) is filed
+with the TRPO node, the natural-gradient line's home in this subtree. The
+1983 origin paper (Barto, Sutton and Anderson) is filed at the
+credit-assignment node, where it belongs as the founding
+credit-assignment system; Williams's REINFORCE and Sutton and Barto's
+textbook (Chapter 13) are in the RL branch library; the theorem's
+function-approximation analysis (Sutton, McAllester, Singh and
+Mansour 1999) is filed at the policies node; and the deep-era
+instantiation (A3C and its synchronous reduction) is filed with the
+A2C child.

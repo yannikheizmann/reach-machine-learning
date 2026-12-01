@@ -1,0 +1,61 @@
+---
+id: contrastive-graph-learning
+---
+# Contrastive Graph Learning
+
+## What it is
+
+Contrastive graph learning is the graph branch of the two-views-agree recipe of self-supervised learning: take a graph, corrupt it twice in different random ways, pass both corrupted views through one encoder, and train the network so that the two representations of the *same* graph (or the same vertex) land close together — while representations of *different* graphs (or other vertices) are pushed apart. No labels are involved; the "positive pair" is manufactured by the corruption, and the "negatives" come free, because every other vertex or graph in the batch is one. The method made graph neural networks trainable on data nobody labeled: social networks with no annotations, molecule sets with unknown properties. Its founding design question — inherited from the vision recipe but transformed by the medium — is *what counts as a harmless corruption of a graph?*, and its founding instantiations are Deep Graph Infomax (DGI, Veličković and colleagues, 2019) and GraphCL (You and colleagues, 2020).
+
+## The idea
+
+An image can be cropped, recolored, or flipped without changing what it *is* — those transformations built the vision contrastive methods. A graph has no such free lunch: its parts carry meaning (an edge of a molecule is a chemical bond; a social tie is a fact about the world), so "corruption" is a deliberate bet about what the representation should ignore. GraphCL made the bet explicit as a menu of four structural augmentations — drop some vertices, perturb some edges, mask some feature dimensions, or take a random subgraph — and studied which bets pay off on which data. Deep Graph Infomax took a different route to negatives: instead of corrupting to make a second *view*, it corrupts to make a fake *graph* (shuffling which features sit on which vertices) and trains a discriminator to tell a vertex's true neighborhood summary apart from the fake one's. Later work removed the negatives entirely: BGRL and CCA-SSG make two views agree without contrasting against anything, importing the BYOL-style online/target asymmetry, and scale to graphs with hundreds of millions of vertices. The one honest caveat the field keeps rediscovering: "two views should agree" quietly assumes that connected vertices are similar, so methods tuned on homophilic citation networks can destroy exactly the signal that heterophilic tasks need.
+
+## Formally
+
+Notation follows the graph-learning convention (a stated departure from the encyclopedia table): a graph $g = (\mathcal{V}, \mathcal{E})$ with vertex set $\mathcal{V}$ and edge set $\mathcal{E}$, features $X \in \mathbb{R}^{|\mathcal{V}| \times d}$ with row $x_v$ the feature of vertex $v$, and an encoder $f_\theta$ (a message-passing network) producing vertex states $\mathbf{h}_v$ and, after a readout, graph vectors $\mathbf{z}_g$.
+
+**The InfoNCE core.** Let $t_1, t_2$ be two random corruptions ("views") of $g$, let $\mathbf{z}_i^{(k)} = \mathrm{proj}(f_\theta(t_k(g_i)))$ be embedded views (an encoder output plus a small projection head), let $\mathrm{sim}$ be cosine similarity, and $\tau > 0$ a temperature. Over a batch of $n$ graphs, GraphCL minimizes the symmetric InfoNCE objective
+
+$$
+\mathcal{L}(\theta) \;=\; -\frac{1}{2n}\sum_{i=1}^{n}\left[
+\log \frac{\exp\big(\mathrm{sim}(\mathbf{z}_i^{(1)},\mathbf{z}_i^{(2)})/\tau\big)}
+{\sum_{j=1}^{n}\exp\big(\mathrm{sim}(\mathbf{z}_i^{(1)},\mathbf{z}_j^{(2)})/\tau\big)}
+\;+\;
+\log \frac{\exp\big(\mathrm{sim}(\mathbf{z}_i^{(2)},\mathbf{z}_i^{(1)})/\tau\big)}
+{\sum_{j=1}^{n}\exp\big(\mathrm{sim}(\mathbf{z}_i^{(2)},\mathbf{z}_j^{(1)})/\tau\big)}
+\right],
+$$
+
+a soft classification of the matching view among the $n$ candidates — exactly the loss of SimCLR, with graphs in place of images. The same machinery runs at node level: embed views of a vertex's local neighborhood and treat the vertices of a graph as each other's negatives.
+
+**GraphCL's augmentation menu.** The four corruptions $t$ are: **node dropping** — sample a vertex subset and keep the induced subgraph, betting that the graph's identity survives partial sparsification; **edge perturbation** — add or delete each edge independently with probability $p$, betting that the semantics are robust to local wiring noise; **attribute masking** — choose feature dimensions and replace their values with a mask token, betting that features are recoverable from context; and **subgraph views** — sample connected subgraphs (e.g. by random walks), betting that parts of the graph represent the whole. Which composition works is dataset-dependent — the paper's main empirical finding — and its adaptive successor (GCA, Zhu and colleagues, 2021) drops edges and masks features with probabilities weighted by learned importance (centrality, feature variance) instead of uniformly.
+
+**Deep Graph Infomax: patch–summary contrast.** DGI needs only one corruption type, used differently. A *corruption function* $C(g, X) = (g, \tilde X)$ keeps the structure but row-permutes the features, $\tilde X = P X$ for a random permutation matrix $P$, producing a graph whose vertices carry the right features on the wrong bodies. The encoder produces *patch representations* $\{\mathbf{h}_v\}_{v \in \mathcal{V}}$ and a permutation-invariant *summary*
+
+$$
+\mathbf{s} \;=\; \mathrm{readout}\big(\{\mathbf{h}_v\}_{v \in \mathcal{V}}\big) \;=\; \sigma\!\left(\frac{1}{|\mathcal{V}|}\sum_{v \in \mathcal{V}} \mathbf{h}_v\right),
+$$
+
+and a discriminator $D(\mathbf{s}, \mathbf{h}_v) = \sigma\big(\mathbf{h}_v^{\top} W \mathbf{s}\big)$ scores whether a patch and a summary came from the same graph. Training maximizes the patch–summary mutual-information bound (its noise-contrastive estimate)
+
+$$
+\max_\theta \;\frac{1}{|\mathcal{V}|}\sum_{v \in \mathcal{V}}
+\mathbb{E}_{(g,X)}\big[\log D(\mathbf{s}, \mathbf{h}_v)\big]
+\;+\;
+\mathbb{E}_{(g,\tilde X)}\big[\log\big(1 - D(\tilde{\mathbf{s}}, \tilde{\mathbf{h}}_v)\big)\big],
+$$
+
+positives being the true graph's patch–summary pairs, negatives the corrupted graph's — the graph-side twin of the instance-discrimination losses, with "does this patch belong to this graph?" as the manufactured question. GCC (Qiu and colleagues, 2020) lifts this to *subgraph instances* sampled across datasets by random walks, giving the first transfer-oriented contrastive graph pretraining; MVGRL (Hassani and Khasahmadi, 2020) contrasts across *scales and operators* — a diffusion view against the adjacency view, node embeddings against graph embeddings.
+
+**Negative-free variants.** BGRL (Thakoor and colleagues, ICLR 2022) removes the negatives: an online network (encoder + projector + predictor) is trained to predict the target network's embedding of a differently-corrupted view, where the target network is a slow exponential-moving-average copy receiving no gradients — BYOL's asymmetry, with graph corruptions for views; the objective is a plain squared-error agreement loss, so no large batches of negatives are needed, which is what let it pretrain on graphs with hundreds of millions of vertices and win an OGB large-scale challenge. CCA-SSG (Zhang and colleagues, NeurIPS 2021) instead decorrelates the two views' embedding dimensions with a canonical-correlation-style objective (cross-view covariance alignment plus per-dimension variance preservation), likewise with no negatives.
+
+**The homophily dependence.** The "views agree" objective asks the representation to be invariant to the corruption; when the corruption is local and the labels are smooth over the graph (homophily), invariance is safe. On heterophilic graphs — where a vertex's class often differs from its neighbors' — neighborhood-agreement and invariance objectives can smooth away the very high-frequency signal the task needs. This is documented both for supervised message passing (Zhu and colleagues' "Beyond Homophily", filed with the family library) and for the contrastive objective itself: the SP-GCL analysis (Wang and colleagues, TMLR 2023) shows that standard dual-pass graph contrastive learning concentrates on low-frequency feature components, and derives an augmentation-free, single-pass loss whose minimizer carries downstream performance guarantees on graphs of *any* homophily level — an explicit repair of the recipe's homophily bias rather than another corruption choice.
+
+## In context
+
+Within the group *Graph Self-Supervision*, this node is the geometry-first child: it shapes relative positions in embedding space and never reconstructs content — the axis on which it competes with its sibling *Masked Graph Modeling*. Its declared relations record the imports: it `reuses` SimCLR's objective and augmentation-composition science (the graph menu is the answer to "what is a crop here?"), `reuses` BYOL for the negative-free line (BGRL is BYOL on graphs), and `asks` of the sibling *Heterophilic Graphs* node the question the corruption menu cannot answer alone — which objectives survive when connectedness stops implying similarity. The paradigm-side view of the same import lives in *Contrastive Self-Supervision* (Learning Paradigms), which declares the incoming `informs` edge using DGI as its example; DGI and GraphMAE are both filed with the graph-learning family's `_literature/` as the family's two anchors. What builds on it: the pretraining half of every *Graph Foundation Models* pipeline is, in practice, an objective from this node; and the few-shot evaluation protocols that grade all of it live with the family's benchmarks.
+
+## Further reading
+
+The defining works live in `_literature/`: GraphCL (you-2020-graphcl) for the augmentation menu, DGI for the patch–summary formalism (family library), MVGRL (hassani-2020-mvgrl) and GCC (qiu-2020-gcc) for the multi-view and transfer lines, GCA (zhu-2021-gca) for adaptive augmentation, BGRL (thakoor-2022-bgrl) and CCA-SSG (zhang-2021-ccassg) for the negative-free variants, and SP-GCL (wang-2023-sp-gcl) for the homophily-dependent analysis.

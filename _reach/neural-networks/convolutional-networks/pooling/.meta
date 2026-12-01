@@ -1,0 +1,46 @@
+---
+id: pooling
+---
+# Pooling
+
+## What it is
+
+Pooling is the downsampling step of a convolutional network: between convolutional stages, each little window of a feature map is replaced by a single summary number — usually the window's maximum (max pooling) or its average (average pooling). The feature grid gets smaller, small shifts of the input stop mattering so much, and deeper layers see wider stretches of the image for the same computational effort. It is the family's trade-off knob: what pooling buys in robustness, resolution economy and receptive-field growth, it pays for in spatial precision — and, as it turns out, in a sampling-theory violation whose repair is a story of its own.
+
+## The idea
+
+After a convolution, the network knows which patterns fired, and where — approximately. But that "where" is fragile: shift the image by two pixels and every feature map shifts with it, because convolution is only *equivariant*, not *invariant*. The pooling insight is that within a small window, what matters for the next stage is the presence and strength of a pattern, not its exact position. Take each $2 \times 2$ window, keep its maximum, discard the other three values: the map halves, the response survives small displacements of its source, and the network becomes cheaper and, deeper down, sees more. What is discarded — the fine position inside each window — is exactly what coarse later decisions ("cat", "not cat") do not need.
+
+Stacked with convolutions, pooling creates the convnet's characteristic pyramid: high-resolution, local, concrete features at the bottom; low-resolution, global, abstract ones at the top. The bill arrives when a task needs position: deciding *for every pixel* what it belongs to (dense prediction) is precisely where pooling becomes the enemy, and architectures that preserve resolution exist largely to route around it.
+
+## Formally
+
+**Definition.** Max pooling with window size $k_p$ and stride $s_p$ maps each channel's activation map $a_c \in \mathbb{R}^{h \times w}$ to
+
+$$a^{\mathrm{pool}}_c(i, j) = \max_{1 \le u, v \le k_p} a_c\big(s_p\, i + u - 1,\; s_p\, j + v - 1\big),$$
+
+with average pooling replacing the maximum by the mean. The output side obeys the same arithmetic as a convolution, $m = \left\lfloor (h + 2p - k_p)/s_p \right\rfloor + 1$ (usually $p = 0$; the common choice $k_p = s_p = 2$ halves the map, discarding 75% of the values). Pooling acts per channel independently — it never mixes channels — and it has **no learned parameters**.
+
+**From equivariance to (partial) invariance.** A convolution layer is translation equivariant: $(T_\Delta x)$ in, $T_\Delta$ of the feature map out, for the shift operator $T_\Delta$ of the convolution node. Pooling upgrades this. If a pattern moves *within* its pooling window, the pooled response does not change at all. Formally: whenever the shift $\Delta$ keeps the maximizing position of every window inside that same window,
+
+$$\mathrm{pool}(T_\Delta a) = \mathrm{pool}(a) \quad \text{— exact invariance to the shift.}$$
+
+If the winner crosses a window boundary, the output can change abruptly, so pooling is *partially* invariant: robust to sub-window jitter, brittle at multiples of the stride. (Max pooling has a second, quieter invariance: it commutes with any monotone increasing transform of the activations — the max tracks the strongest response regardless of scale.)
+
+**What pooling destroys.** The discarded values are spatial precision: after a pooling stage the network can say "the pattern fired in this cell" but no longer where within the cell — a positional uncertainty of up to $k_p - 1$ cells per stage, compounding down the stack. And downsampling a signal that still contains energy above the new Nyquist limit is **aliasing**: the discarded high frequencies fold back as spurious low-frequency patterns, which is a sampling-theorem violation, not a soft degradation. The measured symptom is stark — modern convnets can change their prediction drastically when the input shifts by a single pixel (Azulay & Weiss, 2019). The classical signal-processing remedy — low-pass filter before subsampling — transplanted into max pooling and strided convolution as *anti-aliased* downsampling restores a large part of the promised shift robustness and even improves accuracy (Zhang, 2019). So the celebrated "invariance" of pooling is real but imperfect: exact only within windows, approximate across them, and recoverable in part by respecting sampling theory.
+
+**Why max usually beats average.** Boureau, Ponce & LeCun (2010) gave the first theoretical analysis: under probabilistic models of the pooled features, max pooling retains more task-relevant information when activations are **sparse** — a few strongly firing detectors among many silent ones — because the maximum is dominated by the distinctive few, while averaging dilutes them with the silence of the many. Trained convnet features tend to be sparse, which is why max pooling became the default; average pooling suits dense, uniformly informative features. Scherer, Müller & Behnke (2010) confirmed the picture empirically, finding max pooling consistently ahead, with mixed max/average schemes competitive.
+
+**Variants.**
+- *Global average pooling* collapses an entire feature map to one number per channel, $a_c = \frac{1}{h w} \sum_{i,j} a_c(i, j)$. Introduced by Network in Network (Lin, Chen & Yan, 2014) as the replacement for giant fully connected classification heads, it is now the standard way a convnet ends: one feature per channel, no positional information, far fewer parameters, and a direct spatial map from channels to classes.
+- *Fractional max pooling* (Graham, 2014): pooling by a non-integer factor $\alpha$ (e.g. $\sqrt{2}$), realized with randomly generated overlapping windows — the stochasticity regularizes, and the gentler schedule keeps resolution longer.
+- *Overlapping pooling* ($s_p < k_p$) and *$\ell_2$ pooling* refine the basic moves; learned, soft and attention-style poolings replace the hard max with a smooth weighting.
+- *Strided convolution*: a convolution with $s > 1$ downsamples while remaining a learned, channel-mixing operation. Springenberg, Dosovitskiy, Brox & Riedmiller (2015) showed that max pooling can be replaced by strided convolution without loss of accuracy — the "all-convolutional" position — which is why many modern convnets contain no explicit pooling layer at all: the pooling *function* survives inside the striding of convolutions, together with the aliasing it implies.
+
+## In context
+
+Pooling is the second half of the rhythm the convolution operation starts: convolution produces translation-equivariant feature maps; pooling coarsens them into approximately shift-tolerant ones. Its limits mark a boundary of the family: dense prediction architectures need the spatial precision pooling discards, and their keep-resolution designs — dilated convolutions, upsampling, the U-pattern — are the family's response. Every pooling step also multiplies the stride product that receptive-field arithmetic counts on, which is what lets deep units see wide patches cheaply — the account is kept in the receptive-fields node. The aliasing analysis ties pooling back to signal processing (the sampling theorem of the convolution node's lineage) and forward to the robustness question of why network outputs should be stable under transformations they were never explicitly taught.
+
+## Further reading
+
+Boureau et al. (2010) for the max-vs-average theory, Scherer et al. (2010) for its empirical confirmation, Graham (2014) for fractional pooling, and Azulay & Weiss (2019) with Zhang (2019) for the aliasing story and its fix — the defining works live in `_literature/`; global average pooling arrived with Network in Network (Lin, Chen & Yan, 2014) and the pooling-free, all-convolutional argument with Springenberg et al. (2015), both held by the classification lineage where those architectures belong.

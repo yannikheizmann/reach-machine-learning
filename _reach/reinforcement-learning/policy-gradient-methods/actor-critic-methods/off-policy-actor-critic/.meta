@@ -1,0 +1,85 @@
+---
+id: off-policy-actor-critic
+---
+# Off-Policy Actor-Critic
+
+## What it is
+
+This group collects the actor-critic algorithms that **decouple the policy
+that acts from the policy being learned** — replay-friendly reinforcement
+learning. An on-policy actor-critic (the A2C/A3C and TRPO/PPO siblings of
+this family) must learn from data its own current policy just generated:
+every gradient step is an expectation over the policy's own state
+distribution, so yesterday's data is the wrong data, gets thrown away, and
+the sample cost is enormous. The algorithms here break that coupling: a
+**behavior policy** (an exploratory version of the actor, an old version,
+or even a fixed dataset) collects transitions into a **replay buffer**, and
+the actor-critic keeps learning from all of it, many times over. This is
+the same bargain Q-learning struck in the value-based world — and it is no
+accident that the founding algorithms of this group are, in one way or
+another, "DQN's recipe, ported to continuous control".
+
+## The idea
+
+The actor's gradient is the obstacle. The policy-gradient theorem (in the
+parent branch) expresses $\nabla_\theta J$ as an expectation *under the
+current policy* — including the probability $\pi(a\mid s)$ of the very
+action taken. Learn from someone else's data and that expectation is over
+the wrong distribution; the honest repair, importance sampling, reweights
+each update by the ratio of target to behavior action probabilities —
+whose products explode in variance exactly as the on-policy/off-policy
+node describes. Degris, White and Sutton (2012) built the first workable
+off-policy actor-critic this way (Off-PAC), and the idea scaled once the
+correction was clipped rather than exact: V-trace, in the IMPALA
+architecture (Espeholt et al., 2018), truncates each importance ratio at
+a cap so that thousands of distributed actors can keep one learner
+stable. The scaled distributed line is treated in prose only here; its
+correction machinery is filed with the Importance Sampling in RL node.
+
+The members of this group take the other road — they **restructure the
+gradient so no correction is needed at all**, inheriting Q-learning's
+"structural" off-policyness. The **deterministic** route (DDPG, TD3): a
+deterministic policy $\mu_\theta(s)$ assigns no action probabilities, so
+the gradient never contains the probability of the taken action — data
+from any sufficiently covering behavior is admissible, exactly as in
+Q-learning. The **maximum-entropy** route (Soft Actor-Critic): the critic
+is a soft Q-learning critic (off-policy by construction, like
+Q-learning), and the stochastic actor is updated by projecting it onto
+the critic's Boltzmann distribution — again no action-probability ratio.
+Both pay the instability tax of the deadly triad — bootstrapping plus
+off-policy data plus function approximation — and much of the history in
+the children is the repair of that tax.
+
+## In context
+
+Within the actor-critic family, this group is the sample-efficiency
+branch: its declared `reuses` edges mark the two nodes it is built on —
+On-Policy vs Off-Policy, which names the axis the group instantiates,
+and Importance Sampling in RL, whose correction the stochastic members
+need and the deterministic and maximum-entropy members escape. The
+children form one lineage rather than three alternatives: **DDPG** is the
+founding algorithm (2015) — DQN's replay and target networks plus the
+deterministic policy gradient, opening continuous control to deep RL;
+**TD3** (2018) is its repair, diagnosing DDPG's value overestimation and
+fixing it with three targeted changes; **Soft Actor-Critic** (2018) keeps
+the same off-policy skeleton but swaps the deterministic actor for a
+stochastic, entropy-regularized one, and became the default
+continuous-control algorithm. Downstream, this group is the on-ramp to
+**offline RL**: once learning is fully replay-driven, the behavior
+policy can be frozen in a dataset forever — the conservative offline-RL
+methods are built directly on these algorithms. Against them stands the
+on-policy wing of the family (PPO above all), which pays the sample-cost
+tax in exchange for stability and, at modern compute scales, remains
+the preference of large-scale training (the RL-for-language-models
+branch).
+
+## Further reading
+
+The grouping library holds the line's markers: Degris, White and
+Sutton's 2012 Off-PAC paper (the first off-policy actor-critic, with the
+importance-corrected gradient), and two survey-grade treatments of the
+deep-RL landscape these algorithms define (Arulkumaran et al. 2017;
+François-Lavet et al. 2018). The defining papers of the three children —
+Lillicrap et al. (DDPG), Fujimoto et al. (TD3), Haarnoja et al. (SAC) —
+live in the reinforcement-learning branch library; the V-trace/IMPALA
+paper is filed with the Importance Sampling in RL node.

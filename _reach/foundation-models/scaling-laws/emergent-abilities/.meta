@@ -1,0 +1,41 @@
+---
+id: emergent-abilities
+---
+# Emergent Abilities and the Debate
+
+## What it is
+
+As language models grew, researchers noticed something the loss curves do not show: certain *abilities* — three-digit arithmetic, unscrambling words, answering questions in Persian — seemed absent in smaller models and then present in larger ones, arriving sharply at scales no one predicted. Wei and colleagues (2022) called such abilities **emergent**: not present in smaller models, present in larger ones, and unpredictable in advance — the "unforeseeable" being the alarming part, since nothing in the training run tells you which capability arrives next or at what scale. A year later Schaeffer and colleagues (2023) fired back with a sharp methodological point: much of the celebrated sharpness is a **mirage** — an artifact of the *metric*, not of the model. All-or-nothing scores like exact-match accuracy turn smooth underlying improvement into apparent phase transitions; measured with continuous metrics, most "emergent" curves dissolve into smooth, predictable growth. This node explains the claim, the rebuttal, the mathematics of the disagreement, and the honest settlement, which the field now works metric by metric.
+
+## The idea
+
+The two sides agree on all the facts and disagree about where the sharpness lives. Everyone agrees the model's *underlying competence* grows gradually with scale — the pretraining loss falls along smooth power laws (the Scaling Laws sibling). Everyone also agrees the *reported score* on some tasks jumps: near-random performance for a long stretch, then a sudden takeoff. The question is what happens in between, at the scoring step.
+
+A task score is a *transformation* of competence: the model gets gradually better at the sub-steps, and then a threshold rule — "count this answer only if every sub-step is right" — converts gradual improvement into a cliff. If a task needs ten sub-steps and each improves smoothly from 40% to 60% reliability, all-or-nothing accuracy over the whole task goes from $0.4^{10} \approx 0.01\%$ to $0.6^{10} \approx 0.6\%$ — still tiny — and only when the last sub-step crosses its threshold does the composite score visibly explode. Nothing discontinuous happened in the model; the discontinuity was manufactured by multiplying smooth probabilities and then thresholding. Schaeffer et al.'s demonstration is that you can produce brand-new "emergent abilities" at will in vision models by choosing the right (wrong) metric — and dissolve existing ones by switching to token-level log-likelihood or partial credit.
+
+Wei et al.'s claim retains real content: for practical purposes, a metric *is* the capability ("we use exact-answer arithmetic or we use nothing"), so a threshold artifact in the measurement is still a threshold in deployment. The honest summary: the underlying competence mostly grows gradually; the *measured jump* often lives in the measurement; and the unpredictability of downstream capability remains a practical fact even where the loss is perfectly predicted — the aggregate is predictable, the specific is not.
+
+## Formally
+
+Index models in a family by a scale resource $c$ (parameters, compute, or data), and let $q(c)$ be the smooth underlying quantity — typically related to the pretraining loss, which the scaling laws fit as a power law $q(c) \propto c^{-\alpha}$. Every reported task score is a *metric applied to model outputs*, i.e. a functional
+
+$$m(c) = \phi\big(q(c)\big),$$
+
+where $\phi$ maps the model's (improving) output distribution to a task score.
+
+- **The emergent-abilities claim** (Wei et al. 2022): on some tasks, $m$ sits at chance for $c < c^{*}$ and rises sharply past it — behavior effectively discontinuous in $c$, with $c^{*}$ not predictable from smaller-scale runs.
+- **The mirage counter-claim** (Schaeffer et al. 2023): the discontinuity sits in $\phi$, not in $f_\theta$. If $\phi$ is a *nonlinear or discontinuous* functional — exact-match accuracy on a task requiring $k$ sub-steps, each correct with smoothly improving probability $p(c)$, gives $\phi = p(c)^{k}$ for large $k$ — then perfectly smooth $q$ yields threshold-shaped $m$. Replacing $\phi$ by a continuous, per-token metric (log-likelihood, partial credit) restores smooth, extrapolatable curves. The claim was tested three ways: predictions about metric choice confirmed on the GPT-3/InstructGPT families, a meta-analysis over BIG-Bench tasks with claimed emergence, and newly manufactured "emergent" curves in vision by metric design alone.
+
+Both sides agree on the composition $m = \phi \circ q$; the disagreement is an empirical question about $\phi$ *for each specific task*, which is why the debate was productive rather than merely noisy.
+
+**The converse phenomenon: inverse scaling.** The same lens explains the opposite surprise — tasks where performance gets *worse* with scale (McKenzie et al. 2023): a bigger model is a better lever on whatever pattern the metric actually rewards, including spurious ones (options mentioned in the prompt, prior-task format heuristics), so scale amplifies the wrong behavior until instruction tuning or better data corrects the channel. Emergence and inverse scaling are the two tails of the same lesson: scores are transformations, and transformations can invert or sharpen arbitrarily.
+
+**The compositionality ceiling.** A related honest finding caps what smooth scaling buys: on multi-step compositional tasks (Dziri et al. 2023), transformer-based models solve steps compositionally but fail to *compose* them, behaviorally collapsing into shortcut paths — measured error does not scale down with size. Emergence debates concern when a score crosses a threshold; compositionality debates concern whether the underlying graph is even being traversed.
+
+## In context
+
+This node is the debate child of the Scaling group: it takes the smooth curves of the Scaling Laws sibling as the *underlying* story and locates the drama in the measurement layer — which makes its closest structural neighbor the family's evaluation node, which owns the general lesson (benchmarks are metrics, metrics are choices, choices create artifacts). The Foundation-Model Paradigm node leans on this debate for its core paradox — predictable aggregate, unpredictable specifics — and Ganguli et al.'s predictability study of that paradox (ganguli-2022-predictability) is filed at the paradigm node. The mirage paper (schaeffer-2023-mirage) is filed with the family `_literature/`. Wei et al.'s original emergent-abilities paper and the inverse-scaling prize paper are filed below, alongside BIG-Bench — the 200+ task battery whose meta-analysis powered the rebuttal — and the compositionality study.
+
+## Further reading
+
+The defining works of the debate live in `_literature/` here: the emergence claim (wei-2022-emergent), the inverse-scaling phenomenon (mckenzie-2023-inversescaling), the benchmark battery behind the meta-analyses (srivastava-2022-bigbench), and the compositionality ceiling (dziri-2023-faithandfate). The mirage rebuttal (schaeffer-2023-mirage) is filed with the family `_literature/`.

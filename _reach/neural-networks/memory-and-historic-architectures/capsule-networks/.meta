@@ -1,0 +1,58 @@
+---
+id: capsule-networks
+---
+# Capsule Networks
+
+## What it is
+
+**Capsule networks** (Hinton's program; the defining paper is Sabour, Frosst and Hinton, *Dynamic Routing Between Capsules*, 2017) reorganize a neural network's building block so that it can represent *where things are and how they are posed*, not just *what is present*. A capsule is a small group of neurons whose output is a vector: its length encodes the probability that the feature it detects exists, and its direction encodes the feature's **instantiation parameters** — pose, scale, deformation, orientation. Layers of capsules communicate by **routing-by-agreement**: lower-level capsules (eyes, noses) each predict, through learned transformation matrices, the pose of every plausible higher-level capsule (faces, cars), and the parent that receives agreeing predictions from many parts is the one that gets activated. The result is a network that is **equivariant** rather than merely invariant: transform the input, and capsule activations transform accordingly, instead of being scrambled or discarded. The motivation was an explicit critique of convolutional networks — that max-pooling wins invariance by throwing away precise spatial relationships. Capsules set the standard on small-vision benchmarks (MNIST, smallNORB, overlapping digits) but never scaled; the ideas of explicit pose and part–whole structure survive in group-equivariant networks and object-centric representation learning.
+
+## The idea
+
+Computer vision's old dream is **inverse graphics**: recover from pixels a structured description of objects and their arrangement, the way a graphics renderer's inverse would. Convolutional networks took the field not by solving that problem but by routing around it — with pooling layers that deliberately blur away position so that "cat here" and "cat slightly there" land on the same detector. Hinton's charge (he called pooling "a bug") is that this trades away exactly what recognition of *relationships* needs: a face is not a bag of eye/nose/mouth detections but a configuration in which the parts stand in consistent relative poses, and a network that discards pose cannot represent "the face is rotated" or "the nose is upside down relative to the eyes". Capsules restore pose: each capsule's output vector carries the pose parameters of its feature alongside its presence, and hierarchical composition becomes *geometry* — a part capsule predicts the parent's pose by applying a learned transformation to its own. Routing-by-agreement then decides which parent a part belongs to, without a hard assignment: parts vote by making predictions, and the parent whose predicted poses agree gets the routing weight — the mechanism that lets capsules segment two overlapping digits, because each digit's strokes agree only with that digit's parent. The 2011 precursor, transforming auto-encoders, trained capsule layers to output explicit pose targets; the 2018 successor, matrix capsules with EM routing, replaced the iterative softmax with an expectation–maximization fit of parent capsules as Gaussian mixture components.
+
+What replaced capsules in the mainstream: data augmentation plus ever-deeper CNNs, and later vision transformers, whose patch tokens keep position information and whose attention layers learn part–whole relationships implicitly. What survived: the equivariance critique (now a theorem-backed research line: what a network can and cannot represent under transformations), the object-centric program (part–whole representations, stacked capsule autoencoders), and routing itself as an early, bottom-up relative of attention.
+
+## Formally
+
+**Capsules as vectors** (Sabour et al., 2017). A layer has capsules with output vectors $u_i \in \mathbb{R}^{d_{\ell}}$ (length = presence, direction = pose). Each lower capsule $i$ predicts the pose of each parent capsule $j$ in the layer above through a learned transformation matrix:
+
+$$
+\hat{u}_{j \mid i} \;=\; W_{ij}\, u_i \qquad \in \mathbb{R}^{d_{\ell+1}},
+$$
+
+with $W_{ij}$ a learned matrix per (child, parent) pair — the part–whole geometric relationship. Routing weights couple children to parents as a softmax over parents computed from logits $b_{ij}$ that start at zero, with the parent state
+
+$$
+v_j \;=\; \operatorname{squash}\!\Bigl(\sum_i c_{ij}\, \hat{u}_{j \mid i}\Bigr),
+\qquad
+c_{ij} \;=\; \frac{\exp(b_{ij})}{\sum_{j'} \exp(b_{ij'})},
+\qquad
+\operatorname{squash}(v) \;=\; \frac{\lVert v \rVert_2^{2}}{1 + \lVert v \rVert_2^{2}}\; \frac{v}{\lVert v \rVert_2},
+$$
+
+where the squash nonlinearity shrinks vectors into length $(0,1)$ so length can serve as probability. **Dynamic routing-by-agreement** iterates, for 3 rounds, the agreement update
+
+$$
+b_{ij} \;\leftarrow\; b_{ij} + \hat{u}_{j \mid i} \cdot v_j :
+$$
+
+a parent's current state $v_j$ "approves" the children whose predictions point its way, their coupling logits grow, and the routing converges to the parent(s) whose parts' predictions are mutually consistent — soft part–whole assignment, computed at run time rather than fixed in the weights. The loss is a two-term margin loss on presence,
+
+$$
+\mathcal{L}(\theta) \;=\; \sum_k \bigl[\, T_k\, \max(0, m^{+} - \lVert v_k \rVert)^2 \;+\; \lambda\, (1 - T_k)\, \max(0, \lVert v_k \rVert - m^{-})^2 \bigr] \;+\; \text{(reconstruction term)},
+$$
+
+with $T_k$ the class-presence target, margins $m^{+}, m^{-}$, down-weight $\lambda$, plus a reconstruction decoder on the winning capsule's output acting as a regularizer that forces the pose parameters to carry real content.
+
+**Matrix capsules with EM routing** (Hinton, Sabour and Frosst, 2018). Each capsule outputs a $4 \times 4$ pose matrix $M_i$ plus a presence logit $a_i$; child $i$'s vote for parent $j$ is $\hat{M}_{j \mid i} = W_{ij}\, M_i$. The parent is modeled as a Gaussian mixture component over votes with mean $\mu_j = \sum_i r_{ij} \hat M_{j|i} / \sum_i r_{ij}$ and "spread" $\sigma_j$; routing alternates an E-step (responsibilities $r_{ij} \propto \mathcal{N}(\hat M_{j \mid i}; \mu_j, \sigma_j)\, a_i$ over children) with an M-step (update $\mu_j, \sigma_j$ and presence $a_j$) — agreement measured by how tightly a parent's parts cluster in pose space, and a smaller $\sigma$ (sharper agreement) feeds back into higher presence.
+
+**The equivariance contract.** Formally, a capsule layer aims at $f_\theta(T x) = T' f_\theta(x)$ for transformations $T$ of the input and corresponding induced transformations $T'$ of pose space, against a pooling architecture's invariance $f_\theta(Tx) \approx f_\theta(x)$ — the difference between *representing* a transformation and *surviving* it. The group-equivariant convolution line in this node's library pursues the same contract within CNNs; the capsule bet was that explicit pose vectors and learned part–whole transforms beat implicit solutions.
+
+## In context
+
+The capsule network is this branch's vision entry, and its declared edges place it against the mainstream. The `limits` edge to the convolutional-network family records the founding critique: pooling-based invariance is where CNN representation stops working — precise spatial relationships are discarded, and capsule equivariance is proposed as the repair; the second `limits` edge, to the pooling node, names the mechanism. The `follows` edge to the autoencoder records the lineage — capsules were born as *transforming auto-encoders* (2011), an autoencoder required to output explicit pose targets rather than a pose-invariant reconstruction. The `same-family` edge to the attention mechanism records the structural kinship of routing: an iterative softmax weighting of lower-level votes toward higher-level slots, agreement-driven where attention is projection-driven — attention computed bottom-up from the parts. Historically the architecture lost: the routing loop is expensive, results beyond MNIST/smallNORB-scale did not follow, and both data-hungry CNNs and, later, vision transformers delivered the practical performance; the vision transformer's patch tokens with positional embeddings and attention over patch relationships achieve the part–whole goal without explicit pose vectors, which is why the capsule program is best read today as the sharpest statement of the equivariance problem. What survived: the group-equivariance research line (filed here), the object-centric and part–whole representation program (stacked capsule autoencoders, in this node's library), and the critique's lasting influence on how positional information is treated.
+
+## Further reading
+
+The defining works live in `_literature/`: the transforming auto-encoders precursor, the dynamic-routing paper, matrix capsules with EM routing, the unsupervised stacked-capsule line, and the group-equivariant convolution paper that carried the equivariance contract into the CNN mainstream.

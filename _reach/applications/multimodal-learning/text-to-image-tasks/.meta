@@ -1,0 +1,38 @@
+---
+id: text-to-image-tasks
+---
+# Text-to-Image Synthesis
+
+## What it is
+
+Generating an image from a written description: type "a teddy bear on a skateboard in Times Square" and the model paints it. It is the multimodal family's translation task from language to vision, the audible sibling of music generation, and the most visible consumer success of modern generative modeling. The task's short history runs through three architectural regimes — adversarial, autoregressive-discrete, and diffusion — with the text encoder and the guidance mechanism, not the generator, being the parts that made it actually obey the prompt.
+
+## The idea
+
+**Regime one: adversarial.** GANs (conditioned on text embeddings) produced the first text-to-image systems; their quality on narrow domains was real, but compositionality ("teddy bear" + "Times Square") collapsed outside the training distribution. The hybrid that kept the era's best asset — a learned discrete image tokenizer — was Taming Transformers: a VQGAN (a VQ-VAE trained with an adversarial patch-level discriminator, giving codebook tokens that are both compact and locally photorealistic) plus an autoregressive transformer that *composes* the codes.
+
+**Regime two: autoregressive over discrete tokens.** DALL·E (filed with the vq-vae node's library, ramesh-2021-dalle) showed that a plain transformer over VQGAN-style tokens, conditioned on the text and scaled to 12 billion parameters, could zero-shot "paint" concept combinations it never saw — with CLIP used post hoc to rerank samples toward prompt fidelity. CogView and successors refined the training of that recipe at scale. Its weakness was sampling economy: an autoregressive pass over thousands of tokens is slow, and reranking wastes the bulk of the compute.
+
+**Regime three: diffusion with language guidance — the current default.** DDPM-class denoising models (filed with the diffusion-models family) generate by iterative refinement, which composes naturally. GLIDE (filed with the classifier-free-guidance node) showed that a text-conditioned diffusion model beats DALL·E on prompt fidelity when guided properly; DALL·E 2 replaced token autoregression with a two-stage CLIP scheme — a prior that generates a CLIP image embedding from the text, then a diffusion decoder conditioned on that embedding; Imagen (filed with the classifier-free-guidance node as saharia-2022-imagen) made the surprising finding that a *frozen*, off-the-shelf large text encoder (T5) — no image training at all — beat specialist encoders, so that "how well the model reads" became the bottleneck, not how well it paints. The open-source stack converged on Latent Diffusion (the latent-diffusion node): denoise in a VQGAN latent space with text conditioning injected by cross-attention, made prompt-faithful by classifier-free guidance (the classifier-free-guidance node holds that math), and evaluated in the community largely by CLIP similarity — CLIPScore, again, filed with the practice family's generative-model-metrics node.
+
+## Formally
+
+Two conditioning mechanisms define the task's design space.
+
+**Autoregressive over discrete image tokens.** With a VQGAN codebook, an image becomes tokens $z = (z_1, \dots, z_M)$, $z_i \in \{1, \dots, K\}$, and text $u$ conditions a transformer:
+$$p(z \mid u) = \prod_{i=1}^{M} p(z_i \mid z_{<i}, u),$$
+trained by next-token cross-entropy on paired (caption, image) data — image generation as literal language modeling, one code per step; sampling is sequential over $M$ (hundreds to thousands) steps.
+
+**CLIP-guided diffusion.** A diffusion model $\epsilon_\theta(z_t, t)$ learns to denoise at noise level $t$ with the standard objective (held by the diffusion-models family):
+$$\mathcal{L}(\theta) = \mathbb{E}_{z, t, \epsilon}\big[ \| \epsilon - \epsilon_\theta(z_t, t, u) \|^2 \big],$$
+conditioned on text $u$. The *guidance* is the innovation that binds output to prompt. **External CLIP guidance** steers sampling toward high image–text similarity by adding the gradient of CLIP similarity to the score: at each reverse step, move $z_t$ along $\nabla_{z_t} s\big(g_v(z_t), g_l(u)\big)$ — differentiable through CLIP's encoders (careful normalization keeps the signal usable). **Classifier-free guidance** (its full derivation in the classifier-free-guidance node) needs no external scorer: train the same network with the condition randomly dropped, then at sampling extrapolate away from the unconditional prediction,
+$$\tilde{\epsilon} = \epsilon_\theta(z_t, t, \varnothing) + w \big( \epsilon_\theta(z_t, t, u) - \epsilon_\theta(z_t, t, \varnothing) \big),$$
+with weight $w > 1$ trading diversity for prompt fidelity — the single knob most responsible for the "does what I typed" behavior of modern systems.
+
+## In context
+
+The declared `reuses` edges name the three machineries this node composes: the latent-diffusion recipe (denoise in a learned latent space, condition by cross-attention), classifier-free guidance (make the condition bind), and VQ-VAE tokenization (the substrate of the autoregressive regime and of the latent spaces). Its CLIP dependency runs through the vision-language-pretraining node both ways — as training/evaluation signal and as DALL·E 2's latent — making this the clearest example in the encyclopedia of an alignment space becoming a generative interface. What the task exported to the field is the guidance pattern itself: condition a strong generative model, then steer sampling toward the condition — the recipe that text-to-audio and text-to-video promptly copied. Its open problems are evaluation (no metric reliably says which of two images matches the prompt better than a CLIP score can rank) and authorship — style mimicry, dataset provenance, and the honest limits of "understanding" in a model whose reading is a bag-of-concepts encoder's.
+
+## Further reading
+
+The defining works live in `_literature/`: Esser, Rombach and Ommer's Taming Transformers (esser-2021-taming), VQGAN plus autoregressive composition; Ding and colleagues' CogView (ding-2021-cogview), the scaled autoregressive regime; and Ramesh and colleagues' DALL·E 2 (ramesh-2022-dalle2), the CLIP-latent diffusion scheme. The regime-defining neighbors are filed where they live: DALL·E with the vq-vae node, GLIDE and Imagen with the classifier-free-guidance node, DDPM and Latent Diffusion with the diffusion-models family, CLIP with the applications family's shared library.

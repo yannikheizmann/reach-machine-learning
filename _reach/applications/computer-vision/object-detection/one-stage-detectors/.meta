@@ -1,0 +1,40 @@
+---
+id: one-stage-detectors
+---
+# One-Stage Detectors: SSD and YOLO
+
+## What it is
+
+One-stage detection is the lineage that refused the cascade: instead of first proposing regions and then classifying them, a single network looks at the image *once* and outputs every box and class in one dense pass. The motivation was speed — YOLO's 2016 headline was real-time detection in a video stream, a new capability rather than an increment — but the lineage's arc is more interesting than that: after a decade of being the "fast but less accurate" option, one-stage detectors closed the accuracy gap entirely (with focal loss and better label assignment), inherited all the deployment, and today ship in every camera pipeline that runs at 30+ frames per second. The name YOLO — *You Only Look Once* — is both the design and the sales pitch.
+
+## The idea
+
+**The OverFeat bridge** (sermanet-2013-overfeat). The first hint that detection could be dense came from classification: OverFeat ran a CNN *fully convolutionally* over an image and interpreted its sliding window as a way to localize objects, showing that the same network that classifies can regress where the thing is. The idea waiting inside — classification at every position, at every scale, computed once by convolution — is the seed of everything here.
+
+**YOLO** (Redmon et al., 2016, filed with the applications-family library) made the leap: divide the image into an $S \times S$ grid; each grid cell directly predicts a fixed number of boxes, each with a confidence, a class distribution, and box coordinates — all in one forward pass from pixels to detections. The framing as a *single regression on the whole image* is what let it see global context (a two-stage cascade reasons about each proposal locally) and run at video rate; the same framing is what made it crude (each cell could only own a couple of objects) — hence the annual YOLO revisions, of which YOLO9000 (redmon-2017-yolo9000) is the most instructive: better normalization and multi-scale training *plus* joint training on detection and classification data, so the model detected 9000 classes rather than 80.
+
+**SSD** (liu-2016-ssd) contributed the architecture that stuck: run the dense prediction not at one scale but on a *pyramid* of feature maps of decreasing resolution — early high-resolution layers catch small objects, late coarse layers catch large ones — each with its own anchors and per-position class+offset predictions. This multi-scale dense design, plus hard negative mining to cope with the brutal class imbalance of "everything is background," became the template that Faster R-CNN's FPN soon mirrored on the two-stage side.
+
+**The accuracy gap, and its closure.** For years the dense detectors lagged the cascade, and the received wisdom blamed the architecture. The focal-loss paper (Lin et al., *RetinaNet*, filed with @focal-loss's library) reframed the problem: dense prediction faces millions of easy negatives, and the loss — not the architecture — was drowning the rare positives in a flood of trivially-correct background predictions. Down-weighting easy examples closed the gap; with the anchor-free and label-assignment fixes of @detection-components (FCOS, ATSS), the cascade's accuracy argument was gone. **The practical era**: YOLOv4 (bochkovskiy-2020-yolov4) and successors matter less as papers than as *engineering programs* — bags of free tricks (data augmentation, loss tweaks, training schedules) systematically benchmarked, the practice-family recipe culture applied to detection. The honest note: the YOLO line's real legacy is not any single idea but proof that a well-tuned dense detector with strong augmentation is the correct default for real-time deployment.
+
+## Formally
+
+*Notation: image $x$; grid size $S$; boxes per cell $B$; classes $K$; feature-map pyramid levels $\ell = 1, \dots, L$ with sizes $h_\ell \times w_\ell$; anchors per position $A$.*
+
+**YOLO's original head.** The network outputs a tensor of shape $S \times S \times (B \cdot 5 + K)$: for each cell, $B$ boxes each with $(c_x, c_y, w, h)$ plus confidence $\hat{o}$, and one $K$-way class distribution shared across the cell's boxes. The training loss (simplified to its load-bearing terms) is
+
+$$\mathcal{L}(\theta) = \lambda_{\mathrm{coord}} \sum_{i \in \mathrm{pos}} \| z_i - t_i^* \|^2 \; + \; \sum_{i \in \mathrm{pos}} \ell_{\mathrm{BCE}}(\hat{o}_i, 1) + \lambda_{\mathrm{noobj}} \sum_{i \in \mathrm{neg}} \ell_{\mathrm{BCE}}(\hat{o}_i, 0) \; + \; \sum_{i \in \mathrm{pos}} \ell_{\mathrm{CE}}(\hat{y}_i, y_i),$$
+
+with the two $\lambda$'s admitting the imbalance explicitly — coordinate errors are up-weighted, "no object" errors down-weighted, because almost every cell of every image contains nothing. **SSD's head.** At each pyramid level $\ell$, position, and anchor, predict class logits over $K+1$ (with background) and offset regression $z$; positives are anchors with IoU > 0.5 with some ground-truth box, and the loss is
+
+$$\mathcal{L}(\theta) = \tfrac{1}{N_{\mathrm{pos}}}\Big( \mathcal{L}_{\mathrm{conf}} + \alpha \mathcal{L}_{\mathrm{loc}} \Big), \qquad \mathcal{L}_{\mathrm{conf}} \text{ a softmax cross-entropy},\; \mathcal{L}_{\mathrm{loc}} \text{ smooth-}\ell_1 \text{ on offsets},$$
+
+where the hard-negative-mining rule selects negatives with the highest classification loss at a fixed 3:1 negative-to-positive ratio instead of summing over all of them. **The dense-imbalance problem, named.** With $N_{\mathrm{pos}} \approx 10^2$ against $\sim 10^4$–$10^5$ easy negatives, the plain CE confidence term is dominated by background; focal loss (its derivation at @focal-loss) multiplies the per-example loss by $(1 - \hat{p})^\gamma$, suppressing the easy majority so that the gradient concentrates on the handful of informative positives — the single change that ended the two-stage accuracy monopoly.
+
+## In context
+
+One-stage detection takes its mechanics from @detection-components (anchors, matching, NMS, mAP) and its lineage from the fully convolutional reading of @convolutional-networks that OverFeat introduced and @fully-convolutional-networks generalized. It answers the speed half of @object-detection's frontier while @two-stage-detectors held the accuracy half — until focal loss and ATSS-style assignment closed the gap, making "one-stage vs. two-stage" a throughput decision rather than a quality one. @transformer-detectors then replaced the dense-swarm-with-NMS design wholesale with set prediction. The practical lineage (YOLOv4 onward) is the applied face of the **practice** family's recipe-and-augmentation culture, consuming @image-augmentation at industrial scale.
+
+## Further reading
+
+The defining works live in `_literature/`: the OverFeat bridge (sermanet-2013-overfeat), SSD (liu-2016-ssd), YOLO9000 (redmon-2017-yolo9000), and the YOLOv4 engineering program (bochkovskiy-2020-yolov4). The original YOLO is filed with the applications-family library and the focal-loss/RetinaNet paper with @focal-loss's library — both discussed in prose above.

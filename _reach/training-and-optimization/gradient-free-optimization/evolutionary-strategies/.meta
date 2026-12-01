@@ -1,0 +1,242 @@
+---
+id: evolutionary-strategies
+---
+# Evolution Strategies
+
+## What it is
+
+Evolution strategies (ES) are a family of gradient-free optimization
+algorithms that work by the Darwinian loop: generate a population of
+randomly mutated candidates, evaluate them, let the best become the
+parents of the next generation, and repeat. Invented in the 1960s–70s
+by Rechenberg and Schwefel for engineering design, they became the
+ancestor of the strongest black-box optimizer in low dimension
+(CMA-ES, the sibling node) and, in their 2017 renaissance, of a
+genuinely surprising capability: **training deep neural networks
+without backpropagation at all**. The modern "OpenAI-ES" algorithm
+turns out to sit on a mathematical identity that makes a population
+of random perturbations, compared by fitness, into a *gradient
+estimator* — the same estimator that powers reinforcement learning's
+policy-gradient methods — which explains both why it works and
+exactly when it loses.
+
+## The idea
+
+The classical core is minimalist. Keep a parent solution; produce
+offspring by adding Gaussian noise to it; keep the best of the batch;
+repeat. The one deep addition is *self-adaptation*: the mutation
+strength itself is part of the genome and gets mutated too, so the
+step size that happens to produce good offspring survives along with
+the offspring — the algorithm tunes its own exploration radius as a
+by-product of selection, no learning-rate schedule required. The
+$(\mu, \lambda)$ notation packages the family: $\mu$ parents produce
+$\lambda$ offspring per generation; in a *comma* strategy the next
+generation's parents are chosen only from the current offspring
+(allowing temporary decline, favoring exploration on dynamic or
+rugged problems); in a *plus* strategy parents compete too
+(monotone improvement, more prone to stagnation).
+
+The modern view, opened by the natural-evolution-strategies line
+(Wierstra et al., 2014) and exploited at scale by Salimans et al.
+(2017), reframes the whole loop as *estimating a gradient by
+sampling*. Blur the objective by averaging over Gaussian
+perturbations of the parameters; then the gradient of that smoothed
+objective can be written as an expectation of the *fitness times the
+perturbation direction* — a quantity a population already computes
+for free. Selection, on this view, is just a weighting scheme inside
+a Monte Carlo estimator. Once stated this way, ES inherits the entire
+variance-reduction toolbox of statistical estimation (mirrored
+sampling, rank-based shaping of fitness) and, critically, the
+parallelization economics: nothing needs to be differentiated, so
+workers only need to receive a parameter vector and return one
+number. Salimans and colleagues trained MuJoCo humanoid controllers
+in minutes across a thousand CPUs — embarrassingly parallel, and the
+direct comparison case against backprop-based reinforcement learning,
+which cannot be scattered across a cluster nearly as cheaply.
+
+## Formally
+
+**The classical family.** Let the search space be
+$\mathbb{R}^d$ (for network training, the parameter vector
+$\theta$; the fitness $f(\theta)$ is the negative loss, or the
+episode return, to be *maximized* — sign flipped from the table's
+$\mathcal{L}$, and noted here). The $(\mu, \lambda)$-ES keeps parents
+$\{x_1, \dots, x_\mu\}$ and each generation builds $\lambda$
+offspring by recombination followed by mutation with *self-adapted*
+step sizes: each offspring carries its own $\sigma_j$, mutates it
+first (classically multiplicatively, $\sigma_j' = \sigma_j
+e^{\zeta \varepsilon_j}$ with $\varepsilon_j \sim \mathcal{N}(0,1)$
+and learning constant $\zeta$), then mutates the solution,
+$x_j' = \langle \text{parents} \rangle + \sigma_j' \delta_j$ with
+$\delta_j \sim \mathcal{N}(0, I_d)$. All $\lambda$ offspring are
+evaluated, the best $\mu$ become the new parents, and the surviving
+step sizes have thereby been *selected*. In the $(\mu+\lambda)$
+variant parents compete with their offspring; in $(\mu, \lambda)$
+only offspring do. Beyer and Schwefel's survey develops the progress-
+rate theory of this loop (notably on the sphere model), which
+established the classical scaling laws: mutation-driven progress
+degrades polynomially in dimension, and it was precisely the gap
+between those laws and what self-adaptation could deliver that led to
+CMA-ES's learned covariance matrix.
+
+**The score-function view: a population is a gradient estimator.**
+Define the *Gaussian-smoothed* objective at parameters $\theta$ with
+smoothing radius $\sigma$:
+
+$$F(\theta) \;=\; \mathbb{E}_{\varepsilon \sim \mathcal{N}(0, I_d)}
+\bigl[\, f(\theta + \sigma \varepsilon) \,\bigr],$$
+
+the fitness averaged over all random perturbations of the parameters.
+The smoothing is more than notational hygiene: it makes even a
+discontinuous or non-differentiable $f$ (a simulator's return, a
+validation score) a well-behaved function whose gradient exists
+almost everywhere. Now differentiate under the expectation, using
+the log-derivative identity
+$\nabla_\theta \log p_\theta(\theta + \sigma\varepsilon)
+= \varepsilon / \sigma$ for the Gaussian density $p_\theta$ centered
+at $\theta$:
+
+$$\nabla_\theta F(\theta)
+\;=\; \mathbb{E}_{\varepsilon}\bigl[\, f(\theta + \sigma\varepsilon)
+\, \nabla_\theta \log p_\theta(\theta + \sigma\varepsilon) \bigr]
+\;=\; \frac{1}{\sigma}\,
+\mathbb{E}_{\varepsilon \sim \mathcal{N}(0, I_d)}
+\bigl[\, f(\theta + \sigma\varepsilon)\, \varepsilon \,\bigr],$$
+
+the generic form
+$\nabla \mathbb{E}[f] = \mathbb{E}[\, f \, \nabla \log p\,]$ — the
+score-function identity. The interpretation is what makes ES click:
+**perturbations that led to high fitness, weighted by that fitness,
+point (in expectation) uphill.** The evolutionary loop — sample
+$\varepsilon_i$, evaluate $f(\theta + \sigma\varepsilon_i)$, keep
+good ones — is a Monte Carlo estimate of this expectation, i.e. a
+gradient estimate by another name. The same identity, applied to a
+distribution over *actions conditioned on states* instead of over
+parameters, is exactly REINFORCE; this is the formal content of the
+node's declared edge to policy-gradient methods.
+
+**The OpenAI-ES estimator with its two variance reductions.**
+Salimans et al. (2017) instantiate the estimator with three
+modifications, all pure variance reduction. First, *antithetic
+(mirrored) sampling*: draw $m$ directions
+$\varepsilon_1, \dots, \varepsilon_m \sim \mathcal{N}(0, I_d)$ and
+evaluate both $\theta \pm \sigma\varepsilon_i$ — for a locally linear
+$f$ the paired estimates are negatively correlated, and the
+variance of their difference is far below the variance of either.
+Second, *fitness shaping*: replace the raw returns by centered
+ranks, $u_i = \mathrm{rank}_i/(2m) - 1/2 \in [-\tfrac12,
+\tfrac12]$, a monotone transformation that makes the estimator
+invariant to *any* strictly increasing transformation of fitness
+(returns differing by a shift or scale are identical to the
+optimizer) and immune to heavy-tailed fitness outliers. Third, the
+update itself:
+
+$$\hat{g} \;=\; \frac{1}{m \sigma} \sum_{i=1}^{m} u_i\,
+\varepsilon_i,
+\qquad
+\theta \;\leftarrow\; \theta + \eta\, \hat{g},$$
+
+with learning rate $\eta$ — which is run through *weight decay* and a
+momentum-accelerated optimizer in the reference implementation, and
+with $\sigma$ annealed as a temperature. So read, ES is stochastic
+gradient ascent on the smoothed fitness $F$.
+
+**The finite-difference view.** The same estimator has a second
+identity, and the pair explains the algorithm's economy. With
+antithetic pairs, each term
+
+$$\frac{1}{2\sigma}\bigl(f(\theta + \sigma\varepsilon_i) -
+f(\theta - \sigma\varepsilon_i)\bigr)\, \varepsilon_i$$
+
+is a symmetric finite difference of $F$ *along the random direction
+$\varepsilon_i$*: a simultaneous perturbation (SPSA-style)
+difference estimate whose cost is *two function evaluations for all
+$d$ coordinates at once* — versus $d$ (forward) or $2d$ (central)
+evaluations for classical coordinate-wise finite differences. The
+population trades classical finite differences' $O(d)$ evaluations
+per direction sample for $O(1)$, and averages over $m$ directions to
+compress the full gradient into one update. This is also the honest
+bottleneck: estimating a $d$-dimensional vector from $m \ll d$
+scalar comparisons carries an unavoidable variance, so per-update
+progress is far smaller than backprop's exact gradient.
+
+**Parallelization economics.** The practical thesis of the 2017 work:
+what ES loses in sample efficiency it can win back in wall-clock,
+because its communication pattern is nearly free. A worker receives
+$\theta$ (or just a seed from which $\theta$ and the perturbations
+reconstruct), simulates, and returns *one scalar* — kilobytes, not
+gradients over per-timestep data. No parameter server needs to
+aggregate activations, no rollout trajectories need forwarding for a
+backprop pass, workers need not share environments or timesteps, and
+the update tolerates asynchrony. Throughput therefore scales nearly
+linearly to thousands of cheap CPU workers, while backprop-based RL
+training requires full-trajectory data plumbing and (in
+policy-gradient form) sequential on-policy collection per update.
+
+**The honest comparison with policy gradients.** The declared edge
+says "reuses," and the reuse is exact: OpenAI-ES *is* REINFORCE where
+the "policy" is the Gaussian distribution over *parameters* rather
+than over actions, with the score-function identity doing the same
+work. The differences that remain are what the empirical trade-off
+is about. Policy-gradient methods differentiate through the *action
+distribution per timestep*, giving per-timestep credit assignment and
+(in actor-critic form) a learned value function that amortizes
+experience — so per sample collected, they are dramatically more
+efficient, and on standard benchmarks (with dense shaping rewards and
+long horizons) PPO- or TRPO-style training dominates ES by a large
+sample-efficiency margin. ES differentiates through the *parameter
+distribution once per episode*, discarding all temporal structure: no
+credit assignment, no value function, more rollouts per unit of
+progress. Its wins are real but specific: trivial massive
+parallelism; robustness to sparse, delayed, or non-differentiable
+rewards (only a scalar and its rank are needed, so ES is invariant to
+reward rescaling and indifferent to differentiability); tolerance of
+non-differentiable simulators and pipelines; and easy implementation
+where gradients through long chains do not exist. The verdict of the
+2017 literature — confirmed by the deep-genetic baseline of Such et
+al. (see the neuroevolution sibling) — is that on cheap-to-simulate
+control tasks ES matches or beats RL wall-clock at large CPU scale,
+while remaining decisively less sample-efficient; on expensive
+simulations or long-horizon credit-assignment problems, the
+policy-gradient family wins.
+
+## In context
+
+Evolution strategies are the patriarch of this branch: simulated
+annealing shares only the comparison oracle, while CMA-ES and
+neuroevolution both descend from the $(\mu, \lambda)$ loop — the
+former by replacing self-adaptation with a learned covariance (the
+"follows" edge from that node points here), the latter by applying
+the loop to network weights and topologies. Through the
+natural-evolution-strategies line (Wierstra et al., 2014) and the
+information-geometric unification of Ollivier, Arnold, Auger and
+Hansen (IGO, 2017), the population update was identified as
+*natural-gradient* ascent on the search distribution — the same
+Fisher-metric geometry as the natural-gradient node — which both
+explained NES–CMA-ES equivalence and delivered the invariances that
+make modern ES practically robust. The declared edge to
+policy-gradient methods records the score-function identity the two
+families share. In machine learning today, ES occupies a precise
+niche rather than the mainstream: backprop owns differentiable
+training, and CMA-ES owns low-dimensional black-box optimization,
+while the $(\mu, \lambda)$ loop at network scale survives where the
+fitness is a scalar verdict from an uncooperative world —
+reinforcement learning with sparse returns, quality ratings from a
+human-in-the-loop or a model-based judge, and the
+population-of-training-runs idea that population-based training
+pushes furthest (filed under hyperparameter optimization in the
+practice branch).
+
+## Further reading
+
+The defining works live in `_literature/`: Rechenberg's 1973
+monograph that founded the field; Beyer and Schwefel's comprehensive
+introduction (Natural Computing, 2002), the standard reference on the
+classical theory; Wierstra et al.'s natural-evolution-strategies
+paper (JMLR 2014) that first made the gradient-of-the-distribution
+view exact; Ollivier, Arnold, Auger and Hansen's information-
+geometric optimization paper (JMLR 2017) unifying ES, CMA-ES and
+natural gradients as invariance-preserving flows on distribution
+spaces; and Salimans, Ho, Chen, Sidor and Sutskever (2017), the
+scalable-alternative paper that made ES a live option for deep
+reinforcement learning.

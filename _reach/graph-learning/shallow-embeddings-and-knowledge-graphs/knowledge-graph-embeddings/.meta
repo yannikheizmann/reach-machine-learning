@@ -1,0 +1,96 @@
+---
+id: knowledge-graph-embeddings
+---
+# Knowledge Graph Embeddings
+
+## What it is
+
+Vector spaces for facts. A knowledge graph stores what is known as
+**triples** $(h, r, t)$: the head entity $h$ participates in a relation of
+type $r$ with the tail entity $t$ — (Tokyo, capitalOf, Japan) is one triple
+of a graph with billions of them. Real knowledge graphs (Freebase,
+WordNet, Wikidata) are always incomplete, so the question is how to make a
+machine *reason* over them. Knowledge-graph embeddings (KGE) answer by
+giving every **entity and every relation type** its own learned vector,
+together with a **scoring function** $f_r(h, t)$ trained to output a high
+value on triples that are true and a low value on triples that are false.
+After training, the geometry is the knowledge: deciding whether an unseen
+triple is plausible is a single evaluation of $f_r(h, t)$, which is why
+these models complete knowledge graphs at production scale.
+
+## The idea
+
+The homogeneous side of shallow embeddings (DeepWalk and friends) has one
+vector per node and one notion of edge. A knowledge graph has *typed* edges
+— `capitalOf` and `bornIn` are different relations with different meaning —
+so one vector per node is not enough: the model needs a way to express that
+the same two entities can be close under one relation and far under
+another. KGE's move is to embed **relation types as vectors too** and to
+make truth a geometric property of the triple, implemented by the scoring
+function.
+
+Every model in this family is built from three ingredients. First, lookup
+tables: one row per entity, one row per relation type — the shallow design,
+as transductive as everything else under this parent. Second, a scoring
+function expressing a geometric story about what a relation *does* to its
+head: a **translation** (TransE: $h + r \approx t$), a **bilinear
+interaction** (DistMult and ComplEx: the score is a product of
+coordinates), or a **rotation** (RotatE: $h \odot r \approx t$ in complex
+space). Third, a training rule that contrasts observed triples with
+**corrupted** ones — replace the head or tail with a random entity and the
+score must drop. No labels, no features: the supervision is the graph
+itself.
+
+There is also a unifying algebraic view, taken up below: each scoring function is a low-rank factorization of the giant binary tensor of all possible triples — the multi-relational sibling of the NetMF story on the homogeneous side. Shallow embeddings are factorizations of a structural object into skinny tables, and the scoring function is just the name for how the factors are recombined.
+
+How is such a model judged? By **link prediction**: hide a test triple,
+corrupt it in every possible way, score all candidates, and measure how
+high the true head or tail ranks — with already-known triples filtered out
+of the ranking. The reported numbers are the mean rank, mean reciprocal
+rank (MRR), and Hits@$k$, on the classic benchmarks built from WordNet
+(WN18) and Freebase (FB15k), and after those were shown to leak inverse
+relations into the test set, on their repaired versions WN18RR and
+FB15k-237. Much of the family's history reads off those leaderboards.
+
+## Formally
+
+(The subfield's established notation: $h, r, t$ for the head, relation and tail of a triple — and for their embedding vectors — a stated departure from the generic $x$, $y$.) Let $E$ be the entity set and $R$ the relation set, with observed triples $S \subseteq E \times R \times E$. Every entity and every relation type has a learned embedding in $\mathbb{R}^d$; a model is its **scoring function** $f_r : \mathbb{R}^d \times \mathbb{R}^d \to \mathbb{R}$, trained contrastively: observed triples must score higher than **corrupted** ones — $(h', r, t)$ or $(h, r, t')$ with the head or tail replaced by a random entity. The specific losses (margins, softmaxes over corruptions) belong to the child families; the contrastive principle over corrupted triples is the parent's. The unifying algebraic view: collect the truth values of all triples into a binary tensor
+
+$$X \in \{0,1\}^{|E| \times |R| \times |E|},$$
+
+and each scoring function defines a low-rank approximation of $X$ whose entries are products of learned factors. Evaluation is link prediction by filtered ranking: for a test triple, corrupt it in every possible way, remove already-known triples from the candidate list, and rank the true head or tail among the rest; the reported quantities are the mean reciprocal rank
+
+$$\mathrm{MRR} \;=\; \frac{1}{|S_{\mathrm{test}}|} \sum_{(h,r,t) \in S_{\mathrm{test}}} \frac{1}{\mathrm{rank}(h,r,t)},$$
+
+and $\mathrm{Hits}@k$ — the fraction of test triples whose true head or tail ranks within the top $k$.
+
+## In context
+
+What belongs here and why: the three children are the three defining
+families of the field — TransE (translation, 2013), DistMult and ComplEx
+(bilinear, 2015–2016), and RotatE (rotation, 2019) — and they share the
+comparable relation to this node: one shallow lookup-table design, one
+training scheme of true-versus-corrupted triples, one link-prediction
+evaluation, with the scoring function as the one axis on which they
+genuinely differ.
+
+The declared relations say: this group **informs** Knowledge-Graph
+Completion, the task node for which all of this machinery was invented —
+KGE models are the standard completers there, and they defined its
+filtered-ranking evaluation; and it **informs** Relational GNN
+Architectures, which later borrowed these scoring functions verbatim as
+the decoder of a message-passing encoder. The sibling group is
+Random-Walk Embeddings, the same shallow idea on graphs without relation
+types.
+
+## Further reading
+
+Wang, Mao, Wang and Guo's survey of KGE approaches and applications (IEEE
+TKDE 2017), Nguyen's overview of embedding models for knowledge-base
+completion (2017), and Toutanova and Chen's FB15k-237 benchmark paper
+(2015) live in `_literature/`. Two broader surveys are already filed
+elsewhere in the project and are worth reading after those: Nickel,
+Murphy and Tresp's review of relational machine learning for knowledge
+graphs (Proceedings of the IEEE 2016, under Edge-Level Tasks) and Ji, Pan,
+Cambria, Marttinen and Yu's survey of knowledge graphs (under
+Knowledge-Graph Completion).

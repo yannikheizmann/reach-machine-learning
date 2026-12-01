@@ -1,0 +1,67 @@
+---
+id: laplace-approximation
+---
+# The Laplace Approximation
+
+## What it is
+
+The **Laplace approximation** answers the question "what does this posterior look like?" with the crudest possible sketch that is still honest: find the single *most plausible* value of the unknowns — the peak of the posterior — and then approximate the whole distribution by a Gaussian centered at that peak, with a width read off from how sharply the peak curves. Peak plus curvature: that is the entire method. It is the oldest trick in Bayesian statistics — Laplace himself used it in 1774 to turn posterior integrals into closed-form answers — and it survives today as the cheap first pass in every probabilistic toolkit: quick uncertainty bars after model fitting, an approximate evidence for model comparison (the road that leads to BIC), and a Gaussian starting point for more careful samplers.
+
+## The idea
+
+The intuition is a picture of the posterior's *shape*. Picture the unnormalized posterior — prior times likelihood — as a landscape over the space of unknowns. If the data are plentiful relative to the number of unknowns, a standard asymptotic story kicks in: the landscape looks like a single bell-shaped hill, getting steeper as data accumulate. Now recall calculus. Near a smooth maximum, every log-density is approximately a *downward quadratic*: take logs, and the bell-shaped hill becomes a parabola. Exponentiating a parabola gives exactly a Gaussian. So the recipe writes itself: stand on the peak, measure the curvature (a Hessian matrix of second derivatives), and declare the posterior to be the Gaussian with that center and the curvature inverted as covariance. One optimization run and one Hessian evaluation replace an impossible integral.
+
+What you buy: a full distribution for the price of a mode-finding step — means, variances, credible intervals, and (by integrating the Gaussian in closed form) an approximation to the evidence, which is the raw material of Bayesian model comparison and the ancestor of BIC. What you risk: everything the Gaussian shape cannot say. Real posteriors are often skewed, heavy-tailed, or multimodal, and the Laplace sketch is blind to all of it — it sees only the neighborhood of the one peak it climbed. It systematically understates uncertainty when the true posterior is asymmetric (the peak is not the mean), it averages nothing when there are several peaks, and in high dimensions the required Hessian is expensive or impossible to store and invert. It is best read as a *local* diagnostic that masquerades as a global summary — extremely useful, only as good as its Gaussian assumption.
+
+## Formally
+
+Let $z$ collect all unknowns (parameters, and latent variables if any), $p(z \mid x) \propto p(x, z)$ the posterior over them; write $h(z) = \log p(x, z)$ for the log of the unnormalized posterior.
+
+**The approximation.** Let $z^\star = \arg\max_z h(z)$ be the posterior mode (the MAP point — the machinery for finding it is the map-estimation-and-priors node's subject), and assume $h$ is twice continuously differentiable with negative-definite Hessian $A = -\nabla^2 h(z^\star)$ at the mode (the **observed information**). The second-order Taylor expansion of $h$ around $z^\star$ is
+
+$$
+h(z) \;\approx\; h(z^\star) - \tfrac{1}{2} (z - z^\star)^\top A (z - z^\star),
+$$
+
+and exponentiating turns the log-quadratic into a Gaussian:
+
+$$
+p(z \mid x) \;\approx\; \mathcal{N}\!\big(z^\star, \; \Sigma\big),
+\qquad
+\Sigma = A^{-1} = \Big(-\nabla^2 \log p(x, z)\big|_{z^\star}\Big)^{-1}.
+$$
+
+The sharper the peak (large curvature), the smaller the covariance: uncertainty shrinks exactly as classical statistics says it should, at rate $1/n$ for a dataset of $n$ points.
+
+**The evidence, and the road to BIC.** Integrating the unnormalized posterior is now trivial, because Gaussians integrate in closed form:
+
+$$
+p(x) = \!\int\! p(x, z)\, dz
+\;\approx\; p(x, z^\star)\, \frac{(2\pi)^{d/2}}{\sqrt{|A|}},
+\qquad
+\log p(x) \;\approx\; \log p(x, z^\star) + \tfrac{d}{2}\log 2\pi - \tfrac{1}{2}\log|A|,
+$$
+
+with $d = \dim z$. This is the formula behind the **Ockham factor** on the marginal-likelihood node: the evidence is the best-fit density times the *volume* of the region the posterior occupies, $(2\pi)^{d/2} |A|^{-1/2}$ — complex models, spreading prior mass over a wide region, pay in volume what they gain in fit. Under the regular large-sample regime the curvature term concentrates: $|A| \approx (n)^{d}\,|\bar I|$ with $\bar I$ an average per-observation information, so
+
+$$
+\log p(x) \;\approx\; \log p(x \mid \hat\theta) - \tfrac{d}{2} \log n + O(1),
+$$
+
+which is exactly the **Bayesian information criterion** (Schwarz, 1978 — filed with the marginal-likelihood library): BIC is the Laplace approximation of the evidence with everything constant discarded. The same derivation, done more carefully with the prior flattened into the likelihood, is Tierney and Kadane's (1986) program of *accurate* Laplace approximations — for posterior moments of smooth functions and for marginal densities, where clever changes of variable recover $O(n^{-2})$ accuracy from what looks like a crude method; their trick of expanding around the mode of a *modified* target is what makes the approximation reliable enough for real model comparison.
+
+**Error and failure modes.** The method's honesty conditions are explicit:
+
+- **Unimodality.** The approximation is a statement about one mode. With multimodal posteriors — mixtures, deep networks with permutation symmetry, phylogenetic tree spaces — it describes one hill and ignores the rest; the evidence estimate then overstates the local mass and underweights the whole landscape.
+- **Skewness.** A skewed posterior has its mean displaced from its mode; the symmetric Gaussian reports the wrong location *and* understates one tail while overstating the other. The reliable expansion assumes the likelihood dominates the prior symmetrically — i.e., near-Gaussianity — which data abundance makes true but small samples do not.
+- **Dimension.** Forming and inverting the $d \times d$ Hessian costs $O(d^2)$ memory and $O(d^3)$ time; for neural-network weight spaces this is prohibitive unless the Hessian is structured (block-diagonal, Kronecker-factored, or diagonal approximations are the practical substitutes — MacKay's evidence framework for neural networks, below, is exactly this method applied to weights).
+
+**INLA.** The method's modern redemption for an entire model class: Rue, Martino and Chopin's (2009) *integrated nested Laplace approximations* (INLA) target latent Gaussian models — a Gaussian latent field observed through non-Gaussian likelihoods — where each conditional posterior over the latent field *is* nearly Gaussian by construction. INLA computes nested Laplace approximations to each posterior marginal directly, in seconds where MCMC needs hours, and its accuracy in that class made it the standard inference engine for applied Bayesian hierarchical modeling (spatial, temporal, spatiotemporal).
+
+## In context
+
+Within the approximate-inference branch this is the *local geometry* route: no optimization over a family (variational inference), no sampling (MCMC, SMC), no message passing (expectation propagation) — just one mode and one Hessian. Its declared relations: the mode-finding half is the MAP machinery of the map-estimation-and-priors node (Laplace is MAP plus a covariance statement; MacKay's "Bayesian interpolation," filed there, is its neural-network manifestation), and the integral half feeds the marginal-likelihood node's evidence machinery — the Ockham factor and BIC are both Laplace approximations, and the Kass–Raftery Bayes-factor practice (filed there) rests on them. Against its siblings it is the fastest and crudest: expectation propagation shares the Gaussian shape but fits it inclusively (moment matching, often with better covariances — the standard comparison is Gaussian-process classification, where EP beats Laplace in the Rasmussen–Williams treatment filed with the Gaussian-processes family), and MCMC gives the truth for more time. Its downstream career is as the *starter*: Laplace approximations initialize variational optimizers, provide Gaussian proposals for MCMC, and give cheap post-hoc Bayesian uncertainty on a trained neural network — the evidence-framework line of MacKay (1992), carried forward in the bayesian-deep-learning branch as the "Laplace approximation of network weights."
+
+## Further reading
+
+Laplace's own analytical machinery — the 1812 *Théorie analytique des probabilités* — heads `_literature/`; the accurate-approximations program is Tierney and Kadane (1986); and the latent-Gaussian renaissance is INLA (Rue, Martino and Chopin 2009). MacKay's evidence-framework papers — "Bayesian Interpolation" and "A Practical Bayesian Framework for Backpropagation Networks" (1992) — are the neural-network Laplace method's defining works, and are filed with the map-estimation-and-priors and bayesian-deep-learning libraries respectively; the BIC endpoint of the evidence formula, and Kass and Raftery's Bayes-factor practice, are filed with the marginal-likelihood node's library.

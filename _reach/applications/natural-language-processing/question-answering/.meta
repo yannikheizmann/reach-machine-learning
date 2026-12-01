@@ -1,0 +1,52 @@
+---
+id: question-answering
+---
+# Question Answering
+
+## What it is
+
+Question answering (QA) is building systems that answer questions in natural language: "who wrote The Master and Margarita?", "what is the capital of Australia?", "which drug interacts with warfarin?". The field split early into two settings with different mathematics. **Extractive QA** assumes the answer is written *somewhere in a provided passage* and asks the model to point at it — the SQuAD setting, the task that defined neural reading comprehension. **Open-domain QA** drops the passage: answer from the whole world's text, which forces a two-stage *retrieve-then-read* pipeline — a search step that finds candidate passages and a reader that extracts or generates the answer from them — the direct ancestor of retrieval-augmented generation. Generative QA, the modern form, drops extraction too and writes the answer free-form.
+
+## The idea
+
+The extractive formulation was the masterstroke of dataset design. Early QA benchmarks (TREC's tracks in the late 1990s) scored vague answer snippets against manual patterns; SQuAD (2016) crowdsourced questions on Wikipedia paragraphs *such that the answer is a span of the paragraph*, which made the task machine-learnable, human-verifiable, and automatically gradeable at once — and it detonated: the leaderboard's systems went from statistical baselines to superhuman-level F1 in three years, the human crowdworkers' own agreement ceiling became the finish line, and the saturation was so complete that the leaderboard was eventually retired for its purpose. The immediate formalization: a model reads the question and passage jointly and predicts *two positions* — where the answer starts and where it ends. That "span prediction via start/end logits" is one of the cleanest objective designs in the deep-learning literature, and it is the exact objective BERT was famously demonstrated with.
+
+The unanswerable question — what happens when no span is correct — was SQuAD 2.0's honest addition: models that could only ever point at something scored high by bluffing, so a no-answer option was added and calibrated confidence became part of the task. Open-domain QA, meanwhile, grew from the observation that pointing into a given passage assumes someone handed you the right passage; DrQA's "reading Wikipedia to answer questions" made retrieval explicit — TF-IDF search over Wikipedia to find candidate paragraphs, then span extraction — and Dense Passage Retrieval (DPR, filed with the information-retrieval node) replaced the TF-IDF half with learned embeddings, completing the bi-encoder-plus-reader design that retrieval-augmented generation industrialized (the declared edge records the lineage). The Natural Questions dataset added the honest field version: real Google queries, annotated with answers *and* the Wikipedia pages where annotators found them — far messier, far more indicative of deployed difficulty than any crowdsourced benchmark.
+
+## Formally
+
+**Extractive span prediction.** Given a question $q$ and passage $x = x_{1:T}$ (tokenized jointly, in BERT-style: $[\mathrm{CLS}]\ q\ [\mathrm{SEP}]\ x$), a fine-tuned encoder emits per-token states $h_1, \dots, h_T$ for the passage positions. Two linear heads produce start and end logits, turned into distributions over positions:
+
+$$
+p_t^{\mathrm{start}} \;=\; \frac{\exp\!\big( w_{\mathrm{start}}^{\!\top} h_t \big)}{\sum_{t'} \exp\!\big( w_{\mathrm{start}}^{\!\top} h_{t'} \big)},
+\qquad
+p_t^{\mathrm{end}} \;=\; \frac{\exp\!\big( w_{\mathrm{end}}^{\!\top} h_t \big)}{\sum_{t'} \exp\!\big( w_{\mathrm{end}}^{\!\top} h_{t'} \big)},
+$$
+
+and training is cross-entropy on the gold start and end positions (two independent classifications — the model learns joint coherence from the data). Prediction picks
+
+$$
+(s^*, e^*) \;=\; \arg\max_{s \le e \le s + L_{\max}}\; p_s^{\mathrm{start}}\, p_e^{\mathrm{end}},
+$$
+
+the highest-scoring *valid* span under a maximum length — the constraint decoding that forbids start > end. Scoring an answer span against gold is soft token overlap (per-question $F_1$ on the span's tokens after normalization: exact match is the strict twin metric).
+
+**Unanswerable questions (SQuAD 2.0).** Add a no-answer score per question, $z_{\mathrm{null}} = w_{\mathrm{null}}^{\!\top} h_{[\mathrm{CLS}]}$, and answer only if the best span's total score exceeds it:
+
+$$
+\text{answer} \;=\; \begin{cases} (s^*, e^*) & \text{if } \log p_{s^*}^{\mathrm{start}} + \log p_{e^*}^{\mathrm{end}} + c > \log p_{\mathrm{null}} \\ \text{no answer} & \text{otherwise,} \end{cases}
+$$
+
+with threshold $c$ calibrated on development data — turning confidence calibration (the trustworthy-ml family's subject) into a task requirement: a model that always points is penalized exactly as much as one that never does.
+
+**Open-domain: retrieve then read.** Let the corpus be documents $d_1, \dots, d_N$. The retriever scores a query–document pair, $\mathrm{sim}(q, d) = E_q(q)^{\!\top} E_d(d)$ with dual encoders (the information-retrieval node owns this mathematics, including DPR's contrastive training with hard negatives); the reader runs span prediction over the top-$k$ retrieved passages; answers across passages are aggregated (by summed span scores). The end-to-end objective that couples retrieval to reading — selected passages affect the reader's loss — is exactly the RAG pattern, whose home is the foundation-models family (declared edge). **Generative QA** replaces the pointing head with a decoder: $p_\theta(a \mid q, \text{context})$ — same conditional-generation machinery as the machine-translation node, with the passage as "source" — and evaluation necessarily moves from exact-match overlap toward the metric-validity problems of open-ended generation.
+
+**Evaluation history, honestly.** SQuAD 1.1's trajectory: logistic-regression baselines at roughly 50 $F_1$ (2016), encoder-based systems past 80 by 2018, and BERT-based models above the human crowd $F_1$ within weeks of its release — saturation so fast that SQuAD 2.0 (unanswerable) was created to restore headroom, and by 2020 it too was effectively saturated, with remaining errors concentrated in multi-sentence reasoning and confidence calibration rather than reading. Natural Questions never saturated — real user questions are adversarially mundane (typos, ambiguity, no single gold answer) — and is the field's standing reminder that benchmark difficulty tracks question *provenance*, not just question form. Contamination — benchmark text inside pretrained corpora — is the foundation-models evaluation branch's problem, and QA datasets (being Wikipedia-derived) were among the first where it was measured.
+
+## In context
+
+QA is the family's consumer of nearly everything: retrieval (the sibling nodes on embeddings and search), span-level sequence understanding (sequence labeling's machinery, one abstraction up), conditional generation (MT's machinery), and — through the retrieve-then-read pipeline — the direct ancestor of RAG, whose knowledge-grounding story is the foundation-models branch's. What it competes with and feeds: entity-centric QA shades into knowledge-graph lookup (the information-extraction node's output), and multi-hop QA (answers requiring chaining passages) became the bridge task between retrieval and explicit reasoning. Its dataset lineage — MCTest → SQuAD → Natural Questions → TriviaQA (filed below) — is also the field's evaluation-methodology history: every design decision in modern LLM benchmarks (crowdsourced, span-verified, contamination-audited) was prototyped here.
+
+## Further reading
+
+The defining works live in `_literature/`: SQuAD and SQuAD 2.0, DrQA's open-domain pipeline, Natural Questions, and TriviaQA. Dense retrieval's defining paper (DPR) is filed with the information-retrieval node, and RAG with the foundation-models family.

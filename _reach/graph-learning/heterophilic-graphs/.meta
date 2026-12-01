@@ -1,0 +1,264 @@
+---
+id: heterophilic-graphs
+---
+# Heterophilic Graphs
+
+## What it is
+
+Graph neural networks earn their reputation on one empirical
+regularity: **homophily** — connected vertices tend to be alike, so
+averaging a vertex's neighbors is a step toward its label. This node
+is about the graphs where that regularity fails. A **heterophilic**
+(or *disassortative*) graph is one whose edges preferentially join
+vertices of *different* classes: fraudsters transact with honest
+merchants and accomplices, not with other fraudsters; proteins
+interact with functionally different proteins; a university's student
+page links to faculty and course pages, not to other students. On
+such graphs the homophily machinery misfires in a precise, analyzable
+way — neighbor-averaging *erases* the signal instead of amplifying
+it — and a whole research line exists to measure the effect, to
+explain it as a filtering problem, and to fix it. It comes with an
+uncomfortable benchmark finding that every practitioner should know:
+on several classic heterophilic datasets, a plain multilayer
+perceptron that ignores the graph entirely beats the standard GNNs.
+The graph is not always your friend.
+
+## The idea
+
+The premise deserves suspicion because it snuck in unlabeled. "Your
+neighbors are like you" is a *sociological* observation about
+friendship networks — birds of a feather — not a property of graphs,
+and it is easy to find graphs wired the other way: predator–prey and
+parasite–host networks connect what differs; dating networks are
+bipartite-ish by design; goods–co-purchase edges cross categories;
+web pages cite their *disputants*; countries trade mostly with
+economies unlike their own. The classic benchmarks were simply
+selected — citation networks, co-authorship — from the homophilic end
+of the spectrum, so a decade of GNN progress was calibrated on
+friendly data. Heterophilic benchmarks entered the mainstream with
+the WebKB university page graphs, the Wikipedia animal pages
+(chameleon, squirrel), and the actor co-occurrence graph, and with
+them a measurable property: the **edge homophily** $h$ — the fraction
+of edges joining same-class endpoints — drops from the $\approx
+0.6$–$0.8$ of citation graphs to $\approx 0.2$ or below.
+
+**Why GCN fails: the smoothing view.** GCN's layer is a fixed
+low-pass filter (the `gcn` node derives this): every application
+replaces each vertex's features by a weighted average over its
+neighborhood, which keeps the components of a signal on which nearby
+vertices *agree* and damps the components on which they *differ*.
+Under homophily that is feature extraction — the label is the
+smoothest thing around. Under heterophily it is feature *deletion*:
+the label is precisely the component on which neighbors disagree, so
+propagation averages it toward the wrong class, and every added
+layer compounds the damage — the same over-smoothing mechanism as at
+`over-smoothing`, here reached with two layers because the signal
+lives in the damped band from the start.
+
+**The fixes.** The design space falls into recognizable families,
+all of which share one insight: *do not average blindly over
+1-hop neighbors*.
+
+- **Higher-hop mixing.** Even on heterophilic graphs, *second*
+  neighbors are often same-class — the friend of your friend is like
+  you even when your friend is not. So mix powers of the adjacency:
+  MixHop (filed under the spatial convolutional family) explicitly
+  combines $A$, $A^2$, $A^3$ in one layer; H2GCN below makes the
+  2-hop neighborhood a first-class citizen.
+- **Ego-net separation.** Keep the vertex's own representation
+  *concatenated*, never averaged, with its neighborhood aggregate —
+  so smoothing cannot overwrite the vertex with its (wrong-class)
+  neighbors. This is the first of H2GCN's design principles and the
+  ancestor of every "ego plus neighbors" design since.
+- **Non-local neighborhoods.** Geom-GCN replaces the 1-hop
+  neighborhood with geometric relations: embed the graph in a latent
+  space, group neighbors by their structural relationship to the
+  vertex, aggregate per group.
+- **Signed and adaptive aggregation.** Let aggregation weights be
+  *negative*: GPRGNN (filed under the spectral-filter lineage) learns
+  the coefficients of a polynomial of the propagation operator and
+  nothing forbids them to be negative — a learned high-pass
+  component. FAGCN goes all the way to per-edge signed attention,
+  adding a neighbor's low-passed signal or subtracting a high-passed
+  one as the edge warrants.
+- **Decoupling structure from features.** LINKX splits the pipeline:
+  one module embeds the adjacency structure (with identity features),
+  an independent MLP embeds the features, and a late fusion joins
+  them — so noisy heterophilous edges cannot corrupt the feature
+  channel. This is the "graph as regularizer, not as information"
+  stance.
+- **Structure as explicit features.** Eigen-GNN feeds the graph's
+  eigenspace to the model as features — giving even a structure-blind
+  model the structural information that smoothing was supposed to
+  extract implicitly.
+
+**The honest benchmark note.** Zhu and colleagues' H2GCN study
+(*Beyond Homophily in Graph Neural Networks*, the paper that named
+and systematized the field) reports the finding that stings: on
+several of these benchmarks the plain MLP baseline outruns GCN and
+GAT — a model with no notion of the graph outperforming the models
+built around it, because the graph's local structure is *worse than
+useless* for the task. Lim and colleagues' large-scale non-homophilous
+benchmarks (genius, pokec, arXiv year prediction) found tuned simple
+methods competitive there too, and Platonov and colleagues' critical
+re-examination went further: the classic Squirrel and Chameleon
+datasets contain many duplicate nodes (train–test leakage), and once
+properly tuned, standard GNNs and simple models almost always match
+or beat the wave of heterophilic-specific architectures — hence their
+larger, cleaner benchmarks (roman-empire, amazon-ratings,
+minesweeper, tolokers, questions). The methodological lesson
+generalizes past heterophily: report the MLP; tune the baselines;
+distrust small saturated datasets.
+
+## Formally
+
+**Setup.** Graph $g = (v, E)$ with adjacency $A$, degrees
+$\Delta = \mathrm{diag}(d_1, \ldots, d_{|v|})$ (degrees take $\Delta$
+because $D$ is reserved for the dataset), symmetric normalized
+operator $S = \Delta^{-1/2} A\, \Delta^{-1/2}$, labels $y_u \in \{1,
+\ldots, C\}$, class frequencies $p_k = \frac{1}{|v|} |\{u : y_u =
+k\}|$.
+
+**Measuring homophily.** The **edge homophily** (as at
+`node-classification`) is
+$$
+h_{\mathrm{edge}} \;=\; \frac{1}{|E|} \sum_{(u,w) \in E}
+\mathbb{1}[y_u = y_w].
+$$
+Raw $h_{\mathrm{edge}}$ is confounded by class imbalance: with one
+dominant class, *random* edges already join same-class pairs with
+probability $\sum_k p_k^2$. The corrected line of measures subtracts
+this null. H2GCN's **class homophily** and the later **adjusted
+homophily** (Platonov et al., ICLR 2024) both take the form
+$$
+h_{\mathrm{adj}} \;=\; \frac{h_{\mathrm{edge}} - \sum_k p_k^2}{1 -
+\sum_k p_k^2},
+$$
+which is $0$ for a graph no more homophilic than chance and turns
+*negative* for graphs that are genuinely disassortative. Adjusted
+homophily's companion, **label informativeness**, asks the question
+that actually matters for learning: how much does a random neighbor's
+label tell me about the vertex's own label? Formally, for a uniformly
+random edge $(u, w)$,
+$$
+\mathrm{Li} \;=\; H(y_u) \;-\; H(y_u \mid y_w),
+$$
+with $H$ the entropy — a mutual-information-style quantity that can
+stay high even when $h_{\mathrm{adj}}$ is $0$ (a graph can be
+"unbiased" yet highly informative, e.g. strongly bipartite classes),
+and can be low even when $h_{\mathrm{edge}}$ looks respectable. The
+measurement line is continued by works that refine the metric
+itself: Luan and colleagues' NeurIPS study argues that graph-label
+consistency alone misjudges heterophily and defines homophily
+measures from the *post-aggregation* similarity of nodes — and by
+higher-order variants (the edge-homophily of the 2-hop graph), which
+record the fact the fixes exploit: many graphs with low $h$ are
+homophilic at the second hop.
+
+**The failure, spectrally.** Write the SVD-like decomposition $S = U
+\Lambda U^\top$ with orthonormal eigenvectors $u_1, \ldots, u_{|v|}$
+and eigenvalues $|\lambda_i| \le 1$; any signal $x = \sum_i c_i u_i$
+propagated $k$ rounds becomes $S^k x = \sum_i \lambda_i^k c_i u_i$.
+The graph-Fourier reading: $S^k$ is a **low-pass filter** —
+components with $\lambda_i$ near $1$ (smooth, agreement-heavy) pass,
+components with $\lambda_i \le 0$ (alternating, disagreement-heavy)
+are damped, and damped *exponentially* in $k$. GCN stacks $k$
+renormalized filters of this type (with self-loops shifting the
+spectrum but not the conclusion), so its representations retain of
+the label signal only its smooth part. Homophily says the label *is*
+the smooth part; heterophily ($h_{\mathrm{adj}} \ll 0$ or Li high on
+non-smooth components) says the label lives exactly where the filter
+attenuates. The mean over a 1-hop neighborhood makes the same point
+without spectra: if neighbors are mostly of the *other* classes, the
+neighborhood mean is an estimate of the wrong class — and a GNN
+layer's output is, up to the learned transform, that neighborhood
+mean.
+
+**H2GCN: the designs as equations.** The Heterophily-GCN of Zhu et
+al. (filed in the family library as zhu-2021-heterophily) distills
+the recipe into three named designs, each an ablatable ingredient.
+Starting from $h_u^{(0)} = x_u$, each round concatenates the ego with
+two neighborhood means:
+$$
+h_v^{(k+1)} \;=\; \mathrm{CONCAT}\Big( h_v^{(k)},\;\; \frac{1}{|\mathcal{N}(v)|}
+\sum_{u \in \mathcal{N}(v)} h_u^{(k)},\;\;
+\frac{1}{|\mathcal{N}_2(v)|} \sum_{u \in \mathcal{N}_2(v)}
+h_u^{(k)} \Big),
+$$
+with $\mathcal{N}_2(v)$ the 2-hop neighborhood. The concatenation —
+not averaging — is **design 1 (ego-net separation)**: the ego's own
+features survive any number of rounds untouched, so no amount of
+propagation can drown the vertex in its neighbors. The two
+neighborhood means — 1-hop *and* 2-hop — are **design 2
+(higher-order neighborhoods)**, banking on $h^{(2)} > h$:
+second neighbors are same-class more often than first ones.
+**Design 3 (intermediate representation combination)** keeps the
+round-by-round embeddings and combines them at readout rather than
+letting the last round speak alone — a multi-scale, skip-connection
+pattern. In the base variants no learned matrix or nonlinearity
+sits between rounds at all; a final linear layer plus softmax reads
+the concatenated representation, trained with the usual
+cross-entropy on the labeled vertices. The three designs are worth
+memorizing because they reappear, in variants, across the whole
+later literature.
+
+**The signed/adaptive line.** GPRGNN (filed at the spectral lineage,
+chien-2021-gprgnn) propagates and then combines scales with *learned,
+unconstrained* weights:
+$$
+\hat{Y} \;=\; \mathrm{softmax}\Big( \sum_{k=0}^{K} \gamma_k\, S^k X
+\, W \Big), \qquad \gamma_k \in \mathbb{R} \text{ free},
+$$
+so a negative $\gamma_k$ turns the smoothing operator into a
+high-pass one and the model learns its own position on the
+low-pass/high-pass dial — which on heterophilic graphs lands,
+empirically, on the high-pass side. FAGCN (Bo et al., AAAI 2021)
+makes the sign edge-local: an attention head decides, per edge,
+whether to add a neighbor's smoothed signal or subtract it
+(cast as combining a low-passed and a high-passed copy of the
+representations), which is as far as "signed aggregation" goes before
+one is simply learning a full graph filter — the spectral-filter
+revival under which heterophily becomes one regime of a general
+learned-filter story.
+
+## In context
+
+The declared relations place the node. It **limits** GCN: the layer
+at `gcn` is a fixed low-pass filter, and this node marks the input
+regime where that filter destroys the task-relevant signal — the
+limits edge is the spectral statement of "when not to use it." It
+**reuses** Node Classification: the benchmark suite and low-label-rate
+protocols are that task's, and the homophily assumption is the one
+its node already flags (the label-propagation baseline fails the same
+way, for the same reason). It **reuses** Over-Smoothing: the
+frequency-domain failure analysis *is* the over-smoothing theory,
+applied to where the label lives rather than to depth; the two nodes
+are the same mathematics pointed at different symptoms. What it is
+*not*: heterophily is orthogonal to heterogeneity (the sibling
+branch's typed graphs) — types say what the edges are, homophily
+says what the labels do along them, and a graph can be either, both,
+or neither. What builds on the node: the benchmark culture that now
+reports homophily and label informativeness alongside accuracy, the
+learned-filter architectures that treat heterophily as one band of a
+general spectral response, and the recurring empirical question —
+asked again with graph transformers and with foundation-model-style
+feature encoders — of when the graph helps at all.
+
+## Further reading
+
+The node's own library holds Geom-GCN (pei-2020-geomgcn), which
+introduced the classic heterophilic benchmarks and the
+geometric-neighborhood fix; LINKX (lim-2021-linkx), the large-scale
+non-homophilous benchmarks with the decoupled design; FAGCN
+(bo-2021-fagcn), the frequency-adaptive fix; Eigen-GNN
+(zhang-2021-eigen), structure-as-features; the critical
+re-examination with the adjusted-homophily and label-informativeness
+measures and the newer benchmarks (platonov-2024-critical); and
+Luan and colleagues' study refining the homophily measures
+themselves (luan-2022-heterophily). The systematizing H2GCN paper
+(zhu-2021-heterophily) is filed in the graph-learning family
+library; GPRGNN (chien-2021-gprgnn) under the spectral lineage,
+MixHop (abu-el-haija-2019-mixhop) under the spatial family, GCNII
+(chen-2020-gcnii) under `gcn`, and the sociological origin of the
+term (McPherson, Smith-Lovin and Cook, mcpherson-2001-birds) at
+Node Classification.

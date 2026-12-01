@@ -1,0 +1,69 @@
+---
+id: prompt-decomposition
+---
+# Least-to-Most and Decomposition
+
+## What it is
+
+A family of prompting techniques that stop asking the model to solve a hard problem in one shot and instead **make the model decompose the problem first**: list the easier subproblems, solve them one at a time, and carry each answer forward as a condition for the next. *Least-to-most prompting* (Zhou and colleagues, 2023) does this with two chained prompts — decompose, then solve sequentially, each solved subproblem appended to the context of the next. *Decomposed prompting* (Khot and colleagues, 2023) generalizes it: each subproblem is routed to its own subtask handler (a dedicated prompt, or even a different tool), making the decomposition a call structure rather than a linear list. The motive is a real limitation of plain chain-of-thought: CoT imitates the reasoning style of the exemplars, so it degrades on problems *harder* than anything the prompt shows. Decomposition targets exactly that gap — easy-to-hard generalization.
+
+## The idea
+
+Humans can solve problems harder than any they have seen before, because they can break them into familiar pieces. Standard few-shot learning cannot: its implicit assumption is that test problems resemble the examples. Chain-of-thought prompting relaxes this a little (the *style* transfers) but the demonstrations still cap the difficulty: show 2-step examples and a 10-step problem is out of reach. Least-to-most prompting attacks the cap directly:
+
+- **Decompose:** "To solve {the problem}, we need to first solve:" — the model emits an ordered list of subproblems, each simpler than the last's inputs require.
+- **Solve sequentially:** the model answers subproblem 1; then subproblem 2 is asked *together with subproblem 1's answer already in the context*; and so on, each solution becoming a given for the next, until the original question is answered last.
+
+The name comes from educational psychology ("least-to-most prompting" is a teaching technique where help is increased gradually). Its headline result is symbolic-compositional: on SCAN, a dataset of instruction-mapping puzzles, plain prompting fails outright on the hardest split while least-to-most prompting with only *easy* exemplars solves it essentially perfectly — including splits whose compositional depth never appears in the demonstrations. That is the point: **the exemplars demonstrate the decomposition skill, not the task's solution length.**
+
+*Decomposed prompting* (Khot et al.) observes that subproblems often need different treatment: a multi-hop question might need one handler for looking up facts and another for comparing them. It makes each subproblem type a **module** — a prompt with its own few-shot examples and its own recursion (a module may itself decompose) — so the top-level model becomes an orchestrator of specialized sub-prompt calls. *Self-ask* (Press and colleagues, 2023) is the minimal version of the same idea for multi-hop questions: the model is prompted to explicitly ask itself the follow-up questions ("Are there more people in France or Spain? What is the population of France?") and answer them before concluding — which Press et al. used both to measure the **compositionality gap** (the gap between what models can answer in one hop versus composition of two hops: models often *know* both facts yet fail their combination) and to narrow it. With retrieval or tools attached to the follow-up questions, self-ask is a prompting technique one step away from the agentic loop of the *Agents and Tool Use* branch.
+
+## Formally
+
+Let $x$ be a problem and $f_\theta$ a language model used as a few-shot executor: each use is a call $f_\theta(\text{prompt} \cdot \text{query})$ returning generated text. **Least-to-most prompting** (Zhou et al.) is the two-phase procedure:
+
+**Phase 1 (decompose).** With exemplars showing how to split problems, generate an ordered list of subproblems:
+
+$$
+(q_1, \ldots, q_L) \;=\; f_\theta\big(E_\mathrm{dec} \cdot x\big),
+$$
+
+where $E_\mathrm{dec}$ is the decomposition prompt and the construction guarantees $q_L = x$ (the last "subproblem" is the original question). The subproblems are *ordered by dependency*: solving $q_j$ presupposes the answers to $q_1, \ldots, q_{j-1}$.
+
+**Phase 2 (sequential solve).** Maintain a growing context of solved subproblems. For $j = 1, \ldots, L$:
+
+$$
+a_j \;=\; f_\theta\big(E_\mathrm{solve} \cdot (q_1, a_1) \cdot (q_2, a_2) \cdots (q_{j-1}, a_{j-1}) \cdot q_j\big),
+$$
+
+so each subproblem is answered with all earlier answers *in the context as established facts*, and the final answer to the original problem is $a_L$. The procedure's claim to easy-to-hard generalization is structural: the demonstrations need only show decompositions up to depth $d$ and solutions of *easy* subproblems, while the solveable problem depth is unbounded, because depth $L$ is decided per problem by the model itself and the sequential loop applies the same small skill $L$ times. Formally, if $\mathcal{D}_d$ is the set of problems the demonstrations cover to depth $d$, least-to-most targets problems in $\mathcal{D}_{>d}$: the only transferred machinery is the decomposition operator and the one-step solver.
+
+**Decomposed prompting** (Khot et al.) replaces the linear context with a recursive call structure. Fix a set of subtask handlers $\{h_u\}_{u \in \mathcal{U}}$, each a few-shot prompt specialized to subtask type $u$ (e.g. a fact-lookup handler, a comparison handler). Decomposition produces not a list but a labeled dependency structure: the top-level call generates
+
+$$
+\big((q_1, u_1), \ldots, (q_L, u_L)\big) = f_\theta\big(E_\mathrm{dec} \cdot x\big),
+$$
+
+and execution dispatches $a_j = h_{u_j}(q_j \mid \text{dependencies } a_{i<j})$, where each handler may itself recursively decompose. This is a tree of LLM calls, and the formal gain is a **division-of-labor property**: each handler's few-shot examples describe *only its subtask*, so the demonstration length no longer scales with the composed task's complexity, and handlers can be swapped, tested, and improved independently.
+
+**Self-ask and the compositionality gap** (Press et al.). For a two-hop question $x$ whose answer requires facts $F_1, F_2$ composed by an operator $\circ$ (e.g. compare two populations), decompose-and-solve is instantiated as the *explicit* self-question format: the model generates
+
+$$
+x \;\to\; \text{"Follow up: } q_1 \text{? Intermediate answer: } a_1 \text{. Follow up: } q_2 \text{? Intermediate answer: } a_2 \text{. So the final answer is: } f_\theta(a_1 \circ a_2),
+$$
+
+with the hops produced left to right, each conditioned on the previous. The paper's diagnostic measures, over a corpus of compositional questions,
+
+$$
+\text{gap} \;=\; \Pr\big[\text{model answers both single hops correctly}\big] \;-\; \Pr\big[\text{model answers the composed question correctly}\big],
+$$
+
+and finds the gap stubbornly nonzero across model scale — models *memorize* more facts as they grow but do not proportionally improve at *composing* them — while self-ask prompting (optionally with a search engine answering the follow-ups) closes a substantial part of it, empirically separating "knowing the parts" from "composing the whole."
+
+## In context
+
+This node is *Prompting*'s structural pole: where *Chain-of-Thought* lets reasoning emerge inside one generated sequence and *Self-Consistency* votes over such sequences, decomposition makes the problem's **structure** explicit in the prompt and the control flow explicit across calls. Its downstream reach is larger than the prompting family: the handler-dispatch of decomposed prompting and the self-ask-plus-retrieval loop are direct ancestors of the tool-calling, plan-then-execute patterns of the *Agents and Tool Use* branch (a declared `informs` edge), and the compositional-gap finding is a standing benchmark consideration for the *Evaluating LLMs* branch. The easy-to-hard generalization claim is the prompting-side echo of the curriculum-learning idea in the learning-paradigms family. Compared with fine-tuning on hard examples, decomposition buys generalization *without weights changing*, at the price of more LLM calls and the risk that a wrong early subanswer contaminates every later step — the error-propagation failure mode the sequential design makes structural.
+
+## Further reading
+
+The defining works live in `_literature/` here: least-to-most prompting (Zhou and colleagues), decomposed prompting (Khot and colleagues), and the compositionality-gap/self-ask study (Press and colleagues). Chain-of-thought prompting's defining paper (wei-2022-cot) is filed at the foundation-models family level.

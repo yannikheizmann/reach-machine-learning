@@ -1,0 +1,56 @@
+---
+id: maximum-entropy
+---
+# The Maximum-Entropy Principle
+
+## What it is
+
+The maximum-entropy principle is a rule for choosing a probability distribution when you know only *some* things about the world: of all distributions consistent with what you know, pick the one with the highest entropy — the flattest, least-committed, most spread-out one. Proposed by E. T. Jaynes in 1957 as the founding move of "the inference half" of information theory, it converts the vague instruction "don't assume anything beyond your data" into a solvable optimization problem. The reason it matters enormously for machine learning is that the solution of that optimization problem is always an exponential-family distribution — and, run conditionally with features, it is *exactly* logistic regression and the log-linear models behind much of NLP: the maxent classifiers that powered a generation of text processing are this principle wearing engineering clothes. It is the formal bridge between information theory and model building.
+
+## The idea
+
+Suppose you must assign probabilities to outcomes about which you have partial knowledge. A die, say: you are told the average roll is 4.5, not 3.5 — what probabilities should you assign to the six faces? You could invent infinitely many distributions with that average: make five absurd, make four huge, wobble the rest. The maximum-entropy principle says: don't. Any wobbling encodes *extra* beliefs you were not given — a preference for four over five, say, that your evidence does not support. Entropy measures exactly how non-committal a distribution is (the Information Theory node defines it), so "believe everything you were told and nothing more" becomes "satisfy the constraints, maximize entropy." For the biased die the maxent answer is a smooth exponential tilt of the uniform distribution — structured precisely as much as the evidence demands, and not at all beyond it.
+
+Two features make this a principle rather than a convention. First, the physics pedigree: Jaynes showed that statistical mechanics — the Boltzmann distributions of gases — is maximum-entropy inference with the macroscopic quantities (energy) as constraints; thermodynamics becomes a special case of reasoning under incomplete information, and the same mathematics describes molecules and models. Second, the ML payoff: when the constraints are the *empirical averages of features* on your dataset, the maxent solution is a log-linear model whose weights are fit by maximum likelihood — a duality proven once and reused everywhere (Berger, Della Pietra & Della Pietra's 1996 NLP paper, filed with the conditional-random-fields node, is the canonical statement). "Be maximally uncertain given the feature statistics" and "fit the feature statistics with a log-linear model" turn out to be the same instruction.
+
+## Formally
+
+### The optimization problem
+
+Let $x$ range over a finite set of outcomes. A distribution $p$ must (i) be a distribution, and (ii) match $k$ known quantities — the expected values of feature functions $f_1, \dots, f_k$ are pinned to given values $a_1, \dots, a_k$:
+
+$$\sum_x p(x) = 1, \qquad \sum_x p(x)\, f_j(x) = a_j, \quad j = 1, \dots, k.$$
+
+The maximum-entropy distribution is the solution of
+
+$$\max_p \; H(p) = -\sum_x p(x) \ln p(x) \quad \text{subject to the constraints above.}$$
+
+### The Lagrangian derivation
+
+Introduce a multiplier for each constraint — $\lambda_0$ for normalization, $\lambda_j$ for feature $j$ — and set derivatives of the Lagrangian to zero:
+
+$$\mathcal{J}(p) = -\sum_x p(x)\ln p(x) + \lambda_0\Big(\sum_x p(x) - 1\Big) + \sum_{j=1}^k \lambda_j \Big(\sum_x p(x) f_j(x) - a_j\Big).$$
+
+For each outcome $x$, $\partial \mathcal{J} / \partial p(x) = -\big(\ln p(x) + 1\big) + \lambda_0 + \sum_j \lambda_j f_j(x) = 0$, which solves to
+
+$$p(x) = \frac{1}{Z(\lambda)} \exp\Big( \sum_{j=1}^k \lambda_j f_j(x) \Big), \qquad Z(\lambda) = \sum_x \exp\Big( \sum_{j=1}^k \lambda_j f_j(x) \Big).$$
+
+The conclusion is structural: **the maxent distribution is always an exponential-family distribution** — log-probability linear in the features, with the Lagrange multipliers as the natural parameters and $Z$ as the partition function. Because $H$ is strictly concave in $p$ and the constraints are linear, the solution exists, is unique, and is efficiently computable: a convex problem, with the multipliers found by maximizing the dual objective $\ln Z(\lambda) - \sum_j \lambda_j a_j$ — which is exactly the log-likelihood of the log-linear model. The $\lambda_j$ have a second reading, the physics one: they are generalized forces; when a constraint value $a_j$ is an average energy, $\lambda_j$ is (inverse temperature times) the force the environment exerts to hold that average (Jaynes, 1982, gives the general theory).
+
+Three sanity checks on the form. No constraints beyond normalization ($k=0$): uniform — maximum ignorance over a finite set. Constraint: known mean $\bar{x}$ on $[0,\infty)$: exponential distribution. Known mean and variance: Gaussian. The famous distributions are what maximum entropy builds from exactly their moment information — a point developed on the probabilistic-ML side in the node on distributions and the exponential family.
+
+### From distributions to models: logistic regression and log-linear models
+
+Now run the same math *conditionally* over labels. Let a labeled example be $(x, y)$ with label $y$ in a finite set; let $f_j(x, y)$ be feature functions — indicators such as "the current word is *bank* and $y$ is FINANCE". Constraining the model to match the *empirical* feature averages $\frac{1}{n}\sum_{i=1}^n f_j(x_i, y_i)$ of the dataset $D = \{(x_i, y_i)\}_{i=1}^n$ — and otherwise being maximally uncertain about $p(y \mid x)$ — yields, by the derivation above,
+
+$$p_\lambda(y \mid x) = \frac{1}{Z_\lambda(x)} \exp\Big( \sum_{j=1}^k \lambda_j f_j(x, y) \Big),$$
+
+a **log-linear (maximum-entropy) classifier**. For binary labels with a single real-valued feature this reduces term-for-term to **logistic regression**: the logistic sigmoid $\sigma(z) = 1/(1+e^{-z})$ is the two-outcome maxent distribution, and its weight vector is the vector of Lagrange multipliers — the two most important classification workhorses of pre-deep ML are the same object under two derivations. The duality with estimation: maximizing the conditional likelihood of $D$ over $\lambda$ and maximizing entropy subject to matching $D$'s feature expectations give the *same* model class and the *same* optimum — the "maximum entropy ⇔ maximum likelihood" equivalence (Csiszár, 1975, proves the geometric version: the maxent distribution is the I-projection of the uniform prior onto the constraint set). Extensions follow the same pattern: making the conditioning distribution itself a graph-structured model gives **conditional random fields** (the lafferty-2001-conditional line, filed in the probabilistic-ML family); iterating the principle at each step of sequence prediction gives maxent Markov models; and the "principle" generalizes to the Kullback–Leibler version — minimize divergence to a prior subject to constraints — which is the variational-inference objective in disguise.
+
+## In context
+
+This node sits inside Information Theory as the *inference* half of the family: entropy (defined in the parent node) is not only a measure but a criterion, and the exponential-family solutions it selects are the same objects the probabilistic-ML family parameterizes. The declared edges record the descent: maxent *informs* **logistic regression** (the binary case, with the multiplier/weight identity), the node on **distributions and the exponential family** (the structural result: maxent solutions are exactly exponential families, and the Gaussian/Poisson/exponential trio are maxent under their moment constraints), and **conditional random fields** (the sequence-modeling generalization, whose canonical NLP papers — Berger et al. 1996 and beyond — are filed there). The Jaynes program's probabilistic continuation — maximum entropy as the flat-prior limit of Bayesian reasoning, and its converse in prior choice — lives with the Bayesian-inference branch; the parent-family book by Cover & Thomas (filed with Information Theory) develops the Lagrangian calculus used above. Historically the principle descends from Gibbs and Boltzmann through Shannon's entropy to Jaynes (1957), whose two 1957 papers (filed with the exponential-family node) recast statistical mechanics as logic; Jaynes (1982) is his own mature statement, and Csiszár (1975) the geometry that made the equivalence theorems rigorous.
+
+## Further reading
+
+One line: Jaynes (1982) is the principle's canonical statement by its author, Csiszár (1975) the rigorous geometry of the maxent–ML equivalence, and the founding Jaynes (1957) papers plus the NLP line (Berger et al. 1996) are filed with their natural homes elsewhere in the project — the defining works live in `_literature/`.

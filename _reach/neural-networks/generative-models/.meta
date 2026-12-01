@@ -1,0 +1,29 @@
+---
+id: generative-models
+---
+# Generative Model Families
+
+## What it is
+
+Most of machine learning asks narrow questions of data: which class is this image, what label fits this email, what number comes next. **Generative models** attempt something far more ambitious: to learn the statistical process that *produced* the data in the first place — what images of dogs jointly look like, how the pixels of a face are correlated, which sequences of words are English — and then to run that process forward, manufacturing brand-new examples that could plausibly have come from the same source. This node is the map of the six great families of *deep* generative models: **autoregressive models**, **normalizing flows**, **energy-based models**, **variational autoencoders** (VAEs), **generative adversarial networks** (GANs), and **diffusion models**. Each of the six is explained in its own node beneath this one; what this node contributes is the shared question that makes them comparable — and the reason the field needed six answers where one might have been hoped.
+
+## The idea
+
+Why is modeling the data distribution $p(x)$ hard at all? Because $x$ is huge. A small RGB image is 3072 numbers, each with 256 possible values; the space of possible images contains $256^{3072}$ configurations — and the true distribution over that space is an arbitrary function on it. No lookup table can be filled, and no naive guess generalizes. Every family in this branch is therefore a *negotiation*: each finds a structural trick that makes $p(x)$ — or some proxy for it — expressible by a neural network and optimizable by a training loop, and each trick demands a price. The one shared question that organizes all six: **what does each family trade to model $p(x)$?**
+
+- **Autoregressive models** factor $p(x)$ exactly with the chain rule, one conditional per element. They buy *exact likelihood* and cheap, parallelizable training; the price is that sampling is strictly sequential — one element at a time.
+- **Normalizing flows** build $p(x)$ by pushing a simple distribution (a Gaussian) through a stack of *invertible* transformations, so both densities and samples can be computed exactly in one pass. The price is architectural: every layer must be invertible with a tractable Jacobian, which severely restricts what the network may compute.
+- **Energy-based models** learn only an unnormalized *energy* over inputs — the most permissive parameterization of all. The price is the intractable normalizing constant, which forces approximate training (contrastive methods, MCMC) and approximate sampling.
+- **Variational autoencoders** introduce latent variables and optimize a *tractable lower bound* on the likelihood. The price: the likelihood itself is never evaluated exactly, and the bound's averaging shows in blurry samples.
+- **Generative adversarial networks** abandon the likelihood entirely: a generator is trained against a discriminator that judges real versus fake. The price: no density estimate at all, adversarial (min–max) training that can be unstable, and a tendency to cover only part of the data distribution — bought in exchange for samples of striking sharpness.
+- **Diffusion models** define generation as gradual denoising: corrupt data with noise over many steps, then learn to undo each step. The price is a long, iterative sampling chain — bought in exchange for extremely stable likelihood-based training and, in the 2020s, the best sample quality in the field.
+
+Two facts make this map more than a catalog. First, the families are not sealed off from one another — they merge constantly. A masked autoregressive flow *is* an autoregressive model re-read as an invertible transform; diffusion models are mathematically close to (score-based) energy-based models; latent diffusion combines a VAE's encoder with a diffusion process; GAN-style discriminators serve as loss functions inside other families. Second, the families measure success differently: likelihood (autoregression, flows), a bound (VAEs), sample quality judged by a network (GANs), or denoising error (diffusion). A famous caution (Theis, van den Oord and Bethge, 2016) states that good likelihood, good samples, and efficient sampling do not come together — a model that excels at one may fail at another, so cross-family comparisons must be made carefully.
+
+## In context
+
+This group sits inside *Neural Networks* because in every one of the six families the deep network is the object doing the modeling — the density bearer, the denoiser, the generator, or the invertible transform. Statistically, all six descend from the maximum-likelihood principle and from unsupervised learning's core task, density estimation: they differ in whether (and how) the likelihood can actually be evaluated. The pre-deep ancestors of the whole branch — Boltzmann machines and deep belief networks — are preserved in the historic-architectures branch (declared structurally as a second home); the modern era opens in 2013–2014 with VAEs and GANs, is scaled by autoregression and flows in 2016, and turns over the field's center of gravity with diffusion in 2020. Today diffusion dominates image and audio synthesis while the autoregressive family dominates text — the chain rule, learned at industrial scale, is precisely what makes a large language model generate. The six children of this node exist to be compared; read any one of them with the trade table above in mind.
+
+## Further reading
+
+The defining works live in `_literature/`: the comparative review of exactly these families by Bond-Taylor et al. (2022), the broad classical-to-deep survey of Harshvardhan et al. (2020), and the evaluation study of Theis, van den Oord and Bethge (2016) on why generative models are so hard to compare. Each family's own defining papers are filed in that family node's `_literature/` folder.

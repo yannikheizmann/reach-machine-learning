@@ -1,0 +1,163 @@
+---
+id: return-conditioned-policies
+---
+# Return-Conditioned Policies
+
+## What it is
+
+Return-conditioned policies are the offline-RL family that refuses to
+play the value-function game at all. Instead of bootstrapping
+Q-functions, taking maxima over actions, or penalizing
+out-of-distribution estimates, they learn a single conditional
+model — the probability of an action given the state **and a desired
+return**, $\pi(a \mid s, R_{\text{target}})$ — by ordinary supervised
+learning on the fixed dataset, and act by plugging in a high target
+return. The idea crystallized in 2019 as upside-down RL (Schmidhuber;
+Srivastava et al.) and reward-conditioned policies (Kumar, Peng and
+Levine), and it powers the Decision Transformer, this branch's most
+famous child. The wager: most of what makes offline RL hard —
+extrapolation error, pessimism penalties, distribution constraints —
+exists only because algorithms *query values of actions the data
+never chose*; condition on returns instead, and no such query ever
+needs to be made.
+
+## The idea
+
+**The relabeling insight.** Take a mediocre trajectory from the
+dataset that earned a total return of, say, 3. Read differently, it
+is not a failure — it is a *flawless expert demonstration of the task
+"earn return 3"*. Every trajectory in the data, however bad, is
+labeled by the return it actually achieved, and is therefore perfect
+supervision for the conditional distribution "actions that lead to
+this return". This is **hindsight relabeling**: the realized return of
+each sample becomes its training label. Now train $\pi(a \mid s, R)$
+on the relabeled data — one supervised regression, exactly like an
+ordinary conditional model. At deployment, ask for more than the data
+achieved on average: condition on a high return, and the model, having
+generalized across labels, produces actions resembling the ways the
+data *did* earn high returns.
+
+**Why conditioning sidesteps bootstrapping.** Nothing in this loop
+ever evaluates a value. There is no Q-function to overestimate, no
+$\max_a$ hunting for the most optimistic network output, no
+bootstrapped targets through which errors compound — the entire
+extrapolation-error mechanism is structurally absent, not repaired.
+The error budget reverts to that of supervised learning: estimation
+error of a conditional density on the data's support, where more data
+means less error, monotonically. This is the same trade the
+goal-conditioned branch makes (returns are just scalar goals, and the
+relabeling trick is HER's, applied to a number instead of a goal
+state — the declared edge records the lineage). Schmidhuber's
+formulation is the sharpest statement: don't *predict* rewards —
+*map them to actions*; turn RL's prediction problem around
+("upside-down") into command-following.
+
+**The catch, known since the beginning.** Conditioning can only
+interpolate what the data *shows*. If no trajectory in the dataset
+ever reached return 10, conditioning on 10 asks the model to
+extrapolate in the *label* space, where the same neural-network
+optimism reappears with no value function to blame. More subtly, the
+method cannot *stitch*: if one data trajectory navigates the left
+corridor well and another the right corridor, the best policy might
+need the left corridor's first half and the right corridor's second
+half — dynamic programming composes these fragments automatically,
+but a return-conditioned model only ever imitates *whole observed
+trajectories* (condition on a high return and it reproduces whichever
+observed trajectory earned that high return; the fragments' union is
+never assembled). Brandfonbrener, Bietti, Buckman, Laroche and Bruna
+(2022) made the boundary precise: return-conditioned supervised
+learning recovers the optimal policy only under assumptions stronger
+than dynamic programming needs — roughly, that the dataset itself
+exhibits, at every visited state, near-optimal continuations for the
+returns one conditions on. Where those assumptions hold (dense data
+around good behavior), the family is simple, stable, and shockingly
+effective; where they fail (sparse, narrow, or suboptimal data), the
+conservative branch wins.
+
+## Formally
+
+Notation as in the sibling nodes (stated departure: $a$ is an
+action). Let the dataset hold trajectories $\tau = (s_0, a_0, r_0,
+s_1, \ldots, s_T)$ of length $T$ drawn i.i.d. from the behavior
+distribution $p_{\pi_\beta}$; the return of a full trajectory is
+$R(\tau) = \sum_{t=0}^{T-1}\gamma^t r_t$ (undiscounted, $\gamma=1$, in
+most of this literature), and the **return-to-go** from step $t$ is
+the realized future return
+$\hat R_t(\tau) = \sum_{h=t}^{T-1}\gamma^{h-t} r_h$ — the amount of
+reward still earned *after* time $t$ on that trajectory.
+
+**The training objective.** Learn a conditional policy
+$\pi_\theta(a \mid s, R)$ by maximum likelihood with hindsight
+labels — each step's conditioning target is its *own realized*
+return-to-go:
+
+$$\mathcal{L}(\theta) \;=\; -\,\mathbb{E}_{\tau\sim\mathcal{D}}\left[\sum_{t=0}^{T-1}\log \pi_\theta\big(a_t \,\big|\, s_t,\ \hat R_t\big)\right].$$
+
+This is a single supervised problem: predict the action from the
+state and the achieved return-to-go. There is no Bellman equation, no
+bootstrap, no maximization over $\mathcal{A}$ anywhere in the
+objective — compare the CQL and IQL losses, each of which contains a
+mechanism for the value of *unseen* actions; here the only actions
+that appear are the dataset's own. Kumar, Peng and Levine (2019)
+derived the same estimator as a principled policy-search method (the
+conditioned policy plus target selection can be read as marginalizing
+the trajectory distribution over achieved returns), and Srivastava et
+al. (2019) as command-following with horizon-augmented labels.
+
+**Decoding.** Acting is a loop over conditioning values, not an
+optimization:
+
+$$a_t \;\sim\; \pi_\theta\big(\cdot \,\big|\, s_t,\ \hat R^{\mathrm{cmd}}_t\big), \qquad \hat R^{\mathrm{cmd}}_{t+1} \;=\; \gamma^{-1}\big(\hat R^{\mathrm{cmd}}_t - r_t\big), \qquad \hat R^{\mathrm{cmd}}_0 = R_{\mathrm{target}},$$
+
+i.e. command the desired return at $t=0$, then *decrement the
+command by the reward actually received* — after earning a reward
+step, the remaining commanded return shrinks accordingly, keeping
+the conditioning self-consistent along the trajectory. The target
+$R_{\mathrm{target}}$ is chosen above the dataset's average (e.g.
+the maximum realized return, or a multiple of it — too large a
+command leaves the data distribution and the model hallucinates).
+
+**When it is optimal — and when not.** Let $\mathcal{R}_\mathcal{D}(s)
+= \{\hat R_t : (s_t = s) \in \mathcal{D}\}$ collect the return-to-gos
+the data actually realizes at $s$. The conditional model interpolates
+within the joint support of $(s, \hat R)$; its decoded policy can
+therefore only assemble behavior whose *every state–return
+combination* appears in the data. Formally, return-conditioned
+supervised learning is optimal iff the dataset is *return-realizable*
+at every state visited by the optimal policy — the optimal
+continuation's return-to-go must already be present among the data's
+own continuations at that state (Brandfonbrener et al., 2022). In
+particular the decoded policy's achievable return is capped by
+$\max_{\tau\in\mathrm{supp}(\mathcal D)} R(\tau)$-level behavior
+*state-by-state*, while dynamic programming reaches the *stitched*
+optimum $\max_\pi \mathbb{E}[R(\pi)]$, which can exceed every
+individual observed trajectory. Stitching is the visible symptom of
+the gap: D4RL's antmaze tasks — where random data from separate
+trajectory fragments must be composed — are the canonical stress
+test, and the RCSL analysis predicted (and later work confirmed)
+exactly where the family's celebrated benchmark results should be
+distrusted.
+
+## In context
+
+The branch borrows its central device — hindsight relabeling — from
+goal-conditioned policies and HER (Andrychowicz et al., 2017, filed
+in the hierarchical-RL branch; the return is a one-dimensional goal),
+and its supervised-learning-for-control stance from
+advantage-weighted regression; the declared edge records the former.
+It stands in the offline-RL tree as the second answer to the field's
+central problem, the conservative branch's rival: pessimism handles
+out-of-distribution actions by bias, conditioning by avoidance, and
+their empirical contest (on D4RL and its successors) has been the
+field's running tournament. The branch's most influential member is
+the Decision Transformer, which scales the same objective with a
+causal transformer over sequences; Q-learning Decision Transformer
+(Yamagata et al., 2023) is the later hybrid that uses dynamic
+programming only to *relabel* the conditioning targets, recovering
+stitching. The founding works (Schmidhuber's position paper, the UDRL
+experiments, the reward-conditioned-policy derivation, and the RCSL
+limits analysis) live in `_literature/`.
+
+## Further reading
+
+The defining works live in `_literature/`.

@@ -1,0 +1,53 @@
+---
+id: hierarchical-dirichlet-processes
+---
+# Hierarchical Dirichlet Processes
+
+## What it is
+
+The hierarchical Dirichlet process (HDP) answers one question: **how do groups of data share clusters?** A plain Dirichlet process gives each dataset as many mixture components as it wants, but the components are private to that dataset — two DP mixtures fitted to two corpora of documents would never discover that "the same topic" exists in both. The HDP fixes this by stacking two Dirichlet processes: a global DP draws an *unbounded menu* of ingredients (atoms) from a base measure, and then each group draws its own DP *over that menu*, with its own weights, reusing the same atoms in group-specific proportions. All groups therefore cluster their data using a common — and infinitely large — vocabulary, while each group's mixture proportions differ. The construction, due to Teh, Jordan, Beal and Blei (2006, filed at the family level), is the backbone of Bayesian nonparametric topic modeling and of infinite-state hidden Markov models.
+
+## The idea
+
+Think of the Dirichlet process's stick-breaking menu: an infinite list of ingredients with geometrically decaying weights. The problem with one DP per group is that each group re-flips its own coins and gets its *own* infinite list — the $k$-th atom of group 1 and the $k$-th atom of group 2 are unrelated draws from the base measure, so no cluster can be shared. The HDP's move is to let the groups' base measure itself be random and discrete: draw $G_0$ from a DP once, globally. Because a DP draw is almost surely a *discrete* measure — a countable set of atoms — $G_0$ is exactly a shared menu. Now each group's DP, built on base measure $G_0$, can only place its weight on those same atoms; the group-specific stick-breaking re-partitions the global menu's mass into group-specific proportions. Group A might put 40% of its mass on an atom that Group B barely uses, but the atom *is the same object*, so "cluster 7" is recognizable across groups.
+
+The generative story is told as the **Chinese restaurant franchise**: within each group's restaurant, customers (observations) sit at tables by the ordinary restaurant rule (rich get richer, new tables open with probability proportional to the group's own $\alpha$); but every table, when it is first opened, orders a *dish* from the global franchise menu by the same rich-get-richer rule applied across restaurants (probability proportional to how many tables franchise-wide already serve that dish, or a brand-new dish with probability proportional to $\gamma$). Customers share dishes within a restaurant because tables do; restaurants share dishes because the menu is common. Group-level clustering and global clustering are coupled but distinct — a group can sit many of its own tables at one globally popular dish, or keep a rare dish to itself.
+
+## Formally
+
+**The model.** With $J$ groups and observations $\{x_{ji}\}_{i=1}^{n_j}$ in group $j$:
+$$
+G_0 \sim \mathrm{DP}(\gamma, H), \qquad
+G_j \mid G_0 \sim \mathrm{DP}(\alpha, G_0) \;\; (j = 1, \dots, J), \qquad
+\theta_{ji} \mid G_j \sim G_j, \qquad
+x_{ji} \mid \theta_{ji} \sim F(\theta_{ji}).
+$$
+Here $H$ is a base measure over atom locations (e.g. a Gaussian–Wishart prior over topic parameters when the $x_{ji}$ are word counts), $\gamma$ controls how many distinct atoms the global menu tends to carry, and $\alpha$ controls how concentrated each group is on few of them. Nested twice, the construction is the Bayesian-hierarchy pattern — global layer sharing statistical strength across local layers — made nonparametric.
+
+**Nested stick-breaking.** Because $G_0$ is a DP draw it has a stick-breaking representation $G_0 = \sum_{k=1}^{\infty} \beta_k \delta_{\theta_k}$ with $\beta_k = v'_k \prod_{\ell<k}(1-v'_\ell)$, $v'_k \sim \mathrm{Beta}(1, \gamma)$, $\theta_k \stackrel{\text{iid}}{\sim} H$; and because each $G_j$ is a DP draw *with base measure $G_0$* it must place its mass on those very atoms:
+$$
+G_j \;=\; \sum_{k=1}^{\infty} \pi_{jk}\, \delta_{\theta_k},
+\qquad
+\pi_{jk} = v_{jk} \prod_{\ell=1}^{k-1} (1 - v_{j\ell}), \qquad
+v_{jk} \sim \mathrm{Beta}\!\bigl( \alpha \beta_k,\; \alpha (1 - \textstyle\sum_{\ell \le k} \beta_\ell) \bigr).
+$$
+The group stick breaks, as usual, into pieces — but the *expected* piece sizes are steered by the global weights $\beta_k$: a globally popular atom is likelier to get a big slice of each group's stick, while each group still deviates through its own $v_{jk}$. This is the nested construction in a glance: one menu, $J$ re-weightings.
+
+**Posterior inference.** The workhorse is again collapsed Gibbs sampling, integrating out all the random measures. With $\theta_{ji} = \theta_{z_{ji}}$ and $z_{ji}$ the dish assignment, the sampling scheme factors exactly as the franchise story suggests (using the CRP seating probabilities of the Dirichlet-process node): each observation re-picks its *table* within its group by the group's restaurant rule, and each table re-picks its *dish* by the global rule,
+$$
+p(\text{table } t \text{ takes dish } k) \;\propto\; \beta_k \, m_{\cdot k}
+\quad\text{(or} \;\propto \gamma \;\text{for a brand-new dish)},
+$$
+where $m_{\cdot k}$ counts tables franchise-wide serving dish $k$; dish-conditioned likelihood factors then couple the assignment to the data, as in the DP-mixture sampler. Variational treatments truncate the *global* stick at $T$ atoms (the $\beta_k$ beyond the truncation vanish) and the per-group sticks likewise, turning the HDP into a Dirichlet-structured model amenable to mean-field or online optimization — at the cost of re-introducing a truncation knob, which is set as a numerical budget rather than a modeling claim.
+
+**The two canonical uses.** (i) *Topic models.* Let group $j$ be document $j$ and $x_{ji}$ its $i$-th word. Then dishes are topics (distributions over a fixed vocabulary, drawn from a Dirichlet base $H$), tables are document-specific mixture stages, and the HDP is LDA with the topic count unbounded: Teh et al. show that the HDP is the $K \to \infty$ limit of LDA's Dirichlet–multinomial structure, with $\beta$ playing the role of LDA's topic-prior concentration folded into a sharing rule. A document uses as many topics as it needs; the corpus opens new topics only as new documents demand them. (ii) *Infinite hidden Markov models.* Let group $j$ be the $j$-th *state's outgoing transition distribution* — the matrix rows of an HMM — and every group's base measure is the shared state space $G_0$; the HDP construction yields a transition matrix with a countably infinite state set (Beal, Ghahramani and Rasmussen). The sticky refinement (Fox, Sudderth, Jordan and Willsky) biases the self-transition to model state persistence, without which the infinite HMM switches states implausibly fast.
+
+## In context
+
+The HDP *reuses* the Dirichlet process twice over — the formal parent of this node — and is the discrete branch's flagship answer to grouped data. It *amends* latent Dirichlet allocation: it is the same generative idea with the fixed topic count replaced by a global random measure, so the "how many topics?" question moves from the modeler's checklist to the posterior. The relation runs in both directions across the family: from the Latent-Variable-Models branch it inherits the mixture-model viewpoint, and from the Bayes branch it inherits the hierarchical-models pattern of partial pooling — a global layer sharing strength across noisy local layers — here lifted to measures. Its inference machinery is the collapsed-Gibbs and variational tooling of the Approximate Inference branch instantiated on a two-level partition. Competing successors exist inside the same nonparametric program: the nested Chinese restaurant process (Blei, Griffiths, Jordan and Tenenbaum) replaces the flat shared menu with a *tree* of restaurants, letting topics have subtopics — a different sense of "hierarchy" than the HDP's grouping hierarchy, and a natural companion rather than a rival.
+
+The defining paper — Teh, Jordan, Beal and Blei, "Hierarchical Dirichlet Processes," JASA 2006 — is filed at the Probabilistic ML family level and is referenced in prose throughout this node; this node's own library holds the infinite-HMM origin (Beal et al.), the nested-CRP topic-hierarchy companion (Blei et al.), and the sticky HDP-HMM application paper (Fox et al.).
+
+## Further reading
+
+The defining works live in `_literature/`.

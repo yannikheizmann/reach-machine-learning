@@ -1,0 +1,52 @@
+---
+id: contrastive-self-supervision
+---
+# Contrastive Self-Supervision
+
+## What it is
+
+Contrastive self-supervision teaches a model by **comparison** instead of reconstruction or invention: show it two slightly different versions of the same input (two crops of one photo, one recolored, one blurred) and a pile of other inputs, and train it to say *which* of the pile belongs to the pair. The training question is always some version of "same or different?", and because the answer is known automatically — the two views came from the same source — millions of such yes/no comparisons per batch are free. Over many comparisons, the model's internal embedding of each input is sculpted: versions of the same input are pulled together (*aligned*), while different inputs are pushed apart and spread evenly across the space (*uniform*). The resulting embeddings turned out to be so good that by 2020 a model trained this way on unlabeled ImageNet matched supervised models when a simple linear classifier was fitted on top. The objective at the heart of all of it, InfoNCE, has become one of the most-used loss functions in modern machine learning.
+
+## The idea
+
+The intuition descends from an old observation: a good representation is one in which what matters is close together and what differs is far apart — the same goal as *metric learning*, but reached without any labels. Where supervised metric learning is told which items are similar (two photos of the same person), contrastive self-supervision manufactures that information: any input is trivially "the same as" a transformed version of itself. The transformation (crop, recolor, blur, rotate) is chosen to destroy precisely the things that should NOT matter — the exact crop framing, the lighting, sensor noise — so that the only stable way to recognize the two views as the same is to encode what SHOULD matter: the content. Then the "different" side of the comparison comes from every other input in the batch: by pushing all other images' embeddings away, the model is forced to distinguish *instances*, which requires noticing what makes each image unique — its objects, scene, structure.
+
+The objective is a soft, differentiable version of "pick the matching item out of a lineup of K candidates": score the true pair high, every distractor low, using a softmax-normalized similarity. This single mechanism — a K-way classification of the positive among negatives — unifies a startling range of methods: SimCLR, MoCo, contrastive text-image alignment (CLIP), and Deep Graph Infomax on graphs all minimize (a variant of) the same loss over different view constructions. Its theoretical content is also understood: with infinitely many negatives, the loss decomposes into exactly the two geometric properties mentioned above — alignment of positives, uniformity of the whole embedding distribution — and maximizing it provably maximizes a lower bound on the mutual information between the two views. What the representation keeps is the information shared between views; what it discards is everything the transformation destroys. That makes view design (the pretext-era science) the real specification of what is learned.
+
+## Formally
+
+Let $D = \{x_i\}_{i=1}^n$ be unlabeled. A view generator samples, for each $x$, a positive pair $(v, v^+) \sim p_{\text{pos}}(\cdot,\cdot \mid x)$ — typically $v = t(x), v^+ = t'(x)$ for independent draws from an augmentation distribution (crops, color jitter, blur). An encoder $f_\theta$ and a projection head $g$ (a small MLP, discarded after pretraining) produce the **embedding** $z = g(f_\theta(v)) \in \mathbb{R}^d$, $\ell_2$-normalized to $\hat z = z / \lVert z \rVert_2$, so that inner products are cosine similarities. (Notational departure: throughout the self-supervised literature $z$ denotes the learned embedding, not a pre-activation; the subfield's established usage is followed.)
+
+**InfoNCE.** Fix $K$ candidates: the positive $\hat z^+$ and $K-1$ negatives $\{\hat z_j^-\}_{j=1}^{K-1}$ drawn from other inputs. With a temperature $\tau > 0$, the **InfoNCE loss** (van den Oord et al., 2018) is
+
+$$
+\mathcal{L}_{\mathrm{InfoNCE}}(\theta) \;=\; -\,\mathbb{E}\left[\;\log\;\frac{\exp\!\big(\langle \hat z,\, \hat z^+\rangle / \tau\big)}{\exp\!\big(\langle \hat z,\, \hat z^+\rangle / \tau\big)\;+\;\sum_{j=1}^{K-1}\exp\!\big(\langle \hat z,\, \hat z_j^- \rangle / \tau\big)}\;\right].
+$$
+
+It is exactly the cross-entropy of a $K$-way classifier whose logits are scaled cosines: the model must rank the true partner above all distractors. Two facts give it its theoretical weight. First, it is a **mutual-information lower bound**: minimizing the loss maximizes a bound on the mutual information $I(v;\,v^+)$ between the views,
+
+$$
+I(v;\, v^+) \;\ge\; \log K \;-\; \mathcal{L}_{\mathrm{InfoNCE}}(\theta),
+$$
+
+so contrastive learning is (a bound on) making the two views maximally informative about each other — capturing exactly what survives the augmentations. Second, its **asymptotic geometry** is explicit (Wang and Isola, 2020). As $K \to \infty$ (after subtracting $\log K$), the loss converges to two terms:
+
+$$
+-\frac{1}{\tau}\,\mathbb{E}_{(v,v^+) \sim p_{\text{pos}}}\big\langle \hat z,\, \hat z^+ \big\rangle
+\;+\;
+\mathbb{E}_{v}\,\log\,\mathbb{E}_{v^-}\Big[\exp\!\big(\langle \hat z,\, \hat z^- \rangle/\tau\big)\Big],
+$$
+
+whose first term is minimized exactly when positives coincide (**alignment**) and whose second is minimized exactly when embeddings spread uniformly over the unit hypersphere (**uniformity**). The two properties are measurable and directly optimizable: alignment $\mathcal{L}_{\text{align}}(\alpha) = \mathbb{E}_{p_{\text{pos}}} \lVert \hat z - \hat z^+ \rVert_2^\alpha$ and uniformity $\mathcal{L}_{\text{unif}}(t) = \log\,\mathbb{E}_{v, v'}\, e^{-t \lVert \hat z - \hat z' \rVert_2^2}$. Alignment without uniformity collapses (map everything to one point); uniformity without alignment separates identicals. The tension between the two is the whole objective.
+
+**Instance discrimination.** Wu et al. (2018) first framed unlabeled learning as classification over the dataset itself: each input $x_i$ is its own class, and a non-parametric softmax over all $n$ instances — with the embedding playing the role of the class prototype — is trained by a sampled-negative version of the loss above; this view explains why large numbers of negatives and, e.g., a memory bank of past embeddings help. The negative-sampling trick itself descends from **noise-contrastive estimation** (Gutmann and Hyvärinen, 2010): learning unnormalized densities by logistic discrimination of data against synthetic noise, whose score is exactly a log-density ratio.
+
+**Variants and the collapse problem.** The softmax in InfoNCE is what prevents the trivial solution of mapping everything to the same vector: it sharpens competition among instances, so the "same" mapping is never optimal. Practical instantiations differ mainly in how negatives are supplied — in-batch (SimCLR's NT-Xent averages the loss over both orderings of each pair) or from a queue of past embeddings updated by a momentum encoder (MoCo, using the same InfoNCE literally). These architectural details live in the *Self-Supervised Architectures* branch. That negatives are not strictly necessary is the surprising sequel: BYOL reaches comparable representations with no negatives at all, escaping collapse through an asymmetric predictor–target (momentum-updated) pair, and Barlow Twins and VICReg replace the negative term with explicit redundancy-reduction penalties — a variance term keeping embeddings from collapsing and a covariance term decorrelating their dimensions — recovering alignment-plus-uniformity geometry without pairwise comparisons against other inputs.
+
+## In context
+
+Contrastive self-supervision is the middle child of the self-supervised paradigm and the one that ended the pretext era: its "same or different?" question (Wu et al.'s instance discrimination, CPC's next-step prediction, MoCo's queue-based matching, SimCLR's in-batch matching) generalized the hand-crafted puzzles of *Pretext Tasks* into a single objective whose design surface is the view generator, understood since InfoMin as a mutual-information choice. It is the self-supervised branch of the much older *Metric Learning* family — the same alignment goal, with pairs manufactured instead of annotated — and its loss is the self-supervised member of the contrastive-loss family catalogued under *Loss Functions*. Its concrete architectures (SimCLR, MoCo, BYOL) and their successors (DINO, I-JEPA) live in *Neural Networks*; the objective ports unchanged to graphs (*Contrastive Graph Learning*, e.g. Deep Graph Infomax), and its most consequential extension replaces the second view with a different modality entirely: aligning images with their captions by contrastive matching is how CLIP learns vision-language representations (*Vision-Language Pretraining*). Against its sibling *Masked Modeling* it offers the field's central generative/discriminative axis: contrastive learning never reconstructs content, only relative geometry, which is cheaper per-sample but binds what is learned to the augmentation pipeline; masked prediction targets the content directly.
+
+## Further reading
+
+The defining works live in `_literature/`: Gutmann and Hyvärinen (2010) for noise-contrastive estimation, van den Oord et al. (2018) for InfoNCE and CPC, Wu et al. (2018) for instance discrimination, Hjelm et al. (2019) and Tian et al. (2020) for mutual-information formulations, He et al. (2020) for MoCo, Wang and Isola (2020) for the alignment–uniformity theory, Zbontar et al. (2021) and Bardes et al. (2022) for the negative-free variants, and Chen et al. (2021) for the generalization study.

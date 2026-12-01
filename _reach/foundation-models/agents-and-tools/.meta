@@ -1,0 +1,37 @@
+---
+id: agents-and-tools
+---
+# Agents and Tool Use
+
+## What it is
+
+An LLM agent is a language model put in a loop. Instead of answering in one shot, the model *perceives* an observation (a web page, a terminal's output, a tool's response), *reasons* about what to do next, *acts* by calling a tool — searching, running code, clicking a button — and then perceives the result and goes around again, until the task is done. Tool use is the mechanism that makes the loop possible: structured, typed interfaces (functions, APIs, GUI actions) that the model can invoke and whose outputs flow back into its context. Together they turn a model that answers into a system that acts.
+
+## The idea
+
+The foundation model's native form is a single forward pass: text in, text out. Everything inside its weights is fixed at training time; everything inside its context is whatever the prompt held. The agent idea is to stop treating that as a limitation of the model and start treating it as the *controller* of a larger system. The model becomes the decision-making core — the policy — of a loop that runs for as many steps as the task needs:
+
+1. **Perceive** — the environment (or a tool, or a document) appends new observations to the model's context.
+2. **Reason** — the model reads its accumulated context and decides the next action (often writing its reasoning out first, which both audit-quality and accuracy gain from).
+3. **Act** — the chosen tool is executed by the *host program* (the model only ever emits text; the harness turns that text into real calls), and the result becomes the next observation.
+
+Three design questions define the whole branch, and each child of this node takes one:
+
+- **How does a model call a tool?** Textually — via function-calling formats: the developer describes each tool with a JSON schema, the model emits a structured call, the host executes it and feeds the result back. **Tool Use and Function Calling** covers this interface layer, including how models learn it (from demonstrations, from fine-tuning, or by teaching themselves, as Toolformer did).
+- **What control discipline runs the loop?** The naive loop thrashes; the fix is scaffolds that make reasoning explicit: ReAct's interleaved thought–action–observation traces, decomposition, reflection over failures. **ReAct and Reasoning Scaffolds** covers the control programs, and their lineage — the same test-time-compute insight that reasoning models later internalized.
+- **What if one agent is not enough?** Split the task across multiple model instances with assigned roles — a coder and a critic, a society of role-playing agents — coordinated by conversation. **Multi-Agent Frameworks** covers the categories (not the marketing) and the honest question of whether multiplication beats one good agent.
+- **How far can the environment reach?** The extreme environments are the ones humans work in: a whole desktop with a GUI, a code repository with a terminal. **Computer-Use and Code Agents** covers those frontiers — and, crucially, the benchmark culture (SWE-bench, WebArena, OSWorld) that keeps claims honest, because outcome-level grading of long tasks is exactly where the demo-to-deployment gap shows itself.
+
+Underneath every child sits the same **memory architecture**, and it deserves statement once: an agent's *short-term memory* is its context window — everything it currently perceives and has said, physically present as tokens, lost when the loop ends; its *long-term memory* is external storage — a vector database of past experiences, retrieved like any other document. The two connect through the sibling branch of this family: **retrieval-augmented generation** *is* the long-term memory mechanism, and the memory-stream-plus-retrieval design of the generative-agents work (see the multi-agent node) made the pattern explicit. Refreshing the window (summarizing old steps, re-retrieving earlier findings) is context management; nothing else survives between steps.
+
+The agent loop is not a new idea — it is the reinforcement-learning **agent-environment loop** restated with a language model as the policy. What is genuinely new: the policy is general-purpose (trained on everything, not on one environment), the action space is *language-shaped* (any tool describable in text is callable), and no reward function trains the loop — the controller is steered by prompting and its pretrained competence, not by gradient updates. The lineage explains both the strengths (perception, reasoning, and action already in the weights) and the weaknesses (the policy was never trained for acting, so brittleness shows).
+
+The honest ledger, which the children keep: **errors compound** — a task with $n$ decision points succeeds with roughly $p^n$ even if each step succeeds with probability $p$, which is why long-horizon success rates crater while per-step competence looks high; **demos outperform deployments** — curated tasks, forgiving environments, and hand-built scaffolds hide brittleness that open-ended environments then expose (the benchmarks of the computer-use node exist precisely to publish that gap); and **every observation is an attack surface** — a tool result or retrieved page is untrusted text placed directly into the controller's context, so prompt injection through tool content is the branch's defining security problem, inherited from and accounted in the **model-security** node of the trustworthy-ml family.
+
+## In context
+
+This branch is the *acting* counterpart of the family's earlier children: prompting taught models to answer better; reasoning models taught them to spend inference-time compute thinking; agents put that thinking in a loop with the world. It reuses the **foundation-model paradigm**'s central bargain wholesale — one pretrained model, adapted rather than trained, now adapted to the *role of controller* — and increasingly reuses the **reasoning-models** line as its inner engine (the frontier agents are reasoning models with tools). Its loop inherits the **reinforcement-learning** family's oldest abstraction, the agent-environment loop, though without that family's reward-driven training — a conceptual lineage, stated as prose rather than machinery. Its evaluation is genuinely harder than everything in the **llm-evaluation** sibling: single-answer benchmarks grade a *response*, while agents need *trajectory-level* grading (was each step sound?) and *outcome-level* grading (did the task actually complete?) — both, because a right answer via wrong steps is luck, and sound steps with a wrong answer is a broken tool. The branch's future is tied to the same question that animates reasoning models: whether more test-time compute, spent on more careful action selection, buys the reliability that the compounding-error arithmetic takes away.
+
+## Further reading
+
+Three survey-grade anchors live in `_literature/`: Mialon and colleagues' *Augmented Language Models* (mialon-2023-augmented), the survey that first framed reasoning-augmented and tool-augmented models as one program; Wang and colleagues' survey of LLM-based autonomous agents (wang-2024-agentsurvey), with its unified construction–application–evaluation framework; and Qu and colleagues' tool-learning survey (qu-2024-toolsurvey), organized around the why and the four-stage how of tool use. The two defining papers of the branch — ReAct (yao-2023-react) and Toolformer (schick-2023-toolformer) — are filed with this branch's shared literature and the tool-use child respectively.

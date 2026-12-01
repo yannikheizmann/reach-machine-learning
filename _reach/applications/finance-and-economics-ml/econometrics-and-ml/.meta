@@ -1,0 +1,112 @@
+---
+id: econometrics-and-ml
+---
+# Econometrics Meets ML
+
+## What it is
+
+The two-cultures conversation between economics and machine learning:
+econometrics is the branch of statistics built to *estimate effects and test
+theories* from economic data, while machine learning was built to *predict*.
+For decades the two barely spoke; since the 2010s they merged on
+economics' terms — ML's flexible learners now power the "nuisance" half of
+causal estimators, while economics contributed the discipline that keeps
+regularized models from silently lying about effects. This node is where a
+reader learns why "the same regression" means different things to the two
+cultures, and how the conflict was resolved in theory.
+
+## The idea
+
+**Prediction problems vs estimation problems.** A power company forecasting
+demand, a bail judge wanting a flight-risk score, a central bank nowcasting
+GDP: these need $\hat{y}$ close to $y$, and ML is unbeatable at them. An
+economist asking "what is the effect of minimum wage on employment" needs
+$\hat\tau$ close to $\tau$ — a structural quantity that does not change when
+the prediction model does. Kleinberg et al. (2015) named the distinction
+*prediction policy problems*: some decisions (bail, diagnostics, targeting)
+consume only predictions and plain ML suffices; others (policy evaluation)
+demand causal quantities. The emblematic study is the bail application
+(Kleinberg et al. 2018): a prediction model of pre-trial flight risk, which
+is simultaneously a demonstration that the *decision* (detain or not) needs
+more than a prediction — judges must trade off errors, and the model can
+inform but not make the choice.
+
+**Why plain ML corrupts estimation.** The naive move — regress $y$ on
+treatment $d$ and controls $x$ with a flexible learner, read off the
+coefficient — is biased. The reason is deep and named: regularization bias
+and overfitting bias. A learner that fits $y$ on $x$ imperfectly leaves a
+residual correlated with $d$ (because $d$ itself is a function of $x$:
+people are treated because of their covariates), and that residual leaks
+into the treatment estimate. The fix is the field's crown jewel:
+**double/debiased machine learning** — ML is demoted to estimating nuisance
+functions, the estimate is built from *residuals* through an orthogonal
+moment, and the orthogonality kills the first-order bias of the learner's
+errors. The framework (Chernozhukov et al., the entry
+`chernozhukov-2018-dml` is filed with the trustworthy-ML family) plus
+**cross-fitting** (estimating nuisances out-of-fold) turned ML into a legal
+component of causal inference.
+
+**The econometrician's demands.** Economics also reshaped ML practice:
+honest confidence intervals (the estimate is worthless without standard
+errors that survive heteroskedasticity and clustering), variable-selection
+honesty (LASSO for controls, with post-selection inference — Belloni et
+al. 2014), heterogeneity with guarantees (causal forests, honest splitting),
+and external validity (does the estimate travel beyond the data?). Mullain-
+athan and Spiess, Varian, and Athey are the three programmatic essays of
+the merger; Athey and Imbens (2019) is the systematic catalog of which ML
+methods economists should know.
+
+## Formally
+
+**The partially linear model.** With outcome $y$, treatment $d$, controls
+$x$:
+$$y = \tau d + g_0(x) + u, \qquad d = m_0(x) + v,$$
+where $g_0$ and $m_0$ are unknown, potentially very nonlinear functions,
+$E[u \mid x, d] = 0$ and $E[v \mid x] = 0$. The target is the treatment
+effect $\tau$. Exogeneity here is the assumption that identification
+requires; learning $g_0$, $m_0$ is a nuisance.
+
+**Cross-fitting.** Split the data into $K$ folds. For each fold $k$, fit
+$\hat g_{-k}$ (regressing $y$ on $x$) and $\hat m_{-k}$ (regressing $d$ on
+$x$) using *only the other folds* — out-of-sample by construction. Form the
+residuals
+$$\tilde u_i = y_i - \hat g_{-k(i)}(x_i), \qquad \tilde v_i = d_i - \hat m_{-k(i)}(x_i).$$
+
+**The orthogonal moment.** Estimate $\tau$ by the residual-on-residual score:
+$$\hat\tau = \frac{\sum_i \tilde v_i\, \tilde u_i}{\sum_i \tilde v_i\, d_i},$$
+which is $\sqrt{n}$-consistent and asymptotically normal under ML-rate
+conditions on $\hat g, \hat m$ (much weaker than parametric rates). The
+mechanism is **Neyman orthogonality**: the expected score is first-order
+insensitive to nuisance error,
+$$\left.\frac{\partial}{\partial \eta}\, E\big[\psi(y, d, x; \tau, \eta)\big]\right|_{\eta = \eta_0} = 0,$$
+so the learner's mistakes enter the bias only quadratically and vanish at
+the rates modern ML achieves. Cross-fitting removes the overfitting component
+of the nuisance error by never letting an observation's own fit predict it.
+The same orthogonality-plus-cross-fitting recipe covers treatment-effect
+estimation with arbitrary ML learners for propensity and outcome
+(potential-outcomes machinery), and the causal-machine-learning node carries
+that side; LASSO-based control selection and causal forests are
+specializations of the same honesty principle.
+
+**What ML gave econometrics, and back.** In the other direction, the
+estimation tradition gave ML a question it cannot answer with a validation
+set: would the fitted relationship persist if the world acted on it? A
+prediction model of "which stores would benefit from an ad campaign"
+answers a question nobody can act on without the causal version — the
+advertising budget changes the outcome distribution, and only the
+interventional reading survives contact with deployment.
+
+## In context
+
+This node is the finance family's methodology branch and the trustworthy-ML
+family's causal branch shaking hands: it reuses causal-machine-learning
+(the potential-outcomes, double-ML, and heterogeneous-effects machinery)
+and the multiple-comparisons discipline (specification search — mining
+controls and subsamples for stars — is p-hacking, and post-selection
+inference is its correction). It competes with nothing; it arbitrates
+between two traditions that each own half of the truth: ML owns
+approximation, economics owns identification.
+
+## Further reading
+
+The defining works live in `_literature/`.

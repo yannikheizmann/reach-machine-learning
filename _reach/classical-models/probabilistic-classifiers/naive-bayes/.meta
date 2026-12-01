@@ -1,0 +1,72 @@
+---
+id: naive-bayes
+---
+# Naive Bayes
+
+## What it is
+
+Naive Bayes is a classifier that answers "which class does this input belong to?" with a probability computed by *multiplying*. For each class $c$ it combines two kinds of evidence — how common the class is overall (its **prior** probability), and how typical each individual feature of the input is *for that class* — and multiplies the pieces together, pretending every feature speaks independently of the others. "Naive" names that independence assumption, and it is almost never true: in a spam filter, the words "prize" and "claim" are not independent events, they travel together, and multiplying both pieces of evidence counts the same signal twice. The surprise of the field — proved theoretically and confirmed in sixty years of practice — is that the violations often do not hurt the *decision*: naive Bayes ranks classes surprisingly well even while its probabilities are systematically overconfident. It is among the fastest classifiers to train (training is literally counting), among the most data-efficient, and for decades it was the standard workhorse of text classification. It is also the gateway to the entire generative branch of machine learning: the first model most people meet that computes a posterior $\mathbb{P}(y \mid x)$ instead of just a label.
+
+## The idea
+
+The engine is Bayes' rule. To classify an input $x$, one wants the posterior probability of each class given the input, and Bayes' rule supplies it in terms of things that are easier to estimate:
+
+$$p(c \mid x) \;\propto\; p(c)\; p(x \mid c).$$
+
+How likely is the class a priori ($p(c)$ — just its frequency in the data), times how likely this particular input would be *if* it came from that class ($p(x \mid c)$ — a probability model for the inputs of each class). The hard part is $p(x \mid c)$: a joint model over all $d$ features jointly is a big object, because features interact. Naive Bayes's gambit is to refuse to model the interactions: *within each class*, take the features to be independent, so the joint density factors into one tiny model per feature:
+
+$$p(x \mid c) \;=\; \prod_{j=1}^{d} p(x_j \mid c).$$
+
+Now every per-feature model can be estimated from the data of that class alone, by counting, in closed form, independently of everything else. A spam filter learns, per class, "how often does 'prize' occur?" and "how often does 'meeting' occur?" — never "how often do they occur *together*?" — and a new email is scored by multiplying the per-word evidence.
+
+Three consequences follow, and they define everything in the Formally section. First, training and prediction are trivially cheap — the reason naive Bayes still runs in production pipelines with millions of features and a handful of training examples. Second, a feature value never seen in a class yields probability zero, and zero multiplied through the product erases all other evidence — so the estimates must be *smoothed*, and the classical fix (Laplace smoothing) turns out to be exactly Bayesian maximum-a-posteriori estimation with a Dirichlet prior. Third, correlated features make the product lie: over-counted evidence pushes posteriors toward 0 and 1, so the numbers are badly calibrated even when the resulting ranking of classes is right. Each of these has a famous literature, and each is treated below.
+
+## Formally
+
+**Setup.** Let $D = \{(x_i, y_i)\}_{i=1}^n$ with inputs $x_i = (x_{i1}, \dots, x_{id})$ and class labels $y_i \in \{1, \dots, K\}$. Write $\pi_c = \mathbb{P}(y = c)$ for the class prior (a departure from the project's symbol table, standard in this subfield: $\pi_c$ is a probability, not $3.14\dots$) and $p(x_j \mid c)$ for the class-conditional density of feature $j$ in class $c$. The **Bayes-rule plug-in classifier** predicts
+
+$$\hat{y}(x) \;=\; \arg\max_{c}\; \pi_c\, p(x \mid c),$$
+
+and the full posterior — the object that makes the classifier *probabilistic* — is obtained by normalizing:
+
+$$p(c \mid x) \;=\; \frac{\pi_c\, p(x \mid c)}{\sum_{c'=1}^{K} \pi_{c'}\, p(x \mid c')}.$$
+
+If the priors and class-conditionals were exactly right, this would be the Bayes-optimal classifier: the theoretical optimum under 0–1 loss. Everything that follows is about estimating the pieces.
+
+**The conditional-independence factorization as a joint MLE.** Naive Bayes *assumes* $p(x \mid c) = \prod_{j=1}^d p(x_j \mid c)$: features independent within a class. Collect the parameters as $\theta = (\pi, \{\theta_{cj}\})$, where $\theta_{cj}$ parameterizes feature $j$'s distribution under class $c$. The likelihood of $D$ under the model factorizes:
+
+$$
+L(\theta)
+\;=\; \prod_{i=1}^{n} \pi_{y_i} \prod_{j=1}^{d} p(x_{ij} \mid y_i)
+\quad\Longrightarrow\quad
+\log L(\theta)
+\;=\; \sum_{i=1}^{n} \log \pi_{y_i} \;+\; \sum_{j=1}^{d}\sum_{i=1}^{n} \log p(x_{ij} \mid y_i).
+$$
+
+This is the computational heart of the method: the log-likelihood **decomposes into independent terms** — one for the prior, one for every (feature, class) pair — so each can be maximized *separately*, and each separate maximization is closed-form counting. The maximum-likelihood estimate of the prior is the class frequency, $\hat{\pi}_c = n_c / n$ where $n_c = |\{i : y_i = c\}|$. For a **categorical feature** $j$ taking values in $\{1, \dots, V_j\}$, the estimate is the class-conditional frequency
+
+$$\hat{p}(x_j = v \mid c) \;=\; \frac{n_{cv}}{n_c},$$
+
+with $n_{cv}$ the number of class-$c$ training inputs whose $j$-th feature equals $v$. For a **continuous feature**, the standard choice (John and Langley's flexible Bayes) is a per-class Gaussian, $p(x_j \mid c) = \mathcal{N}(x_j;\, \mu_{cj}, \sigma_{cj}^2)$, with mean and variance estimated from the class-$c$ data alone. Prediction multiplies: with $\delta_c(x) = \log \hat\pi_c + \sum_j \log \hat p(x_j \mid c)$, predict $\hat y(x) = \arg\max_c \delta_c(x)$ — products become sums in the log, the shared normalizer $\sum_{c'} \pi_{c'} p(x \mid c')$ is class-independent and drops out of the argmax (though not out of the *posterior*, which needs it).
+
+**Text event models.** For document classification, the feature representation is itself the modeling choice — the comparison by McCallum and Nigam is the classic reference. The **multivariate Bernoulli model** encodes each vocabulary word $j$ by a binary presence indicator $x_j \in \{0,1\}$ with its own class-conditional probability. The **multinomial model** encodes a document as a bag of word counts, $x_j \in \{0,1,2,\dots\}$, and models the document as a sequence of independent word draws from a per-class multinomial over the vocabulary: $p(x \mid c) \propto \prod_j \hat p(w_j \mid c)^{x_j}$. The multinomial model generally wins on long texts, because ignoring the total length is a better bias than ignoring how often each word occurs.
+
+**Laplace smoothing, derived as a Bayesian estimate.** The frequency estimate above breaks the moment a value never appears in a class: $\hat p = 0$ makes the whole product vanish, so one unseen word vetoes all other evidence. The classical repair adds pseudocounts — **Laplace smoothing** (or additive smoothing with weight $\alpha > 0$):
+
+$$\hat{p}(x_j = v \mid c) \;=\; \frac{n_{cv} + \alpha}{n_c + \alpha\, V_j}.$$
+
+The smoothing is not an ad hoc patch: adding $\alpha$ pseudocounts per value is exactly Bayesian estimation under a symmetric Dirichlet prior $\mathrm{Dir}(\alpha, \dots, \alpha)$ on the categorical parameter vector. Bayes' updating turns "prior pseudocounts $\alpha$ plus observed counts $n_{cv}$" into a Dirichlet posterior whose **mean** — the natural probability estimate — is precisely the formula above, while the maximum-a-posteriori estimate instead subtracts one from each pseudocount, $(n_{cv} + \alpha - 1)/(n_c + (\alpha-1) V_j)$, meaningful for $\alpha > 1$. With $\alpha = 1$ the prior is uniform and the mean estimate is Laplace's rule of succession — every value's count starts at 1 before the data is seen. Either way the reading is the same: **smoothing is a prior doing its proper job** — pulling sparse estimates away from the boundary of the probability simplex, exactly as far as the prior's pseudocounts say, and vanishing in influence as the counts grow. Choosing $\alpha$ by cross-validation is the one hyperparameter of the method.
+
+**Why naive Bayes is badly calibrated but ranks well.** The independence assumption is the model's inductive bias, and the miscalibration mechanism is concrete: when two features carry the *same* information (duplicated word lists; words that always co-occur), the product multiplies that information in twice, and log-odds accumulate evidence beyond what the data justifies. Posteriors therefore shoot toward 0 and 1 — a naive Bayes that says "99.97% spam" is right far less often than 99.97% of the time. Empirically this is one of the most overconfident classical classifiers, and Zadrozny and Elkan's recalibration study is the classic response: the monotone ranking is mostly fine, so a post-hoc correction of the score-to-probability map (their binning; later Platt scaling and isotonic regression, treated with calibration metrics) recovers usable probabilities without touching the model.
+
+Why is the *ranking* fine? Domingos and Pazzani proved the startling part: even under flagrant violations of independence, naive Bayes can be exactly **optimal under 0–1 loss**, because optimality only asks which class has the largest score, not whether the score is a probability. Their analysis shows this happens whenever the dependence among features distributes its influence so as not to change the argmax — e.g., when the true posterior's advantage of the winning class is large enough to absorb the distortion, or when the bias inflates the scores of the competitors evenly. Zhang sharpened and extended the result into a general characterization: the conditions for zero-one optimality are satisfied far more often than the independence assumption itself, which is why the "naive" classifier keeps embarrassing sophisticated rivals. Hand and Yu's "Idiot's Bayes" study (filed with the classification node) documents the same robustness empirically, with particular attention to how base rates are handled.
+
+**Generative versus discriminative: the sample-size story.** Naive Bayes is the generative partner of logistic regression: on the same features, both compute a score linear in the logs of the feature probabilities, but naive Bayes fits the joint distribution $p(x, y)$ while logistic regression fits only $p(y \mid x)$ directly. Ng and Jordan made the trade-off precise: the generative model reaches its (bounded) asymptotic error with far fewer samples — the excess error of naive Bayes decays at rate $O(1/\log n)$ toward its optimum, while logistic regression converges as $O(n^{-1/2})$ toward an optimum at least as good, strictly better whenever the independence assumptions are wrong. Naive Bayes wins for small $n$ (its per-parameter counting is statistically efficient), logistic regression wins asymptotically (it never assumed independence in the first place) — the crossover explains the practical folklore that "naive Bayes is unbeatable with little data, logistic regression with lots." Rennie and colleagues catalogued the specific assumption failures for text (word burstiness, uneven document lengths, correlated word pairs) and repaired several by preprocessing rather than by abandoning the generative scheme.
+
+## In context
+
+Naive Bayes is the applied face of Bayesian updating and maximum-likelihood estimation: the prior-times-likelihood inversion is the entire engine, and the factorized joint MLE is the entire training procedure. Its smoothing step is the textbook example of MAP estimation with a conjugate prior — the concept that the probabilistic-ML branch develops in full generality. As a conditional-independence model, it is the star-structured special case of a Bayesian network, and the Bayesian-network-classifier literature (tree-augmented naive Bayes and beyond) grew directly out of relaxing its one assumption, one edge at a time. Its home application for fifty years has been text classification, where Maron's 1961 relevance experiment essentially founded the field; the modern deep classifiers that displaced it there are treated in the applications branch. Its relationship to logistic regression — same scores, generative versus discriminative fitting, the sample-size crossover — is the canonical instance of a trade analyzed in full by Bishop and Lasserre and measured classically by Efron for the Gaussian case (in the LDA node). And because its posteriors are famously overconfident while its rankings are good, it is the standing motivation for measuring calibration as a property separate from accuracy — the practice branch's calibration-metrics node is where its numbers get audited and repaired. The declared relations record all of these.
+
+## Further reading
+
+The defining works live in `_literature/`: Maron's 1961 automatic-indexing experiment (the birth of the model and of text classification), John and Langley's Gaussian treatment of continuous features, Domingos and Pazzani's optimality proof, Zhang's extension of it, McCallum and Nigam's multinomial-versus-Bernoulli comparison, Zadrozny and Elkan's recalibration of naive-Bayes posteriors, Rennie and colleagues' repair of its text assumptions, Ng and Jordan's generative-versus-discriminative analysis, and Sebastiani's survey of text categorization for the application domain that made the model famous. The standard textbook treatments — Bishop (2006), Murphy (2012, 2022), Hastie, Tibshirani and Friedman (2009) — are filed with the probabilistic-ML and classical-models families.

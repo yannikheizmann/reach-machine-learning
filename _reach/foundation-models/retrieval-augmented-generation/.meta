@@ -1,0 +1,31 @@
+---
+id: retrieval-augmented-generation
+---
+# Retrieval-Augmented Generation
+
+## What it is
+
+Retrieval-augmented generation (RAG) is the practice of answering with an open book: before a language model writes a single word, a search system fetches a handful of relevant documents from an external collection, and those documents are physically inserted into the model's input. The model then generates its answer conditioned on both the question and the retrieved text. Instead of relying purely on what it memorized during training, the model reads fresh, specific evidence at answer time — and can cite where it came from.
+
+## The idea
+
+A language model's knowledge lives in its weights: everything it learned during pretraining is compressed, irreversibly, into billions of parameters. This parametric memory has three structural problems. It goes stale — a model trained in 2023 does not know today's news, and retraining costs millions. It cannot hold private corpora — your company's documents, a hospital's records, this week's product manual. And it cannot show its sources — a confident sentence about the world is indistinguishable from an invented one.
+
+RAG's answer is almost embarrassingly literal: give the model a library and let it look things up. Split every document in the library into small chunks, embed each chunk as a vector, store the vectors in an index that supports fast similarity search, and then — for each incoming query — retrieve the chunks whose vectors are closest to the query's vector and prepend them to the model's prompt. The "augmented" in the name is not metaphorical: the conditioning is literally $P(y \mid x, \text{docs})$, the probability of the answer given the question *and the prepended documents*. Generation becomes grounded reading comprehension over retrieved evidence rather than unaided recall.
+
+Why did this simple pattern become the dominant industrial architecture for knowledge-heavy applications? Because each failure of parametric memory maps to a retrieval benefit: stale knowledge becomes an index update (cheap, instant, no retraining); private knowledge becomes a private corpus the retriever can search with access control; and untraceable answers become citations pointing at the retrieved chunks. The trade: the system is only as good as its retrieval, and every retrieved-but-wrong document is amplified by a fluent model that trusts its context. RAG reduces one failure mode (the model's forgetting) and introduces another (retrieving the wrong thing, or trusting a poisoned thing).
+
+The children of this node take the pipeline apart, one stage per stage:
+
+- **The RAG Recipe** — the end-to-end pipeline itself: chunk → embed → index → retrieve → condition generation, with the mathematics of dense and sparse retrieval, retrieval-quality metrics, and the decision of what to fine-tune (the retriever, the reader, or nothing).
+- **Chunking and Reranking** — the corpus-side craft: how documents are cut into retrievable units, the economics of the context window, and the two-stage retrieve-cheap-then-rerank-expensive pattern.
+- **Vector Databases** — the index itself: approximate nearest-neighbor structures (graph indexes, inverted files, quantization) that make similarity search over billions of embeddings feasible.
+- **Agentic Search** — the loop that retrieval grew into: systems that decide *when* to search, rewrite their own queries, verify what comes back, and iterate — up to the "deep research" systems that search for minutes before answering.
+
+## In context
+
+RAG sits at the junction of three streams. Its retrieval side is not new machinery: dense and sparse ranking, recall metrics, and BM25 are classical and neural information retrieval, applied here at production scale — the field's foundations live in the **information-retrieval** node of the applications family, and the recipe node cites them there. Its generation side is the foundation model itself: the technique presupposes a model that can read a long prepended context and obey it, which is in-context learning. Its strategic alternative is the sibling **long-context** family: if context windows were free and infinite, retrieval would be unnecessary — the honest comparison is a live tension (retrieval is cheaper and citable; long context sees the whole document and cannot fail to retrieve, but placement effects show even in-context evidence is used unevenly). Downstream, RAG is the best-evidenced mitigation for **hallucination**, which is why it is deployed everywhere that factual grounding matters; the **adaptation-workflows** node treats it as one of the three levers (prompt, fine-tune, retrieve) in the practitioner's decision map. The engineering failure modes — retrieval missing content, chunks missing context, answers extracted from the wrong document — are catalogued in this node's literature from real deployments.
+
+## Further reading
+
+The defining works live in `_literature/`: the comprehensive RAG survey of Gao and colleagues (gao-2023-ragsurvey), which maps the naive → advanced → modular progression of the paradigm; the In-Context RALM study of Ram and colleagues (ram-2023-ralm), which established that even *untrained* prepending of retrieved documents reliably improves language models; and Barnett and colleagues' experience report (barnett-2024-sevenfailures) on seven recurring failure points from deployed systems. The paper that named the paradigm — Lewis and colleagues' *Retrieval-Augmented Generation for Knowledge-Intensive NLP Tasks* (lewis-2020-rag) — is filed with this branch's shared literature.

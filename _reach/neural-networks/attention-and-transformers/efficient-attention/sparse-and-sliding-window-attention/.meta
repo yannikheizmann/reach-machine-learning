@@ -1,0 +1,46 @@
+---
+id: sparse-and-sliding-window-attention
+---
+# Sparse and Sliding-Window Attention
+
+## What it is
+
+The sparse attention family attacks attention's quadratic cost by *computing fewer token pairs* — restricting, per head or per layer, the set of pairs a query is allowed to attend to, and setting the rest to zero weight by construction rather than by learning. The bet is that attention maps are (approximately) sparse: a token cares mostly about its neighbors plus a few long-range anchors, so the $n^2$ pairs that standard attention scores and stores are mostly wasted arithmetic. The family's designs give that intuition explicit structure: sliding windows around each token, a handful of global tokens that every token sees, strided or axial patterns that split long-range duties across layers, hash-based grouping of tokens that are likely related, and learned point-selection in detection. Softmax attention itself is untouched — only its adjacency matrix shrinks.
+
+## The idea
+
+Strip the problem to its graph. Standard attention lets every token attend to every token: a complete graph on $n$ vertices, $\binom{n}{2}$ edges, each edge costing a dot product and a stored weight. The sparse question: what is the smallest edge set that still lets information travel everywhere? Purely local edges (each token to a window of $w$ neighbors on each side) give a chain — but then information needs $O(n/w)$ layers to cross the sequence, and stacked windowed layers do accumulate a growing receptive field exactly like stacked convolutions. The missing piece is any mechanism with small *diameter*: a few global tokens fix this beautifully — every token attends to the globals, the globals attend to everyone, so any two tokens are at distance two regardless of $n$. Longformer (documents) and BigBird (theory plus documents) combined exactly these ingredients: window + global (+, in BigBird, a few random edges, which its authors proved sufficient for the attention graph to be a universal approximator of sequence functions and Turing-complete).
+
+The Sparse Transformer (Child et al.) found the same answer by *factorization*: split the full adjacency into two cheap patterns and give one to each layer or head — attend to the previous $\ell$ positions, and separately to every $\ell$-th position (strided). On 2D grids the natural factorization is **axial**: one attention over rows, one over columns, so an image pays attention cost proportional to width plus height rather than width times height. Reformer pushed sparsity toward content: hash the tokens (random hyperplanes, locality-sensitive hashing on shared query–key vectors) so similar tokens land in the same bucket, and attend only within buckets — a data-dependent pattern at $O(n \log n)$ memory, at the price of a noisy, approximate grouping.
+
+The family's honest weakness follows directly from its mechanism: the pattern is fixed (or randomly hashed) rather than chosen per input, so a genuinely important long-range link that the pattern doesn't cover is unreachable — the model cannot decide mid-computation that this particular token needs that distant one. Hence the family's empirical profile: near-lossless on documents and anything with local structure, weaker on tasks that hinge on precise long-range retrieval (associative recall, copying), which the Long Range Arena was designed to expose.
+
+## Formally
+
+*Notation: $n$ = sequence length, $d$ = head dimension, as elsewhere in this branch.*
+
+**Masked attention.** Standard softmax attention per query $q_i$: $\mathrm{softmax}_j\big(\frac{q_i^\top k_j}{\sqrt d}\big) v_j$. Sparsify by a boolean adjacency mask $S \in \{0,1\}^{n\times n}$: allowed pairs keep their logits, forbidden pairs receive $-\infty$:
+
+$$\mathrm{Attn}_S(Q,K,V)_i = \sum_{j:\,S_{ij}=1} \mathrm{softmax}_{j \,:\, S_{ij}=1}\!\left(\frac{q_i^\top k_j}{\sqrt d}\right) v_j,$$
+
+i.e. a softmax restricted to $S$'s out-neighborhood. Cost: $\Theta\big(d \sum_i |S_i|\big)$ time and memory — every pattern below is a choice of $S$ with $O(nk)$ ones for constant $k$.
+
+**Sliding window (Longformer).** $S_{ij} = 1 \iff |i-j| \le w$: each token attends to a $2w{+}1$ neighborhood, giving $\Theta(nwd)$. Stacked over $L$ layers, the receptive field spans $O(wL)$ tokens; dilated layers (window $w$ growing with depth, as in dilated convolutions) widen it without cost growth. Longformer designates some tokens as **global** ($S_{ij}=1$ for all $j$ when $i$ is global; all queries additionally attend to global tokens), e.g. the classification token or task tokens, collapsing the graph diameter.
+
+**BigBird.** $S$ = window + global + random ($r$ random edges per token): with all three present the theory kicks in — the resulting attention network can approximate any sequence-to-sequence function and is Turing-complete, so *nothing fundamental* is lost, only the useful-particular-pattern. Cost $\Theta\big(n(w+g+r)d\big)$ — linear.
+
+**Strided / axial (Sparse Transformer, axial attention).** Factorize the full graph: pattern A = local block $\{j : i-\ell \le j \le i\}$, pattern B = stride $\{j : j \equiv i \pmod \ell\}$; distribute A and B across heads/layers. For a 2D $h\times w$ token grid: attend along the row ($\Theta(h w^2 d)$) then along the column ($\Theta(h^2 w d)$) — versus $\Theta(h^2 w^2 d)$ for global — a saving of a factor equal to the grid's smaller side.
+
+**LSH attention (Reformer).** Share $K = Q$ (each token attends to itself, a useful anchor); hash all tokens with random rotations into $b$ buckets so $\Pr[\text{same bucket}]$ is monotone in similarity; sort within buckets, chunk into windows of fixed size, attend within and to adjacent chunks; reverse-sort the outputs. With bucket size $\Theta\big(\frac{n}{b}\big)$ and $b \approx \frac{n}{c}$ for constant chunk size $c$, memory is $\Theta(n \log n)$ — no longer quadratic, but the hash is a random variable: multiple rounds and shared-QK training tame (not remove) its noise, so LSH attention is a *content-dependent approximation*, the fixed-pattern designs are exact-but-restricted.
+
+**Learned sparsity (pointer).** Deformable attention in the DETR line — a query predicts a few sampling offsets and attends only there — is the parametrized, content-dependent member of this family; it is treated in full at @detection-transformer.
+
+**Approximation cost, stated plainly.** For any $S$ that misses pair $(i,j)$, the attention weight of $i$ on $j$ is exactly zero — the model's hypothesis space cannot express reliance on that pair. The designs choose $S$ so the *composition* over layers remains expressive (the diameter argument), but composition is a chain: if the information of token $j$ must reach token $i$ through intermediate tokens, each hop is an attention operation that can blur, drop, or entangle it. Empirically the blur is mild for text and vision generation, and measurable for retrieval — which is why this family is now usually combined with, rather than opposed to, the exact IO-aware kernels of @flash-attention.
+
+## In context
+
+This node amends the attention mechanism (@attention-mechanism) by shrinking its adjacency, and it is same-family with the two sibling answers to the same bottleneck: @linear-attention (which changes the algebra instead of the pattern) and @flash-attention (which changes the memory behavior instead of the pattern). Its fixed patterns were first systematized for autoregressive image generation (the Sparse Transformer; axial attention in image models) and then carried into long-document language models (Longformer, BigBird, Reformer) — the application branch for document-scale NLP is where these backbones landed; the window+global idea resurfaced at frontier scale as the sliding-window/hybrid attention of modern long-context LLMs and in the shifted-window masks of @swin-transformer, whose window partition is exactly a 2D block-diagonal $S$ with alternating displacements. The declared `.edges` record these relations.
+
+## Further reading
+
+The defining works live in `_literature/`: the Sparse Transformer (Child et al.), Longformer (Beltagy et al.), BigBird (Zaheer et al.), Reformer (Kitaev et al.), and the axial-attention design (Ho et al.).

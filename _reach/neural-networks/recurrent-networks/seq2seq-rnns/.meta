@@ -1,0 +1,137 @@
+---
+id: seq2seq-rnns
+---
+# Sequence-to-Sequence Models
+
+## What it is
+
+A sequence-to-sequence (seq2seq) model maps one sequence to
+another of a different length and structure — a French sentence
+to its English translation, audio to a word string, a question
+to an answer. It is built from two recurrent networks: an
+*encoder* that reads the input sequence and compresses it into
+its final state, and a *decoder* — a recurrent generator — that
+is seeded with that state and emits the output sequence one
+element at a time. The pattern turned recurrent networks from
+sequence *labelers* into sequence *transducers*, powered machine
+translation through the mid-2010s, and then — precisely because
+of its one design flaw — gave birth to attention.
+
+## The idea
+
+Recurrence reads a sequence left to right; generation does the
+same in reverse — each output word is predicted from the words
+already produced. Seq2seq glues the two together through a
+single hand-off: the encoder's final hidden state, which
+summarizes the entire input, becomes the decoder's initial
+memory. Once that hand-off has happened, the decoder needs the
+input no more — it generates, step by step, conditioned on what
+it is writing and on that one summary vector.
+
+Before this pattern, translation with neural networks required
+aligned input and output (the $t$-th output word matching the
+$t$-th input word) — hopeless for real languages, where order
+differs and lengths diverge. Seq2seq removes alignment from the
+architecture: the model never represents which input word
+produced which output word; the decoder simply regenerates the
+whole meaning, in a new language, from the compressed summary.
+This is both the pattern's power — any input sequence to any
+output sequence, one model trained end to end from parallel
+sentence pairs — and its weakness: everything the decoder needs
+to know about a long, information-rich sentence must survive
+compression into a *single fixed-size vector*.
+
+## Formally
+
+Let the source sequence be $x_1, \dots, x_T$ with
+$x_t \in \mathbb{R}^d$, and the target $y_1, \dots, y_{T'}$
+over a vocabulary of size $V$.
+
+**Encoder.** A recurrent network (in the strong systems, a
+stack of LSTM cells) with state $h_t \in \mathbb{R}^m$:
+
+$$h_t = f_\theta^{\text{enc}}(h_{t-1}, x_t), \qquad h_0 \text{ fixed},$$
+
+where $f_\theta^{\text{enc}}$ is the cell update — the vanilla
+tanh step or, in practice, a gated cell. After reading the
+source, the final state is the *context vector*:
+
+$$c = h_T \in \mathbb{R}^m.$$
+
+**Decoder.** A second recurrent network with state $s_t \in
+\mathbb{R}^m$ whose only view of the source is $c$ — it
+initializes with $s_0 = c$ (or with a learned transform of
+$c$, and optionally feeds $c$ at every step). The decoder is
+conditioned on the target prefix, and emits a distribution over
+the next element:
+
+$$s_t = f_\theta^{\text{dec}}(s_{t-1}, [y_{t-1}; c]), \qquad \hat{y}_t = \mathrm{softmax}(W_o s_t + b_o), \qquad W_o \in \mathbb{R}^{V \times m}.$$
+
+Generation samples or maximizes from $\hat y_t$, feeding the
+chosen element back as $y_t$ — the loop continues until an
+end-of-sequence symbol is emitted, so the output length $T'$
+is itself decided by the model.
+
+**Objective.** The model defines a conditional distribution
+
+$$P(y_1, \dots, y_{T'} \mid x_1, \dots, x_T) = \prod_{t=1}^{T'} P(y_t \mid y_{<t}, c),$$
+
+and training maximizes the log-likelihood of parallel pairs
+$(x, y)$ — the sum of cross-entropies over target positions.
+*Teacher forcing* feeds the true $y_{t-1}$ during training
+rather than the model's own prediction, keeping the recurrence
+on-distribution; at inference the model consumes its own
+outputs.
+
+**The fixed-vector bottleneck.** Every term of the product
+passes through $c$: the decoder's knowledge of the source is a
+*single vector of fixed dimension $m$*, whatever the input
+length. For a ten-word sentence this is generous; for a
+fifty-word sentence it is a brutal information bottleneck, and
+the empirical record confirmed the architecture's prediction —
+Cho and colleagues (*On the Properties of Neural Machine
+Translation*, 2014) showed translation quality degrading as
+source length grows and argued the encoder state must scale
+with input complexity, which a fixed vector cannot. Sutskever
+and colleagues (*Sequence to Sequence Learning with Neural
+Networks*, NeurIPS 2014) demonstrated the pattern could be made
+to work at scale — deep stacked LSTMs, long sentences, reversed
+source sequences, large hidden states — and its 2014 result
+made seq2seq the center of translation research; but the
+length-dependence was intrinsic. The fix was not a bigger
+vector but a different interface: Bahdanau and colleagues
+(*Neural Machine Translation by Jointly Learning to Align and
+Translate*, 2015) let the decoder look back at *every encoder
+state* $h_1, \dots, h_T$, weighting them by relevance at each
+output step — attention, treated as its own topic under
+*Attention and Transformers*. The context vector became a
+dynamically recomputed weighted sum; alignment, which seq2seq
+had discarded, returned as a learned soft lookup.
+
+## In context
+
+Seq2seq is the composition of this family's two faces: the
+encoder is the recurrent *reader* (LSTM stacks for memory,
+bidirectionality for full-sequence context), the decoder the
+recurrent *generator* — with the GRU's own birthplace being
+the encoder–decoder paper of Cho and colleagues, which
+introduced the cell and the pattern together. The lineage runs
+from early continuous translation models (Kalchbrenner and
+Blunsom's recurrent-convolutional encoder–decoder, 2013)
+through the RNN encoder–decoder of Cho and colleagues (2014)
+and Sutskever's LSTM system (2014), to Bahdanau's attention
+decoder (2015), to Google's production GNMT system (2016) —
+eight-layer residual LSTM encoders and decoders with attention,
+which closed most of the gap to human translation quality and
+marked the architecture's commercial maturity. The attention
+interface, invented to relieve this node's bottleneck, then
+became the more important idea: the transformer kept the
+encoder–decoder skeleton and replaced both recurrent chains
+with attention, superseding the recurrent version everywhere
+that training compute dominates. The pattern itself survives
+wherever a stateful reader must drive a stateful generator
+under memory constraints.
+
+## Further reading
+
+The defining works live in `_literature/`.

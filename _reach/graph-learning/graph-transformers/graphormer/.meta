@@ -1,0 +1,50 @@
+---
+id: graphormer
+---
+# Graphormer
+
+## What it is
+
+Graphormer is the graph transformer, built by Ying and colleagues at Microsoft (NeurIPS 2021), that answered its own title question — *Do Transformers Really Perform Bad for Graph Representation?* — with a resounding no. Before Graphormer, the received wisdom was that attention-based models underperform message-passing GNNs on molecular graphs; after it, a nearly vanilla Transformer won the OGB-LSC quantum-chemistry challenge (PCQM4M, 3.8M molecules) with a validation mean absolute error of **0.1234**, against 0.1395 for the previous state of the art (GIN with virtual nodes) and 0.1400 for the best earlier graph transformer (GT) — while the GT needed a 0.6M-parameter architecture to reach even that. The recipe is the point: Graphormer changes the Transformer block as little as possible and pours all graph knowledge into three additive structural encodings, proving that the attention machinery itself was never the problem — the *missing structure* was.
+
+## The idea
+
+Message passing restricts who talks to whom: a vertex sees only its neighbors, and the graph is the wiring. Graphormer takes the opposite pole — everyone attends to everyone — and then teaches the model which pairs *matter*, by adding learnable bias terms to the attention scores. Three injections carry the graph:
+
+- **Centrality encoding** (per vertex, at the input): a learned embedding of the vertex's degree, added to its input features — so attention's queries and keys know who is a hub and who is a leaf, which plain semantic features do not reveal.
+- **Spatial encoding** (per pair, in every attention layer): a learnable scalar indexed by the **shortest-path distance** between the two vertices, added to their attention logit. Attention can then learn, e.g., a decreasing function of distance: nearby atoms talk louder.
+- **Edge encoding** (per pair): molecular bonds carry types; Graphormer summarizes the bond sequence along the shortest path between two vertices into another scalar bias, so *what connects* the pair matters, not only how far apart they are.
+
+One extra structural trick completes the design: a **[VNode]** — a special vertex connected to all others, in the spirit of the virtual-node heuristic that OGB leaderboards had already shown to help GNNs; its final-layer representation serves as the graph-level readout, exactly like BERT's classification token. The philosophical contrast with the sibling Spectral Attention Network (see @graph-positional-encodings) is instructive: SAN injects structure as *input features*; Graphormer injects it as *attention bias* — both work, and later architectures mix the two.
+
+## Formally
+
+Throughout, $h_i \in \mathbb{R}^{d}$ is the current representation of vertex $v_i$, $W^Q, W^K$ the query and key projections, and $b, c$ learnable bias terms; the notation departs from the project's generic table only by following the Transformer literature's $W^Q, W^K$.
+
+**Centrality encoding.** Let $\deg(v_i)$ be the degree. The input embedding is
+$$h_i^{(0)} \;=\; x_i + z_{\deg(v_i)},$$
+where $x_i$ is the raw vertex feature and $z_{k}$ a learned embedding for each degree value $k$. Softmax attention reads importance through the queries and keys, so a degree-aware $h_i^{(0)}$ makes hub-vs-leaf differences visible to the attention weights themselves.
+
+**Spatial encoding.** Define $\phi(v_i, v_j)$ as the shortest-path distance $\mathrm{sp}(v_i, v_j)$ if the two vertices are connected, and a sentinel value ($-1$ in the paper) if no path exists. Each feasible value of $\phi$ gets a learnable scalar, one per attention head and **shared across all layers**. The attention logit becomes
+$$\tilde{A}_{ij} \;=\; \frac{(h_i W^{Q})(h_j W^{K})^{\top}}{\sqrt{d}} \;+\; b_{\phi(v_i, v_j)},$$
+and the attention weights are the softmax $\alpha_{ij} = \mathrm{softmax}_j(\tilde{A}_{ij})$ — i.e., the structural term tilts the competition before the normalization. If $b$ is learned to decrease with $\phi$, the model prefers structurally close vertices; if it increases, it seeks far ones; nothing is hard-coded. This is a *relative positional encoding* in the taxonomy of @graph-positional-encodings — the discrete graph counterpart of the distance-dependent biases used for sequences.
+
+**Edge encoding.** For a pair $(v_i, v_j)$ connected by a shortest path of edges $e_1, \dots, e_N$ (so $N = \mathrm{sp}(v_i,v_j)$) with edge features $x_{e_n} \in \mathbb{R}^{d_E}$, define
+$$c_{ij} \;=\; \frac{1}{N} \sum_{n=1}^{N} \; x_{e_n}^{\top} w_n,$$
+with $w_n$ a learned embedding for the $n$-th position along the path; $c_{ij}$ joins the bias:
+$$\tilde{A}_{ij} \;=\; \frac{(h_i W^{Q})(h_j W^{K})^{\top}}{\sqrt{d}} \;+\; b_{\phi(v_i, v_j)} \;+\; c_{ij}.$$
+The paper's ablations show edge encoding as attention bias beats both conventional alternatives of feeding bonds into a GNN sublayer — the bias placement is what makes edge types usable by the attention operation.
+
+**Block, readout, and the trainability requirements.** Graphormer's layer is the classic encoder block of @the-transformer, in **pre-LN** form — layer normalization *before* each multi-head-attention and feed-forward sublayer, the placement Xiong and colleagues showed to be the trainable one at depth (the post-LN instability that made this the Transformer's central wiring question is told at @the-transformer). The [VNode] is connected to all vertices, updated like any vertex, and its final representation is the graph embedding. What the winning configuration additionally demands, empirically: long warm-up (60k steps of a 1M-step schedule), AdamW with peak learning rate $2\times 10^{-4}$ and linear decay, batch size 1024 — and it trains stably up to **18 layers** (the pre-training model) on PCQM4M, then fine-tunes to the smaller OGB tasks. The message: even with the structural biases added, these models inherit the Transformer's appetite for careful schedules — depth is affordable, but not for free.
+
+**What the encodings buy, expressively.** With spatial encoding in the attention, Graphormer can separate pairs of non-isomorphic graphs on which the 1-WL test (and hence any message-passing GNN in the standard framework) fails — the paper exhibits concrete cases — and conversely shows that popular message-passing GNNs are recovered as special cases when attention is restricted to neighborhoods. The full expressive-power account is the subject of @gnn-expressive-power; the concrete mechanism here is that pairwise-distance features are strictly more informative than 1-hop aggregation.
+
+**The results that made the reputation.** On PCQM4M-LSC: Graphormer (47.1M parameters) reaches validation MAE $0.1234$, versus $0.1396$ for GINE-VN, $0.1398$ for DeeperGCN-VN, $0.1400$ for the original GT (0.6M parameters) and $0.1408$ for a wide GT (83.2M parameters) — parameter count alone did not close the gap; the encodings did, with Graphormer-Small (12.5M) already at $0.1264$. On the from-scratch ZINC benchmark a slim 489K-parameter Graphormer reaches test MAE $0.122$, ahead of SAN ($0.139$), PNA ($0.142$) and the original GT ($0.226$). A PCQM4M-pretrained model then transfers to the OGB suites: ogbg-molpcba at $31.39$ AP (prior best $29.79$) and ogbg-molhiv at $80.51$ AUC (prior best $79.70$) — both with FLAG graph data augmentation, employed because the model otherwise overfits the small datasets, a telling trainability footnote in itself. Quadratic attention is a non-issue at molecular scale ($n \approx 10\text{--}50$ atoms); at graph sizes where it *does* bite, the story continues at @hybrid-mp-attention-architectures.
+
+## In context
+
+Graphormer *reuses* the two foundations its design is assembled from: @the-transformer supplies the unchanged pre-LN block, and @graph-positional-encodings supplies the menu it draws on — spatial encoding is the relative row of the menu (pairwise distance as bias), centrality encoding the local row (degree as an input feature), edge encoding the relative row again, enriched with edge types. Against the sibling SAN it marks the bias-injection pole of the field's main design axis (features vs biases). Its direct successors are filed here: GRPE (Park and colleagues, 2022) generalizes the additive bias into a family of relative positional encodings — keyed by hop distance, shortest-path distance, or edge sequence — and Transformer-M (Luo and colleagues, ICLR 2023, from the same lineage) extends the 2D recipe to *also* consume 3D geometric coordinates of molecules, foreshadowing the geometry-aware models of the applications family. The hybrid architectures of @hybrid-mp-attention-architectures then take the lesson modular: keep the structural biases, but let a dedicated local module handle the neighborhoods that attention would otherwise relearn from scratch.
+
+## Further reading
+
+The defining paper — Ying and colleagues, *Do Transformers Really Perform Bad for Graph Representation?* (NeurIPS 2021) — is filed with the family-level `_literature/`, alongside the OGB benchmark papers that frame its results. This node's `_literature/` holds the successors: GRPE and Transformer-M.

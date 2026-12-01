@@ -1,0 +1,74 @@
+---
+id: self-consistency
+---
+# Self-Consistency
+
+## What it is
+
+**Self-consistency** (Wang and colleagues, 2023) is a decoding-level upgrade to chain-of-thought prompting. Instead of sampling *one* reasoning chain and reading off its answer, sample many chains from the same prompt — at a temperature high enough that the chains genuinely differ — and take a **majority vote over the final answers**. The trick costs nothing but inference compute, and it is built on a single observation: a correct solution to a math problem tends to be arrived at by *many* different paths, while wrong answers scatter — different mistakes, different numbers. Agreement among independently sampled reasoning chains is therefore evidence of correctness, and majority voting is the cheapest possible aggregator for that evidence. On GSM8K, self-consistency with 40 sampled paths lifted PaLM-540B's chain-of-thought accuracy from about 58% to 74%, and the gains held across arithmetic, commonsense, and symbolic-reasoning benchmarks — the most reliable "free" improvement in the prompting literature.
+
+## The idea
+
+Chain-of-thought prompting makes a model reason before answering, but a single sampled chain is one draw from the model's distribution over solution *paths*. Some paths contain an arithmetic slip at step three; others take a wrong turn at the first sentence. If the model knows the material at all, the *correct* path is the modal one — the one most samplers converge to — while errors are roughly independent and spread out. This is the classical ensemble intuition (averaging independent predictors cancels their uncorrelated errors) transplanted to text: each sampled chain is a weak reasoner, the vote is the ensemble, and the "margin" — how far the winning answer leads the runner-up — doubles as a confidence estimate.
+
+The design has three moving parts, each of which the paper ablated:
+
+- **Diverse sampling.** Chains are drawn at nonzero temperature ($\approx 0.7$–$1.0$); at temperature zero all chains collapse to the same path and voting is vacuous. Diversity is the resource the method spends.
+- **Answer extraction.** Each chain's final answer is parsed out ("So the answer is 11") into a canonical form, so the vote is over *answers*, not strings — chains that phrase differently but conclude "11" agree.
+- **Majority vote.** The most frequent final answer wins. Averaging over chains with weights (e.g. by chain likelihood) was tried and does not beat the plain count.
+
+The formal margin story: under a model of chains as conditionally independent samplers that are correct with probability $p > 1/(\text{number of candidates})$, the probability that the vote picks the correct answer grows toward one with the number of samples — the same exponential concentration that powers majority-vote ensembles and, in the limit, the argument behind reasoning-model training regimes that prefer agreement among rollouts. Self-consistency is where prompting meets probabilistic ensembling: it treats the language model not as one oracle but as a distribution over problem-solvers, and interrogates that distribution.
+
+Its descendants extend the aggregator: *universal self-consistency* (Chen and colleagues, 2023) lets the model itself pick the answer most consistent with all candidates — necessary when answers are free-form text (code, summaries) that cannot be parsed into a voteable key — and verifier-based schemes score chains instead of counting them.
+
+## Formally
+
+Let $x$ be a problem, $f_\theta$ a language model prompted with few-shot chain-of-thought exemplars, and let the chain-of-thought continuation define a joint distribution over reasoning chains and answers,
+
+$$
+(r, y) \sim p_\theta(\,\cdot, \cdot \mid x),
+$$
+
+where $r = (r_1, \ldots, r_m)$ is the sampled chain and $y = \mathrm{extract}(r)$ its parsed final answer.
+
+**The algorithm.** Sample $N$ chains independently,
+
+$$
+(r^{(i)}, y^{(i)}) \sim p_\theta(\,\cdot, \cdot \mid x), \qquad i = 1, \ldots, N,
+$$
+
+at sampling temperature $T > 0$ (so the chains are i.i.d. draws from a smoothed, diverse distribution rather than greedy duplicates). The **self-consistency estimate** is the plurality answer:
+
+$$
+\hat{y}_\mathrm{SC} \;=\; \arg\max_{y} \sum_{i=1}^{N} \mathbb{1}\!\left[y^{(i)} = y\right].
+$$
+
+**The margin story.** Model each chain's answer as a noisy report of a latent truth: with probability $p$ the chain is correct, and with probability $1-p$ it is wrong, in which case its answer is drawn independently from some spread-out error distribution over a candidate set of size $K \geq 2$ (wrong answers are not biased toward one common alternative). Then for the correct answer $\tau$ and any fixed wrong alternative $w$,
+
+$$
+\Pr(\#_\tau \geq \#_w) \;\to\; 1 \quad \text{as } N \to \infty
+$$
+
+whenever $p > 1/K$, by the same law-of-large-numbers argument as majority-vote ensembles: $\mathbb{E}[\#_\tau] = Np$ against $\mathbb{E}[\#_w] \approx N(1-p)/K$, and the gap grows as $N(p - (1-p)/K)$. Concretely, with $p = 0.6$ and effectively $K = 10$ alternatives, $N = 40$ samples make the probability that some wrong answer outvotes the correct one vanishingly small — while a single greedy chain is correct with probability barely above $p$. The empirical operating regime matches the theory: accuracy rises steeply from $N=1$ to $N \approx 10$–$20$ and then saturates, and the **vote margin**
+
+$$
+M(x) \;=\; \frac{\max_y \#_y \;-\; \max_{y' \neq \hat{y}_\mathrm{SC}} \#_{y'}}{N}
+$$
+
+calibrates the estimate — $M(x)$ near 1 marks problems the model finds easy, and low-margin problems are exactly where self-consistency fails, which is why the margin is usable as a confidence score for selective prediction.
+
+**When the argument breaks.** The independence assumption is the load-bearing one: if the *prompt* is misleading (a wrong premise, a biased exemplar), the errors are correlated across chains — every chain inherits the same misconception — and the vote amplifies the bias instead of canceling noise, converging confidently on the wrong answer. Formally, the error model becomes $y^{(i)} = \tau'$ for a common wrong target $\tau'$ with high probability, and plurality reinforces $\tau'$. This is the known failure signature of majority-vote methods generally: voting removes variance, not bias. The follow-up **universal self-consistency** (Chen et al.) replaces the count with a model-judged score: concatenate all $N$ candidates into one prompt and ask $f_\theta$ to select the response "most consistent with the majority," i.e.
+
+$$
+\hat{y}_\mathrm{USC} = f_\theta\big(\text{select the most consistent answer among } \{y^{(i)}\}_{i=1}^N\big),
+$$
+
+which extends the mechanism to free-form outputs at the price of introducing a judge with its own biases.
+
+## In context
+
+Self-consistency sits exactly at the junction of *Prompting* and the *Language Modeling* branch's decoding machinery: its chains are produced by the same temperature sampling that *Decoding Strategies* governs (a declared `reuses` edge — the method is an application of stochastic decoding to chain-of-thought), and its ensemble logic is the text-side instance of the model-ensembling idea from the deep-learning canon. It is the prompting era's version of test-time compute scaling: buy accuracy with more samples, not more parameters — the same trade the *Reasoning Models* branch later made its central economic axis (majority voting over rollouts even appears inside RL-based training objectives as a reward signal). Within the prompting subtree it is the natural continuation of *Chain-of-Thought*: it takes the sampled chain distribution seriously as a distribution, rather than keeping only the greedy draw.
+
+## Further reading
+
+The defining paper (Wang and colleagues, ICLR 2023) and the free-form extension (Chen and colleagues) live in `_literature/` here; chain-of-thought prompting's defining paper (wei-2022-cot) is filed at the foundation-models family level.

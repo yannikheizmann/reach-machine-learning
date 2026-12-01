@@ -1,0 +1,188 @@
+---
+id: weight-normalization
+---
+# Weight Normalization
+
+## What it is
+
+Weight normalization (Salimans and Kingma, 2016, filed in this family's
+library) is the normalization family's *weight-space* member: instead of
+standardizing the activations flowing through a layer — as every other
+child of this node does, using statistics of the data — it
+**reparameterizes the layer's weight vector itself** into a direction
+and a length, and learns the two separately. The length becomes its own
+learnable parameter, decoupled from the direction; the consequence is
+that the layer's output no longer depends on the scale of its weights,
+so the training dynamics self-stabilize without ever computing a
+statistic of the data. It was proposed as the batch-free alternative to
+batch normalization — for recurrent networks and small-batch regimes
+where batch statistics misbehave — and although layer normalization
+eventually won the transformer world, weight normalization's
+decoupling insight survives inside scale-based schemes (scale-norm,
+RMSNorm's spirit, spectral normalization) and its gradient analysis
+remains the cleanest account of what normalizing a weight vector does
+to learning.
+
+## The idea
+
+A layer computes $y = w^\top x$ (per unit). Two very different things
+are bundled in $w$: *where* the hyperplane it defines points (its
+direction) and *how far* it is from the origin (its length $\|w\|$).
+The length controls how steeply the pre-activation responds to input
+variation — through depth, the lengths of successive weight vectors
+multiply, so drift in any of them compounds into activations that
+explode or vanish, the pathology the activation-side members fight with
+per-layer statistics. Salimans and Kingma's move is to stop learning $w$
+directly and learn the pair (direction, length) instead:
+
+$$
+w \;=\; g\,\frac{v}{\|v\|},
+$$
+
+with $g > 0$ a scalar and $v$ an unconstrained vector — the notation of
+the original paper, a stated departure from this project's graph-family
+use of $g, v$. Whatever $\|v\|$ does during training, the actual weight
+$w$ keeps unit direction and length $g$; the network cannot express
+"accidentally huge weights", and the runaway feedback loop between
+weight growth and activation growth is cut at the source. The data never
+enters the computation: no batch statistics, no running averages, no
+train/test mismatch — the two complaints against batch normalization
+disappear by construction.
+
+Why does separating the length help learning, not just stability?
+Because gradient descent on $w$ entangles the two: an update changes
+both direction and scale at once, at rates that depend on the current
+scale — if $\|w\|$ is small, a fixed-size gradient swings the direction
+wildly; if large, it barely moves it. After reparameterization the
+gradient splits into clean components: the direction receives a
+gradient orthogonal to it (only the part of the loss gradient that
+changes *where* $w$ points), and the scale receives a scalar gradient —
+the length learns its own, effectively decoupled learning rate. The
+same scale-invariance argument that explains batch normalization's
+tolerance of large learning rates applies here with less machinery: the
+loss is invariant to $\|v\|$, so the update's effect is
+$\|v\|$-normalized, a self-stabilizing effective step size
+$\eta/\lVert w \rVert$ (van Laarhoven, 2017 — filed with the
+batch-normalization sibling — works out the interaction with weight
+decay).
+
+The lineage has two distinct roots. One is Desjardins, Simonyan,
+Pascanu and Kavukcuoglu's *natural neural networks* (2015, in
+`_literature/` here), which reparameterized weight layers with
+whitening-based scalings to align them with natural-gradient geometry —
+weight normalization is its cheap, stable scalar reduction. The other
+root is practical: GAN training. Salimans and colleagues' 2016 GAN
+techniques paper (in `_literature/`) showed weight normalization
+stabilizing adversarial generators and discriminators, and the GAN
+literature kept the idea — upgrading the length constraint from the
+$\ell_2$ norm to the spectral norm (Miyato et al., 2018, filed with the
+wgan entry) to control the layer's Lipschitz constant by design.
+
+## Formally
+
+**The reparameterization.** For one unit with incoming features
+$h \in \mathbb{R}^d$, pre-activation
+
+$$
+z \;=\; w^\top h + b, \qquad
+w \;=\; g\,\frac{v}{\|v\|}, \qquad v \in \mathbb{R}^d,\; g \in \mathbb{R}.
+$$
+
+For a full layer: $z = W h + b$ with each row of $W$ (or, in the
+original CNN variant, each convolution filter) reparameterized by its
+own $(g, v)$ pair. Parameters: $v, g, b$; the unit normal $\hat v =
+v/\|v\|$ is a function of $v$, active in the computation graph.
+
+**The gradient decomposition.** Backpropagation through the constraint
+gives the two clean components. For the scale,
+
+$$
+\nabla_g \;=\; \frac{\nabla_w\,^\top \hat v}{1}, \qquad
+\nabla_v \;=\; \frac{g}{\|v\|}
+\Bigl( \nabla_w \;-\; (\nabla_w\,^\top \hat v)\,\hat v \Bigr)
+\;=\; \frac{g}{\|v\|}\, \nabla_w^{\perp},
+$$
+
+where $\nabla_w = \partial \mathcal{L}/\partial w$ and
+$\nabla_w^\perp$ is its component orthogonal to $\hat v$. Read the
+result: (i) the *direction* is updated only by the gradient component
+orthogonal to it — the tangential part that actually changes where the
+hyperplane points — scaled by $g/\|v\|$; (ii) moving $v$ along the
+current direction changes nothing to first order, as invariance
+demands; (iii) if the gradient pushes mostly to shrink the weights
+($\nabla_w^\top \hat v < 0$), that shows up as an increase of $g$'s
+learning signal, not a rescaling of $v$ — length changes are absorbed
+by one scalar with its own, well-conditioned dynamics. This is the
+precise sense in which the reparameterization "decouples the length of
+the weight vector from the direction of its growth" (the original
+paper's summary), and it is why the method is compatible with much
+larger learning rates than raw parameterization.
+
+**Relation to batch normalization.** Batch normalization applied to the
+same unit standardizes $z$ across the batch and then re-adds
+$(\gamma, \beta)$; its scale-invariance argument is the same invariance
+$w \mapsto cw$, achieved by *removing* the scale from the data side.
+Weight normalization achieves it from the parameter side: subtracting
+the mean of $z$ is the one thing it does not do — no centering, no
+batch coupling, no running averages, identical computation at train and
+test time. Empirically the two were reported as roughly comparable on
+their common ground (CNNs with healthy batch sizes), with weight
+normalization preferable exactly where the batch axis fails:
+recurrent networks (Ba, Kiros and Hinton's layer-normalization paper
+— filed with that sibling — evaluated weight normalization as the
+batch-free alternative for RNNs, which motivated layer
+normalization), small-batch and online regimes, and any model whose
+deployed function must not depend on batch composition.
+
+**Why layer normalization superseded it.** The transformer-era verdict
+had three parts. First, weight normalization constrains only the
+*weight*; the activation scale still drifts with the input
+distribution — the per-example statistics that layer normalization
+computes on the fly catch drift that a fixed length $g$ cannot.
+Second, its benefit came with tuning overhead — the effective learning
+rate of $v$ inherits $g/\|v\|$, so warmup and initialization of $g$
+matter, exactly the frictions layer normalization's statistics-free
+simplicity avoided. Third, the small-batch problem it solved was solved
+*better* by per-example schemes (layer norm, and later RMSNorm), which
+needed no per-unit extra parameter and transferred across architecture
+changes. Weight normalization's afterlife is in the family's scale-only
+members: scale-norm (Nguyen and Salazar 2019, filed with the rmsnorm
+sibling — $g\,v/\|v\|$ applied to activations, with the norm computed
+over features) showed the weight-norm form beats layer norm for
+transformer training; spectral normalization for GAN critics replaced
+the $\ell_2$ length with the spectral norm to enforce Lipschitz
+constraints; and the self-normalizing line (Klambauer et al.'s SELU,
+filed with the relu family) designed activations that need no
+normalization at all.
+
+## In context
+
+Within this node's family it is the declared weight-space cousin of
+batch normalization (the `same-family` edge): the founding member
+standardizes activations with data statistics; this member normalizes
+weights with a reparameterization — one axis choice replaced by a
+parameter-space choice, the family's one departure from its own
+defining contract, kept here because its competition with batch
+normalization *is* the family's history. The demystification that the
+batch-normalization entry carries (smoothness of the reparametrized
+loss, not distribution stability, is the causal benefit) applies
+verbatim to the weight-side version — both are reparameterizations
+that tame the effective learning rate. Outward, the gradient-decoupling
+analysis connects to the natural-gradient program (lengths and
+directions of parameter updates are what natural gradient measures in
+distribution space — the natural-gradient and kfac entries), and the
+GAN stabilization role connects to the Lipschitz-control literature of
+the wgan entry. The defining paper (Salimans and Kingma 2016) is filed
+with this family's own library; the survey of regularization and
+normalization in GANs (Li et al. 2022) sits beside it there.
+
+## Further reading
+
+The predecessor (Desjardins et al.'s natural neural networks, 2015)
+and the GAN adoption showcase (Salimans et al.'s improved GAN
+techniques, 2016) live in `_literature/` here. The defining paper
+(Salimans and Kingma, 2016), the weight-decay interaction (van
+Laarhoven, 2017), the transformer-scale variant (Nguyen and Salazar's
+scale-norm, 2019) and the survey (Li et al., 2022) are filed with this
+family's library and the sibling entries, referenced in the prose
+above.

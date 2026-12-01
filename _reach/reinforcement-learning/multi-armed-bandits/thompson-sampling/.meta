@@ -1,0 +1,173 @@
+---
+id: thompson-sampling
+---
+# Thompson Sampling
+
+## What it is
+
+Thompson sampling is the oldest and, today, the most used bandit algorithm: at
+every round, draw one sample $\tilde\theta$ from your current *posterior* belief
+about the arms, and play the arm that would be best if $\tilde\theta$ were the
+truth. It is Bayesian inference turned directly into a decision rule — no
+confidence intervals to tune, no exploration rate to schedule — and its
+exploration is automatic: an arm is tried exactly as often as it might, in the
+learner's current state of knowledge, be the best. Proposed by William Thompson
+in 1933 in *Biometrika* (the paper that also introduced posterior sampling as a
+concept), it spent seventy years as a footnote and then, after 2010, became the
+default bandit method in industrial A/B testing, recommendation, and
+advertising — admired for being simultaneously the most principled and the
+easiest to implement algorithm in the field.
+
+## The idea
+
+The rule implements **probability matching**: the probability of playing an arm
+equals the posterior probability that this arm is optimal. When an arm is
+clearly good, most posterior samples crown it and it is played almost always;
+when two arms are still hard to distinguish, they split the posterior's
+attention roughly half-and-half, and so they split the plays. Nothing about this
+requires a parameter: the *amount* of exploration is set by the residual
+uncertainty, which shrinks on its own as data arrives, so the algorithm
+decisively converges to the best arm — the behavior that $\varepsilon$-greedy
+achieves only with a hand-tuned decay schedule. The deeper intuition is the
+**Bayesian bootstrap**: a posterior sample is a statistically plausible
+world — a complete guess at the unknown parameters that is consistent with
+everything observed so far. Acting greedily in a plausible world is a
+principled guess; sampling a *fresh* plausible world every round spreads guesses
+according to plausibility, which is precisely the explore–exploitation balance.
+One sample per round (rather than averaging) is not an approximation to be
+tolerated but the point: the randomness *is* the exploration.
+
+## Formally
+
+**The model.** Each arm $a \in \{1,\dots,K\}$ has a parameter $\theta_a$
+governing its reward distribution, with prior $p(\theta_a)$; rewards are
+$r_t \sim P(\cdot \mid \theta_{a_t})$, independent across rounds. Because only
+the played arm is ever observed, the posterior factorizes across arms over the
+history $D_t = (a_1, r_1, \dots, a_t, r_t)$:
+
+$$
+p(\theta \mid D_t) \;=\; \prod_{a=1}^{K} p\bigl(\theta_a \mid D_t\bigr),
+$$
+
+where each factor is updated only on the rewards observed for its own arm. (As
+throughout the bandit branch, there is no dataset $D$ fixed in advance; the
+data is the algorithm's own history.)
+
+**The algorithm.** At round $t$, sample
+$\tilde\theta_a \sim p(\theta_a \mid D_{t-1})$ independently for each arm,
+compute each arm's expected reward under the sampled parameter
+$\mu(\tilde\theta_a) = \mathbb{E}_{r \sim P(\cdot \mid \tilde\theta_a)}[r]$, and
+play
+
+$$
+a_t \;=\; \arg\max_{a}\; \mu(\tilde\theta_a).
+$$
+
+Then update the posterior of arm $a_t$ with $r_t$ and repeat. For Bernoulli
+rewards with a uniform prior this is three lines: keep per-arm counts
+$(\alpha_a, \beta_a)$ of successes and failures; the posterior of $\theta_a$ is
+$\mathrm{Beta}(\alpha_a + 1, \beta_a + 1)$; each round, draw one sample from
+each arm's beta distribution and pick the largest — conjugacy (the
+probability-foundations node declaring its `informs` edge here is exactly why)
+keeps the whole algorithm in closed form. Gaussian and Gaussian-linear priors
+do the same for continuous rewards and linear payoffs.
+
+**Two notions of regret.** The *frequentist* regret fixes one problem instance
+$\theta$ and takes expectation only over the algorithm's randomness — this is
+the regret the UCB analysis controls, and the hard one for a Bayesian algorithm,
+since the prior may be wrong:
+
+$$
+R_T(\theta) \;=\; T\,\mu^\ast(\theta) - \mathbb{E}\Bigl[\sum_{t=1}^T r_t\Bigr].
+$$
+
+The *Bayesian* regret additionally averages over $\theta$ drawn from the prior,
+$R_T^{\mathrm{Bayes}} = \mathbb{E}_{\theta \sim p}\bigl[R_T(\theta)\bigr]$ — the
+object a Bayesian analysis can control by construction. (The classical
+theory of optimal Bayesian bandit policies — the Gittins index for the
+discounted problem — is the exact-solution ancestor of this algorithm; it is
+treated in prose because it solves a different, discounted objective.)
+
+**The frequentist analyses.** That a prior-driven rule controls *frequentist*
+regret was the field's open question for two decades — posed formally as a
+COLT 2012 open problem by Li and Chapelle — and answered by Agrawal and Goyal
+(2012) for standard prior–likelihood families: Thompson sampling achieves a
+gap-dependent bound of the same shape as UCB's,
+$R_T(\theta) = O\bigl(\sum_{a:\Delta_a>0} \ln T / \Delta_a \bigr)$ up to
+constant factors and a gap-free bound of order $\sqrt{K T \ln T}$. The proof's
+heart shows what intuition predicts: the probability of playing a suboptimal
+arm decays at a rate controlled by the posterior mass near the optimal
+parameter, and that mass shrinks geometrically once the samples accumulated
+for the two arms can tell them apart — posterior uncertainty and confidence
+intervals are two bookkeeping systems for the same concentration phenomenon.
+Kaufmann, Cappé and Garivier (2012) completed the bridge in the other
+direction: taking the *posterior quantile* as an index (Bayes-UCB) recovers
+Thompson-sampling-like behavior with the Lai–Robbins-optimal constants — the
+optimistic and posterior-sampling views are quantitatively interchangeable.
+The same program extends to linear contextual bandits (Agrawal and Goyal,
+2013) with $\sqrt{T}$-order bounds polynomial in the dimension $d$.
+
+**The information-theoretic view.** Russo and Van Roy (2014) gave the
+explanation of *why* the rule works in a form that needs no likelihood family:
+define the **information ratio** at round $t$ as the squared one-step regret
+divided by the information the round's outcome carries about which arm is
+optimal (a mutual-information gain),
+$\Gamma_t = \mathbb{E}[\text{regret}_t]^2 \,/\, I_t(\text{optimal arm}; \text{observation})$.
+Whenever $\Gamma_t \le \Gamma$ holds, telescoping and Cauchy–Schwarz give the
+Bayesian-regret bound
+
+$$
+R_T^{\mathrm{Bayes}} \;\le\; \sqrt{\Gamma \, T \, I(\theta; \text{all observations})}
+\;\le\; \sqrt{\Gamma \, T \, \mathbb{H}(\text{optimal arm})}
+\;=\; O\bigl(\sqrt{K T}\bigr)
+$$
+
+for finite families, where the last step uses that identifying the best arm
+costs at most $O(\log K)$ bits. Thompson sampling keeps the information ratio
+bounded — it never pays much regret for information it cannot use — and the
+same framework covers its use in reinforcement learning proper, giving the
+principle its cleanest statement: *explore exactly as much as the information
+is worth.*
+
+**Empirical success.** Chapelle and Li (2011) ended the era of neglect: across
+synthetic problems and real click-through data, Thompson sampling matched or
+beat tuned UCB variants while requiring no tuning at all, and handled the
+practical messes — delayed feedback, batched decisions, non-stationarity — that
+break index algorithms, because the posterior updates naturally as evidence
+trickles in and drifts when given a discount. Those properties, plus priors as
+a clean way to inject side knowledge, made it the industrial default; the
+modern account is Russo, Van Roy, Kazerouni, Osband and Wen's tutorial (2018).
+
+## In context
+
+The declared `reuses` edge to **Bayesian Inference** is the algorithm's entire
+machinery: the posterior is the state, Bayes' rule is the update, and the
+conjugacy family (which already declares its `informs` edge to this node) is
+what keeps that update closed-form; the Bayesian-decision-theory node
+describes this rule as probability matching, the decision-theoretic reading of
+posterior sampling. Within the bandit branch, the node is the third algorithmic
+pillar beside the stochastic and adversarial siblings — it solves *their*
+models (posterior sampling applies to stochastic bandits, contextual bandits,
+and even adversarial ones with an appropriate prior) and is quantitatively
+interchangeable with UCB via the Bayes-UCB bridge, whose analysis (Kaufmann,
+Cappé and Garivier) is filed in the stochastic sibling's bundle. Outside the
+branch the principle radiates: posterior-sampling exploration is a standard
+scheme in sequential RL (the grouping node's `informs` edge to Exploration in RL
+covers this line); Bayesian optimization's acquisition step of maximizing one
+posterior sample is Thompson sampling over a continuum of correlated arms (that
+node declares its `reuses` edge here); and the information-ratio analysis has
+become the general-purpose tool for Bayesian exploration guarantees of any
+kind. Historically the arc is unusual: invented in 1933, formalized by Robbins's
+generation, rediscovered by the simulation and web-search literature of the
+1990s–2000s, theoretically justified only in the 2010s, and now the field's
+most-deployed algorithm.
+
+## Further reading
+
+The defining works live in `_literature/`: Scott (2010) for the modern
+Bayesian revival, Chapelle and Li (2011) for the empirical evaluation that
+re-launched the method, Agrawal and Goyal (2012) for the first frequentist
+regret bounds, Russo and Van Roy (2014) for the information-theoretic
+analysis, and Russo, Van Roy, Kazerouni, Osband and Wen (2018) for the
+tutorial that consolidates the field. Thompson's 1933 founding paper is filed
+in the Reinforcement Learning family library and cited in prose.

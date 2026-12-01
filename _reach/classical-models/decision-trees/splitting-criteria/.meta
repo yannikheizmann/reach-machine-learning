@@ -1,0 +1,71 @@
+---
+id: splitting-criteria
+---
+# Splitting Criteria
+
+## What it is
+
+A splitting criterion is the scoring rule a tree-learning algorithm uses to decide, at each node, *which question to ask*. Given the training examples currently sitting at a node and a set of candidate splits, the criterion assigns each candidate a number — "how much does this split purify the labels?" — and the induction algorithm installs the winner. Entropy and information gain (ID3, C4.5), the Gini index (CART), and variance reduction (regression trees) are the canonical criteria; this node gives their exact definitions, their precise relationship, and the corrections each needed.
+
+## The idea
+
+Every node of a tree faces the same moment: here is a bag of examples, their labels mixed to some degree; here are the questions I could ask next; which one helps most? "Helps" must mean: after the answers, each sub-bag is closer to containing a single class than the current bag is. So the criterion needs (i) an **impurity measure** — a number that is small when the label distribution at a node is one-sided and large when it is mixed — and (ii) an **aggregation** that compares the impurity before the split with the impurities of the children, weighted by how many examples land in each. Any sensible impurity measure (concave, maximized at the uniform distribution, zero at purity) then yields a criterion; the surprising empirical fact, established again and again since Mingers's 1989 comparison, is that *which* concave measure you pick barely matters — the differences between entropy, Gini, and their relatives are second-order compared to almost everything else in tree learning (how you prune, how you handle noise). The differences that *do* matter are the *biases*: measures that systematically prefer many-valued or highly cut-prone attributes (an ID number "splits" perfectly and uselessly), which is where the corrections below come from.
+
+## Formally
+
+**Setup.** At a node $t$, let $D_t \subseteq D$ be the examples reaching it, $p_t(c) = \frac{1}{|D_t|} \sum_{(x_i, y_i) \in D_t} \mathbb{1}[y_i = c]$ the class proportions for classes $c = 1, \dots, K$. A candidate split divides $D_t$ into children $D_{t,1}, \dots, D_{t,m}$ with $|D_{t,1}| + \dots + |D_{t,m}| = |D_t|$. Write $p_{t,j}(c)$ for the proportions in child $j$.
+
+**Entropy.** Following Shannon (the quantity is developed in the information-theory node),
+$$
+H(D_t) \;=\; -\sum_{c=1}^{K} p_t(c) \log_2 p_t(c),
+$$
+with the convention $0 \log_2 0 = 0$. It equals $0$ at a pure node, $\log_2 K$ when all $K$ classes are equally frequent, and measures the expected number of bits needed to encode an example's label at the node.
+
+**Information gain.** The reduction in label entropy achieved by asking the question:
+$$
+\Delta_{\text{info}}(t) \;=\; H(D_t) \;-\; \sum_{j=1}^{m} \frac{|D_{t,j}|}{|D_t|}\, H(D_{t,j}).
+$$
+This is exactly the *mutual information* between the label $y$ and the split's branch indicator: the expected number of bits of label information the question reveals. It is non-negative, and zero exactly when every branch has the same label distribution as the parent — the question reveals nothing. ID3 selects the attribute maximizing $\Delta_{\text{info}}$.
+
+**The many-valued bias and the gain ratio.** Information gain is rigged in favor of questions with many branches. An attribute with $V$ distinct values (a patient ID with $V = n$, a street name, a date) induces $V$ single-example children, each trivially pure: $\Delta_{\text{info}} = H(D_t)$, the maximum possible — for a question that will never generalize. The fix, due to Quinlan in C4.5, is to normalize by the *intrinsic information of the split itself*:
+$$
+\operatorname{SplitInfo}(t) \;=\; -\sum_{j=1}^{m} \frac{|D_{t,j}|}{|D_t|} \log_2 \frac{|D_{t,j}|}{|D_t|},
+\qquad
+\operatorname{GainRatio}(t) \;=\; \frac{\Delta_{\text{info}}(t)}{\operatorname{SplitInfo}(t)}.
+$$
+$\operatorname{SplitInfo}$ is the entropy of the *branch-size distribution*: an even $V$-way split scores $\log_2 V$, so dividing by it discounts breadth. C4.5 guards the other failure — a very uneven split can have near-zero $\operatorname{SplitInfo}$ and thus an inflated ratio — by restricting the choice to attributes whose plain information gain is at least average among the candidates, then taking the best gain ratio among those.
+
+**Gini impurity.** CART's measure takes a different meaning of "impurity": the probability that two independently drawn examples from $D_t$ carry *different* labels,
+$$
+G(D_t) \;=\; 1 - \sum_{c=1}^{K} p_t(c)^2 \;=\; \sum_{c \neq c'} p_t(c)\, p_t(c').
+$$
+It is $0$ at purity, at most $1 - 1/K$ at the uniform distribution, and equals the expected misclassification rate of the naive rule "label a random example at $t$ with a class drawn from $D_t$'s own distribution". CART maximizes the impurity *decrease*
+$$
+\Delta_{\text{gini}}(t) \;=\; G(D_t) - \sum_{j=1}^{m} \frac{|D_{t,j}|}{|D_t|}\, G(D_{t,j}),
+$$
+over strictly binary candidate splits. For multiclass problems where Gini's concentration on the largest class is a drawback, CART offers **twoing** — split the $K$ classes into two supergroups and score the split by how close it comes to halving the data between the supergroups (for binary classes, twoing reduces to Gini).
+
+**Entropy versus Gini, exactly.** The two measures look interchangeable — both concave, both zero at purity, both maximal at uniformity — and the careful comparison of Raileanu and Stoffel made the relationship precise: for a fixed candidate *set* of binary splits the two criteria can disagree in preference, but only in a specific regime — when the split proportions and the class probabilities satisfy a condition balancing $2p(1-p)$ against the slope of the logarithm — and empirically the disagreement rate is small; for multiway splits of a nominal attribute the rankings coincide whenever the partition is held fixed. Computationally Gini avoids logarithms; statistically both measure a form of label uncertainty, entropy in bits, Gini in pairwise disagreement. A useful third contrast is **misclassification error** $M(D_t) = 1 - \max_c p_t(c)$: it looks like the natural choice (it is the training error at the node) but is *not* concave enough — it is piecewise linear, and a split that leaves the majority class unchanged scores zero gain even though it genuinely isolates a minority. Good impurity measures must reward progress toward purity, not only achieved purity.
+
+**Regression: variance reduction.** For real-valued labels the impurity is the within-node variance
+$$
+V(D_t) \;=\; \frac{1}{|D_t|} \sum_{(x_i, y_i) \in D_t} \bigl(y_i - \bar{y}_t\bigr)^2,
+\qquad \bar{y}_t = \frac{1}{|D_t|} \sum_{(x_i,y_i) \in D_t} y_i,
+$$
+and the criterion maximizes the variance decrease
+$$
+\Delta_{\text{var}}(t) \;=\; V(D_t) - \sum_{j=1}^{m} \frac{|D_{t,j}|}{|D_t|}\, V(D_{t,j}).
+$$
+By the analysis-of-variance identity this is equivalent to choosing the split that minimizes the within-child residual sum of squares $\sum_j \sum_{(x_i,y_i) \in D_{t,j}} (y_i - \bar{y}_{t,j})^2$ with each child predicting its own mean $\bar{y}_{t,j}$ — the least-squares objective of the linear-regression family, applied box by box. CART additionally supports least-absolute-deviation trees (predicting the leaf *median*, scoring by absolute error) for robustness to outliers in $y$.
+
+**Continuous attributes.** A numeric feature offers infinitely many thresholds, but only the gaps between consecutive *distinct* sorted values matter; the standard candidate thresholds are the gap midpoints, and Fayyad and Irani proved the useful restriction: it suffices to consider midpoints whose bordering examples have different labels. Whether to bin a numeric feature once (discretization, before or during induction — supervised binning itself using a form of these criteria) is treated in the induction node.
+
+**Other criteria.** The family is larger than the two canonical members: distance-based measures (López de Mántaras's normalized information distance, designed to be immune to the many-valued bias by construction), chi-square statistics with their significance-based stopping (the CHAID lineage), Relief-style attribute weights that look at nearest neighbors of different classes (Kononenko's line), and MDL-based evaluations that score a split as a compression gain rather than an information gain. Kononenko's analysis of the biases of eleven measures is the systematic map: criteria that grow with attribute arity (information gain, Gini) versus criteria that shrink for informative attributes (gain ratio, chi-square) — no single measure is unbiased, which is why the corrections are chosen per algorithm rather than settled universally.
+
+## In context
+
+This node is the engine room of the decision-trees group: the induction algorithms of the previous node are one recursion with these criteria plugged in, and every design difference between ID3, C4.5 and CART is traceable to a choice made here — multi-way entropy gain, gain-ratio-corrected, or binary Gini. The entropy machinery is borrowed whole from information theory (declared edge), and the same logarithmic quantity reappears, smoothed and summed over a continuum, as the cross-entropy objective that trains neural networks — the tree criterion is cross-entropy's discrete, myopic ancestor (declared edge). Within the group, the criteria also set up the pruning problem: a criterion that happily rewards an ID-number split will happily keep splitting toward purity, so the restraint is delegated to the pruning node. The empirical comparisons (Mingers; Buntine and Niblett; White and Liu's study of why random attribute choice sometimes suffices) concluded that criterion choice is a small effect — the honest summary this node's library preserves.
+
+## Further reading
+
+The defining works live in `_literature/`: the empirical comparisons of Mingers and of Buntine–Niblett, Kononenko's bias analysis, the Raileanu–Stoffel exact comparison of Gini and information gain, López de Mántaras's distance measure, and Fayyad–Irani on continuous attributes. The founding texts — Quinlan's ID3 paper and the CART monograph — are filed with the classical-models family library.

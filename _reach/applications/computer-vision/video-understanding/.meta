@@ -1,0 +1,36 @@
+---
+id: video-understanding
+---
+# Video Understanding
+
+## What it is
+
+Video understanding is classification and detection over time: recognizing actions ("pouring", "opening a door"), localizing them in a clip, and — the unsolved part — following objects and events across minutes of footage. The task looks like image classification plus a time axis, and the field's history is a long argument about how much of image machinery carries over. The answer, three times over: less than you hope, but the part that doesn't is exactly where the new science lives — motion is a separate signal, sampled coarsely by cameras, and no amount of spatial sophistication substitutes for respecting it.
+
+## The idea
+
+**Two streams.** Simonyan and Zisserman's two-stream networks (simonyan-2014-two-stream) posed the question cleanly and answered it with human vision: spatial and temporal recognition are different systems. One CNN per *single frame* (the spatial stream — what the scene looks like); one CNN per *stacked optical-flow displacement fields* (the temporal stream — where things are moving), the flows precomputed by classical methods. It won the benchmarks and proved the deep claim: motion information, even hand-extracted, is what single frames lack.
+
+**3D convolutions.** Optical flow is expensive to compute and a hand-crafted choice — why not learn the temporal filter? C3D (tran-2015-c3d) made the convolutions themselves spatiotemporal ($3 \times 3 \times 3$ kernels: space plus time), learning motion filters directly from RGB. The catch, which organized the next years: 3D convolutions explode parameters and are starved for data — I3D (carreira-2017-i3d) answered with both barrels: the Kinetics dataset (400 classes, hundreds of thousands of clips — video's ImageNet moment, the @image-classification-cv "scale beats cleverness" lesson arriving on schedule) and *inflation*: initialize every 3D filter from a pretrained 2D image CNN by repeating the 2D kernel along time and dividing by $\sqrt{T}$ — video models that inherit the whole ImageNet-trained hierarchy for free, the clearest instance of @transfer-learning in the subtree.
+
+**SlowFast.** The refined answer (feichtenhofer-2019-slowfast) took its biology from retinal ganglion cells: separate pathways at different temporal resolutions. A *slow* pathway runs at low frame rate on rich channels (semantics — what is happening); a *fast* pathway runs at high frame rate on few channels (motion — what is moving), lightweight and lateral-connected into the slow one. The design encodes the field's hard constraint — video volume is cubic, compute is linear — as architecture: spend parameters where semantics lives, spend temporal resolution where motion lives.
+
+## Formally
+
+**The input.** A clip $V \in \mathbb{R}^{T \times H \times W \times 3}$ with $T$ frames; architectures differ in *which axes they let filters span*. A 2D CNN shares weights across $T$ (per-frame features, no learned motion); a 3D CNN lets kernels span space-time. **3D convolution:**
+
+$$y(t, x, y) = \sum_{\Delta t, \Delta x, \Delta y, c} W(\Delta t, \Delta x, \Delta y, c)\, V(t + \Delta t, x + \Delta x, y + \Delta y, c),$$
+
+with kernel $W \in \mathbb{R}^{k_t \times k \times k \times C_{\text{in}}}$ — the first layer learns spatiotemporal filters, i.e. *motion detectors* (C3D's visualization of learned first-layer kernels shows oriented, velocity-selective receptive fields — the spatiotemporal analog of V1's direction-selective cells). **Optical flow**, the two-stream temporal input, is the per-pixel displacement field $(u, v) = \arg\min_{u,v} \rho\big(I_{t+1}(x + u, y + v) - I_t(x, y)\big)$ stacked over a short window — a classical solution to motion estimation used as a *feature* by a learned model. **I3D inflation:** for a 3D kernel slice along time, initialize
+
+$$W^{(3D)}[:, :, :, i] = \frac{1}{\sqrt{k_t}}\, W^{(2D)}[:, :, i] \quad \text{repeated across } k_t \text{ slices},$$
+
+so that the inflated 3D network initially computes (up to constants) the same function as its 2D parent — pretrained image knowledge enters at time $t=0$ and adapts from there. **SlowFast's dual sampling:** two pathways over the same clip, slow at stride $r\tau$, fast at stride $\tau$ (ratio $r \sim 4$–$8$), fast kept narrow ($\beta \sim \tfrac18$ of the slow pathway's channels), fused by lateral connections from fast to slow (so detail flows toward semantics, never the reverse). **Evaluation** spans granularities: top-1/5 clip accuracy on Kinetics; **mAP over temporal detections** for the "localize the action in time" setting — IoU thresholds on the time axis, @dense-prediction-metrics' machinery with intervals replacing boxes — and the honest gap: clip-level accuracy saturates near human; *untrimmed* video (what is happening over ten minutes) lags far behind.
+
+## In context
+
+This node is where the subtree's spatial story meets the temporal axis: its architectures are @convolutional-networks' filters given a time dimension, its datasets follow the @image-classification-cv playbook (Kinetics as ImageNet-for-video, complete with the benchmark-era caveats of @benchmark-overfitting), and its transfer learning is textbook @transfer-learning — inflation being one of the field's most elegant parameter-import tricks. The two-stream hypothesis is a standing reference point in the **neural-networks** family's recurring conversation about what learned vision shares with biological vision: the field found the brain's division of labor independently useful. Its modern continuation lives largely at @vision-foundation-backbones and @multimodal-foundation-models — video-language models inherit the temporal problem wholesale, and the honest note belongs to them: the science here was done on short clips with one labeled action each, while deployed systems must track events over hours; the benchmark that matters (long-video, open-vocabulary, temporally grounded understanding) is the one the field has only begun to build.
+
+## Further reading
+
+The defining works live in `_literature/`: two-stream networks (simonyan-2014-two-stream), C3D (tran-2015-c3d), I3D and Kinetics (carreira-2017-i3d), and SlowFast (feichtenhofer-2019-slowfast). The spatial-CNN machinery these build on is filed with the **neural-networks** family's convolutional lineage; the multimodal video-language continuation with @multimodal-foundation-models — referenced in prose above.

@@ -1,0 +1,117 @@
+---
+id: distributions-and-exponential-family
+---
+# Distributions and the Exponential Family
+
+## What it is
+
+A probability distribution is the mathematical object that says how likely each possible value of some quantity is. Machine learning models are, at bottom, *families* of such distributions: a model with parameters $\theta$ does not really "predict", it asserts a whole distribution $p(x \mid \theta)$ over what data should look like, and learning means picking the member of the family that matches what the world actually shows us. The **exponential family** is the single class of distributions into which almost every model ML actually uses falls — Bernoulli, categorical, Gaussian, Poisson, exponential, Gamma, multinomial — and it earns its central place honestly: its members are exactly the distributions for which a finite sample can be compressed to a few numbers (sufficient statistics) with no loss of information, the ones with the cleanest maximum-likelihood theory, the ones that admit closed-form Bayesian updating, and — perhaps most beautifully — the ones that make the fewest assumptions: each member is the *maximum-entropy* distribution consistent with the statistics it matches. When a practitioner picks a softmax output, a Gaussian noise model, or a Poisson count model, they are — usually without noticing — choosing a member of this family.
+
+## The idea
+
+Two observations get you the whole story.
+
+First, the distributions ML lives on share a suspicious amount of structure. Write a Bernoulli density and a Gaussian density side by side and both reduce to the same skeleton: some quantity carried by the data ($x$ for the coin, $x$ and $x^2$ for the Gaussian), multiplied by a parameter, exponentiated, times a parameter-independent factor that only serves to make everything sum to one. That skeleton — "exponentiate a parameter-times-statistic, then normalize" — is the exponential family. The **sufficient statistic** $T(x)$ is the part of the data the distribution actually listens to; the rest of the data is irrelevant noise as far as the parameters are concerned. This is why a million coin flips can be summarized by one number (the count of heads) with literally zero loss: the Bernoulli family was built so that nothing else about the data matters.
+
+Second, the family is not a coincidence but a characterization, in two directions. *Statistics out:* the Pitman–Koopman–Darmois theorem says these are the only smooth families whose data compression does not grow with sample size — if you want a fixed-size summary of $n$ samples, for all $n$, you are in the exponential family whether you meant to be or not. *Assumptions in:* the maximum-entropy principle says that if all you know about a distribution is the average of some statistic $T$ (a mean, a variance, a count rate), then the *only* defensible distribution is the exponential-family member matching that average — every other candidate asserts structure you cannot justify. Fitting an exponential family is therefore the mathematically honest move: assume the measured statistic, and nothing else.
+
+The family also comes with a built-in calculus. The normalizing constant — the **partition function**, the thing that makes the distribution sum to one — is not bookkeeping debris but a generating function: differentiate its logarithm and the mean pops out, differentiate again and the variance appears. Almost every clean identity in classical statistics (moment matching, Fisher information, conjugate priors, the Kullback–Leibler geometry of the family) is a derivative of this one object.
+
+## Formally
+
+### Parameterized families and the likelihood
+
+Let $x$ denote a generic observation (for a dataset, $D = \{(x_i, y_i)\}_{i=1}^n$, but here a single unstructured observation suffices). A parametric model is a family $\{p_\theta\}_{\theta \in \Theta}$ of probability mass functions (discrete $x$) or densities (continuous $x$). Learning from data means comparing members of the family; the comparison functional is the **likelihood**, treated in the Maximum Likelihood Estimation node. This node is about which families one builds in the first place.
+
+### The canonical factorization
+
+A family is an **exponential family** if every member can be written
+
+$$
+p(x \mid \eta) \;=\; h(x)\, \exp\!\big(\eta^{\!\top} T(x) - A(\eta)\big),
+$$
+
+with the pieces named as follows:
+
+- $\eta \in \mathbb{R}^d$ — the **natural parameter** (also called the canonical parameter);
+- $T(x) \in \mathbb{R}^d$ — the **sufficient statistic**;
+- $h(x) \ge 0$ — the **base measure**, carrying everything about $x$ that does not involve $\eta$;
+- $A(\eta)$ — the **log-partition function**, defined by the normalization requirement
+$$
+A(\eta) \;=\; \log \int h(x)\, e^{\eta^{\!\top} T(x)}\, dx
+\qquad \Big(\text{or } \log \sum_x h(x)\, e^{\eta^{\!\top}T(x)} \text{ for discrete } x\Big).
+$$
+
+The set $\mathcal{N} = \{\eta : A(\eta) < \infty\}$ of natural parameters for which the integral is finite is called the **natural parameter space**; it is always convex. $Z(\eta) = e^{A(\eta)}$ is the **partition function**, the name inherited from statistical physics, where exactly this normalizer appears in the Boltzmann distribution (hence also *logistic* and *Boltzmann* machine naming).
+
+Three textbook members, worked out so the pattern is visible:
+
+- **Bernoulli**($p$), $x \in \{0,1\}$: from $p(x) = p^x(1-p)^{1-x}$,
+$$
+\eta = \log\frac{p}{1-p}, \quad T(x) = x, \quad A(\eta) = \log\!\big(1 + e^{\eta}\big), \quad h(x) = 1 .
+$$
+- **Categorical** over $K$ outcomes: with $\eta_k = \log(p_k / p_K)$ for $k < K$ (and $\eta_K = 0$ fixing the redundancy) and $T_k(x) = \mathbb{I}[x = k]$,
+$$
+A(\eta) = \log \sum_{k=1}^{K} e^{\eta_k}, \qquad p_k = \frac{e^{\eta_k}}{\sum_j e^{\eta_j}} .
+$$
+The recovery of $p$ from $\eta$ is exactly the **softmax** — the softmax of a classifier's final layer is the inverse of the categorical family's parameter map, which is why cross-entropy training *is* maximum likelihood for this family.
+- **Gaussian** with known variance $\sigma^2$: completing the square in the exponent gives
+$$
+\eta = \frac{\mu}{\sigma^2}, \quad T(x) = x, \quad A(\eta) = \frac{\eta^2 \sigma^2}{2} + \tfrac{1}{2}\log(2\pi\sigma^2), \quad h(x) = e^{-x^2/2\sigma^2}.
+$$
+
+The Gaussian with *unknown* mean and variance is a two-dimensional member with $T(x) = (x, x^2)$ and $\eta = (\mu/\sigma^2,\; -1/2\sigma^2)$, the Poisson has $T(x) = x$, $\eta = \log \lambda$, $A(\eta) = e^{\eta}$ (with $h(x) = 1/x!$), and the exponential distribution has $T(x) = x$, $\eta = -\lambda$, $A(\eta) = -\log(-\eta)$. A family is **minimal** if neither the $\eta_k$ nor the $T_k$ satisfy a linear constraint (dropping redundancies like $\eta_K = 0$), and **full** if $\eta$ ranges over all of the convex set $\mathcal{N}$; a family whose parameter is constrained to a curve inside $\mathcal{N}$ is a **curved exponential family** — e.g. $\mathcal{N}(\mu, \mu^2)$, where one scalar controls two natural parameters.
+
+### Sufficient statistics: data compression without loss
+
+A statistic $T(X)$ is **sufficient** for $\theta$ if the conditional distribution of the full data $X$ given $T(X)$ does not depend on $\theta$ — after seeing $T(X)$, nothing more about $\theta$ can be learned from $X$. The Neyman factorization criterion says this holds exactly when the density factors as $p(x \mid \theta) = g(T(x), \theta)\, h(x)$ — which is the exponential-family form by construction. For $n$ i.i.d. observations,
+
+$$
+p(x_1, \dots, x_n \mid \eta) = \Big(\prod_i h(x_i)\Big) \exp\!\Big(\eta^{\!\top} \sum_{i=1}^n T(x_i) - n A(\eta)\Big),
+$$
+
+so the entire dataset enters the likelihood only through the $d$ numbers $\sum_i T(x_i)$. A million Gaussian samples reduce to $(\sum_i x_i, \sum_i x_i^2)$; a million coin flips to one count.
+
+The **Pitman–Koopman–Darmois theorem** (found independently by Pitman and Koopman in 1936, and by Darmois in 1935) closes the door behind this: among smooth families whose support does not depend on the parameter, *only* exponential families admit a fixed-dimensional sufficient statistic for all sample sizes. If you want lossless compression to a bounded summary — the practical precondition for streaming estimation and for the very idea of a "parameter" absorbing all data — the exponential family is not a choice but the answer.
+
+### The log-partition function is a moment generator
+
+$A(\eta)$ is a cumulant generating function for $T(X)$:
+
+$$
+\nabla A(\eta) = \mathbb{E}_\eta[T(X)], \qquad \nabla^2 A(\eta) = \operatorname{Cov}_\eta[T(X)] .
+$$
+
+The proof is two differentiations of the defining integral (both legitimate inside $\mathcal{N}$). First derivative: $\nabla A = \frac{1}{Z}\int T\, h\, e^{\eta^\top T}$, which is the mean of $T$; second: the derivative of the mean produces the centered second moment, i.e. the covariance. Three consequences:
+
+1. **Moment matching is maximum likelihood.** The log-likelihood of $n$ i.i.d. samples is $\eta^\top \sum_i T(x_i) - n A(\eta) + \text{const}$; setting its gradient to zero gives
+$$
+\nabla A(\hat\eta) \;=\; \frac{1}{n}\sum_{i=1}^n T(x_i),
+$$
+the model's expected statistic matches the empirical one — and since $\nabla^2$ of the (averaged) log-likelihood is $-\operatorname{Cov}(T) \preceq 0$, the log-likelihood is concave in $\eta$ and the solution is essentially unique. Maximum likelihood for the family is thus *always* well-behaved: convex, and computable by matching averages.
+2. **The variance is the curvature of the likelihood**, which is exactly the Fisher information — the bridge to the asymptotics of Maximum Likelihood Estimation.
+3. **The mean-parameter map** $\mu = \nabla A(\eta)$ links the natural parameters to the *mean parameters* $\mu = \mathbb{E}[T(X)]$ — often the parameters a practitioner actually thinks in (the Gaussian's $\mu$; the categorical's probabilities). The inverse map is called the **canonical link** in the theory of Generalized Linear Models: the link function that makes fitting a GLM a neatly convex, moment-matching problem.
+
+### Geometry and divergence
+
+For two members of the same family, the Kullback–Leibler divergence collapses to
+
+$$
+\mathrm{KL}(p_\eta \,\|\, p_\nu) = (\eta - \nu)^\top \nabla A(\eta) - A(\eta) + A(\nu),
+$$
+
+a **Bregman divergence** generated by $A$. This identity is the technical backbone of variational inference: approximating an intractable posterior with an exponential-family distribution turns the ELBO into a geometry problem about $A$, the program developed by Wainwright and Jordan (2008) and covered in the Variational Inference node.
+
+### The maximum-entropy characterization
+
+Fix a base measure and a statistic vector $T$ with required values $\bar t$. Among all distributions $q$ with $\mathbb{E}_q[T(X)] = \bar t$, the one of maximum entropy $H(q) = -\int q \log q$ is the exponential-family member whose natural parameter $\eta$ satisfies $\nabla A(\eta) = \bar t$.
+
+The proof is a three-line Lagrange multiplier argument: extremize $-\int q\log q$ subject to normalization and the moment constraint; stationarity forces $\log q(x) = \text{const} - \eta^\top T(x)$, i.e. the exponential-family form. Jaynes (1957) turned this into a modeling philosophy — the **principle of maximum entropy**: when all you know are the values of some statistics, the exponential-family member matching them is the *least committed* distribution consistent with that knowledge; every alternative secretly encodes structure (skewness, multimodality, tail behavior) that the data did not reveal. Fitting a conditional maximum-entropy model with the "observed statistics" chosen as features gives the framework of logistic regression and, with general features, the family of maximum-entropy / log-linear models; fixing the feature map to $\mathbb{E}[x]$ and $\mathbb{E}[x^2]$ gives back the Gaussian.
+
+## In context
+
+This node supplies the vocabulary for its siblings: Maximum Likelihood Estimation is convex and moment-matching *because* of the log-partition calculus above; Conjugacy works because the family's $\eta$–$A$ structure is exactly what conjugate priors mirror; and the Posterior Predictive Distributions node works its closed-form examples with Bernoulli and Gaussian members. Outward, the declared relations say the rest: the family *informs* **Generalized Linear Models** (a GLM is precisely a conditional model over an exponential-family noise distribution with the mean linked through $\nabla A$ — McCullagh and Nelder's book, filed there, is the standard reference), *informs* **Cross-Entropy Loss** (softmax–cross-entropy is the categorical family's negative log-likelihood), *informs* **Energy-Based Models** (their $E(x;\theta) = -\theta^\top T(x)$ plus a partition function is this node in physics notation), *reuses* **Information Theory** (maximum entropy is relative-entropy minimization), and *informs* **Variational Inference** (the partition function is the object the ELBO bounds). For the full measure-theoretic background — random variables, densities, conditioning, expectation — see Probability Essentials in the mathematical background family; this node deliberately builds only the family-specific machinery on top.
+
+## Further reading
+
+The defining works live in `_literature/`: Pitman (1936) and Koopman (1936) for the sufficiency characterization, Brown (1986) and Barndorff-Nielsen (1978) for the deep theory, Efron (1978) for the geometry, Morris (1982) for the classification of the natural families, Jaynes (1957) for maximum entropy, Sundberg (2019) for the modern textbook treatment, and Wainwright and Jordan (2008) — filed with the family — for the variational-inference payoff.

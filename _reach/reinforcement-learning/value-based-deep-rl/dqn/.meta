@@ -1,0 +1,176 @@
+---
+id: dqn
+---
+# DQN
+
+## What it is
+
+DQN — the **deep Q-network**, introduced by Mnih and colleagues at
+DeepMind (*Human-level control through deep reinforcement learning*,
+Nature 2015) — is Q-learning with a deep neural network in place of
+the value table. One network reads the raw pixels of an Atari 2600
+game and outputs a value for every possible button press; the agent
+plays whichever button it values most; the network is trained on its
+own stored experience. With just that, plus two stabilization tricks,
+it learned to play 29 of 49 Atari games at a level exceeding a
+professional human tester — the result that made deep reinforcement
+learning a field. The two tricks, experience replay and target
+networks, each get their own node below; this node is the algorithm
+they hold together.
+
+## The idea
+
+Two worlds had to be glued together, and everyone knew the glue might
+not hold. Deep learning (the networks side) was by 2013 the best
+machine perception ever built: give a convolutional network pixels
+and it learns features — edges, objects, game sprites — without being
+told. Reinforcement learning (the Q-learning side) was a family of
+provably convergent table-based algorithms — but a "table" over raw
+game screens is astronomically large, and nobody had made the TD
+update converge with a deep network as its table. The theoretical
+obstacle was the *deadly triad* of the function-approximation
+family: bootstrapping plus function approximation plus off-policy
+learning, which had been known since Baird's counterexamples to
+blow up rather than converge.
+
+DQN's answer was not a new learning rule — the rule is exactly
+Q-learning's, and the `informs` edge from the Q-learning node records
+where it comes from (the update lives in the temporal-difference
+family). The answer was engineering the *training signal* so that
+two requirements of stochastic gradient descent, which the RL loop
+naturally violates, are approximately restored:
+
+1. **The data problem — correlated samples.** Gradient methods assume
+   each minibatch element is roughly independent. But an agent
+   interacting with a world receives a stream of consecutive,
+   heavily correlated transitions: frame 1001 is almost identical to
+   frame 1000. Training on such a stream is like fitting a dataset
+   whose rows are a thousand near-copies of the same point — the
+   network lurches after each lurch.
+2. **The target problem — moving targets.** Supervised regression
+   fits predictions to *fixed* labels. Q-learning's "label" for the
+   transition $(s, a)$ is $r + \gamma \max_{a'} Q(s', a')$ — a value
+   computed by the very model being trained. Every update changes
+   the target the next update aims at: the network chases its own
+   tail, and small overestimates feed back into their own
+   justification and snowball.
+
+Each problem got one dedicated fix. **Experience replay** repairs the
+data: transitions are stored in a buffer and training batches are
+sampled from far apart in time, roughly decorrelating them (full
+node below). **Target networks** repair the targets: the value in the
+bootstrap is computed by a frozen copy of the network, held fixed
+between updates, so each batch regresses toward targets that stand
+still while the network moves (full node below). Neither fix is part
+of Q-learning's mathematics; both are what its mathematics needs to
+survive a nonlinear approximator. That is the shape of the whole
+deep-value-based family: the loss stays Q-learning's, and everything
+else is stabilization — which is why the refinements of the sibling
+group are all repairs of *residual* biases of this recipe rather
+than new learning rules.
+
+The splash mattered as much as the method. A 2013 NIPS workshop
+preprint from the same team (an earlier, weaker version of the
+algorithm on fewer games) announced the possibility; the 2015 Nature
+paper — the record this project files, in the reinforcement-learning
+branch library — made it a result: one architecture, one
+hyperparameter set, no game-specific knowledge, learning from pixels
+what had previously required hand-crafted features and
+game-specific engineering. "General" agents now had a benchmark: the
+Arcade Learning Environment, 49 games chosen by Bellemare, Naddaf,
+Veness and Bowling (2013, filed below) precisely to punish
+game-specific hacks.
+
+## Formally
+
+An episodic MDP with states $s$, actions $a$, rewards $r$ (game score
+changes, clipped to $[-1, 1]$), discount $\gamma = 0.99$. The action
+values are represented by a single network
+$Q(s, a; \theta)$ with parameters $\theta$ — crucially, one whose
+*output layer has one unit per action*, so a single forward pass
+$Q(s, \cdot\,; \theta)$ scores all $18$ Atari actions at once and the
+argmax inside the TD target is a max over a vector, not a
+per-action evaluation. The state fed in is not one frame but a stack
+of the four most recent $84 \times 84$ grayscale frames (games are
+not fully observable from a single frame — a ball's position does
+not tell you its velocity), preprocessing $210 \times 160$ RGB
+frames through grayscale, downsampling, and pixel-wise max over
+consecutive frames to remove flicker.
+
+The behavior policy is $\epsilon$-greedy with $\epsilon$ annealed
+from $1.0$ to $0.1$ over the first million steps: act greedily on the
+network's values, but take a uniform random action with probability
+$\epsilon$ — exploration as a schedule, not a mechanism.
+
+The learning objective is the squared Bellman error, minimized by
+stochastic gradient descent over minibatches drawn from the replay
+buffer $\mathcal{D}$ (capacity $10^6$ transitions):
+
+$$\mathcal{L}(\theta) = \mathbb{E}_{(s, a, r, s') \sim \mathcal{D}}
+\bigl[ \bigl( y - Q(s, a; \theta) \bigr)^2 \bigr],$$
+
+where the **target** is
+
+$$y = \begin{cases} r & \text{if } s' \text{ is terminal,} \\
+r + \gamma \max_{a'} Q(s', a'; \theta^-) & \text{otherwise,} \end{cases}$$
+
+with $\theta^-$ the parameters of the **target network** — a copy of
+the online network that is held fixed and only overwritten
+($\theta^- \leftarrow \theta$) every $10{,}000$ parameter updates.
+The gradient is the *semigradient* of the squared TD error: the
+target is treated as a constant even though it depends (through
+$\theta^-$) on parameters,
+
+$$\nabla_\theta \mathcal{L} = -\,2\,
+\mathbb{E}_{(s,a,r,s') \sim \mathcal{D}} \bigl[ \bigl( y - Q(s, a;
+\theta) \bigr) \, \nabla_\theta Q(s, a; \theta) \bigr],$$
+
+because the target side is deliberately frozen — backpropagating
+through it is exactly the moving-target instability the design is
+built to remove. Substituting the target makes the bracketed term
+the familiar Q-learning TD error $\delta = r + \gamma \max_{a'}
+Q(s', a'; \theta^-) - Q(s, a; \theta)$; DQN is a minibatch,
+semigradient Q-learning, one SGD step per environment step (replay
+ratio $\approx 1$) with a lagged target.
+
+The full loop, then: act $\epsilon$-greedily; store
+$(s, a, r, s')$ in $\mathcal{D}$; sample a minibatch of $32$
+transitions uniformly from $\mathcal{D}$; take one RMSProp step on
+$\mathcal{L}(\theta)$; every $10{,}000$ steps copy $\theta$ into
+$\theta^-$. Network: three convolutional layers over the $84 \times
+84 \times 4$ stack followed by one fully connected layer and the
+per-action output head — the convolutional-networks machinery this
+node declares it `reuses`, doing the pixels-to-features work that
+was previously hand-designed for every game.
+
+## In context
+
+What DQN builds on is declared structurally: the `informs` edge from
+Q-learning (the update), and the `reuses` edge to convolutional
+networks (the body that turns pixels into features — the same
+perception machinery of the neural-networks family, here pointed at
+screens instead of photos). What it competes with is the
+hand-crafted-feature agents that preceded it, and later the
+policy-gradient family, which dropped the max and the buffer to buy
+on-policy stability. What builds on it is nearly everything deep RL:
+its own two children (the stabilizers), the refinements group
+(Double DQN's bias fix, dueling's factorized head, Rainbow's full
+stack), the distributed version Gorila (Nair et al. 2015, filed
+below), the demonstration-warm-started DQfD (Hester et al. 2018,
+filed below), and — borrowing its critic wholesale — the
+actor-critic line from DDPG through TD3 and SAC filed with the
+reinforcement-learning branch library. Its evaluation culture is
+part of its legacy too: the ALE paper defined the benchmark and
+Machado et al. (2018, filed below) later had to define the
+*protocol* — sticky actions, no-op starts, score clamping — after
+lenient defaults inflated comparisons.
+
+## Further reading
+
+The defining paper is Mnih et al., *Human-level control through deep
+reinforcement learning* (Nature 2015), filed with the
+reinforcement-learning branch library — this node's library adds the
+benchmark (Bellemare et al. 2013), the distributed scaling (Nair et
+al. 2015), the demonstration-driven extension (Hester et al. 2018),
+and the evaluation-protocol audit (Machado et al. 2018). The
+stabilizers each have their own node below with their own libraries.

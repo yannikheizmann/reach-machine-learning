@@ -1,0 +1,63 @@
+---
+id: learning-with-noisy-labels
+---
+# Learning with Noisy Labels
+
+## What it is
+
+Real datasets have wrong labels — not occasionally but systematically: annotators tire and err, guidelines are ambiguous, crowd workers guess, databases misalign. A model trained naively on such data does not merely tolerate the errors; a deep network will *memorize* them, because its capacity lets it fit anything, including mistakes. **Learning with noisy labels** is the branch that redesigns training so the model learns the pattern behind the data rather than the errors mixed into it: correcting the loss so noise cancels in expectation, filtering or down-weighting suspected errors during training, exploiting the order in which networks learn, or cleaning the dataset before training begins. Its importance rose with deep learning: classical theory treated label noise as a nuisance handled by robustness, but over-parameterized networks made it a first-class problem — the model is now powerful enough to be fooled perfectly.
+
+## The idea
+
+Two regimes organize the field. In the **classical** regime the corruption is modeled as a random process with known structure — each true label flipped with class-dependent probability — and the fix is analytic: the *same* loss, algebraically corrected, becomes an unbiased estimator of the noise-free risk (Natarajan et al., 2013; Patrini et al., 2017). The correction needs the noise rates, which the model itself can be used to estimate. In the **deep** regime the tool is an empirical regularity turned into a method: networks trained by gradient descent fit *simple, consistent patterns first* and memorize inconsistent noise only later (Arpit et al., 2017) — so the per-example loss is itself a signal: early in training, examples with small loss are likely clean, examples with large loss are likely mislabeled. That single observation powers **sample selection**: keep training mostly on the small-loss examples (co-teaching, Han et al., 2018), model the per-class loss distribution as a mixture of a clean and a noisy component and let expectation-maximization split the dataset, then recycle the noisy part through semi-supervised learning instead of trusting its labels (DivideMix, Li et al., 2020). The third strategy attacks the source: estimate the *joint* distribution of given and true labels from model predictions and prune the confidently-wrong examples before training (confident learning, Northcutt et al., 2021) — dataset cleaning as a statistical procedure. The whole field assumes the noise is *non-adversarial*; when labels are corrupted on purpose, that is data poisoning, a different threat model.
+
+## Formally
+
+**Setup and the noise model.** The learner observes $D = \{(x_i, \tilde{y}_i)\}_{i=1}^n$, where $\tilde{y}_i$ is the possibly-wrong label, generated from the true $y_i$ by a **class-conditional noise** (CCN) process. For $K$ classes the noise is the transition matrix
+
+$$
+T \in [0,1]^{K \times K}, \qquad T_{jk} \;=\; P(\tilde{y} = k \mid y = j),
+$$
+
+with $T$ column- or row-stochastic depending on convention; instance-dependent noise ($T$ varying with $x$) is the harder generalization. Write $\boldsymbol{\ell}(f) = (\ell_1(f), \dots, \ell_K(f))$ for the vector of per-class losses of a scoring function $f$ on a fixed input. Under CCN the *observed* loss vector is the true one passed through the noise:
+
+$$
+\mathbb{E}\bigl[\boldsymbol{\ell}_{\tilde{y}}(f)\bigr] \;=\; T^{\top}\, \boldsymbol{\ell}(f),
+$$
+
+so ordinary empirical risk minimization on the noisy data minimizes a systematically biased objective — the entire problem in one line.
+
+**Loss correction, take one: unbiased estimators** (Natarajan et al., 2013). If $T$ is known (or estimated), the corruption is invertible: define the corrected loss for an observed label $k$ by
+
+$$
+\ell^{\mathrm{cor}}_{k}(f) \;=\; \sum_{j=1}^{K} (T^{-1})_{jk}\; \ell_{j}(f),
+\qquad\text{so that}\qquad
+\mathbb{E}\bigl[\ell^{\mathrm{cor}}_{\tilde{y}}(f)\bigr] \;=\; R(f) \;=\; \mathbb{E}\bigl[\ell_y(f)\bigr]
+$$
+
+— the corrected noisy empirical risk is an *unbiased estimator of the clean risk*, and empirical risk minimization with $\ell^{\mathrm{cor}}$ inherits the usual bounds. The catch is convexity: $T^{-1}$ has negative entries, and the corrected loss of a convex $\ell$ need not be convex; Natarajan et al. give a symmetry condition on $\ell$ (enjoyed by logistic, squared, and Huber losses) under which it is, and otherwise a convex surrogate near it. Their second, dual route needs no $T^{-1}$: minimize an $\alpha$-weighted loss — cheap mistakes weighted unequally per class — with $\alpha^{*} = (1 - \rho_{+1} + \rho_{-1})/2$ for binary flip rates $\rho_{\pm 1}$, which provably shares its minimizer with the clean risk; surprisingly, everyday cost-weighted SVMs and weighted logistic regression are thereby noise-tolerant as-is. The framework covers positive-unlabeled learning as the extreme case (the *Positive-Unlabeled Learning* node's unbiased risk is this algebra applied to "all negatives possibly mislabeled").
+
+**Loss correction, take two: forward and backward for deep nets** (Patrini et al., 2017). Inverting $T$ is unstable when it is nearly singular. The **forward** correction never forms $T^{-1}$: it pushes the *prediction* through the noise instead,
+
+$$
+\mathcal{L}_{\text{fwd}}(\theta) \;=\; -\sum_i \log \bigl( (T^{\top} \hat{y})_{\tilde{y}_i} \bigr),
+\qquad \hat{y} = f_\theta(x_i),
+$$
+
+i.e. cross-entropy against the noise-smeared softmax — conceptually "the model should predict what the noisy label will be," which yields the same minimizer as the clean problem for proper losses, while training a model that still outputs *clean* probabilities. The **backward** correction is the analytic inverse ($T^{-1}$ applied to the loss vector, as above); Patrini et al. prove the two coincide at the optimum and differ in trajectory, and give a now-standard estimator of $T$: train the network on the noisy data, and for each observed label $k$ take the average softmax output over the samples carrying that label — anchor-point reasoning that reads the noise channel off the trained model.
+
+**Memorization and its exploitation.** The deep-era toolkit rests on a measured phenomenon (Arpit et al., 2017): networks fit clean, consistent examples quickly and in order of pattern complexity, while absorbing mislabeled examples only late in training — the errors lack support and survive only by memorization. Two consequences. First, **early stopping** — the *Early Stopping* node's capacity control — doubles as a noise defense: stop while the network is still interpolating the shared pattern and before it has bought the noise with raw capacity. Second, per-example loss ranks cleanliness, which makes selection possible:
+
+**Co-teaching** (Han et al., 2018). Train two networks $f_{\theta_1}, f_{\theta_2}$ simultaneously on the same stream of minibatches. In each step, network 1 ranks the minibatch by loss, keeps the $R(t)$ smallest-loss examples, and passes *those indices* to network 2 — which does the same in reverse. Each network learns from examples the *other* considered clean. The "teach each other" decoupling matters: a single network selecting its own small-loss examples chases its own confirmation bias (it keeps what it already fits, right or wrong), while cross-selection lets each see a sample the other has not yet overfit — and the keep-rate $R(t)$ is annealed from 1 down toward the assumed noise rate so that early training (when losses are uninformative) stays near-full-batch and only gradually filters. Under this schedule co-teaching survives extremely high noise (label-corruption rates around 45%) that breaks both standard training and naive self-selection.
+
+**DivideMix** (Li et al., 2020). Selection plus reuse: per class, model the distribution of per-example losses as a two-component Gaussian mixture (clean component: small loss; noisy component: large); expectation-maximization assigns each example a posterior probability of being clean, splitting the dataset into a probable-clean set and a probable-noisy set — the *co-teaching*-style two networks disagreeing on the split to fight confirmation bias. The clean set keeps its labels; the noisy set has its labels *discarded and re-guessed* (the two networks' predictions averaged); the two sets are then consumed by MixMatch, so the noisy examples are still trained on — as *unlabeled* data through the consistency machinery of *Semi-Supervised Learning*. The pipeline is the field's structure in miniature: selection decides *what to trust*, and semi-supervised learning extracts value from *the rest*.
+
+**Confident learning** (Northcutt et al., 2021). The cleaning route: from a model's out-of-sample predicted probabilities, estimate the joint distribution $\hat{P}(\tilde{y}, y)$ by counting, for each given label $\tilde{y} = k$, how many examples with that label are predicted as class $j$ with confidence above a per-class threshold (calibrated so the counts are self-consistent) — then prune the examples in the off-diagonal cells: the ones confidently predicted otherwise than labeled. The procedure is provably consistent for CCN noise, is model- and modality-agnostic, and exists as the open-source cleanlab — the dataset-cleaning counterpart of training-through-the-noise, and the bridge to the *Data-Centric AI* branch's label-quality toolkit.
+
+## In context
+
+Inside *Learning with Fewer Labels*, this node is the "survive corruption" arm: its siblings create or buy labels (weak supervision, active learning) or do without a class (PU learning), while this one assumes labels arrived plentiful but partly false — the typical downstream condition of every weak-supervision pipeline, whose probabilistic labels are noise with known structure. The declared relations sketch the wider web: the correction methods descend from *Empirical Risk Minimization* (they are precisely a fix at the level of risk estimation, and Natarajan et al.'s algebra spans both label noise and the PU node); *Early Stopping* is recruited from capacity control into noise defense by the memorization result; *Semi-Supervised Learning* supplies the recycle loop that modern methods (DivideMix) run on the untrusted part of the data; *Data Poisoning* is the adversarial sibling — corrupted data designed rather than incidental, with defenses that must assume worst-case structure rather than a benign $T$; and *Annotation and Label Quality* is the upstream twin in the data-centric AI branch that studies how labels come to be wrong (guidelines, annotators, crowd workflow) so that fewer of them do. Frénay and Verleysen's 2014 survey is the classical field's map; Song et al.'s survey (in the family library) is the deep era's.
+
+## Further reading
+
+The classical survey (Frénay & Verleysen, 2014), the unbiased-correction theory (Natarajan et al., 2013), the forward/backward corrections (Patrini et al., 2017), the memorization study (Arpit et al., 2017), co-teaching (Han et al., 2018), DivideMix (Li et al., 2020), and confident learning (Northcutt et al., 2021) live in `_literature/`; the deep-era survey (Song et al., 2022) lives in the family library one level up.

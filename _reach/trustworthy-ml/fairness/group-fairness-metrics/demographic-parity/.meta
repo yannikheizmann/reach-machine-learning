@@ -1,0 +1,40 @@
+---
+id: demographic-parity
+---
+# Demographic Parity
+
+## What it is
+
+Demographic parity (statistical parity, disparate-impact avoidance) is the bluntest and oldest fairness criterion: the model should hand out positive decisions to each group at the same *rate*. If 30% of applicants from one group are approved, 30% of every group should be — regardless of anything else, including how the groups' actual outcomes differ. It is the formalization behind one of the most consequential legal doctrines in algorithmic fairness, the US employment-law **four-fifths rule**, which treats a selection rate below 80% of the best-performing group's rate as evidence of disparate impact. As a criterion it is easy to state, easy to audit, easy to enforce — and famously dangerous to impose blindly, because it conditions on *nothing*: not on what the prediction is for, and not on how outcomes actually differ between groups. This node holds both halves: the legal pedigree and the formal statement, and the reason the ML-fairness literature largely rejected it as a standalone demand.
+
+## The idea
+
+The intuition behind the criterion is a suspicion of the *inputs*, not a claim about the outputs: if the feature space itself encodes group membership (directly or through proxies like ZIP code), then any model that tracks accuracy on historical data will reproduce historical approval-rate gaps — so demand equality of rates, and you cut the chain from history to decision. This makes demographic parity the natural criterion for two situations: when the outcome genuinely should not differ across groups (opportunity allocation, ad delivery, when base-rate differences are themselves the harm being contested), and when the label is known to be a contaminated proxy of the thing intended (the *Sources of Bias* sibling's territory — if the recorded label is biased, conditioning fairness on it just launders the bias). The criterion's failure mode comes from the same property: it ignores the true outcome $Y$ entirely. If the groups' base rates genuinely differ and the decision matters (a loan that defaults is a bad loan for everyone, including the borrower), then forcing equal rates forces the model to make *more* errors somewhere — and the impossibility sibling makes precise where those errors land: typically the parity constraint is satisfied by both raising false positives in the lower-base-rate group and lowering true positives there, a pattern critics argue harms the protected group in the name of protecting it.
+
+## Formally
+
+Let $A \in \{a, b\}$ be a sensitive attribute, $Y \in \{0,1\}$ the true outcome, and $\hat{Y} = \mathbf{1}\{f_\theta(x) \geq \tau\}$ the binary decision of a model $f_\theta$ (a score) at threshold $\tau$.
+
+**Definition (independence).** Demographic parity holds when $\hat{Y}$ is statistically independent of $A$:
+$$
+P(\hat{Y} = 1 \mid A = a) \;=\; P(\hat{Y} = 1 \mid A = b) \;=\; P(\hat{Y} = 1).
+$$
+For a continuous score $S = f_\theta(x)$, the stronger distributional form requires the whole score distribution to match: $P(S \leq s \mid A = a) = P(S \leq s \mid A = b)$ for all $s$ (equalized distributions, not just equal means).
+
+**The four-fifths rule.** The regulation operationalizes it as a ratio: with selection rates $r_a = P(\hat{Y}=1 \mid A=a)$ and $r_b$,
+$$
+\frac{\min(r_a, r_b)}{\max(r_a, r_b)} \;\ge\; \tfrac{4}{5}
+$$
+is the pass condition (EEOC et al.'s Uniform Guidelines, 1978). Feldman and colleagues showed the rule has a precise mathematical reading: if a *perfect* predictor — one with $\hat{Y} = Y$, zero errors — violates the four-fifths rule, then the feature set itself encodes the sensitive attribute: no accuracy pressure alone can close a disparate-impact gap that survives perfect prediction, so removing disparate impact *requires* removing the encoded dependence, by removing or transforming features.
+
+**Satisfying it.** Given any model, the post-processing recipe is per-group thresholds: choose $(\tau_a, \tau_b)$ so the selection rates match (the mitigation sibling details the mechanics). Feldman and colleagues' certifying-and-removing procedure instead repairs the *features*: transform them by removing the directions that encode $A$ while preserving rank among similar individuals, then re-train. Calders and Verwer's early construction showed the same at the model level — a naive-Bayes classifier trained with an explicit anti-parity correction.
+
+**The cost, precisely.** Demographic parity imposes $\hat{Y} \perp A$ while accuracy wants $\hat{Y}$ to track $Y$. When $p_a = P(Y=1 \mid A=a) \neq p_b$, the two demands conflict: writing the joint distribution of $(A, Y, \hat{Y})$, the parity constraint $P(\hat{Y}=1 \mid A=a) = P(\hat{Y}=1 \mid A=b) = \rho$ pins the per-group error structure to $\rho$, forcing $P(\hat{Y}=1 \mid A=a, Y=0)$ and $P(\hat{Y}=1 \mid A=a, Y=1)$ to compensate for the base-rate gap. The exact trade is the sibling impossibility node's subject; the qualitative statement suffices here: *the more the base rates differ, the more accuracy demographic parity must burn* — or, equivalently, the more the constraint's burden concentrates on the group with the lower base rate.
+
+## In context
+
+Demographic parity is the independence criterion — one of the three canonical conditional-probability families of the parent node (independence, separation, sufficiency), and the one that conditions on neither $Y$ nor the score. Its rivals are the neighbors: **Equalized Odds** (the sibling) conditions on $Y$ and demands error-rate balance; calibration-within-groups conditions on the score. The law is its natural habitat — the four-fifths rule, Title VII and ECOA litigation, and the "outcome parity" reading of several EU AI Act provisions — while in the ML literature it is treated as the right criterion for opportunity allocation (ad delivery, who sees the job ad) and the wrong one for risk assessment (credit, recidivism), where conditioning on $Y$ is the point. The mitigation sibling enforces it as the easiest constraint of all (it needs labels only at the audit stage, or not at all); the deployment sibling recounts the controversy over exactly this choice (ProPublica's demand was error-rate balance, not parity — but the four-fifths doctrine is the legal engine behind most real audits). The health warning this node keeps repeating: parity of decisions is not parity of welfare — a classic study in the deployment sibling's healthcare case shows a parity-satisfying cost proxy gives *less* care to the sicker group; the criterion protects the statistic, not the people, unless someone has argued that the statistic is what matters.
+
+## Further reading
+
+The defining works live in `_literature/`: the formalization and repair of disparate impact (feldman-2015-certifying), the early discrimination-free classification constructions (calders-2010-naive), and the founding legal document of the four-fifths rule (eeoc-1978-ugesp). Dwork and colleagues' foundational formalization is filed with the parent node.

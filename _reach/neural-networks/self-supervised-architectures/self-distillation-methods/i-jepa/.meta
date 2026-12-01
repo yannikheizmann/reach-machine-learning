@@ -1,0 +1,52 @@
+---
+id: i-jepa
+---
+# I-JEPA
+
+## What it is
+
+I-JEPA (Assran, Duval, Misra, Bojanowski, Vincent, Rabbat, LeCun, and Ballas, CVPR 2023), the Image **J**oint-**E**mbedding **P**redictive **A**rchitecture, learns image representations by hiding whole blocks of an image and predicting — not their pixels, but the *embeddings* that an EMA-teacher network assigns to them. It is the first mainstream method to run the masked-modeling recipe entirely in representation space, and it does so while dropping the thing every other invariance-based method depends on: a pipeline of hand-crafted augmentations. The only corruption is the mask. LeCun's 2022 position paper ("A Path Towards Autonomous Machine Intelligence") cast exactly this design as the field's destination: self-supervised learning as prediction of representations of withheld world content, which I-JEPA demonstrated for images and V-JEPA (Bardes et al., 2024) then scaled to video.
+
+## The idea
+
+Two threads converge here. From masked modeling (MAE, its sibling family under this branch): withhold part of the input, predict it. From self-distillation (BYOL, DINO): use a momentum-averaged teacher to generate the targets, so the network is chasing its own slowly-moving past rather than a pixel ground truth. I-JEPA's two design choices are what make it new. **First, the prediction target is latent, not pixel-level**: the goal is to predict the teacher's *representation* of each masked target block — a semantic summary — not the raw signal. This removes the generative burden: MAE's decoder must spend capacity modeling incidental texture and noise that carry no semantics; predicting an embedding lets the model spend its capacity on what the region *means*. **Second, no augmentation-driven invariance**: contrastive methods and DINO learn by making two augmented views agree, which bakes in the designer's opinion of what should not matter (color jitter, blur, crops). I-JEPA's training signal is only "predict the representation of the hidden region from the visible context" — semantic masking supplies the information bottleneck, and no photometric prior is imposed. The teacher's grounding is the safety net: because targets are the teacher's embeddings of *actual image content* at actual locations, the student cannot satisfy the loss by outputting constants — the target changes with the content, and the EMA lag smooths it without freezing it.
+
+Mechanically, the masking is *multi-block*: rather than MAE's scattered 75% of individual patches, I-JEPA samples a handful of large target blocks (of varying scale and aspect ratio) and a set of context blocks sampled from the remaining image, deliberately outside the targets' immediate neighborhoods. A light predictor network — a small ViT — receives the context-encoder embeddings together with positional queries for the target locations and must fill in, per position, a prediction of the teacher's embedding there. After pretraining, the decoder-free pipeline is simply discarded: the context encoder is the model.
+
+## Formally
+
+Let $x$ be an unlabeled image, patchified into tokens. Three networks:
+
+- a **context encoder** $f_\theta$: a ViT, trained by gradient descent;
+- a **target encoder** $f_{\bar\theta}$: identical architecture, updated as an exponential moving average of the student, $\bar\theta \leftarrow \lambda \bar\theta + (1-\lambda)\theta$, receiving no gradients;
+- a **predictor** $g_\phi$: a lightweight ViT mapping context embeddings to predicted target embeddings.
+
+**Masking.** Sample a set of target blocks $M_T = \{m_1, \dots, m_k\}$ (a handful of multi-scale rectangles over the patch grid), then sample context blocks $M_C$ from the patches *not* in $M_T$ nor in a margin around them, so that context genuinely falls short of the answer.
+
+**Targets.** The teacher encodes the full image and provides one target embedding per patch position $j$:
+$$
+y_j = f_{\bar\theta}(x)_j .
+$$
+
+**Prediction.** The context encoder sees only the context patches, giving embeddings $s_i = f_\theta(x_{M_C})_i$. The predictor, taking the context embeddings plus the positional embedding $p_j$ of each target position, outputs
+$$
+\hat{s}_j = g_\phi\big(s, p_j\big), \qquad j \in m \in M_T .
+$$
+
+**Objective.** Mean squared error between predicted and teacher embeddings, averaged over the target patches:
+$$
+\mathcal{L}(\theta, \phi)
+\;=\;
+\frac{1}{k} \sum_{m \in M_T} \frac{1}{|m|} \sum_{j \in m} \big\lVert \hat{s}_j - y_j \rVert_2^2 .
+$$
+No augmentation invariance term, no negatives, no variance regularizer: the anti-collapse pressure comes from the targets being content-grounded and from the EMA lag of the teacher (the BYOL/DINO device), and the paper reports stable training without explicit regularization.
+
+**Why the geometry of the mask matters.** Large target blocks with varied scales force abstraction (predicting a whole region's embedding requires summarizing it semantically); keeping context away from target margins prevents the shortcut of copying a neighboring patch. The information restriction that MAE achieves with a high masking *ratio*, I-JEPA achieves with masking *layout* — the bottleneck is spatial and semantic rather than merely quantitative.
+
+## In context
+
+I-JEPA is the synthesis point of this branch and the neighboring ones: it reuses MAE's withhold-and-predict task (MAE declares this lineage from its side) but replaces pixel reconstruction — and the decoder that performs it — with latent prediction; it reuses BYOL's EMA target encoder and re-introduces the predictor that DINO had deleted, now applied to masked positions instead of views; and it answers the same collapse question that VICReg answered with an explicit variance term, here with content-grounded targets plus teacher lag. It transfers strongly: linear probing and (notably) *frozen* evaluations rival DINOv2-scale baselines, and its pretraining is efficient — competitive results without needing the photometric augmentation grid that invariance methods require. The program view is LeCun's 2022 position paper: JEPA as the canonical architecture for learning world models by predicting in representation space, which is why the acronym names the architecture class rather than a single method. The video continuation, V-JEPA (Bardes, Garrido, Ponce, Chen, Rabbat, LeCun, Assran, and Ballas, 2024), shows the same latent-prediction objective — applied to spatiotemporal tube masks and trained on two million videos — yielding frozen representations that transfer to both motion and appearance tasks, confirming that the design is not an image-specific trick.
+
+## Further reading
+
+`_literature/` carries the defining paper (Assran et al., CVPR 2023), the LeCun 2022 position paper that frames JEPA as the architecture class, and the video-scale continuation V-JEPA (Bardes et al., 2024). The MAE baseline is filed with the *Neural Networks* family library and dissected in the *Masked Autoencoders* node; the BYOL chassis with the *BYOL* library; DINO's centering–sharpening variant in the sibling *DINO Family* node.

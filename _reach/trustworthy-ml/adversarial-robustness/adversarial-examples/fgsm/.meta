@@ -1,0 +1,37 @@
+---
+id: fgsm
+---
+# FGSM and the Linear Hypothesis
+
+## What it is
+
+The Fast Gradient Sign Method (FGSM) is the simplest and most famous recipe for crafting an adversarial example: compute the gradient of the model's loss with respect to the *input*, and take a single step of fixed size $\epsilon$ in that gradient's direction. One forward pass, one backward pass, one step — and a well-trained classifier flips its answer on an image that looks untouched. FGSM matters less as an attack than as an *explanation*: Goodfellow, Shlens and Szegedy introduced it in 2014/2015 to argue that adversarial examples are not a mysterious failure of deep networks but an unavoidable property of any model that is even slightly linear — the *linear hypothesis* that organized the field's first five years.
+
+## The idea
+
+The reasoning starts from the training loss $\mathcal{L}$, viewed as a landscape over the input $x$ rather than over the parameters. Training descends the parameter-side of this landscape; an attacker ascends the input-side. The first-order Taylor expansion says that for a small perturbation $\delta$,
+$$\mathcal{L}(x+\delta) \;\approx\; \mathcal{L}(x) \;+\; \nabla_x \mathcal{L}\cdot \delta,$$
+so the loss rises fastest when every coordinate of $\delta$ aligns with the sign of the corresponding gradient coordinate. Under the $\ell_\infty$ threat model — no pixel may move more than $\epsilon$ — the single best step is therefore not the gradient itself but its *sign*: each pixel moves by exactly $\pm\epsilon$, in the direction that increases the loss. That is FGSM. The linear-hypothesis punchline is that the *same arithmetic* applies to a purely linear model, so high dimensionality alone produces adversarial examples: with thousands of coordinates, thousands of tiny allowed changes add coherently into one large loss increase. Deep networks, whatever their nonlinearities, behave locally like such linear models — gradients exist and are cheap — so they inherit the vulnerability at every point of their input space.
+
+## Formally
+
+Let $f_\theta$ be a model with parameters $\theta$, $x \in \mathbb{R}^d$ an input with true label $y$, and $\mathcal{L}(f_\theta(x), y)$ the training loss (e.g. cross-entropy). The threat model is the $\ell_\infty$ ball of radius $\epsilon$ around $x$:
+$$B_\infty(x, \epsilon) = \{x + \delta : \|\delta\|_\infty \le \epsilon\}, \qquad \|\delta\|_\infty = \max_{j=1,\dots,d} |\delta_j|.$$
+
+**The attack.** Maximize the linearization of the loss over the ball. By Hölder's inequality, $\nabla_x \mathcal{L}\cdot\delta \le \|\nabla_x \mathcal{L}\|_1 \|\delta\|_\infty$, with equality when $\delta$ is concentrated where the gradient is largest — and within the $\ell_\infty$ ball the maximizer of the inner product is exactly the sign vector:
+$$\delta^\star = \arg\max_{\|\delta\|_\infty \le \epsilon} \nabla_x \mathcal{L}\cdot\delta \;=\; \epsilon\, \mathrm{sign}(\nabla_x \mathcal{L}),$$
+giving the FGSM update
+$$x_{\mathrm{adv}} = x + \epsilon\,\mathrm{sign}\big(\nabla_x \mathcal{L}(f_\theta(x), y)\big).$$
+For an *untargeted* attack the gradient of the loss on the true class suffices; a *targeted* variant ascends (or descends) the loss toward an attacker-chosen class instead.
+
+**The linear hypothesis, quantified.** Take a genuinely linear model with weight vector $w \in \mathbb{R}^d$: the adversarial gain is $\nabla_x \mathcal{L}\cdot\delta^\star = \epsilon\, \|w\|_1$. If the input has mean activation $\mu > 0$ per coordinate (as natural images do, after removing only the global mean), then $\|w\|_1 \approx \mu\, d$ grows *linearly in the dimension $d$* while the clean score changes not at all. A perturbation that is invisible coordinate-wise — each $\epsilon$ below perceptual threshold — moves the model's output by an amount that scales with the number of coordinates it can touch. In deep networks the same estimate holds locally, replacing $w$ with the input-gradient; the deeper point is that no nonlinearity is needed for the phenomenon, so its cause cannot be "deep" mysticism. Conversely, for $\ell_2$-bounded adversaries the same Taylor argument gives $\delta^\star = \epsilon\, \nabla_x\mathcal{L}/\|\nabla_x\mathcal{L}\|_2$, the normalized-gradient step.
+
+**Cost, and what it buys.** FGSM costs one backward pass — this cheapness made it the default attack in the field's first years, and the backbone of *single-step adversarial training* (generate FGSM examples on the fly, add them to each batch). But a single step follows the gradient only where it is computed: Goodfellow's own analysis is local, and along the step direction the loss can rise, crest, and fall again before the ball's boundary — which is exactly how iterative attacks (the sibling node) find stronger examples. Worse for FGSM, models trained on single-step examples learn to *mask* the gradient at their surface ("gradient masking"): Tramèr and colleagues showed FGSM-based training can be broken by a small random restart (R+FGSM), and Athalye and colleagues showed more generally that defenses relying on broken gradients give a false sense of security. FGSM is therefore the right *explanation* of adversarial examples and the wrong *evaluation* of defenses: for measuring robustness, use the strong iterative attacks.
+
+## In context
+
+FGSM is the first child of *Adversarial Examples*; its sibling is the strong-attack family (PGD, Carlini–Wagner). It stands at the family's start because it converted Szegedy's expensive box-constrained discovery into a one-line algorithm anyone could run — and because the linear hypothesis it embodied set the field's explanatory agenda, until Ilyas and colleagues' feature-based reading recast the same vulnerability as a property of the data rather than of the architecture (filed with the parent node). Defenses directly descended from the sign trick include input-gradient regularization (Ross and Doshi-Velez, ross-2018-igr) and virtual adversarial training (Miyato and colleagues, miyato-2018-vat), which smooths the model's predictions along FGSM-like directions as a regularizer. The founding paper (goodfellow-2015-fgsm) is filed with the family-level library alongside Madry and colleagues' PGD (madry-2018-pgd), with which FGSM should always be compared as an attack before being trusted as a baseline.
+
+## Further reading
+
+The defining works live in `_literature/`: Tramèr and colleagues' ensemble adversarial training paper (tramer-2018-ensemble), which exposed FGSM's failure modes; Ross and Doshi-Velez's gradient-regularization defense (ross-2018-igr); and Miyato and colleagues' virtual adversarial training (miyato-2018-vat), the regularization reading of the same mathematics.

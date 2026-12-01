@@ -1,0 +1,72 @@
+---
+id: information-retrieval
+---
+# Information Retrieval
+
+## What it is
+
+Information retrieval (IR) is the discipline of ranking: given a query — a few words, a question, a whole document — return the texts of a large corpus *in order of relevance*. Search engines are IR; so, in this encyclopedia's terms, is the "find me the right passages" step of every retrieval-augmented system. The field is older than machine learning (the inverted index, its core data structure, predates it by decades), and its history is a pendulum: hand-analyzed term statistics (TF-IDF, BM25) dominated for fifty years; learned dense embeddings looked set to replace them around 2020; the honest benchmark results then showed classical scoring *still winning on out-of-domain corpora*, and the modern consensus is a portfolio — BM25 as a robust baseline that dense retrieval must beat where it can, dense bi-encoders where semantic matching matters, cross-encoder rerankers at the top of the cascade.
+
+## The idea
+
+The IR problem differs from classification in the decisive way: the output is not one label but a *ranking* over millions of candidates, computed in milliseconds, and the model never sees the query before it arrives. The classical solution is **lexical matching**: build an index that, for every word, stores the list of documents containing it (the inverted index — a hash map from term to posting list), so "which documents contain 'warcraft'?" is a lookup, not a scan. Scoring then weighs the evidence: a term counts for a document in proportion to how often it appears there (**term frequency**) and how rare it is overall (**inverse document frequency** — "the" appears everywhere and carries no evidence; "warcraft" is a near-fingerprint). BM25 is the tuned maturity of this line: it adds the two facts plain TF-IDF ignores — term-frequency *saturation* (the tenth occurrence of a word adds almost nothing, so a keyword-stuffed document should not outrank an honest one) and **length normalization** (long documents accumulate more of every term, so raw counts must be discounted, not rewarded).
+
+The dense alternative replaces strings with meaning: encode query and document with a shared neural encoder (the sentence-embeddings node's machinery) and rank by vector similarity — so "how do I reset my password" matches "recover your account access" with zero shared words. Training such an encoder needs *relevance supervision* and gets it as a classification-with-negatives problem: correct query–passage pairs pulled together, sampled wrong ones pushed apart — with the crucial trick that the negatives come from BM25 (passages that *look* lexically relevant but aren't), which teaches the encoder exactly what lexical matching misses. The late-interaction middle ground (ColBERT) keeps neural embeddings but delays their interaction to the token level, recovering most of the cross-encoder's accuracy at most of the bi-encoder's speed. And the evaluation culture — precision at k, mean reciprocal rank, nDCG — is the ranking-metrics node's subject, operationalized here on test collections that the IR community has maintained since the TREC campaigns of the 1990s.
+
+## Formally
+
+Let the corpus be documents $d_1, \dots, d_N$; a query $q$ is a bag of terms; $\mathrm{df}(t)$ the number of documents containing term $t$; $f(t, d)$ the term's frequency in $d$; $|d|$ the document length and $\mathrm{avgdl}$ the corpus mean length.
+
+**The inverted index.** For each term $t$, store the **posting list** $I_t = \{ (d, f(t,d), \text{positions}) : t \in d \}$; a query's candidate set is the union (ranked queries; OR semantics) or intersection (Boolean AND) of the posting lists of its terms, and all scoring below is evaluated *only* on that candidate set — this is the entire reason corpus scale is survivable. Position lists additionally support phrase queries.
+
+**TF-IDF.** The classical weight of term $t$ for document $d$:
+
+$$
+w(t, d) \;=\; f(t, d) \cdot \log \frac{N}{\mathrm{df}(t)},
+\qquad
+s_{\mathrm{tfidf}}(q, d) \;=\; \sum_{t \in q} w(t, d).
+$$
+
+**BM25.** The mature scoring function (Robertson and Zaragoza's framework; constants $k_1 \approx 1.2$–$2.0$, $b \approx 0.75$):
+
+$$
+s_{\mathrm{BM25}}(q, d) \;=\; \sum_{t \in q} \mathrm{IDF}(t)\;
+\frac{f(t, d)\,\big(k_1 + 1\big)}{f(t, d) + k_1\Big( 1 - b + b\,\dfrac{|d|}{\mathrm{avgdl}} \Big)},
+$$
+
+$$
+\text{with}\quad \mathrm{IDF}(t) \;=\; \log\!\frac{N - \mathrm{df}(t) + 0.5}{\mathrm{df}(t) + 0.5} + 1 .
+$$
+
+Read the fraction structurally. The numerator grows linearly in term frequency; the denominator grows with it too, so the *ratio* saturates: for fixed document length, the per-term score approaches the asymptote $\mathrm{IDF}(t)(k_1+1)$ from below as $f(t,d) \to \infty$ — the tenth occurrence adds almost nothing (the saturation $k_1$ controls), killing keyword stuffing. The second factor $1 - b + b\,|d|/\mathrm{avgdl}$ rescales the effective count against length: with $b = 0$ no length correction (long documents win everything), with $b = 1$ full normalization (a term count of 2 means twice as much in a short document as a long one); $b$ is the dial between the failure modes. BM25 remains the single strongest zero-training baseline in the field.
+
+**Dense retrieval: the bi-encoder.** Learn encoders $E_q, E_d$ (often shared, the sentence-embeddings node's siamese form) and score
+
+$$
+s_{\mathrm{dense}}(q, d) \;=\; E_q(q)^{\!\top} E_d(d)
+\qquad (\text{unit-normalized: cosine}),
+$$
+
+with all document embeddings precomputed once and searched by the nearest-neighbor indexes of the classical-models family. Training (DPR's recipe) is InfoNCE-style cross-entropy over one gold passage $p^{+}$ and negatives $\{p^{-}_j\}$ (in-batch plus BM25-mined hard negatives):
+
+$$
+\mathcal{L} \;=\; -\log \frac{\exp\big( s(q, p^{+}) / \tau \big)}{\exp\big( s(q, p^{+}) / \tau \big) + \sum_j \exp\big( s(q, p^{-}_j) / \tau \big)}.
+$$
+
+**Late interaction (ColBERT).** Keep token-level embeddings $E_q(t)$, $E_d(u)$ and score by a sum of per-query-token maxima,
+
+$$
+s_{\mathrm{late}}(q, d) \;=\; \sum_{t \in q} \max_{u \in d}\; E_q(t)^{\!\top} E_d(u),
+$$
+
+documents still pre-encodable per token — soft-alignment resolution without cross-attention at query time.
+
+**Evaluation, honestly.** Rank a gold set per query and report Recall@k, MRR, nDCG (definitions in the ranking-metrics node). The era-defining honest result is **BEIR** (filed below): eighteen retrieval tasks, zero-shot — models trained on QA-style pairs; and the result was that dense retrieval beats BM25 on the domains it resembles and *loses to it outright on many of the rest* (rare-entity lookups, biochemistry, temperature-conversion tables — keyword-fingerprint tasks), while BM25's hand-tuned statistics degrade gracefully everywhere. Generalization, not raw accuracy, is the open frontier; hybrid scores (BM25 + dense) and rerankers are the practical response.
+
+## In context
+
+This node is the corpus-scale counterpart of the sibling sentence-embeddings node (which owns the encoders and their training objectives — the declared edge records the reuse) and the supplier of the retrieval stage that question answering's retrieve-then-read pipeline and the foundation-models family's retrieval-augmented-generation both consume (the declared edge records the flow: RAG's retrievers are this node's machinery pointed at LLM grounding). Its classical layer inherits the vector-space tradition of the foundations family (Salton's vector space model, whose founding paper is filed with the cosine-similarity node) and its ranking metrics and indexes live in the practice and classical-models families; the vector-database engineering that stores and serves these embeddings is the foundation-models branch's subject. What the field exports: the portfolio's lesson — cheap, hand-designed statistics are a *load-bearing* baseline for every learned scorer, and a learned retriever's claim is only as good as its zero-shot evidence — is the same lesson the trustworthy-ML family states generally.
+
+## Further reading
+
+The defining works live in `_literature/`: the BM25 framework monograph, dense passage retrieval, late interaction, and the BEIR zero-shot benchmark, plus the field's standard textbook.

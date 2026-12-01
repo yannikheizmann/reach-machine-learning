@@ -1,0 +1,46 @@
+---
+id: network-intrusion-detection
+---
+# Network Intrusion
+
+## What it is
+
+Detecting attacks inside network traffic — port scans, brute-force logins, malware command-and-control channels, data exfiltration — with machine learning on flow records and packet metadata. It is the anomaly-detection application with the harshest honest-notes literature in the field: the domain where academic results repeatedly failed to transfer to production, where the benchmark datasets were so flawed they were formally analyzed and retired (tavallaee-2009-kddcup, this node's library), and where a single paper — Sommer and Paxson's "Outside the Closed World" (sommer-2010-outside, this node's library) — is still the best explanation of *why* the textbook learning setup fits this domain so badly. The applied account here is therefore a double story: what deployed intrusion detection actually runs (signature engines, plus anomaly scores at the margins, plus ML in the SOC triage layer), and what the field learned about itself trying to do better.
+
+## The idea
+
+**Two detection philosophies.** *Misuse detection* (signatures): match traffic against known attack patterns — precise, explainable, instantly actionable, and blind to anything novel. *Anomaly detection*: model normal traffic, flag deviations — catches the novel, and cries wolf, because in networks almost everything unusual is benign (a backup job, a new app, a flash crowd). Production systems are signature-first, historically for one decisive reason articulated in the honest-notes literature: an intrusion alert must carry a *semantic* payload — what attack, what host, what response — and an anomaly score carries none. Machine learning entered through the doors where it fits: SOC triage (ranking alerts for analysts), malware traffic classification, and lateral-movement analytics over logs — the "detection engineering" layer, where features are engineered to be explainable to security analysts rather than raw-byte black boxes.
+
+**Why the textbook setup fails here.** Sommer and Paxson's enumeration has aged into canon: the *peers* problem — security datasets are static snapshots of an adversary population that adapts, so test sets measure yesterday; the *semantics* problem — alerts feed human response workflows, not decisions, so confidence must be interpretable; the *diversity* problem — "normal" traffic is a mixture of protocols, applications and behaviors with no clean boundary; the *verification asymmetry* — false positives cost analyst trust at a rate that makes recall claims from lab metrics meaningless (the base-rate arithmetic below). And beneath all of it: the classical benchmarks were synthetic. The DARPA'98-era datasets and their descendant KDD Cup 99 dominated a decade of papers while containing, as the formal analysis showed, an enormous fraction of duplicate records and artifacts that let classifiers win by memorizing quirks (tavallaee-2009-kddcup) — the intrusion-detection instance of the benchmark-rigging story the game-playing family tells about engines. The NSL-KDD cleanup and later realistic datasets (the CIC-IDS2017 line, sharafaldin-2018-cicids, this node's library) were institutional admissions that the field's evaluation substrate was the problem.
+
+**What production actually measures.** A security operations center runs on alert *triage economics*: thousands of alerts per day, analysts who can investigate dozens. The deployed metric is precision at the top of the ranked alert queue (every false positive at rank 1 costs the investigation a senior analyst did not spend on a real attack), coverage of the attack *technique matrix* rather than sample-level recall, and *time to detect* — a dimension no static dataset has at all. The modern ML contribution rides on this: unsupervised behavioral baselines per host and account (a compromised account's traffic diverges from *its own* history — the fraud node's personal-normalcy trick, transplanted), which catch credential-misuse patterns signatures cannot name.
+
+## Formally
+
+**1. Setup.** Network flows $x_i \in \mathbb{R}^d$ — duration, byte and packet counts, ports, protocol, connection states, timing statistics — with labels $y_i \in \{0,1\}$ (attack), prevalence $\pi$ ranging from $10^{-2}$ on curated datasets to $10^{-6}$ in real traffic.
+
+**2. The base-rate wall.** The domain's defining arithmetic. With true-positive rate $\mathrm{TPR}$ and false-positive rate $\mathrm{FPR}$, an alert's probability of being real is
+
+$$
+\mathrm{PPV} \;=\; \frac{\pi\, \mathrm{TPR}}{\pi\, \mathrm{TPR} + (1 - \pi)\, \mathrm{FPR}}.
+$$
+
+Numbers make the wall concrete: a strong detector with $\mathrm{TPR} = 0.9$ and an impressive $\mathrm{FPR} = 10^{-4}$ at true prevalence $\pi = 10^{-6}$ yields $\mathrm{PPV} \approx 0.9\%$ — a hundred alerts, ninety-nine false. To make half of alerts real *at that prevalence*, the detector needs $\mathrm{FPR} < 2 \times 10^{-6}$: error rates per-million territory that no lab metric ever required. This is why accuracy/F1 results on synthetic datasets told production nothing, and why the practice family's imbalance and threshold economics (both `reuses` edges) are this node's real constraints.
+
+**3. The anomaly-detector's cost, formally.** Unsupervised scores $s_\theta(x)$ from a normal-traffic model $p_\theta$ (the classical-anomaly toolkit's density and isolation methods) flag
+
+$$
+\text{alert} \iff s_\theta(x) > \tau, \qquad s_\theta(x) \;=\; -\log p_\theta(x) \;\;\text{(density detectors)},
+$$
+
+and the deployed difficulty is that $p_\theta$ is estimated on traffic whose "normal" includes benign-but-rare events (backups, updates, scan-like monitoring) *and* undetected attacks — so the estimated density is wrong in both directions, and the threshold $\tau$ that the cost analysis would set is unstable to the estimation error. Sommer–Paxson's critique is, formally, that no static $\hat{p}$ survives this domain's nonstationarity: the drift-detection node's adaptive machinery (retraining, monitoring the monitor) is the deployed response, and is this node's third `reuses` edge.
+
+**4. Why the old benchmarks fell.** The KDD Cup 99 analysis (tavallaee-2009-kddcup) quantified the evaluation pathology: severe class-distribution skew across train/test plus massive record duplication — the same connections appearing as training and test — so that classifiers achieved inflated accuracy by memorizing repeated artifacts rather than learning attack structure. The formal fix is experimental-design hygiene (deduplication, prevalence stratification, temporal split — train strictly on data *earlier* than test, mimicking deployment), which the successor datasets adopted and which remains the domain's methodological bequest to every other applied field with temporal data.
+
+## In context
+
+The node is this family's adversarial-infrastructure child, and its `reuses` edges name the practice-family imports that its arithmetic makes unavoidable: **class-imbalance** (the per-million FPR regime of §2), **classical-anomaly-detection** (the unsupervised layers' algorithms — isolation forests and density models over flow features, cited in prose from that node's library), and **drift-detection-and-monitoring** (adversarial and infrastructure nonstationarity — retraining loops, and monitoring of the monitor). Within the applications family it is fraud's twin (the same late-label, adaptive-adversary economics, transplanted from transactions to packets) and it inherits from the security culture a lesson the whole applied tree repeats: *semantic actionability beats statistical elegance* — a lesson the AIOps sibling learned independently about alerts, and the inspection sibling inverted (its alerts need no semantics beyond pixel maps). Liao and colleagues' comprehensive IDS survey (liao-2013-ids, this node's library) maps the pre-deep taxonomy; McHugh's DARPA-evaluation critique (mchugh-2000-testing) is the founding document of the benchmark skepticism the field later proved right.
+
+## Further reading
+
+The defining and corrective works live in `_literature/`: the "Outside the Closed World" critique (sommer-2010-outside), McHugh's testing-of-IDS analysis (mchugh-2000-testing), the IDS taxonomy survey (liao-2013-ids), the KDD Cup 99 dataset analysis (tavallaee-2009-kddcup), and the CIC-IDS2017 realistic-dataset paper (sharafaldin-2018-cicids). The anomaly-detector algorithms are filed with the classical-models branch, cited in prose.

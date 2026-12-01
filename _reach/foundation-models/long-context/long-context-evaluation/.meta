@@ -1,0 +1,44 @@
+---
+id: long-context-evaluation
+---
+# Needle-in-Haystack and Lost-in-the-Middle
+
+## What it is
+
+You can extend a model's context window on paper — retrain its positional scheme, cache more, claim "128K" on the model card — but the claim that matters is different: does the model actually *use* the information in a long window, wherever it sits? Long-context evaluation is the small measurement industry that grew up to answer that, and its story is one vivid protocol, one uncomfortable discovery, and a rising bar of harder benchmarks. The vivid protocol is the **needle in a haystack**: hide a single fact (the "needle") somewhere in tens of thousands of tokens of filler (the "haystack"), ask for it, and grade retrieval across every combination of depth and length as a colored grid. The uncomfortable discovery is **lost in the middle**: performance is *not* uniform across the window — it is highest when the relevant information sits at the very beginning or the very end, and sags in the middle, in a U-shaped curve, even for models explicitly marketed as long-context. And the rising bar is the recognition that retrieval-of-a-planted-fact is the *easiest* thing a long window can do, so passing the needle test says almost nothing about multi-document reasoning, aggregation, or following a long argument — which is what the newer suites measure.
+
+## The idea
+
+The needle protocol (Kamradt, 2023) is best understood as a *visualization* that became a standard by being legible: for each context length and each insertion depth, a color — retrieved (green) or failed (red). The heatmap shows at a glance whether the claimed window is real end to end, and its legibility is why it became the industry's favorite demo and why the frontier model cards all carry one. Its weakness follows from its legibility: the task is pure literal retrieval — one fact, planted, phrased in the query's vocabulary, requiring no reasoning, no aggregation, no resistance to distractors. A model can ace the grid and still fall over the moment the task is "read these fifty contracts and compute the total exposure."
+
+Liu et al.'s *Lost in the Middle* (2023/2024) supplied the corrective discovery with clean multi-document question answering and key-value retrieval experiments: place the gold document at different positions among distractors and watch accuracy. The result is the U-curve — best at position 1, worst in the middle, recovering at the end — which immediately falsifies the naive picture of a window as uniformly accessible memory, and connects to two known attention biases (primacy and recency). The paper's methodological gift is the position-resolved evaluation protocol: *report where*, not just whether. A benchmark that averages over positions quietly hides the middle.
+
+The benchmark suites push the difficulty past retrieval. LongBench (Bai et al. 2023) assembles real tasks — single- and multi-document QA, summarization, few-shot learning, synthetic tasks, code — in English and Chinese, at lengths up to ~130K tokens, scoring answer quality rather than planted-fact retrieval. RULER (Hsieh et al. 2024) goes the other way: fully synthetic tasks of *tunable* difficulty — variable-length key-value retrieval, multi-hop tracing, aggregation, long-dependency word problems — letting the evaluator crank complexity independently of length. Its headline finding is the field's standing embarrassment: models' *effective* context length — the length at which accuracy holds up — is far below the advertised window, and shrinks as task complexity rises; a "128K" model can have an effective length of a few tens of thousands or less on aggregation-type tasks.
+
+## Formally
+
+**The needle protocol.** Fix a model with claimed window $L_{\max}$ (in tokens). Sample haystack lengths $n_1 < \dots < n_K$ and insertion depths $\delta_1 < \dots < \delta_M$ (fractions of the haystack, including both ends). For each pair $(n_k, \delta_m)$: build a context of $n_k$ filler tokens, insert a single statement carrying a random key fact at depth $\delta_m$, append the question querying that fact, generate $\hat{y}$, and score exact containment of the key in $\hat{y}$. The output is the grid
+
+$$A[k, m] = \mathbb{1}\!\left[\text{key} \in \hat{y}(n_k, \delta_m)\right],$$
+
+rendered as a length × depth heatmap. Passing means green at every cell within the claimed window; the common failure signature is red appearing first at the corners of long length and middle depth.
+
+**Position-resolved accuracy (Liu et al.).** For multi-document QA: place the single gold document at rank $j$ among $n$ total documents, score task accuracy $A_n(j)$. The reported finding is the U-shape:
+
+$$A_n(1) \gg A_n(j^{*}) \lesssim A_n(n) \quad \text{for middle ranks } j^{*},$$
+
+holding even when all documents are relevant-quality and even for long-context-tuned models; in controlled key-value retrieval the same shape appears, ruling out "distractor interference" as the sole cause and implicating positional attention biases. A length-averaged score $\bar{A}_n = \frac{1}{n}\sum_j A_n(j)$ would hide the dip entirely — which is the protocol point.
+
+**Effective length (RULER).** Instead of binary pass/fail at one difficulty, define a task family with a difficulty parameter (chain length $c$ for multi-hop tracing, number of key-value pairs $v$ for retrieval, item count for aggregation) and estimate, per model, the largest length $n$ at which accuracy stays above a threshold (e.g. 85%) at the family's base difficulty:
+
+$$n_{\text{eff}} = \max\{ n : A(n, c_{\text{base}}) \geq 0.85 \},$$
+
+then re-estimate as difficulty rises. The reported pattern: $n_{\text{eff}} \ll L_{\max}$ at base difficulty, and $n_{\text{eff}}$ shrinking further with difficulty — the advertised window and the usable window are different numbers.
+
+## In context
+
+This node is the measurement child of the Long Context group: the KV-cache and RoPE-scaling siblings make windows *affordable* and *extendable*, and this node audits the result — its findings are exactly the feedback those methods are tuned against (the U-curve is part of what long-context fine-tuning data is chosen to fix). Within the family, its closest kin is the evaluation node, which owns the general benchmark discipline this branch specializes (needle-passing is a capability claim; the mirage debate in the Scaling group taught the metric-artifact skepticism applied here); it is also the quality-side counterpart of the retrieval-augmented generation branch, whose whole strategic bet — fetch into a short window instead of stuffing a long one — is priced by the failures documented here. The position-bias findings connect back to the attention mechanism's measurement of relevance (and to ALiBi's recency bias, noted at its node in the neural-networks family: a positional scheme that prices distance monotonically is one reason a middle-placed fact can be under-attended). Liu et al.'s *Lost in the Middle* (liu-2024-lost) is filed with the family `_literature/`; the protocol and the suites are filed below.
+
+## Further reading
+
+The protocol's original write-up (kamradt-2023-needle), the bilingual multitask suite (bai-2023-longbench), and the tunable-difficulty synthetic suite with the effective-length findings (hsieh-2024-ruler) live in `_literature/`. Liu et al.'s *Lost in the Middle* (liu-2024-lost) is filed with the family `_literature/`, and its position-resolved protocol is used throughout this node.

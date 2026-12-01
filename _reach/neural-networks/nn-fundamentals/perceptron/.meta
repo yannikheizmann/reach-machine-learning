@@ -1,0 +1,61 @@
+---
+id: perceptron
+---
+# The Perceptron
+
+## What it is
+
+The perceptron is the simplest learnable machine in machine learning: a single artificial neuron. It computes a weighted sum of its inputs, adds a bias, and fires if the result crosses zero — a yes/no decision. What elevates it from a switch to a *learner* is its training rule: show it an example; if it answers correctly, do nothing; if it answers wrongly, nudge every weight in the direction that would have made the answer less wrong. Proposed in 1958 by Frank Rosenblatt as a psychological model and implemented in analog hardware, it was the first algorithm with a mathematical guarantee: if the data can at all be separated by such a rule, the perceptron will separate it after finitely many mistakes. It was also the first neural model to fail famously: a single perceptron cannot even compute XOR, the two-input exclusive-or — the failure that froze neural network research for a decade and made clear that depth, not just width, is the question.
+
+## The idea
+
+Geometrically, a perceptron is a hyperplane cutting the input space into two halves: accept and reject. Learning means moving the hyperplane. The mistake rule moves it in the most literal way possible: when a positively-labeled point lands on the reject side, the plane is shifted *toward* that point, and vice versa. Each mistake is a correction of finite size; the theorem of Novikoff (1962) says the corrections cannot continue forever — each one moves the weight vector a guaranteed amount toward any separating solution, while the weight vector's length grows by a bounded amount, so the process must terminate. The guarantee is governed by a single geometric ratio — how well-separated the data are relative to how large the inputs are — and, remarkably, not by the dimension of the input at all.
+
+The failure is equally geometric. One hyperplane means the two classes must be separable by one straight cut. XOR's four points interlock: the two "yes" points sit in opposite corners of the unit square, each flanked by "no" points on both sides. No single line can divide them — not because the perceptron is too small, but because its hypothesis space, linear classifiers, is. The fix is not a better rule on one unit but a second layer of units whose outputs the final unit separates: that construction is the multi-layer perceptron, and learning *its* weights is what backpropagation was invented for.
+
+## Formally
+
+**The model.** An input $x \in \mathbb{R}^d$, weights $w \in \mathbb{R}^d$, and a bias $b \in \mathbb{R}$ (the single-unit case of this project's $W, b$). The prediction is the thresholded affine map
+
+$$\hat{y} \;=\; \operatorname{sign}\big(w^\top x + b\big) \in \{-1, +1\}.$$
+
+The hypothesis space $\mathcal{H}$ is the set of affine halfspaces. We absorb the bias by appending a constant $1$ to $x$ and the bias to $w$ (so $x \in \mathbb{R}^{d+1}$, last coordinate $1$), which makes every formula below cleaner.
+
+**The algorithm.** Given a dataset $D = \{(x_i, y_i)\}_{i=1}^n$ with $y_i \in \{-1, +1\}$, initialize $w = 0$ and present examples one at a time (cycling, or in online fashion):
+
+- if $y_i\, w^\top x_i \le 0$ (a mistake), update $w \leftarrow w + y_i\, x_i$;
+- otherwise leave $w$ unchanged.
+
+**The mistake-bound guarantee (Novikoff, 1962).** Assume $D$ is separable with margin $\gamma > 0$: there is a unit vector $u$ with $y_i\, u^\top x_i \ge \gamma$ for all $i$; and assume inputs are bounded, $\|x_i\| \le R$. Then the total number of mistakes is at most
+
+$$M \;\le\; \left(\frac{R}{\gamma}\right)^2.$$
+
+*Proof.* Track two quantities along the mistake sequence. **(1) Alignment grows.** At each mistake, by the update rule and the margin assumption,
+
+$$u^\top w \;\leftarrow\; u^\top w + y_i\, u^\top x_i \;\ge\; u^\top w + \gamma,$$
+
+so after $M$ mistakes, $u^\top w \ge M\gamma$. **(2) Length grows slowly.** Since a mistake means $y_i\, w^\top x_i \le 0$,
+
+$$\|w + y_i x_i\|^2 \;=\; \|w\|^2 + 2\, y_i\, w^\top x_i + \|x_i\|^2 \;\le\; \|w\|^2 + R^2,$$
+
+so after $M$ mistakes, $\|w\|^2 \le M R^2$, i.e. $\|w\| \le R\sqrt{M}$. **(3) Combine.** Cauchy–Schwarz gives $u^\top w \le \|u\| \, \|w\| = \|w\|$, hence $M\gamma \le R\sqrt{M}$, and dividing by $\sqrt{M}\gamma$ yields the bound. $\blacksquare$
+
+Two lessons are worth extracting. First, the bound depends only on the geometric ratio $R/\gamma$ — not on $d$, not on $n$: the perceptron learns high-dimensional problems as fast as low-dimensional ones, a foretaste of margin-based learning theory. Second, when the data are *not* separable the algorithm can cycle forever, and it cannot certify anything: it only converges when a solution exists, and it does not announce which case it is in.
+
+**The XOR failure.** Let $f$ be exclusive-or on $\{0,1\}^2$, with classes $y = +1$ on $\{(1,0), (0,1)\}$ and $y = -1$ on $\{(0,0), (1,1)\}$. Suppose some $(w_1, w_2, b)$ separates correctly: then
+
+$$w_1 + b \ge 0, \qquad w_2 + b \ge 0 \qquad \text{(the two positives)},$$
+
+$$b < 0, \qquad w_1 + w_2 + b < 0 \qquad \text{(the two negatives)}.$$
+
+Adding the first two inequalities: $w_1 + w_2 + 2b \ge 0$. But averaging the two negatives gives $\tfrac{1}{2}(w_1 + w_2) + b < 0$, i.e. $w_1 + w_2 + 2b < 0$ — a contradiction. No hyperplane works; XOR is not linearly separable. Minsky and Papert (1969) made this precise and general: single-layer machines cannot compute predicates that depend on *distributed combinations* of inputs (parity being the canonical case), and their book — *Perceptrons*, filed in the history branch — convinced a generation that the limitation was fatal. It was not: it was a statement about one layer.
+
+**Practical descendants.** The *averaged* perceptron (Freund & Schapire, 1999; Collins, 2002) returns the average of the weight vectors over the whole run instead of the last one; it is stable, margin-exploiting, and was for years competitive with support vector machines, and the averaged perceptron remains a workhorse trainer for structured prediction in NLP, where the same mistake-driven update applies to whole output structures.
+
+## In context
+
+The perceptron descends directly from the McCulloch–Pitts threshold neuron of the 1940s prehistory, which informed its design, and it is the founding exhibit of the perceptron era, whose historians treat it in the foundations family. Within this branch it is the atom that the multi-layer perceptron stacks: this node declares that the XOR failure is what *asks* the multi-layer perceptron's question — how to represent what one hyperplane cannot. The mistake bound's margin dependence is the seed of margin theory, which this node relates to support-vector machines (which separate with the *maximum* margin, a criterion the perceptron reaches only accidentally). As a hard-thresholded linear classifier it is the same-family cousin of logistic regression, which fits the same hyperplane but probabilistically, by likelihood rather than by mistakes. And its guarantee — a finite mistake bound for an online rule — is the founding example of the mistake-bound model in learning theory.
+
+## Further reading
+
+One line: Rosenblatt (1958) is filed in the neural-networks family library, Minsky & Papert (1969) in the history branch — this node's own library holds Novikoff's bound and the averaged-perceptron line — in `_literature/`.

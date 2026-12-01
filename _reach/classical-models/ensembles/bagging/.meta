@@ -1,0 +1,40 @@
+---
+id: bagging
+---
+# Bagging
+
+## What it is
+
+**Bagging** — short for *bootstrap aggregating* — is Leo Breiman's 1996 recipe for turning one unstable model into a stable, more accurate committee: draw $B$ "new datasets" from the training set $D = \{(x_i, y_i)\}_{i=1}^n$ by *sampling with replacement* (the bootstrap), train a fresh copy of the model on each, and average the resulting models' predictions — a mean for regression, a majority vote for classification. The trick is that each bootstrap sample is a slightly different view of the same data, so each model makes slightly different mistakes, and averaging cancels the unshared ones. Bagging attacks exactly one term of the error: the **variance**. It works spectacularly for high-variance, unstable learners such as deep unpruned decision trees, changes little for stable ones, and it is the direct ancestor of random forests, which add one more source of randomness on top.
+
+## The idea
+
+Some learning algorithms are twitchy: grow a decision tree on your data, and a small change in the data — drop a few rows, add a few — can flip an early split and rewrite the whole tree below it. This instability is the tree's curse as a standalone model, but it is also an opportunity. What we would *like* to do is draw many independent training sets from the true data distribution, train a tree on each, and average: by the variance law of the why-ensembles-work node, the average over many independently sampled datasets removes most of the sampling noise. We only have one dataset — but the **bootstrap** (Efron, 1979) offers a statistical surrogate: resampling our own data with replacement imitates the act of drawing fresh data, because the empirical distribution is the best stand-in we have for the unknown one. Each bootstrap replicate shares about 63% of its rows with the original set and gets a few rows twice or thrice, so the trees grown on the replicates agree in outline and differ in detail — correlated, but not identical, which is exactly what the averaging algebra needs ($\rho < 1$, so the variance drops even though it does not vanish).
+
+The same construction hands bagging a validation set for free. Because a bootstrap replicate omits about 37% of the training rows, every training row is *out of bag* (OOB) for roughly a third of the trees, and those trees never saw it. Predict each held-out row using only its OOB trees, compare with the true label, average over rows: this **out-of-bag estimate** of the generalization error tracks cross-validation accuracy without a single extra training run.
+
+## Formally
+
+**The bootstrap.** The dataset is $D = \{(x_i, y_i)\}_{i=1}^n$; a bootstrap replicate $D^{*b} = \{(x^{}_{I^b_j}, y^{}_{I^b_j})\}_{j=1}^{n}$ is formed by drawing index variables $I^b_1, \dots, I^b_n$ i.i.d. uniform on $\{1, \dots, n\}$, with replacement, so the same row may appear several times. A given row $i$ fails to appear in $D^{*b}$ with probability
+$$\Big(1 - \frac{1}{n}\Big)^{n} \;\xrightarrow{\;n \to \infty\;}\; e^{-1} \approx 0.368 ,$$
+so each replicate contains about $0.632\,n$ distinct rows and omits about $36.8\%$ — the out-of-bag set $\mathrm{OOB}_b = \{i : i \notin \{I^b_1, \dots, I^b_n\}\}$.
+
+**The bagged predictor.** Train the base procedure on every replicate to obtain models $f^{*1}, \dots, f^{*B}$ (each $f^{*b}$ trained on $D^{*b}$). The bagged prediction is
+$$f_{\mathrm{bag}}(x) = \frac{1}{B}\sum_{b=1}^{B} f^{*b}(x) \qquad \text{(regression)},$$
+and for classification the majority vote $\hat{y}(x) = \operatorname{mode}\big(f^{*1}(x), \dots, f^{*B}(x)\big)$, or — the better-behaved variant — average the class-probability estimates and take the largest, which smooths the decision boundary. Under the equal-variance, pairwise-correlation-$\rho$ assumptions of the why-ensembles-work node,
+$$\mathrm{Var}(f_{\mathrm{bag}}) = \rho\,\sigma^2 + \frac{1-\rho}{B}\,\sigma^2 ,$$
+so bagging pays off exactly insofar as the bootstrap perturbation de-correlates the members. The limit $\rho\sigma^2$ as $B \to \infty$ shows why bagging alone could not be the last word: replicate trees still share most rows and hence much of their error, an inefficiency random forests repair by randomizing the splits as well.
+
+**Out-of-bag error.** Let $h^{\mathrm{OOB}}(x_i)$ be the vote (or average) of the roughly $0.368\,B$ trees for which $i$ is out of bag. The OOB error estimate
+$$\widehat{\mathrm{Err}}_{\mathrm{OOB}} = \frac{1}{n}\sum_{i=1}^{n} \mathbb{1}\big\{h^{\mathrm{OOB}}(x_i) \ne y_i\big\}$$
+is computed without retraining and, for large $B$, approximates the test error of the full forest about as well as leave-one-out cross-validation — it is the method's built-in validation loop.
+
+**Why it works for unstable learners.** Bühlmann and Yu's analysis (2002) identifies the mechanism precisely for hard decisions. A classifier's output is a step function of the data — fit it to a resample and the step moves; averaging over many resampled fits replaces the hard threshold by a *smoother* function, and the smoothing is what removes variance: bagging is variance reduction *via* smoothing of a discontinuous estimator. The same paper introduces **subagging** (subsample aggregating): draw $m$ rows *without* replacement (say $m = \lfloor n/2 \rfloor$) instead of bootstrap replicates — nearly the same accuracy at a fraction of the cost — and shows bagging's variance reduction is strongest precisely when the base estimator is an unsmooth, high-variance function of the data: decision trees yes, linear regression and well-smoothed nearest neighbors barely affected (bagging nearest neighbors does help, with optimally weighted votes, as Hall and Samworth showed — that work is filed with the nearest-neighbors node). What bagging *cannot* fix is bias: every replicate is drawn from the same empirical distribution, so the systematic error of the base procedure passes through the average untouched — the limit that motivates boosting's sequential, error-correcting construction.
+
+## In context
+
+Bagging is the root of the averaging family of the ensemble branch: random forests are bagging plus feature subsampling (the `follows` edge from that node), and its variance law is the theory node's identity applied with bootstrap-induced $\rho$. The bootstrap itself is a general statistical tool with its own node in the data-splitting branch (`reuses` edge), where resampling for uncertainty estimates rather than for committee building is the subject; the OOB estimate is bagging's private, honest version of cross-validation. Beyond trees, bagging has been profitably attached to nearest-neighbor classifiers (`informs` edge to that node) and to model-selection and stability studies elsewhere in statistics. Breiman's 1996 defining paper, "Bagging Predictors," is filed with the classical-models family library; this node's own `_literature/` holds the bootstrap's founding sources — Efron's 1979 jackknife paper and the Efron–Tibshirani monograph — together with Bühlmann and Yu's formal analysis.
+
+## Further reading
+
+Breiman's "Bagging Predictors" (1996) lives in the classical-models family library; this node's `_literature/` holds the bootstrap foundations (Efron 1979; Efron and Tibshirani 1993) and the formal analysis of bagging's variance-reduction mechanism (Bühlmann and Yu 2002).

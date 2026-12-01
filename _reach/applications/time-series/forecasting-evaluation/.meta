@@ -1,0 +1,149 @@
+---
+id: forecasting-evaluation
+---
+# Forecasting Evaluation
+
+## What it is
+
+The protocol side of forecasting: how to split time-ordered data,
+which error measure to trust, and what a headline accuracy claim
+must survive before it counts. Forecasting has the most mature
+evaluation culture in machine learning — rolling-origin
+evaluation, scaled error measures, mandatory naive baselines,
+and forty years of open competitions have made "my model beat
+yours on a random split" simply inadmissible here — and much of
+the broader ML world's modern concern with leakage and honest
+baselines is this culture, rediscovered later.
+
+## The idea
+
+Three rules make forecasting evaluation different. First, *the
+future must stay unseen*: because observations are dependent, a
+random split of a time series quietly lets the model interpolate
+between test points it trained around, and near-perfect scores
+that mean nothing follow. The honest scheme is chronological:
+train on the past, predict a held-out future, then *roll the
+origin* forward and repeat, so every part of the history gets its
+turn as unseen future — the protocol that came to be called
+rolling-origin evaluation. Second, *measure against a baseline*:
+a number in the target's units ("off by 4.2 units") is
+meaningless until divided by something, and the forecasting
+community long ago decided that the right denominator is the
+error of a trivial method — repeat the last value (naive), or
+repeat last week's value (seasonal naive). A score of 1.0 means
+"as good as guessing the obvious"; below 1.0, real skill. Third,
+*the seasonal naive is not optional*: on strongly seasonal data
+the naive baseline must itself be seasonal, or else every model
+"beats the baseline" trivially by having heard of weekends.
+
+The competitions enforce all three rules at industrial scale.
+The M-competition series — M3, then M4 with 100,000 series, then
+M5 with Walmart's store-item panel — ran hundreds of methods
+under one fixed protocol, and their collective findings are the
+family's accumulated honesty: simple statistical methods are
+remarkably hard to beat (M3), hybrid statistical-neural
+combinations and ensembles dominated M4 while pure deep learning
+underperformed, and by M5, machine learning — gradient-boosted
+trees trained across all series simultaneously — finally won
+outright, but with fewer than half the participating teams able
+to beat the naive benchmark. The recurring lesson survives every
+era: publish your comparison against the naive baselines, or it
+didn't happen.
+
+## Formally
+
+A notation departure, standard in this subfield: the data is one
+ordered series $y_1, \dots, y_T$ indexed by time $t$ (or a panel
+of such series) rather than the encyclopedia's exchangeable table
+$D = \{(x_i, y_i)\}_{i=1}^n$.
+
+**Rolling-origin evaluation.** Fix a first test origin $t_0$, a
+step $\delta$, and a horizon $H$. For each origin $o \in \{t_0,
+t_0+\delta, \dots, T-H\}$: fit the model $f_\theta$ on the
+truncation $y_{1..o}$ *only*, forecast the block
+$\hat{y}_{o+1..o+H}$, and record its errors. The design has teeth
+only if (1) the fit at origin $o$ never sees data beyond $o$ —
+including preprocessing fitted globally, which is the most common
+leakage in practice (fit scalers, transforms, and feature
+extractors inside each fold, or the protocol is broken); and (2)
+the errors are aggregated with a scale-free score across origins
+and series, because raw errors of different units cannot be
+averaged. This pseudo-out-of-sample scheme approximates what
+production forecasting does — repeatedly refit on all available
+history and predict the next block — which is precisely why its
+scores generalize to that deployment. The cost is statistical, not
+computational: successive origins share most of their data, so
+fold scores are strongly correlated and naive confidence
+intervals are too narrow; Cerqueira and colleagues (filed below)
+analyzed exactly how the number of refits, the size of the
+training windows, and the correlation structure determine the
+variance of the estimated error, which is the correct cite when a
+paper claims significance from rolling-origin scores.
+
+**Scores.** The error measures themselves are defined in the
+sibling entry on percentage and quantile errors (filed in the
+practice family): percentage errors (MAPE, sMAPE, WAPE) and the
+scaled error MASE, which divides by the *in-sample* naive or
+seasonal-naive error
+
+$$
+q^\ast = \frac{1}{T-1}\sum_{t=2}^{T} |y_t - y_{t-1}|
+\quad \text{(naive)}, \qquad
+\frac{1}{T-m}\sum_{t=m+1}^{T}|y_t - y_{t-m}|
+\quad \text{(seasonal, period } m),
+$$
+
+so that $\mathrm{MASE} < 1$ means "beat the stated baseline on
+average" — the discipline in one number. (MAPE's pathologies —
+division by small targets, asymmetric penalties — are treated in
+that entry, with the M-competition analysis; the two entries
+deliberately split the labor, definitions there, protocol here.)
+
+**Baselines.** The mandatory comparison set is small and
+devastating: the naive $\hat{y}_{o+h} = y_o$; the seasonal naive
+$\hat{y}_{o+h} = y_{o+h - m\lceil h/m \rceil}$ (the value from
+the same seasonal position last cycle); the drift variant
+$y_o + \frac{h}{T-1}(y_o - y_1)$; the sample mean. On seasonal
+business data the seasonal naive is the one to beat — on hourly or
+daily retail it is *itself* a strong production system, which is
+why "did it beat Naive2" has been the M-competitions' lowest bar
+since the 1980s.
+
+**Competition findings, precisely.** M4 (100,000 series, 61
+submissions, evaluated on sMAPE and MASE with pre-registered
+holdouts): pure ML entries fared poorly, the winner was a hybrid
+of exponential smoothing and an RNN (filed with the deep branch),
+and combinations of methods outperformed their components. M5
+(42,840 weekly store-item series, a Kaggle timeline with a fixed
+28-day final holdout, led by the root mean squared logarithmic
+error as its headline score): the top entries were
+LightGBM-based cross-learners, exploiting item metadata and
+price/promotion covariates — the era when feature-based ML
+finally beat the statistical canon, on the panel-shaped data
+built for it. Both
+papers are filed below and with the evaluation-measures entries;
+the protocols they describe are the reference implementations of
+everything on this page.
+
+## In context
+
+This node is the family's contract: every branch above it —
+classical, deep, feature-based, probabilistic, foundation models —
+publishes against the protocols described here, and the declared
+edge to the error-measures entry records where the scores live.
+Its discipline is exported wholesale to the drift-detection
+tradition in the practice family, which is the same "evaluate
+honestly on data that changed" instinct pointed at a deployed
+model's inputs instead of its future outputs — the kinship edge
+notes the shared lineage. Against the generic train/test split
+culture of the broader ML world, the differences worth insisting
+on in prose are three: chronological splits with rolling origins
+(not one holdout), scale-free benchmark-relative scores (not raw
+MSE across mixed series), and pre-registered baselines (not
+post-hoc ones). The competitions remain the branch's court of
+appeal: a method that has not faced a naive baseline under a
+rolling origin has not yet been evaluated.
+
+## Further reading
+
+The defining works live in `_literature/`.

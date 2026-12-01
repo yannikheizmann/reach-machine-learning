@@ -1,0 +1,192 @@
+---
+id: percentage-and-quantile-errors
+---
+# MAPE, sMAPE, and Quantile Error
+
+## What it is
+
+This entry covers the regression error measures that refuse to
+count misses in the target's raw units. Percentage errors (MAPE,
+sMAPE, WAPE) divide each miss by the size of the target, so the
+score reads "off by 8%" and can be averaged across series of
+wildly different scales. The scaled error MASE divides by the
+error of a trivial baseline instead, so the score reads "three
+times better than always predicting the last value". And the
+quantile or **pinball loss** scores a prediction asymmetrically,
+charging under- and over-prediction differently according to a
+chosen level $\tau$ — which is the metric that makes predicting
+*distributions* possible at all, and the evaluation-side face of
+quantile regression.
+
+## The idea
+
+Absolute-scale errors have an awkward property: "off by 5 units"
+is excellent for a demand forecast that runs in the tens of
+thousands and catastrophic for one that runs in single digits. The
+obvious fix is to make the error relative — divide by the target.
+The fix works, but it imports two new problems. First, division by
+the target blows up when the target is near zero: a miss of 1 on a
+demand of 0 is not "a large percentage error", it is *undefined*
+or infinite, and demand series hit zero constantly. Second, the
+average of ratios is not the ratio of averages: small targets
+dominate a percentage-error average, and each observation is
+weighted by exactly how badly it can misbehave. MAPE's descendants
+(sMAPE, WAPE) are successive attempts to patch these holes, and
+MASE — dividing by a naive baseline's error instead of by the
+target — is the patch the forecasting community eventually
+standardized on.
+
+The pinball loss solves a different problem. All the metrics
+above implicitly ask for the *center* of the future — mean or
+median. But in many decision problems the center is not what
+matters: an electricity grid cares about the 99th percentile of
+demand, an inventory policy about the level that will not be
+breached 95% of the time. The pinball loss makes the target
+quantile an explicit parameter: predicting the 95th percentile is
+scored so that *under*-predicting is penalized 19 times more
+heavily than over-predicting (with $\tau = 0.95$, the loss
+weights are $\tau$ and $1 - \tau$). Minimize its average and the
+model is, by construction, predicting the $\tau$-quantile.
+
+## Formally
+
+As in the sibling entry, $r_i = y_i - \hat{y}_i$ denotes the
+residual (a stated departure from the encyclopedia's table,
+standard in this subfield). Assume positive targets $y_i > 0$
+unless stated.
+
+**MAPE.** The mean absolute percentage error
+
+$$
+\mathrm{MAPE} \;=\; \frac{100}{n}\sum_{i=1}^{n}
+  \left|\frac{r_i}{y_i}\right|
+$$
+
+is scale-free and reads directly as a percentage. Its two
+pathologies are structural, not incidental. *Division by zero*:
+$y_i = 0$ makes the term undefined (and $y_i$ near zero makes it
+enormous), so MAPE is unusable on intermittent demand, rates near
+zero, or any target that crosses zero at all. *Scale asymmetry*:
+for positive targets, an under-prediction $0 \le \hat{y}_i < y_i$
+contributes strictly less than $1$ (bounded at $100\%$), while an
+over-prediction $\hat{y}_i > y_i$ contributes
+$(\hat{y}_i - y_i)/y_i$ with *no upper bound* — over-predictions
+dominate the average, so minimizing MAPE systematically pushes a
+model toward under-forecasting. Makridakis' analysis of these
+issues is the classic reference, and the reason none of MAPE's
+patches restore it to default status.
+
+**sMAPE.** The symmetric MAPE moves the target into the
+denominator alongside the prediction:
+
+$$
+\mathrm{sMAPE} \;=\; \frac{100}{n}\sum_{i=1}^{n}
+  \frac{|r_i|}{\tfrac{1}{2}\big(|y_i| + |\hat{y}_i|\big)}
+  \;\in\; [0, 200]\%.
+$$
+
+Over- and under-prediction of the same magnitude now cost the
+same, and the value is bounded. But the patch trades one
+singularity for another: the term is undefined when
+$y_i = \hat{y}_i = 0$, still unstable for small values, and the
+"symmetry" is of a bookkeeping kind rather than a statistical one
+— Makridakis remained unconvinced that it repairs MAPE's
+interpretability.
+
+**WAPE.** The weighted absolute percentage error (also published
+as the MAD/mean ratio) aggregates *before* dividing:
+
+$$
+\mathrm{WAPE} \;=\; \frac{\sum_{i=1}^n |r_i|}{\sum_{i=1}^n |y_i|},
+$$
+
+i.e. the MAE scaled by the mean target. Because the denominator is
+a sum, single small targets no longer dominate: each observation
+is weighted by $|y_i|$, the average of ratios becomes a ratio of
+averages, and the only remaining singularity is an all-zero
+target series. When a "percentage-style" number is wanted, WAPE is
+the defensible version.
+
+**MASE.** The mean absolute scaled error of Hyndman and Koehler
+divides by the *in-sample* one-step naive forecast error. Let the
+training series be $y_1, \dots, y_T$; the naive (random-walk)
+forecast $\hat{y}_t^{\mathrm{naive}} = y_{t-1}$ has mean absolute
+error $q^\ast = \frac{1}{T-1}\sum_{t=2}^{T} |y_t - y_{t-1}|$. Then
+
+$$
+\mathrm{MASE} \;=\; \frac{1}{n}\sum_{i=1}^n
+  \frac{|r_i|}{q^\ast},
+$$
+
+with the seasonal naive baseline replacing the plain one for
+strongly seasonal series (denominator
+$\frac{1}{T-m}\sum_{t=m+1}^{T}|y_t - y_{t-m}|$ for period $m$). The
+score is benchmark-relative: MASE $< 1$ means the model beats
+always-guessing-the-last-value on average — a statement that makes
+sense at any scale, tolerates zero targets, is symmetric in
+over-/under-prediction, and can be compared across series. The M3
+and M4 forecasting competitions' preference for such scaled
+measures is what cemented it.
+
+**The quantile (pinball) loss.** For a quantile level
+$\tau \in (0, 1)$, define
+
+$$
+\rho_\tau(r) \;=\; r\,\big(\tau - \mathbf{1}\{r < 0\}\big)
+\;=\;
+\begin{cases}
+\tau\, r & r \ge 0 \quad (\text{under-prediction}),\\[2pt]
+(\tau - 1)\, r & r < 0 \quad (\text{over-prediction}),
+\end{cases}
+$$
+
+and $\mathrm{QL}_\tau = \frac{1}{n}\sum_i \rho_\tau(y_i -
+\hat{y}_i)$. Under-prediction ($r > 0$) is charged at weight
+$\tau$, over-prediction at weight $1 - \tau$. The minimizer
+characterization is the punchline: for a random target $Y$ with
+distribution function $F$, the expected loss
+$\mathbb{E}[\rho_\tau(Y - a)]$ has subgradient
+$P(Y < a) - \tau$ in $a$, which vanishes exactly when
+$P(Y < a) = \tau$ — the minimizer is the $\tau$-quantile
+$F^{-1}(\tau)$. Conditionally, minimizing average pinball loss
+drives $f_\theta(x)$ toward the conditional $\tau$-quantile of
+$Y \mid x$, the same way squared loss drives toward the
+conditional mean and absolute loss toward the conditional median.
+This is precisely the objective of quantile regression (Koenker
+and Bassett, 1978 — filed in the supervised-learning regression
+branch's library, with the book-length treatment in the robust and
+quantile regression entry): the metric here is that estimator's
+loss viewed as a score. Evaluating a quantile forecaster means
+choosing a grid of levels (e.g. $\tau \in \{0.1, 0.5, 0.9\}$) and
+averaging $\mathrm{QL}_\tau$ over it; a set of well-calibrated
+quantile predictions across $\tau$ reconstructs the predictive
+distribution, and the proper scoring rules for full distributions
+(the CRPS, which integrates the pinball loss over all $\tau$) live
+with the likelihood-based losses.
+
+## In context
+
+These measures are where the forecasting world does most of its
+scoring, because forecasting is exactly the setting where scales
+vary (thousands of SKUs, each with its own magnitude), targets hit
+zero, and the quantity that matters is a quantile or a whole
+distribution rather than a mean. The declared edge to the robust
+and quantile regression entry records the pinball loss's
+estimation-side home; the edge to forecasting evaluation records
+the protocol side — rolling-origin splits, holdout construction —
+that consumes these scores at scale. Within the parent group, this
+node is the child that abandons the absolute scale: its sibling,
+the MSE family, counts misses in the target's units, while
+everything here divides them by something — target size, total
+target, or baseline error — or asks for a different statistic of
+the future altogether. The bitter lesson of the percentage errors
+is worth keeping in view: each patch (MAPE $\to$ sMAPE $\to$ WAPE
+$\to$ MASE) fixed the previous metric's pathology by moving *what
+the denominator means*, and the sequence ends at MASE because a
+benchmark-relative number is the only one of the family whose
+reference point — a stated, beatable baseline — is interpretable
+without caveats.
+
+## Further reading
+
+The defining works live in `_literature/`.

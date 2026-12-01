@@ -1,0 +1,43 @@
+---
+id: semi-supervised-learning
+---
+# Semi-Supervised Learning
+
+## What it is
+
+Most real learning situations are lopsided: labeled examples — each one read, judged, and tagged by a person — are scarce and expensive, while unlabeled examples are nearly free. A hospital has millions of X-ray images but only thousands of expert diagnoses; the web has billions of pages but few that anyone has sorted into categories. **Semi-supervised learning (SSL)** is the paradigm for exactly this situation: train on a small set of labeled examples *together with* a large set of unlabeled ones, so that the unlabeled majority makes the labeled minority go further.
+
+This node is the grouping node for the paradigm's method families. Its children are the three great mechanisms — and one classic relative — by which unlabeled data is put to work:
+
+- **Label Propagation** — the graph-based route: connect all points by similarity and let the known labels flow along the connections until every unlabeled point is labeled.
+- **Consistency Regularization** — the deep-learning route: perturb each unlabeled input in ways that should not change its meaning, and demand the model give the same answer both times.
+- **Self-Training and Pseudo-Labeling** — the oldest route: the model labels the unlabeled examples it is most confident about and retrains on its own labels.
+- **Co-Training** — the two-view route: two learners built on two independent descriptions of the same data, each teaching the other.
+
+## The idea
+
+**The label-scarcity problem.** What makes supervised learning expensive is not the data; it is the labels. Formally, supervised learning needs a sample of input–answer pairs $D = \{(x_i, y_i)\}_{i=1}^n$, and the amount of it needed grows with the complexity of the model family. But the *answers* $y_i$ require human judgment, and the *inputs* $x_i$ do not. So the typical semi-supervised setting splits the sample into a labeled part $D_L = \{(x_i, y_i)\}_{i=1}^{l}$ and a much larger unlabeled part $D_U = \{x_i\}_{i=l+1}^{n}$, with $n - l \gg l$. The question the whole paradigm answers is: **what can $D_U$ possibly contribute, given that it contains no answers at all?**
+
+The answer is that unlabeled inputs, while silent about the answers, are informative about *where the data lives* — which regions are dense, which thin, where the data lies on curved low-dimensional structures. That knowledge only helps if it is connected to the labels by an assumption, and the classical taxonomy (from Chapelle, Schölkopf & Zien's 2006 book, the field's reference monograph) names three such assumptions:
+
+1. **The smoothness assumption.** Points that are near each other — in input space, or on the same structure — are likely to share a label. This is the base assumption of much of supervised learning too, but SSL uses it globally: it constrains the prediction function on all of $D_U$, not just near the labeled points.
+2. **The clustering (low-density separation) assumption.** The data form well-separated groups, and classes correspond to (unions of) groups; equivalently, the decision boundary between classes should run through *low-density regions*, not cut through the middle of a dense group. Unlabeled data reveals the density — so it reveals where the boundary should not go.
+3. **The manifold assumption.** High-dimensional data (images, speech, text) typically lie close to a low-dimensional manifold inside the ambient space. Distances, neighborhoods, and smoothness should be measured *along* that manifold, which unlabeled data exposes and labeled data alone cannot.
+
+A fourth, closely related assumption — the **margin** view — says the decision boundary should keep a large distance from all data points; it underlies the transductive support vector machines of Joachims (1999), the classic margin-based semi-supervised method, and connects the clustering assumption to large-margin learning: a boundary in a low-density region is typically also one with a large margin.
+
+**The catch — and it is a serious one.** These assumptions are inductive biases in the full sense of the *Inductive Bias* node: knowledge smuggled in ahead of the data. Nothing forces them to hold. When they hold, unlabeled data is nearly free accuracy; when they fail — when two classes share one dense cluster, or the unlabeled pool comes from a different distribution than the labeled one — unlabeled data *actively hurts*, dragging the boundary through places it should not go. There is no free lunch: semi-supervised learning is a bet on the structure of the data, and a practitioner should know they are placing it. The group's honest-evaluation paper (Oliver et al., 2018) documents just how sensitive deep semi-supervised methods are to that bet.
+
+**What belongs here, and why these children.** The families are grouped by *mechanism*, not by era: label propagation converts similarity into an explicit graph and solves for smooth label assignments; consistency regularization enforces smoothness of predictions under perturbations; self-training converts confident predictions into new training targets; co-training splits the evidence into two views so each learner's blind spots are corrected by the other. The classic generative route — fitting a mixture model to all the data and filling in labels by expectation (Nigam et al.'s EM approach to text classification) — and the margin route (transductive SVMs) predate and run alongside these; they are treated in the literature of this node, with the method families above carrying the deep dive in the children.
+
+## In context
+
+Semi-supervised learning instantiates the formal learning setup (*The Learning Problem, Formally*) in the regime where most of the sample carries no labels: the empirical risk is defined only on $D_L$, and the unlabeled $D_U$ enters as a regularizer — a term that shapes the hypothesis through the assumptions above rather than fitting it to answers. This is also its kinship with *Unsupervised Learning*: the clusters, densities, and manifolds that the unlabeled data reveals are exactly the objects of the unsupervised paradigm, and every semi-supervised method contains a small unsupervised analysis of $D_U$ inside it.
+
+Within the label-scarce landscape, the paradigm has natural neighbors, each solving the scarcity a different way, grouped under *Label-Efficient Learning*: **active learning** buys the *right* labels by asking a human only where the model is uncertain — the complementary selection to self-training's confident guessing; **weak supervision** manufactures cheap noisy labels from heuristics and knowledge bases, treating pseudo-labels as one labeling source among many; **positive-unlabeled learning** is the extreme case where the labeled part covers only one class. Outside that family, **transfer learning** imports labels from a different task, and **self-supervised learning** creates its own labels from the data's structure to learn representations — the pretraining route that, combined with fine-tuning, is today semi-supervised learning's strongest rival (and ingredient: modern consistency methods borrow self-supervision's augmentation pipelines wholesale).
+
+Historically the field divides into a classical era — graph methods, generative mixture models, transductive SVMs, co-training — consolidated in Chapelle, Schölkopf & Zien's 2006 MIT Press monograph, and a deep era beginning with ladder networks and the Π-model around 2015–2016, running through temporal ensembling, mean teachers, virtual adversarial training, MixMatch, and culminating in FixMatch, which unified consistency regularization and pseudo-labeling into one objective. The family-level library holds that book and FixMatch; this node's library adds the two standard surveys (Zhu's 2005 literature survey; van Engelen & Hoos's 2020 journal survey), the honest-evaluation paper, and the transductive-SVM classic.
+
+## Further reading
+
+The field's surveys — Zhu's *Semi-Supervised Learning Literature Survey* and van Engelen & Hoos's *A Survey on Semi-Supervised Learning* — and Joachims's transductive-SVM paper live in `_literature/`; the defining monograph (Chapelle, Schölkopf & Zien, 2006) and FixMatch live in the family library one level up.

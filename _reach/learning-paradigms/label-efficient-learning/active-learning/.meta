@@ -1,0 +1,76 @@
+---
+id: active-learning
+---
+# Active Learning
+
+## What it is
+
+In most machine learning, the model is a passive consumer of whatever data it is given. **Active learning** flips the direction of information flow: the model *chooses* which examples it wants labeled. A human annotator — the *oracle* — stands ready to answer, but each answer costs time or money, so the learner repeatedly selects the unlabeled example whose label would teach it the most, asks, and retrains. The empirical claim that launched the field is startling on first reading: on text classification, choosing examples this way matched the accuracy of random labeling with up to 500 times fewer labels (Lewis & Gale, 1994). Not all examples are equally informative, and a model that knows where its own knowledge is thin can make a small budget go many times further than a large budget spent blindly.
+
+## The idea
+
+The decision the learner faces each round is: *given everything I currently believe, which unlabeled example's label would change my beliefs most?* The strategies in the literature are descending approximations of one ideal — the example that most reduces expected future error — traded against what is computable:
+
+- **Uncertainty sampling** (Lewis & Gale, 1994): ask about the example the model is least sure of. Cheap, intuitive, needs only a probability per example — and the classic workhorse.
+- **Query by committee** (Seung, Opper & Sompolinsky, 1992): ask about the examples on which a *committee* of plausible models disagrees most. Disagreement localizes the model's residual uncertainty without needing any single member to be calibrated; it also carries the field's main theoretical result.
+- **Expected model change and expected error reduction** (Cohn, Atlas & Ladner, 1994; Settles & Craven, 2008): simulate, in expectation, what each possible answer *would do* — to the model's parameters (expected gradient length) or to its future risk (retraining per hypothesis). The most faithful approximations of the ideal, and the most expensive.
+- **Representativeness and diversity** (Sener & Savarese, 2018): ask about examples that *cover* the input distribution, not merely surprising ones — pure uncertainty is easily seduced by outliers.
+- **Bayesian variants for deep nets** (Gal, Islam & Ghahramani, 2017): make the uncertainty epistemic — a measure of what the *model* doesn't know rather than what is intrinsically ambiguous — via posterior approximations such as MC-dropout.
+
+Two honest caveats bracket everything below. First, queries chosen by the model are by construction *not* a random sample from the data distribution — active learning deliberately builds a biased training set, and it must pay attention to that bias (or correct for it). Second, in the modern deep era the gains are real but narrower than the classic results suggest, and depend on honest baselines: at very large scales, adding randomly chosen examples can be as good, because the model's uncertainty estimate itself is what must be learned.
+
+## Formally
+
+**Setup.** A small labeled set $D_L = \{(x_i, y_i)\}$, a large unlabeled pool $U$, and an oracle answering queries with true labels. After each query the model $f_\theta$ retrains on the grown $D_L$. The *ideal* criterion is the expected reduction in generalization error $R(\theta)$; every practical criterion below is its surrogate. Three query protocols exist: *pool-based* (choose from a fixed $U$ — the dominant one), *stream-based selective sampling* (examples arrive one by one; decide ask-or-skip, as in Cohn et al.'s region-of-uncertainty formulation), and *membership query synthesis* (the learner generates the example outright).
+
+**Uncertainty sampling.** For a probabilistic model with $p_\theta(y \mid x)$ over $K$ classes, query the point of maximum label uncertainty,
+
+$$
+x^{*} \;=\; \arg\max_{x \in U}\; H\bigl(p_\theta(\cdot \mid x)\bigr),
+\qquad
+H(p) \;=\; -\sum_{k=1}^{K} p_k \log p_k,
+$$
+
+with entropy as the uncertainty measure; for $K = 2$ this is the point whose positive posterior is nearest $0.5$ — Lewis and Gale's original criterion. Variants use least confidence ($\min_k p_\theta(k \mid x)$) or the *margin* between the two most probable classes; for support vector machines the analogous query is the point closest to the decision boundary. The known pathology: maximum-uncertainty points are often *outliers or genuinely ambiguous examples* — points whose labels do not generalize to anything else — which is what motivates representativeness below.
+
+**Query by committee.** Maintain a committee $C = \{\theta^{(1)}, \dots, \theta^{(c)}\}$ of models consistent with $D_L$, sampled to represent the **version space** — the set of hypotheses that fit all labeled data so far. Each member votes on a candidate's label; query the point of maximal disagreement. The two standard measures are *vote entropy* and the average *KL divergence* from each member to the consensus:
+
+$$
+x^{*} \;=\; \arg\max_{x \in U} \; \frac{1}{c} \sum_{j=1}^{c} D_{\mathrm{KL}}\Bigl( p_{\theta^{(j)}}(\cdot \mid x) \,\Bigl\|\, \bar{p}_{C}(\cdot \mid x) \Bigr),
+$$
+
+where $\bar{p}_C$ is the committee-averaged posterior. The theoretical point of the construction: every answered query cuts the version space down to the members consistent with the new label, so querying where the version space is most *divided* shrinks it fastest — Seung et al. showed that for learnable classes this halves the space (or a constant fraction of it) per query, yielding exponential gains in label complexity over passive sampling, the first such result in the field. Practical committees come from bagging-style resampling of $D_L$ or posterior sampling in generative models — the machinery of *Ensembles* recruited as a measurement instrument rather than a predictor.
+
+**Expected model change (expected gradient length).** For models trained by gradient descent, the change a new example induces in the model *is* its gradient, so the expected change over the unknown label is
+
+$$
+x^{*} \;=\; \arg\max_{x \in U}\; \mathbb{E}_{y \sim p_\theta(\cdot \mid x)}\; \bigl\| \nabla_\theta \, \ell\bigl(f_\theta(x), y\bigr) \bigr\|_2,
+$$
+
+one gradient computation per candidate label — cheap for any differentiable model (Settles & Craven, 2008, where it was introduced for sequence labeling). The **expected error reduction** ideal — retrain for every candidate $(x, y)$ and measure the expected drop in held-out risk — is the same logic taken to its limit; for neural networks Cohn, Atlas and Ladner's original formulation approximates it by variance reduction, querying the point where a committee's predictions disagree most *on average across a sample of future inputs*, not merely at the point itself.
+
+**Representativeness: core-set selection.** Diversity-based criteria come from geometry: a set of queries *covers* the pool if every unlabeled point is near some queried point. The k-center problem — minimize the radius $\delta$ such that the union of balls around the selected set covers $U$ — is NP-hard but greedily approximable: iteratively add
+
+$$
+x^{*} \;=\; \arg\max_{x \in U}\; \min_{x' \in S} \; \|x - x'\|,
+$$
+
+the point farthest from the current selection $S$. Sener and Savarese's core-set analysis makes the tie to learning precise: if the model trained on $S$ approximates the model trained on all of $U$ in a geometric (Wasserstein) sense, their risks differ by $O(\delta)$ — so covering radius bounds generalization, and active learning becomes an explicit set-cover approximation. Practical deep pipelines *combine* the two axes — filter by uncertainty, then choose a diverse subset among the uncertain — because uncertainty without coverage chases outliers and coverage without uncertainty wastes budget on points whose labels are already obvious.
+
+**Bayesian deep active learning.** For deep networks, softmax entropy conflates two uncertainties (*Epistemic and Aleatoric Uncertainty*): what the model doesn't yet know (worth querying — the label will change the model) versus what is intrinsically ambiguous (not worth querying — even true labels won't reduce it). The BALD criterion queries the point maximizing the *mutual information* between the label and the parameters,
+
+$$
+x^{*} \;=\; \arg\max_{x \in U}\; \Bigl[ H\bigl(p(y \mid x, D_L)\bigr) - \mathbb{E}_{\theta \sim p(\theta \mid D_L)} \, H\bigl(p(y \mid x, \theta)\bigr) \Bigr],
+$$
+
+the first term the total uncertainty and the second the average uncertainty *within* any single parameter setting; their difference is exactly epistemic uncertainty. Gal et al. instantiate the posterior sample with MC-dropout, making the criterion a committee method whose committee is the approximate posterior — and provably more effective per query than raw entropy on image data.
+
+**The selection-bias caveat, stated precisely.** The queries $Q \subset U$ are drawn by the model, not from $p(x)$, so the empirical risk on $D_L$ estimates the risk on a distribution the model itself distorted. Two attitudes coexist: ignore it (the test distribution is still $p(x)$, and over-training on uncertain regions is the point), or correct it by importance weighting — but the weights involve densities nobody knows, which is why the correction is honored more in practice through *randomly-mixed batches* and honest evaluation than through closed-form reweighting.
+
+## In context
+
+Active learning is the *Learning with Fewer Labels* branch's "spend wisely" arm — the only child of the family in which the human annotator remains in the loop at all, and therefore the algorithmic core of the sibling *Human-in-the-Loop Machine Learning* node, which systematizes the surrounding questions this node brackets away: imperfect and priced oracles (Donmez & Carbonell's proactive learning selects the *instance–oracle pair* by expected improvement per unit cost), interfaces, and annotation workflow. Its declared relations give the rest of the web: *Ensembles* supplies the committee machinery (query by committee is ensemble disagreement as an acquisition signal); the epistemic/aleatoric distinction and posterior approximation supply the Bayesian refinement of what "uncertain" should mean; *Bayesian Optimization* is the same expected-utility acquisition logic in a different role — an experiment-selection problem over an unknown function instead of an unknown classifier, with which it shares the very word "acquisition function"; and the *Sampling and Selection Bias* node names the disease every active learner carries and must manage — the training distribution it deliberately deforms. Within the branch, active learning combines naturally with all its siblings: weak supervision's labeling functions label the cheap majority while active learning spends the human budget on the residue (Angeli et al.'s distant-plus-partial supervision is exactly this composition, noted in the *Distant Supervision* node), and modern deep pipelines let a *confidently self-trained* model do the easy examples while the oracle answers the hard ones. Settles's 2009 survey — the field's map, filed in the family library — remains the standard reference; Zhan et al.'s comparative survey covers the deep era and its honest-baseline debates.
+
+## Further reading
+
+The origins — uncertainty sampling (Lewis & Gale, 1994), query by committee (Seung et al., 1992), expected error reduction (Cohn et al., 1994) — the deep-era criteria — expected gradient length (Settles & Craven, 2008), core-set selection (Sener & Savarese, 2018), BALD with MC-dropout (Gal et al., 2017) — and the deep-era comparative survey (Zhan et al., 2022) live in `_literature/`; Settles's *Active Learning Literature Survey* lives in the family library one level up.

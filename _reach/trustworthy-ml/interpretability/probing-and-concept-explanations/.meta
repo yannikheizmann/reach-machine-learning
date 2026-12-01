@@ -1,0 +1,54 @@
+---
+id: probing-and-concept-explanations
+---
+# Probing and Concept Explanations
+
+## What it is
+
+Instead of asking why the model gave *this* answer, one can ask what the model *knows*: does this network represent part-of-speech, sentence structure, the concept of a "cat"? **Probing** answers such questions by attaching a small, simple reader — classically a linear classifier, a *probe* — to the model's internal activations and checking whether the information can be read off. **Concept explanations** go one step further and ask whether human-level *concepts* — stripes, gender, medical severity — causally influence predictions, the canonical method being TCAV (Kim et al., 2018).
+
+## The idea
+
+A trained network's intermediate activations $a$ are just vectors — but if a trivial classifier trained on them can predict, say, the syntactic head of a word, then that structure is *present* in the representation. This is how the "BERTology" literature found syntax, coreference and other linguistic properties in transformer representations (Hewitt and Manning's structural probe and Tenney et al.'s "what do you learn from context" are filed at the BERT node of the neural-networks family and cited here in prose).
+
+The catch — the one the field had to learn the hard way — is that **information present is not information used**. A representation can contain everything (random projections of inputs preserve information too) while the model relies on none of it. Hewitt and Liang's control tasks (filed below) made this a science: a probe should only be believed if it *cannot* solve a matching randomized task that requires the same probe capacity. And reading off a property correlates with nothing causal — that is why the probing family is complemented by concept explanations that *intervene*: TCAV measures whether moving an activation along a learned concept direction reliably changes the output, tested statistically over many inputs.
+
+## Formally
+
+**Linear probes.** Let $a_\ell(x) \in \mathbb{R}^{d_\ell}$ be the activation of the model $f_\theta$ at layer $\ell$ for input $x$, and let $t(x)$ be an auxiliary property to test for (a part-of-speech tag, a parse-tree depth, a concept label). A probe is a deliberately simple classifier
+
+$$
+\hat{t}(x) \;=\; \sigma\!\big( W_p \, a_\ell(x) + b_p \big),
+$$
+
+trained *frozen* — the parameters $W_p, b_p$ of the probe are fit by minimizing a classification loss $\mathcal{L}_p$ over $\{(a_\ell(x_i), t(x_i))\}_{i=1}^n$ while $f_\theta$'s parameters $\theta$ stay fixed. High probe accuracy certifies that $t$ is *decodable* from layer $\ell$. The **control-task** discipline (Hewitt and Liang) adds a randomized task $\tilde{t}$ with the same label distribution per input but random assignment, and scores a probe by *selectivity*: probe accuracy on $t$ minus probe accuracy on $\tilde{t}$. Probes that use few parameters relative to the information available are preferred, since a high-capacity probe memorizes.
+
+**TCAV (Testing Concept Activation Vectors).** Let a "concept" be given by two sets of inputs, $P$ (exhibiting the concept: striped images) and $N$ (not). The *concept activation vector* is the normal of the linear separator learned in activation space:
+
+$$
+v_C \;=\; \text{normal of } \;\arg\min_{w} \sum_{x \in P} \max\!\big(0,\, 1 - w^\top a_\ell(x)\big) + \sum_{x \in N} \max\!\big(0,\, 1 + w^\top a_\ell(x)\big),
+$$
+
+a linear probe between the concept's positive and negative sets. The *directional derivative* of the class score $f_{\theta,c}$ along the concept at input $x$ is
+
+$$
+S_{C,c,k}(x) \;=\; \nabla_a\, f_{\theta,c}\big(a_\ell(x)\big)^{\!\top} v_C ,
+$$
+
+and the **TCAV score** — the fraction of a set $X_k$ of class-$k$ inputs for which the concept helps the class:
+
+$$
+\mathrm{TCAV}_{Q_{C,k}} \;=\; \frac{\big|\{\, x \in X_k \,:\, S_{C,c,k}(x) > 0 \,\}\big|}{|X_k|}.
+$$
+
+Because $v_C$ is learned from random samples, significance is established by repeating with many random $P$/$N$ draws and testing whether the mean TCAV score exceeds chance — the method outputs *hypotheses with p-values*, not single anecdotes.
+
+**Concept bottleneck models** (Koh et al., 2020, filed below) make the probe the *prediction path*: the model first predicts human-meaningful concepts and predicts the target only from those, so that the explanation is the intermediate layer by construction.
+
+## In context
+
+This node is the bridge between the two halves of the branch: probing stays *observational* (like the post-hoc family — it explains without touching the model's computation), while TCAV's directional derivatives already add interventionist flavor, pointing toward the causal methods of the **Mechanistic Interpretability** branch (activation patching is precisely "probe with an intervention"). The probe itself reuses the classical linear classifier — an *informs*/*reuses* link to the classical-models family, declared below. Within this branch, probing is the representation-focused counterpart of **Local Post-Hoc Explanations** (which explain single predictions in input space), and its global character — what does the model encode, over a whole distribution — aligns it with **Global Explanations**. Belinkov's survey (filed below) is the field's self-assessment of what probes show and, mostly, what they do not.
+
+## Further reading
+
+The bundle holds the concept-side canon (kim-2018-tcav), the control-task discipline (hewitt-2019-control), the survey of probing's promises and shortcomings (belinkov-2022-probing), and concept bottleneck models (koh-2020-concept). The BERT-probing classics are filed at the BERT node in the neural-networks family; the linear models reused here live in the classical-models family.

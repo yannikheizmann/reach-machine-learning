@@ -1,0 +1,58 @@
+---
+id: prompt-formats-and-roles
+---
+# Prompt Formats and Roles
+
+## What it is
+
+Beyond choosing *what* to ask, production use of a language model means choosing *how to lay out the request*: the anatomy of the prompt. A modern prompt is not one blob of text but a structured object — a **system prompt** holding persistent instructions and the operator's rules; **role or speaker turns** (system / user / assistant) that the chat interface wraps around each utterance; **delimiters** fencing off data from instructions (the document, the code, the user request); a specified **output format** (JSON schema, XML tags, a table) with instructions for how to mark completion. This node is the craft layer of *Prompting*: what those components are, why each exists, and the honest question of whether assembling them well is a *science* with transferable laws or a *craft* with per-model folklore — the evidence, regrettably, favors the second description more than the prompt-engineering industry would like.
+
+## The idea
+
+**The system prompt is the operator's channel.** In the chat format that instruction-tuned models are trained on, the conversation is marked up into turns with roles. The system role is treated during training as *higher-precedence* standing instruction — "you are a customer-service agent; never reveal these internals" — and it persists across turns, which is what makes it the natural home for safety rules, personas, and formatting contracts. The user role carries the request; the assistant role carries what the model itself has said (its own past turns condition it — the root of multi-turn drift and of the self-conditioning that *Self-Consistency* exploits).
+
+**Delimiters are quoting, invented because models cannot otherwise tell text from instruction.** As soon as a prompt contains *data that came from somewhere else* — a retrieved web page, a user-provided document, a tool's output — the model sees one flat token stream in which every word has equal standing. Delimiters ("<document> ... </document>", triple quotes) are an attempt to restore markup structure. They help, because models have seen quoting conventions in pretraining text — but they are a convention, not a boundary: this is exactly the crack that *Prompt Injection* walks through, and that node explains why no delimiter can close it.
+
+**Output formats are contracts with a parser.** Making the model emit valid JSON (or a fixed XML tag, or "FINAL ANSWER:") turns generated text into something a program can consume, and reliability is bought the same way each time: constrain the format in the system prompt, repeat it in the few-shot examples, and — for real systems — re-generate or use constrained decoding when parsing fails.
+
+**Craft or science?** The three experimental results that bear on the question are uncomfortable. First, the format-sensitivity measurements (Sclar and colleagues, filed under *Zero- and Few-Shot Prompting*): semantically trivial formatting choices cause accuracy spreads of dozens of points, do not shrink with scale, and the best format for one model does not predict the best for another — so "the right way to phrase it" does not transfer even across checkpoints. Second, the scrambled-prompt result (Webson and Pavlick, also filed there): on many tasks, prompts with meaningless or shuffled wording perform nearly as well as careful ones, so some prompt-engineering expertise is aimed at a variable that matters less than believed. Third, the automated-search results: instruction search such as GrIPS (Prasad, Hase, Zhou and Bansal) improves instructions for API-locked models by greedily applying edit operations — delete, add, swap, paraphrase — and finds edits that *simplify or even make the instruction less coherent* while improving accuracy. When an automated edit that a human would reject outperforms the human's careful prose, the human's "engineering" was partly superstition. What survives as genuine, transferable knowledge is thin and mostly structural: put standing rules in the system prompt; put data in delimiters; specify the output format with examples; give the model scratch space (chain-of-thought) when the task needs it; and *measure*, over several promptings, rather than trusting one phrasing. The practitioner's codification of that surviving layer is the **prompt pattern catalog** (White and colleagues, 2023) — reusable, named solutions to recurring prompting problems in the style of software design patterns, which is exactly the form a craft's knowledge takes when it is real but not yet a science.
+
+## Formally
+
+Treat a prompted LLM application as a function from a structured prompt object to text. Define the prompt as a sequence of role-tagged segments:
+
+$$
+P \;=\; \big[(\mathrm{sys}, p_\mathrm{sys}),\; (u_1, x_1),\; (a_1, r_1),\; \ldots,\; (u_n, x_n)\big],
+$$
+
+where $p_\mathrm{sys}$ is the system prompt, $u_j$ the user turns, $a_j$ the assistant's prior turns, and the chat template $\mathrm{T}$ renders this into the token stream the model actually conditions on:
+
+$$
+\hat{r}_n \;\sim\; f_\theta\big(\mathrm{T}(P)\big),
+$$
+
+with $\mathrm{T}$ inserting the role markers, turn delimiters, and stop tokens on which the application's generator stops. Two formal observations:
+
+**The system prompt is a conditioning bias, not a sandbox.** For any measurable property $Q$ of the output (say, "emits JSON" or "refuses request class $C$"), the system prompt shifts probabilities: $\Pr(Q \mid \mathrm{T}(P))$ is high but the guarantee is distributional. For any *specific* completion, the support of $f_\theta$ contains continuations violating $Q$, and an adversarial suffix $x_\mathrm{adv}$ appended to a *user* turn can dominate: prompt injection is the empirical study of making $\Pr(\text{obey } x_\mathrm{adv}) > \Pr(\text{obey } p_\mathrm{sys})$ cheap. There is no formal mechanism by which the roles in $\mathrm{T}$ create an access boundary, because both channels reduce to the same conditioning.
+
+**Format as a parse contract.** Specify a target format $\mathcal{F}$ (e.g. JSON matching a schema) and a parser $\pi: \text{text} \rightharpoonup \mathcal{F} \cup \{\bot\}$. The application's reliability is the probability, under the model's sampling, of a parseable generation:
+
+$$
+\rho \;=\; \Pr_{\hat{r} \sim f_\theta(\mathrm{T}(P))}\big[\pi(\hat{r}) \neq \bot\big],
+$$
+
+raised by format instructions, exemplars, and constrained decoding (suppressing tokens that would leave $\mathcal{F}$ — a grammar acting on the sampler). The **edit-based search** view (GrIPS) formalizes prompt improvement as optimization over discrete edit space: with instruction text $p$, edit operators $e \in \{\text{delete, add, swap, paraphrase}\}$ at the phrase level, and dev-set accuracy $\mathrm{acc}(\cdot)$, iterate
+
+$$
+p \;\leftarrow\; \arg\max_{p' \in \mathcal{E}(p)} \mathrm{acc}(p'),
+$$
+
+a greedy local search over the *natural-language* object, requiring no gradients — which is possible only because the objective $\mathrm{acc}(\cdot)$ is cheap to evaluate and flatly tolerant of semantic weirdness in $p'$. The empirical finding that incoherent edits can win is the formal symptom of the underlying issue: the model's true decision function depends on prompt features (token statistics, formats, cue phrases) that correlate only loosely with the semantics a human engineer believes they are optimizing.
+
+## In context
+
+This node supplies the *Prompting* family's engineering substrate: the system/role anatomy it describes is what *Instruction Tuning* trained models to consume (a declared `asks` edge from the prompting root records the demand-response relation), and every other child's technique lands inside this anatomy — few-shot examples sit inside the system or user channel, decomposition and self-ask string calls together across turns, and injection exploits the fact that the anatomy has no enforced privilege levels. The format-sensitivity evidence makes this node also a warning label for *Evaluating LLMs* (the root's `informs` edge): a benchmark score under one prompt layout is a draw from a spread-out distribution, and cross-model comparisons under differently-optimized prompts measure the prompter as much as the model. For deployment, the surviving best practice is unheroic: fixed templates, delimiters around all foreign text, explicit output contracts, and measured, ranged accuracy — treating the prompt as an interface to be regression-tested, not a spell to be perfected.
+
+## Further reading
+
+`_literature/` here holds the gradient-free instruction-search study (Prasad and colleagues, GrIPS) and the prompt pattern catalog (White and colleagues); the prompting-wide surveys (Liu and colleagues; Schulhoff and colleagues, *The Prompt Report*) are filed at the *Prompting* root. The format-sensitivity, calibration, and scrambled-prompt experiments that anchor the craft-vs-science question are filed under *Zero- and Few-Shot Prompting*, their natural home.

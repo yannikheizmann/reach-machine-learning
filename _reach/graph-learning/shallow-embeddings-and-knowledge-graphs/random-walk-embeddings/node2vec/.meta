@@ -1,0 +1,116 @@
+---
+id: node2vec
+---
+# node2vec
+
+## What it is
+
+DeepWalk with a steering wheel. node2vec (Grover and Leskovec, KDD 2016)
+keeps DeepWalk's entire pipeline — sample walks, treat them as sentences,
+run skip-gram — but replaces the uniform random walk with a **biased
+second-order random walk** controlled by two parameters, $p$ and $q$. The
+two knobs steer the walks between two different notions of which nodes are
+"the same": same *community*, or same *structural role*. The result is a
+family of embeddings that can be tuned to the downstream task, which is why
+node2vec became the default shallow embedding in practice.
+
+## The idea
+
+Nodes can be similar for two unrelated reasons. Two members of the same
+research group are similar because they live in the same neighborhood —
+that is **homophily**: dense, tightly interconnected regions of the graph
+end up together. Two secretaries in different departments of a company are
+similar in a different way: they play the same *role* in their respective
+neighborhoods — that is **structural equivalence**: same local pattern
+(hub, bridge, leaf), possibly nowhere near each other.
+
+Uniform walks blend the two signals, and DeepWalk gives you no control over
+the blend. node2vec observes that the shape of the walk determines which
+signal dominates: walks that breadth-first hug the starting node sample the
+immediate neighborhood pattern and expose structural equivalence; walks
+that depth-first shoot off into the distance cross community boundaries
+rarely and expose homophily. The $p$ and $q$ parameters make the walker
+biasable toward either behavior, and the walk — plus the skip-gram
+afterwards — is otherwise untouched.
+
+## Formally
+
+**Second-order biased walks.** A plain random walk is a Markov chain whose
+next state depends only on the current node $u$. node2vec makes it
+second-order: the next step depends on both the current node $u$ *and* the
+previous node $t$. For each candidate next node $x \in N(u)$ (the neighbors
+of $u$), define the unnormalized transition weight
+
+$$
+\alpha(t, x) \;=\;
+\begin{cases}
+1 / p & \text{if } d_{tx} = 0,\\[2pt]
+1 & \text{if } d_{tx} = 1,\\[2pt]
+1 / q & \text{if } d_{tx} = 2,
+\end{cases}
+$$
+
+where $d_{tx}$ is the shortest-path distance in $g$ between the previous
+node $t$ and the candidate $x$: $d_{tx} = 0$ means returning to $t$, $d_{tx}
+= 1$ means $x$ is a neighbor of $t$ (a step sideways along the same local
+area), and $d_{tx} = 2$ means stepping further away from $t$. The walk
+moves from $u$ to $x$ with probability
+
+$$
+\pi_{ux} \;=\; \frac{\alpha(t, x)}{\sum_{x' \in N(u)} \alpha(t, x')} .
+$$
+
+The weights depend only on the triple $(t, u, x)$, so with alias sampling
+each step costs $O(1)$ after an $O(|e|)$ precomputation over edges.
+
+**Reading the two parameters.**
+
+- $p$ is the **return parameter**: it appears only in the $d_{tx} = 0$ term.
+  A small $p$ (so $1/p$ is large) makes the walk keep coming back to $t$,
+  pinning it to the immediate neighborhood — breadth-first-like behavior,
+  the structural-equivalence regime. A large $p$ discourages backtracking
+  and lets the walk travel.
+- $q$ is the **in-out parameter**: it controls the $d_{tx} = 2$ term. A
+  small $q$ (so $1/q$ is large) rewards steps *away* from $t$ — the walk
+  dives deeper into the graph, depth-first-like behavior, the homophily
+  regime. A large $q$ keeps the walk close to $t$.
+
+Setting $p = q = 1$ recovers uniform walks, i.e. DeepWalk, exactly.
+Typical settings: $d = 128$, $T = 10$, walks of length $\ell = 80$, ten
+walks per node, with $p, q \in \{0.25, 0.5, 1, 2, 4\}$ tuned on validation
+data.
+
+**Training.** Identical to DeepWalk: the biased walks form a corpus, and
+skip-gram with window $T$ (negative sampling or softmax) learns $z_u$ and
+context vectors $c_x$ over it. So node2vec differs from DeepWalk *only* in
+the sampler; mathematically it changes which co-occurrence statistics are
+factorized. Under the NetMF lens, node2vec implicitly factorizes a matrix
+built from the stationary distribution and the transition-probability
+tensor of the second-order chain — the same shifted-PMI story as DeepWalk
+but with the walk's co-occurrence statistics reweighted by $p$ and $q$
+rather than uniform. One technicality worth knowing: the second-order
+chain's states are really the *directed edges* of $g$ (the pair $(t, u)$),
+which doubles the state space and is what makes the analysis messier than
+DeepWalk's.
+
+## In context
+
+node2vec follows DeepWalk — same pipeline, smarter sampler, and it
+outperformed both DeepWalk and LINE on node classification and link
+prediction over several social and citation benchmarks (its KDD 2016
+paper won a best-paper award; the paper itself is filed in the
+graph-learning family library). It informs the heterogeneous-graph line:
+biased walks generalize to metapath-guided walks, which is exactly
+metapath2vec's recipe for graphs with node types (see Node Types and
+Metapaths). Two related refinements live in `_literature/`:
+struc2vec (Ribeiro et al., 2017) chases pure structural identity with no
+walk-similarity smoothing at all, and HARP (Chen et al., 2018) coarsens the
+graph hierarchy to initialize DeepWalk, LINE, or node2vec better. Like all
+shallow embeddings it is transductive — a new node needs new walks and a
+partial retrain — which is the gap GraphSAGE-style encoders were built to
+fill.
+
+## Further reading
+
+The defining paper (Grover and Leskovec, KDD 2016) is in the graph-learning
+family library; struc2vec, HARP, and metapath2vec are in `_literature/`.

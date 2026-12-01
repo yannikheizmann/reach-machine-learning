@@ -1,0 +1,120 @@
+---
+id: gru
+---
+# GRU
+
+## What it is
+
+The Gated Recurrent Unit (GRU) is the LSTM's two-gate
+simplification. It keeps the gated-memory idea — some learned
+dials decide at every step how much of the past to keep — but
+merges the cell state and the hidden state into one, and
+condenses the LSTM's three gates into two: an *update* gate that
+interpolates directly between old state and new candidate, and a
+*reset* gate that decides how much of the past the candidate may
+look at. It has roughly a quarter fewer parameters than a
+comparable LSTM, trains a little faster, and performs about the
+same on most tasks — which made it a popular default wherever
+data or compute is modest.
+
+## The idea
+
+The LSTM's cell keeps two state vectors and three gate vectors,
+and its write rule is additive: forget the old, add the new. In
+2014, Cho and colleagues — while building the encoder–decoder
+translation system described in *Sequence-to-Sequence Models* —
+asked how much of that machinery is actually needed, and
+proposed a leaner cell. The GRU's guiding observation is that
+the LSTM's forget and input gates do complementary jobs: how
+much to erase and how much to write are usually anticorrelated,
+so one gate can do both — keep $(1 - z)$ of the old state and
+write $z$ of the new candidate, with a single update gate $z$.
+And since the separate cell state exists mainly to carry memory
+that is hidden from the output, folding it into the visible
+state costs little in practice. What survives is the essential
+invention: a *linear, gated shortcut* from step to step along
+which gradients can flow without being squashed at every step.
+
+## Formally
+
+At step $t$ the unit receives input $x_t \in \mathbb{R}^d$ and
+the previous hidden state $h_{t-1} \in \mathbb{R}^m$ — the GRU
+has no separate cell state. (Gate letters $z, r$ follow the GRU
+literature — a stated departure from the project's generic
+notation, where $z$ is a pre-activation.) With parameter
+matrices $W_\cdot \in \mathbb{R}^{m \times (m+d)}$ and
+$U_\cdot \in \mathbb{R}^{m \times m}$, biases $b_\cdot \in
+\mathbb{R}^m$, elementwise sigmoid $\sigma$, and $\odot$ the
+elementwise product:
+
+$$
+\begin{aligned}
+z_t &= \sigma(W_z [h_{t-1}; x_t] + b_z) && \text{update gate}, \\
+r_t &= \sigma(W_r [h_{t-1}; x_t] + b_r) && \text{reset gate}, \\
+\tilde{h}_t &= \tanh\big(W [r_t \odot h_{t-1};\, x_t] + b\big) && \text{candidate state}.
+\end{aligned}
+$$
+
+The new state is a *convex interpolation per coordinate*:
+
+$$h_t = (1 - z_t) \odot h_{t-1} + z_t \odot \tilde{h}_t.$$
+
+Readings: $r_t$ gates how much of the past the candidate may
+use — $r_t \approx 0$ makes $\tilde h_t$ ignore $h_{t-1}$
+entirely, acting like a fresh start; $z_t$ then blends that
+candidate against simply *keeping* the old state — $z_t
+\approx 0$ is a pass-through of $h_{t-1}$, $z_t \approx 1$
+replaces it. The update rule is the GRU's version of the LSTM's
+carousel: along the state-to-state path,
+
+$$\frac{\partial h_t}{\partial h_{t-1}} \supset \mathrm{diag}(1 - z_t),$$
+
+and when $z_t \approx 0$ the unit is a near-identity map — a
+gradient highway of exactly the kind the LSTM builds with
+$f_t \approx 1$ and $i_t \approx 0$, only with the two gates
+tied by construction: keeping the old state and blocking the
+new write are the *same* decision.
+
+**What the simplification costs.** Two expressivity losses are
+structural, not incidental. First, the LSTM can *store without
+revealing* (output gate closed, cell retained) and *reveal
+without storing*; the GRU's merged state forbids the first —
+anything it carries is also what it exposes. Second, the tied
+update gate removes control over *which* fraction of memory is
+erased independently of what is written. Against this, the GRU
+offers about 25% fewer parameters (three weight
+blocks of width $m+d$ — two gates plus one candidate —
+against the LSTM's four), which means less
+memory, faster steps, and less overfitting on small datasets —
+and one fewer bias vector to initialize. The empirical record:
+Chung and colleagues' systematic comparison found GRU and LSTM
+trading wins across tasks, with GRU often better on smaller
+data and faster to converge; Greff and colleagues' LSTM
+*Search Space Odyssey* study included the GRU among variants
+and found no consistent winner; Britz and colleagues' massive
+neural-translation exploration found a slight edge for the
+LSTM cell in large-scale sequence-to-sequence use. The settled
+conclusion is a genuine performance-vs-complexity tradeoff:
+pick the GRU when parameters or latency are the binding
+constraint, the LSTM when every point of quality matters and
+data is plentiful.
+
+## In context
+
+The GRU was introduced by Cho and colleagues in 2014, in the
+very paper that introduced the encoder–decoder translation
+architecture described under *Sequence-to-Sequence Models* —
+the two ideas share one origin, and it descends directly
+from the LSTM: same gated-shortcut idea, fewer dials. It is
+trained by the same BPTT loop as every recurrent unit, it
+stacks into bidirectional and encoder–decoder configurations
+the same way, and it answered the same vanishing-gradient
+problem. Like the whole family it was displaced by the
+transformer for large-scale training-heavy use, but the
+two-gate cell remains a common choice for streaming inference
+and on-device models, where its smaller parameter count and
+single state are practical advantages.
+
+## Further reading
+
+The defining works live in `_literature/`.

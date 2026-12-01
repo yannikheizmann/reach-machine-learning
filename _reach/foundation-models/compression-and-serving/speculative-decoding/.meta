@@ -1,0 +1,50 @@
+---
+id: speculative-decoding
+---
+# Speculative Decoding
+
+## What it is
+
+A language model generates text one token at a time, and every single token costs a full pass through the model — an intrinsically serial loop in which each step is dominated by the time to read all the model's weights out of memory. **Speculative decoding** breaks that bottleneck with a division of labor: a small, cheap **draft model** first guesses the next several tokens; the big **target model** then checks *all* the guesses in one parallel pass; the correct prefix of guesses is kept, the first wrong one is discarded and replaced by a correction the big model supplies itself. The check-and-replace rule is drawn from classical rejection sampling, and that is the remarkable guarantee: the output has *exactly* the distribution the big model alone would have produced — the draft model influences only how fast the text arrives, never what it says. In production this buys a 2–3× speedup at zero quality cost, on unmodified models.
+
+## The idea
+
+Two facts meet. First, a transformer pass costs nearly the same whether it processes one token or a hundred — the expensive part is the pass itself, because reading the weights dominates; a verification pass therefore amortizes its cost over however many draft tokens it can check at once. Second, language is locally predictable: most next-tokens are easy (articles, closing brackets, the second half of an identifier), and a model tens of times smaller predicts the easy ones nearly as well as the giant does. So let the cheap model gamble serially, and let the expensive model verify in bulk — the same trick an editor uses when a junior writer drafts and a senior editor corrects page by page rather than word by word.
+
+Everything else is the design of the two components. The *verification rule* must be honest: accept a draft token only in proportion to how much the target model agrees, and on disagreement resample from precisely the part of the target's opinion the draft did not already express. The *draft source* is the real engineering axis: a separate small model (it must share the target's tokenizer); or extra decoding heads bolted onto the target itself (Medusa), so no second model is needed; or a single light layer drafting in the hidden-feature space rather than token space (EAGLE), which exploits the fact that features are far more predictable than tokens. Drafts can also be *trained toward the target* by distillation — closing the draft/target distribution gap directly raises the acceptance rate (the knowledge-distillation sibling owns that method).
+
+## Formally
+
+**The distributions.** Let $\pi(y \mid x)$ be the target model's next-token distribution given prefix $x$, and $q(y \mid x)$ the draft model's; both are softmax outputs over the vocabulary (the decoding-strategies group owns the machinery). Fix a draft length $\gamma \geq 1$: the number of tokens drafted per verification round.
+
+**The algorithm** (Leviathan, Kalman and Matias; Chen et al. independently, as "speculative sampling"):
+
+1. **Draft**: starting from prefix $x$, the draft model generates tokens $\tilde{y}_1, \ldots, \tilde{y}_\gamma$ autoregressively, each from its own conditional $q(\cdot \mid x, \tilde{y}_{<i})$.
+2. **Verify**: the target model runs *one* forward pass over $x\,\tilde{y}_1 \cdots \tilde{y}_\gamma$, producing in parallel the distributions $\pi(\cdot \mid x, \tilde{y}_{<i})$ for every position $i = 1, \ldots, \gamma+1$.
+3. **Accept or correct**: for $i = 1, 2, \ldots$ in order, accept $\tilde{y}_i$ with probability
+$$r \;=\; \min\!\Big(1,\; \frac{\pi(\tilde{y}_i \mid x, \tilde{y}_{<i})}{q(\tilde{y}_i \mid x, \tilde{y}_{<i})}\Big).$$
+At the first rejection, discard the rejected token and everything after it, sample a replacement from the *residual distribution*
+$$\mathrm{norm}\big(\pi - q\big)_+(y) \;=\; \frac{\max\big(0,\; \pi(y) - q(y)\big)}{\sum_{y'} \max\big(0,\; \pi(y') - q(y')\big)},$$
+commit it, and start the next round. If all $\gamma$ drafts are accepted, commit one extra token sampled from $\pi(\cdot \mid x, \tilde{y}_{\leq \gamma})$ itself.
+
+**Why the output is exactly $\pi$.** The probability that position $i$ emits token $y$ splits into acceptance and rejection paths. The accepted path contributes $q(y) \min(1, \pi(y)/q(y)) = \min(q(y), \pi(y))$. The total probability of rejection at that position is $1 - \sum_{y} \min(q(y), \pi(y)) = \sum_y \max(0, \pi(y) - q(y))$ (the two terms are complementary pointwise), so the rejection path contributes exactly $(\pi(y) - q(y))_+$. Summing the two paths gives $\pi(y)$ — the standard acceptance–rejection algebra. The rule therefore works with *any* $\pi$ and $q$: temperature and top-p truncation modify $\pi$ alone, and the guarantee survives (greedy decoding is the degenerate case where verification reduces to checking the target's argmax against the draft).
+
+**Expected speedup.** Model acceptance at each position as a Bernoulli trial with rate $\alpha$ (an approximation that treats positions as exchangeable; $\alpha$ is empirically the draft quality times the task's local predictability). The expected number of committed tokens per verification round is the accepted-run length plus the final corrected or extra token:
+
+$$\mathbb{E}[T] \;=\; 1 + \alpha + \alpha^2 + \cdots + \alpha^{\gamma} \;=\; \frac{1 - \alpha^{\gamma+1}}{1 - \alpha}.$$
+
+Let $c$ be the draft model's cost per token *relative to the target's* (parameters rarely give this directly — the draft runs serially and loads its own weights each step — but $c$ is typically $0.05$–$0.2$). A round costs one target pass (normalized to $1$) plus $\gamma$ draft steps, so the speedup is
+
+$$S \;=\; \frac{\mathbb{E}[T]}{1 + c\,\gamma} \;=\; \frac{(1 - \alpha^{\gamma+1})/(1 - \alpha)}{1 + c\,\gamma}.$$
+
+Worked example: $\alpha = 0.8$, $\gamma = 7$, $c = 0.1$ gives $\mathbb{E}[T] \approx 4.2$ and $S \approx 2.4$ — the observed 2–3× regime. The formula exposes both design levers. **The token-acceptance dependence**: $\alpha$ is everything; below roughly $\alpha = 0.5$ the denominator's draft overhead eats the numerator and speculative decoding can be a net loss; acceptance is high on code and formatted text, lower on reasoning chains where the target itself is uncertain. **The draft length**: returns in $\gamma$ decay geometrically (only the first few powers of $\alpha$ matter), so $\gamma$ beyond the point where $\alpha^{\gamma}$ is negligible adds pure draft cost; the optimal $\gamma$ grows with $\alpha$ and shrinks with $c$.
+
+**Draft designs.** *External drafts*: a same-family small model (shared tokenizer is mandatory), optionally aligned to the target by distilling the draft on target outputs — the acceptance rate measures the gap $\pi$ vs. $q$, and distillation closes it directly. *Medusa* (self-drafting, multi-head): attach $k$ extra decoding heads to the target's last hidden state; head $i$ predicts the token $i$ steps ahead, so one pass proposes a small *tree* of candidate continuations, evaluated with a tree-attention mask in a single forward pass; with the frozen-backbone training (Medusa-1) the standard rejection rule preserves the output distribution exactly, while the co-trained variant (Medusa-2) and the heuristic "typical acceptance" rule trade exactness for further speed. *EAGLE* (self-drafting, feature-level): the crucial observation is that autoregression at the level of the second-to-top-layer *features* is far more regular than at the token level — so a single lightweight transformer layer drafts by predicting the next feature, conditioned on the already-verified features shifted one step ahead (the shift resolves the uncertainty that plagues direct next-feature prediction); the target's own LM head converts predicted features into draft tokens. Reported results: per-position draft accuracy near $0.8$ and 2.7–3.5× on LLaMA2-Chat 70B, making the feature-level draft the strongest known self-drafting scheme.
+
+## In context
+
+This node is the *algorithmic* half of the branch's attack on the serial decode loop; the serving-systems sibling is the *systems* half, and they compose — a speculative engine runs on top of a paged-KV server, and its draft trees stress exactly the batch and memory management that node owns. The node *reuses* the decoding-strategies group of the language-modeling family: $\pi$ and $q$ are the softmax distributions that group formalizes, and the acceptance rule is defined over the same temperature and nucleus-truncation machinery. The draft-alignment practice *reuses* the knowledge-distillation sibling (a draft distilled toward its target raises $\alpha$), and the reasoning-models era sets the honest frontier: long chains of thought are the low-$\alpha$ regime, where what the target does with its test-time compute is precisely what the draft cannot predict. Stern, Shazeer and Uszkoreit's blockwise parallel decoding (2018) is the pre-LLM ancestor: predict-then-verify without the distribution guarantee, which the 2023 rejection-sampling formulation supplied.
+
+## Further reading
+
+The defining works live in `_literature/`: Leviathan, Kalman and Matias' *Fast Inference from Transformers via Speculative Decoding* (leviathan-2023-speculative), the rejection-sampling formulation with the speedup analysis; Chen, Borgeaud, Irving, Lespiau, Sifre and Jumper's *Accelerating Large Language Model Decoding with Speculative Sampling* (chen-2023-speculative), the independent DeepMind formulation at Chinchilla-70B scale; Cai, Li, Geng and colleagues' *Medusa* (cai-2024-medusa), the multi-head self-drafting framework; Li, Wei, Zhang and Zhang's *EAGLE* (li-2024-eagle), the feature-level draft; and Stern, Shazeer and Uszkoreit's *Blockwise Parallel Decoding* (stern-2018-blockwise), the pre-history.

@@ -1,0 +1,59 @@
+---
+id: word2vec
+---
+# word2vec
+
+## What it is
+
+word2vec is the 2013 result that turned word embeddings from a linguistics curiosity into the default representation of language: a shallow neural network trained on one self-supervised task — predict the words that appear near a target word — learns, as a side effect, 300-dimensional vectors for every word in the vocabulary in which distance and direction encode similarity and analogy. It needed no labels, no parser, no linguistic annotation: just billions of words of raw text, one afternoon of training, and a trick for making the learning tractable (negative sampling). For the rest of the 2010s, the first layer of nearly every NLP system was a frozen word2vec table.
+
+## The idea
+
+Take the distributional hypothesis — words in similar contexts mean similar things — and turn it into a prediction problem. Every position in a huge corpus supplies a free training example: the target word is the input, the words within a small window around it are the outputs the network must predict. A network that predicts contexts well must have arranged its input representations (the word vectors) so that words with interchangeable contexts land in the same region — and interchangeability of context is what similarity *is*. No supervision is needed because the corpus is its own answer key.
+
+Two architectures implement the idea. **Skip-gram** predicts each context word from the target; **CBOW** (continuous bag of words) inverts it, predicting the target from the bag of its context words. Skip-gram works better on rare words (each occurrence supplies several training examples) and became the canonical form. The computational problem is the softmax over the entire vocabulary at every training example — a sum over millions of words, millions of times. word2vec's practical breakthrough, **negative sampling (NEG)**, replaces the expensive normalization: learn to distinguish the true context word from a few noise words sampled from a smoothed unigram distribution, turning the problem into a handful of independent binary logistic regressions. A second trick, **subsampling frequent words**, prevents "the" from dominating every window. The analogy arithmetic that made word2vec famous ("king" − "man" + "woman" ≈ "queen") was never an objective — it is an emergent regularity of the learned geometry, and its 2013 evaluation protocol (filed below) became the field's first standard for semantic representations.
+
+## Formally
+
+Notation departs from the encyclopedia's default here, following the subfield's established convention: each word type $w$ carries two vectors — an *input* (center) vector $v_w \in \mathbb{R}^d$ and an *output* (context) vector $u_w \in \mathbb{R}^d$ — with embedding dimension $d$ (typically 100–300). A corpus is a token sequence $w_1, \dots, w_T$.
+
+**Skip-gram objective.** With a window radius $c$, maximize the log-likelihood of context words given centers:
+
+$$
+\mathcal{L}(\theta) \;=\; \frac{1}{T} \sum_{t=1}^{T} \sum_{-c \le j \le c,\; j \ne 0} \log p(w_{t+j} \mid w_t),
+$$
+
+where the full-softmax model is
+
+$$
+p(o \mid c) \;=\; \frac{\exp\!\big(u_o^{\!\top} v_c\big)}{\sum_{o' \in V} \exp\!\big(u_{o'}^{\!\top} v_c\big)} ,
+$$
+
+with $V$ the vocabulary. The denominator makes this $O(|V|)$ per example — the cost NEG removes.
+
+**Negative sampling.** For a positive pair (center $c$, observed context word $o$), draw $k$ negative words $\{w_1, \dots, w_k\}$ i.i.d. from a noise distribution — in word2vec, the unigram distribution raised to the $3/4$ power, $P_n(w) \propto \mathrm{count}(w)^{3/4}$, which flattens the distribution so rarer words appear as negatives more often. The training loss per pair is the binary cross-entropy of distinguishing true from noise:
+
+$$
+\mathcal{L}_{\mathrm{pair}} \;=\; -\log \sigma\!\big(u_o^{\!\top} v_c\big) \;-\; \sum_{i=1}^{k} \mathbb{E}_{w_i \sim P_n}\Big[ \log \sigma\!\big({-u_{w_i}^{\!\top} v_c}\big) \Big],
+$$
+
+where $\sigma(z) = 1/(1 + e^{-z})$ is the logistic function. The center vector is pulled toward the vectors of words it co-occurs with and pushed away from random words; after a few hundred million pair updates, the vectors that survive are those that place interchangeably-used words near each other. (This is a binary cross-entropy loss in the encyclopedia's standard sense — the declared edge to the cross-entropy family records it; subsampling discards each occurrence of a frequent word with probability $1 - \sqrt{t/f(w)}$, $t \approx 10^{-5}$.)
+
+**What the objective secretly solves.** Levy and Goldberg showed that skip-gram with negative sampling (SGNS) is implicitly factorizing a shifted pointwise-mutual-information matrix: the optimal inner products satisfy
+
+$$
+u_o^{\!\top} v_c \;\approx\; \log \big( k \cdot \mathrm{PMI}(o, c) \big), \qquad
+\mathrm{PMI}(o,c) = \log \frac{p(o, c)}{p(o)\, p(c)},
+$$
+
+which explains *why* the shallow network works — it is doing low-rank matrix factorization of a global co-occurrence statistic — and unifies word2vec with the count-based tradition its marketing opposed. That analysis is filed with the graph-learning family, where it covers DeepWalk as well.
+
+**Analogy evaluation.** On the analogy task — "a is to b as c is to ?" — the model answers by vector arithmetic with cosine similarity: $d^* = \arg\min_{w \not\in \{a,b,c\}} \| v_w - (v_b - v_a + v_c) \|$, nearest to the parallelogram completion. This regularity holds well for morphological and gender relations and poorly for many others, and the whole line of evaluation has a known blind spot: solving analogies by pairwise differences of *single* vectors is easy to overfit (the original analogy protocol is mikolov-2013-linguistic, filed below).
+
+## In context
+
+word2vec built on almost nothing — that was the point — and everything built on it. Its immediate siblings: **GloVe** (the count-based factorization twin, next node) and **fastText** (skip-gram over character n-grams). Its deeper descendants: ELMo and BERT replaced the one-vector-per-word-type table with contextual vectors produced by pretrained encoders, but kept the core insight that raw text plus a predict-the-hidden-part objective yields usable semantics — the declared edge to the self-supervision paradigm records that lineage, and the negative-sampling pull-push of SGNS is the direct ancestor of the contrastive objectives that now dominate self-supervised learning in vision and graph learning as well. Outside NLP proper, the graph-learning family copied the recipe verbatim: DeepWalk embeds graph vertices by feeding random walks to skip-gram. The founding paper (Mikolov and colleagues, *Efficient Estimation of Word Representations in Vector Space*, filed in the application family's shared library as one of its five anchors) is deliberately minimal — a few pages; Rong's step-by-step derivation of the gradients (filed below) is the standard companion for anyone implementing it.
+
+## Further reading
+
+Filed in `_literature/`: the analogy-evaluation companion paper (mikolov-2013-linguistic) and Rong's gradient walkthrough. The hyperparameter audit of the embedding era (levy-2015-improving) lives with the parent grouping node's library; the founding word2vec paper is filed in the application family's shared library.

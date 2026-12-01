@@ -1,0 +1,44 @@
+---
+id: neural-style-transfer
+---
+# Neural Style Transfer
+
+## What it is
+
+Neural style transfer separates *what* an image says from *how* it says it: repaint a photograph with the texture of a painting, keeping the photo's structure. Its 2015–2016 papers were among the first demonstrations that deep features learned for classification carry *explicitly decodable* information about content and appearance — and, more consequentially, they invented the **perceptual loss**: match features, not pixels, an idea that escaped style transfer entirely and now trains super-resolution, restoration, and half of image generation. It is the applications node where a fun demo quietly produced a foundational training technique.
+
+## The idea
+
+**Textures as feature statistics.** Gatys and colleagues' first observation (gatys-2015-texture) was that a CNN's deep activations, summarized properly, fully characterize texture: synthesize an image whose feature statistics match a texture's, and the result *is* that texture. The summary is the Gram matrix — correlations between feature maps, discarding *where* features occur and keeping only *which* co-occur. That discarding is the whole trick: spatial layout is content; co-occurrence is style.
+
+**Style transfer as optimization.** Add a content image and the recipe completes (gatys-2016-style): minimize a loss with a content term (deep-feature distance to the photo) and a style term (Gram-matrix distance to the painting) over the *pixels of the output*. No dataset, no training — one optimization per image, running the feature extractor (a VGG classifier, simonyan-2015-vgg, borrowed wholesale) forward and backward hundreds of times. The results were the first "AI art," and the fact that they worked at all was evidence about what classification features had learned to represent.
+
+**The feedforward turn.** Per-image optimization was slow. Johnson and colleagues (johnson-2016-perceptual) flipped it: train a *generator network* once, offline, to produce stylized images, using Gatys's optimization losses only as the *training objective* — the trained network stylizes in a single forward pass. Ulyanov and colleagues (ulyanov-2016-texture) arrived at the same architecture from texture synthesis. The durable export is not style transfer itself but the training scheme: use a frozen feature extractor's activations as the loss — the **perceptual loss** — which transfers directly to reconstruction tasks where pixel losses reward blur (@super-resolution's SRGAN line is its most famous customer).
+
+## Formally
+
+**The Gram-matrix style loss.** For feature maps $F \in \mathbb{R}^{C \times H \times W}$ at layer $\ell$, reshape activations as $F \in \mathbb{R}^{C \times N}$ with $N = HW$; the Gram matrix is
+
+$$G(F) = F F^\top \in \mathbb{R}^{C \times C}, \qquad G_{ij} = \sum_{n=1}^{N} F_{in} F_{jn},$$
+
+and the style loss against style image $S$ over layers $\mathcal{L}$ is
+
+$$L_{\text{style}} = \sum_{\ell \in \mathcal{L}} \big\| G(F^\ell(\hat{x})) - G(F^\ell(S)) \big\|_F^2.$$
+
+$G_{ij}$ is the empirical co-occurrence of channels $i$ and $j$ — a second-moment statistic of features, normalized by nothing spatial: position-free by construction, hence "style." **The content loss** is a plain feature distance to content image $C$, at one deep layer: $L_{\text{content}} = \| F^\ell(\hat{x}) - F^\ell(C) \|^2$. **The Gatys objective** optimizes pixels of $\hat{x}$:
+
+$$\hat{x}^\star = \arg\min_{\hat{x}} \; \alpha\, L_{\text{content}} + \beta\, L_{\text{style}},$$
+
+with $\alpha/\beta$ setting the content–style dial. **The feedforward (Johnson) formulation** fixes a generator $g_\theta$ and moves the optimization into weights:
+
+$$\mathcal{L}(\theta) = \alpha \|\phi(g_\theta(x)) - \phi(x)\|^2 + \beta\, L_{\text{style}}(\phi(g_\theta(x))) \;(+\; \text{total-variation smoothing}),$$
+
+with $\phi$ the frozen classification CNN — one offline training per style, one forward pass per image at use time, and a loss function that generalizes far beyond stylization: replace the Gram term with any feature-space target and the same recipe trains reconstruction models.
+
+## In context
+
+This node is @low-level-vision's generative child and the clearest bridge from the applications family to the **generative-models** family: Gatys-style optimization is inference in the same feature space that the feedforward networks of the @generative-adversarial-networks era learned to amortize, and Johnson's generator network is one architectural step from image-to-image GANs. Its feature extractor is a pretrained classifier — @resnet's lineage borrowed as a perceptual metric — and its exported perceptual loss trains @super-resolution's SRGAN/ESRGAN line and modern restoration generally (johnson-2016-perceptual lives in this node's literature precisely because super-resolution cites it *through* here). The deeper kinship: a Gram matrix is what texture really is statistically, the same "second moments of features" statistic that "texture nets," and later the feature-matching losses of GAN training, all converged on.
+
+## Further reading
+
+The defining works live in `_literature/`: texture synthesis (gatys-2015-texture), the original transfer paper (gatys-2016-style), the perceptual-loss and feedforward formulation (johnson-2016-perceptual), and the texture-networks twin (ulyanov-2016-texture). The perceptual loss's downstream career is told at @super-resolution; the feature extractor itself is filed in the **neural-networks** family's convolutional lineage.

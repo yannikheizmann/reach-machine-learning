@@ -1,0 +1,61 @@
+---
+id: neural-machine-translation
+---
+# Neural MT
+
+## What it is
+
+Neural machine translation (NMT) is translation by a single neural network trained end to end: the model reads the source sentence with an *encoder*, then writes the target sentence token by token with a *decoder*, everything learned jointly from parallel sentence pairs by next-token likelihood. Between 2014 and 2017 NMT replaced the entire statistical-translation pipeline — phrase tables, word alignment, language models, discriminative tuning, lattice decoding — and by 2016 it was running in production at Google, Baidu, and Microsoft. It is also the task that gave deep learning its two pivotal inventions: the encoder–decoder (sequence-to-sequence) architecture and the attention mechanism, whose synthesis became the Transformer.
+
+## The idea
+
+**The pre-neural background, honestly.** By 2013, statistical MT (the sibling node) was mature: phrase-based systems with hand-tuned weights, translating the web's languages well enough to be infrastructure, benchmarked annually on WMT. Its cracks were structural, not incremental: a pipeline of separately-trained components (translation model on likelihood, system weights tuned to BLEU, decoding on a pruned lattice) whose errors compounded; phrase-table sparsity (a rare phrase had no reliable translation and fell back to dictionary words); and a hard distortion limit on reordering that German-to-English syntax strained. NMT's bet was radical simplification: *one differentiable function* $p_\theta(y \mid x)$ — no pipeline, no tables, no tuning step, the same likelihood the decoder samples from. The 2014 proof of concept (Sutskever and colleagues' seq2seq, filed with the recurrent-networks family) beat the SMT baselines of its day on limited data; within three years, every production system had switched. The reversal cost honesty too: unlike SMT, whose every component was inspectable (you could read a phrase table), the new systems were opaque, and their failures (fluent but unfaithful output) were of a kind SMT could not produce — fluency turned out to be able to *mask* infidelity.
+
+The enabling ideas, in order: **encoder–decoder** (the source sentence becomes a vector; the target is generated autoregressively from it); **attention** (one vector is too small a bottleneck for a long sentence — let the decoder look back at every encoder state, weighting what matters now; Bahdanau's fix, filed with the attention-mechanism node); **subwords** (the tokenization node's story — rare words become pieces); and the **Transformer** (attention all the way down: no recurrence at all — Vaswani and colleagues' "Attention Is All You Need" was an NMT paper before it was anything else, and its home is the neural-networks family). Scaling, multilinguality, and data augmentation (back-translation: translate monolingual target text with the current model and add the synthetic pairs to training — the text-augmentation branch's canonical example) carried it from there.
+
+## Formally
+
+Notation: a parallel corpus $\{(x^{(i)}, y^{(i)})\}_{i=1}^n$, source $x = x_{1:S}$, target $y = y_{1:T}$, subword-tokenized (so no unknowns — the tokenization node's guarantee).
+
+**The NMT objective.** An autoregressive conditional model factorized over target tokens,
+
+$$
+p_\theta(y \mid x) \;=\; \prod_{t=1}^{T} p_\theta\big(y_t \mid y_{<t}, x\big),
+$$
+
+trained by maximum likelihood on parallel pairs — equivalently the next-token cross-entropy loss of the foundation-models branch, conditioned on the encoded source. Translation is
+
+$$
+\hat y \;=\; \arg\max_{y} \; p_\theta(y \mid x).
+$$
+
+**The source conditioning.** The encoder maps $x$ to states $h_1, \dots, h_S$ (recurrent states in the original encoder–decoders; contextual states from a Transformer encoder in the modern form). The attention mechanism gives the decoder, at each step $t$, a source-dependent context vector
+
+$$
+c_t \;=\; \sum_{s=1}^{S} \alpha_{ts}\, h_s, \qquad
+\alpha_{ts} \;=\; \frac{\exp\big( e_\theta(h_s, \text{state}_{t-1})\big)}{\sum_{s'} \exp\big( e_\theta(h_{s'}, \text{state}_{t-1})\big)},
+$$
+
+whose alignments are interpretable as soft word alignments — the conceptual descendant of SMT's IBM alignments, recovered inside a single joint model. The full attention mathematics (and the Transformer that removed the recurrence) lives in the neural-networks family; the declared edges record the reuse.
+
+**Beam-search decoding, with the length penalty.** Exact $\arg\max_y$ over exponentially many token sequences is hopeless, so translation uses **beam search**: maintain $k$ partial hypotheses (the *beam width* $k$, typically 4–8) in step-lock. At each step, expand every hypothesis with every vocabulary word — scoring each extension by its conditional log-probability — and keep the $k$ best extensions overall. A finished hypothesis (end token) parks itself and shrinks the active beam. The correction that makes beam search translate *well* rather than *short*: longer hypotheses accumulate more negative log-probabilities, so the raw sum favors brief, safe outputs — the beam's systematic brevity bias. The standard repair (GNMT's, retained since) divides the cumulative log-probability by a length normalization,
+
+$$
+\mathrm{score}(y) \;=\; \frac{\log p_\theta(y \mid x)}{\big( (5 + |y|) / 6 \big)^{\alpha}},
+$$
+
+with $\alpha \approx 0.6$–$0.7$ learned on development data: mild normalization — linear-ish growth of the divisor, sublinear in effect — that cancels the brevity bias without letting degenerate repetitions win. (Beam search in full generality — beam width as pruned anytime Viterbi, the decoding-strategies family — is the foundation-models branch's subject; the declared edge records the reuse.)
+
+**Back-translation (data augmentation).** Given abundant monolingual target text $Y$, generate $\hat x = \arg\max \text{or sample } p_\theta(x \mid y)$ with the current reverse model, then train on $(\hat x, y)$ pairs — synthetic source, real target — which regularizes the decoder toward natural target text and typically buys several BLEU points; the asymmetry (real target, synthetic source) is deliberate and is analyzed in the augmentation branch (where Sennrich's back-translation paper is filed).
+
+**Multilinguality and zero-shot.** Training one model on many language pairs with a shared vocabulary lets translation happen between pairs with little or no parallel data — the zero-shot observation (Johnson and colleagues, filed below): a model trained only on English↔{German, French} can translate German→French through a shared English-conditioned representation space, a capability no SMT pipeline had. The honest limits are Koehn and Knowles' six challenges (filed below): domain mismatch between training and deployment, low-resource pairs, rare-word adequacy, long sentences, word alignment opacity, and — the deepest — the mismatch between likelihood training and the accuracy/fluency people actually want.
+
+**Evaluation, saturation, and the parity fight.** WMT's protocol ranks systems by BLEU (its definition lives in the metrics family) *and* by human side-by-side judgments; the two occasionally disagree. The 2018 announcement of human parity on Chinese→English news (filed below) was contested within the year: under blind evaluation, without the system's document-level context restrictions, human translators still won — the fairest reading is that parity was reached on a narrow genre under favorable conditions, and general-domain parity remained open. Modern LLM-era translation (the foundation-models branch's models prompted to translate) has since matched or passed dedicated NMT systems on high-resource pairs while exposing the same honesty problem: quality now exceeds what BLEU can measure, and evaluation moved to LLM-judged adequacy and human preference.
+
+## In context
+
+NMT is this family's hinge to the rest of the encyclopedia: it is where seq2seq RNNs proved the conditional-generation pattern every text-generating task now uses; where attention was invented for a concrete engineering reason; where the Transformer was born; where subword tokenization earned its keep; and where scaling (Ott's 2018 result, filed with the Transformer node's library) first demonstrated that accuracy climbs with parameter and data budgets. What it competes with and inherits is documented across the declared edges; what it built is the multilingual model idea — one system, many languages — that the foundation-models branch industrialized, and the retrieval-augmented and chat systems downstream still decode with its beam search and train with its objective. The sibling statistical node owns the pre-neural history; the parent node owns the benchmark culture.
+
+## Further reading
+
+The defining works live in `_literature/`: the six-challenges diagnosis, zero-shot multilinguality, the human-parity claim, and the beyond-English-centric data program. The architecture papers (seq2seq, attention, GNMT, the Transformer, back-translation, scaling-NMT) are filed with their method homes in the neural-networks and practice families.

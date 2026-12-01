@@ -1,0 +1,60 @@
+---
+id: effective-resistance
+---
+# Effective Resistance
+
+## What it is
+
+**Effective resistance** is a graph's own notion of distance — one that measures *how well connected* two vertices are rather than how far apart they lie. Treat every edge as a 1-ohm resistor, inject one ampere of current at vertex $i$ and withdraw it at $j$: the voltage you must apply between the two ends, by Ohm's law, is the **resistance distance** $R_{ij}$. Two vertices joined by many parallel routes have low resistance even if no single route is short, because current (like traffic, like information) spreads across all paths at once; two vertices joined only through a bottleneck have high resistance no matter how many edges the bottleneck carries. The quantity has three exact, equivalent faces — electrical, probabilistic, and spectral — and the spectral face, a pseudo-inverse of the graph Laplacian, is what made it a load-bearing tool of modern graph learning: it powers spectral sparsification, graph sampling, and the over-squashing analysis of GNN bottlenecks.
+
+## The idea
+
+**The electrical face.** A network of resistors solves an optimization problem by existing: current distributes itself to minimize dissipated energy. This gives the first intuition — $R_{ij}$ is the *cheapest* way, in energy, to route a unit of flow from $i$ to $j$, where a route may (and should) split across every available edge. Distance-as-shortest-path ignores parallel roads entirely; resistance counts them all, in parallel.
+
+**The random-walk face.** Send a random walk from $i$: how long, in expectation, until it has visited $j$ *and returned*? That round-trip time — the **commute time** — is exactly $2|E| \, R_{ij}$ for an unweighted graph. A low-resistance pair is a pair between which a walker drifts back and forth easily; a high-resistance pair is one the walk keeps avoiding. This is why resistance shows up wherever diffusion, exploration, or message traffic on a graph matters: it *is* the commute-time geometry.
+
+**The spectral face.** Because harmonic functions on a graph are the voltage functions of the electrical problem, everything reduces to the Laplacian. The resistance between $i$ and $j$ decomposes over the Laplacian's eigenmodes, with each mode contributing in inverse proportion to its eigenvalue — so *low frequencies dominate*: effective resistance is decided mostly by the graph's smoothest, most global modes, the same modes that measure how narrowly the graph hangs together. A pair separated by a bottleneck — a small Fiedler value — is a high-resistance pair; resistance is algebraic connectivity made pairwise and local.
+
+## Formally
+
+Fix an undirected weighted graph $g = (v, e, w)$ with $n = |v|$ vertices, $m = |e|$ edges (weighted: $w_{ij}$), adjacency $A$, degree matrix $D$ (the spectral chapters' stated departure: $D$ is the degree matrix), and combinatorial Laplacian $L = D - A$ as defined in the sibling node. Let $L^{+}$ denote the **Moore–Penrose pseudo-inverse** of $L$ — the matrix that inverts $L$ on $\mathbf{1}^{\perp}$ (all eigenvectors with $\lambda_k > 0$) and annihilates the zero mode, which is the right notion because $L$ itself is not invertible: constants cost nothing.
+
+**Definition.** With $\chi_i \in \mathbb{R}^n$ the indicator vector of vertex $i$,
+
+$$
+R_{ij} \;=\; (\chi_i - \chi_j)^{\top} L^{+} (\chi_i - \chi_j).
+$$
+
+*Electrical reading:* the vertex potentials solving $L \, V = \chi_i - \chi_j$ (a unit current injected at $i$, extracted at $j$, with potentials pinned only up to the free constant the pseudo-inverse fixes) give voltage differences $V_k - V_l = R_{kl}$ for the driving pair. *Flow reading (Thomson's principle):* $R_{ij}$ is the minimum energy of any electrical flow,
+
+$$
+R_{ij} \;=\; \min_{f \,:\, \text{unit flow } i \to j} \;\sum_{(k,l) \in e} \frac{f_{kl}^2}{w_{kl}},
+$$
+
+where an edge's *conductance* is its weight. *Spectral reading:* with orthonormal Laplacian eigenvectors $u_1, \dots, u_n$ and eigenvalues $0 = \lambda_1 \le \lambda_2 \le \dots \le \lambda_n$,
+
+$$
+R_{ij} \;=\; \sum_{k=2}^{n} \frac{\bigl(u_{ki} - u_{kj}\bigr)^2}{\lambda_k},
+$$
+
+the zero mode excluded — and from this formula on sight: $R_{ij}$ is a metric (the **resistance distance**); it is *finite* iff $i$ and $j$ lie in the same connected component ($\chi_i - \chi_j$ has a component on the other component's zero mode otherwise, sending the sum to infinity); it never exceeds the shortest-path distance; and summing over all pairs yields the identity $\sum_{i<j} R_{ij} = n \sum_{k \ge 2} 1/\lambda_k$, which ties resistance averages directly to the Kirchhoff matrix-tree theorem of the sibling node.
+
+**Random-walk identity.** For the simple random walk on an unweighted graph, the commute time between $i$ and $j$ — the expected number of steps to travel to $j$ and back — is
+
+$$
+\kappa(i, j) \;=\; H_{ij} + H_{ji} \;=\; 2m\, R_{ij},
+$$
+
+with $H_{ij}$ the hitting time (weighted graphs scale by the total weight $\sum_e w_e$). Chandra, Raghavan, Ruzzo, Smolensky and Tiwari's theorem established that resistance governs the walk's cover time too — the electrical and probabilistic views are one subject (chandra-1996-resistance, doyle-1984-randomwalks).
+
+**Sparsification and sampling.** Spielman and Srivastava's spectral sparsification (its founding paper is filed with the *Graph Rewiring* node) makes resistance an edge-importance score: an edge's contribution to the Laplacian spectrum is measured by $w_{ij} R_{ij}$, and sampling edges with probability proportional to it yields a sparse subgraph that approximates every Laplacian quadratic form — a *spectrum-preserving* thinning of the graph. Batson, Spielman and Srivastava's twice-Ramanujan theorem (batson-2012-twiceramanujan) proves the bound is even better than sampling achieves: every graph has a weighted subgraph with about $n$ edges approximating the spectrum as well as a Ramanujan graph. The same scores drive graph *sampling* — estimating graph statistics from few vertices — and network-robustness analysis, where the total pairwise resistance (the *Kirchhoff index*) quantifies how much connectivity the whole network has in reserve (ellens-2011-effective).
+
+**Rayleigh monotonicity.** Raising any edge's resistance (or deleting the edge) can only *increase* every pairwise $R_{ij}$, and lowering one can only decrease them — resistances never trade off against each other. This monotonicity is why resistance is the natural currency for *rewiring* questions: adding an edge helps every pair, but helps the high-resistance (bottleneck) pairs the most per unit of cost, which is precisely the lever the GNN rewiring literature pulls — the over-squashing diagnosis of the graph-learning family scores node pairs by commute time, i.e., by effective resistance (the papers are filed with @over-squashing and @graph-rewiring).
+
+## In context
+
+This node completes the spectral primer's arc: its sibling *The Graph Laplacian* defines the operator $L$ and what its spectrum means, *Spectral Filters and Chebyshev Expansions* defines what can be computed with $L$, and this node defines the geometry $L$ induces between vertices — a distance that the eigenbasis account makes transparent. Its declared consumers: the graph-learning family's over-squashing node (commute-time bottlenecks of message passing) and graph-rewiring node (spectral sparsification as rewiring), both of which file their founding papers on their own shelves; the classical theory of random walks and electrical networks (Doyle and Snell's monograph is the classic pedagogical account; Chandra and colleagues' theorem tied resistance to walk times in the complexity-theory era). The linear-algebraic survey of effective resistance as a network statistic (ellens-2011-effective) is this node's survey-grade anchor, and the twice-Ramanujan sparsification theorem its extremal one.
+
+## Further reading
+
+The defining works live in `_literature/`: Doyle and Snell's *Random Walks and Electric Networks* (doyle-1984-randomwalks), Chandra and colleagues' commute-and-cover-times theorem (chandra-1996-resistance), the survey of effective resistance as a robustness metric (ellens-2011-effective), and the twice-Ramanujan sparsification theorem (batson-2012-twiceramanujan). The sparsification-by-effective-resistance paper (Spielman and Srivastava) and the resistance-based over-squashing analyses are filed with the *Graph Rewiring* and *Over-Squashing* nodes of the graph-learning family, cited in prose.

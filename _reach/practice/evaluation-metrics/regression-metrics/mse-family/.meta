@@ -1,0 +1,202 @@
+---
+id: mse-family
+---
+# MSE, RMSE, and R-Squared
+
+## What it is
+
+The mean squared error (MSE) and its relatives are the default
+instruments for judging continuous predictions: charge the model
+the square of each miss, average over the test set, and — by
+taking the square root (RMSE) or by comparing against a baseline
+($R^2$) — turn that average into numbers a human can read. This
+entry covers the family: MSE, RMSE, their rival the mean absolute
+error (MAE), the decomposition and the pitfalls of the coefficient
+of determination $R^2$, and two variants that patch specific
+weaknesses — the mean squared logarithmic error (MSLE) for targets
+that span orders of magnitude, and the Huber compromise that
+behaves like MSE near zero and like MAE in the tails.
+
+## The idea
+
+The whole family rests on one object: the **residual**
+$r_i = y_i - \hat{y}_i$, the signed miss on example $i$ (a
+notational departure from the encyclopedia's table, standard in
+this subfield). Every metric here is an aggregation rule over
+residuals, and the aggregation is the message. Squaring before
+averaging makes big misses dominate — one example that is off by 10
+counts as much as a hundred examples that are off by 1 — so MSE
+measures the model's *worst behavior* as much as its typical
+behavior. Averaging absolute values instead (MAE) charges every
+miss exactly its size, making the score robust but insensitive to
+how catastrophic the rare miss is.
+
+Crucially, the choice of aggregation is also a choice of *what to
+predict*. If a constant predictor $a$ is scored by squared error,
+the best $a$ is the mean of the target; if scored by absolute
+error, the best $a$ is the median. The same holds conditionally:
+squaring rewards predicting the conditional mean, absoluteness
+rewards the conditional median. A metric is never neutral — it
+selects the statistic of the future that the model will learn to
+output.
+
+$R^2$ is the family's most misread member. It divides the
+model's squared error by the squared error of a trivial baseline —
+predict the mean of the training targets, always — and reports one
+minus that ratio, so $R^2 = 0.9$ means "we explain 90% of the
+variance that the constant baseline leaves on the table". The
+phrase "explains variance" hides a stack of caveats: in-sample
+$R^2$ can be pumped up to any value you like by adding predictors,
+and out-of-sample it can go negative without the model having
+changed at all.
+
+## Formally
+
+A regression dataset $D = \{(x_i, y_i)\}_{i=1}^n$ with real
+targets $y_i \in \mathbb{R}$, a model $f_\theta$, predictions
+$\hat{y}_i = f_\theta(x_i)$, residuals $r_i = y_i - \hat{y}_i$.
+
+**The core averages.**
+
+$$
+\mathrm{MSE} \;=\; \frac{1}{n}\sum_{i=1}^{n} r_i^2,
+\qquad
+\mathrm{RMSE} \;=\; \sqrt{\mathrm{MSE}},
+\qquad
+\mathrm{MAE} \;=\; \frac{1}{n}\sum_{i=1}^{n} |r_i|.
+$$
+
+RMSE exists purely for units: it is back on the scale of $y$, so
+"RMSE of 3.2" means "typical miss of about 3.2 units" — a
+statement MSE itself cannot make. The two averages are related
+exactly: $\mathrm{RMSE}^2 = \mathrm{MAE}^2 +
+\operatorname{Var}(|r_1, \dots, r_n|)$, so RMSE $\geq$ MAE always,
+with equality iff every residual has the same magnitude. RMSE
+therefore exceeds MAE precisely to the extent that the *errors are
+unevenly distributed* — a few huge misses against a background of
+small ones — which is the entire substance of the Willmott versus
+Chai–Draxler debate over which average to report.
+
+**Derivative alignment: MSE seeks the mean, MAE the median.** For
+a single prediction $a$ of a random target $Y$,
+
+$$
+\frac{\partial}{\partial a}(Y - a)^2 = 2(a - Y)
+\qquad\Rightarrow\qquad
+\mathbb{E}\big[(Y - a)^2\big] \text{ is minimized by } a^\ast = \mathbb{E}[Y],
+$$
+
+(the standard bias–variance decomposition
+$\mathbb{E}[(Y-a)^2] = \operatorname{Var}(Y) + (a - \mathbb{E}[Y])^2$
+makes the minimizer explicit), while the absolute loss has
+subgradient $\partial_a |Y - a| = \operatorname{sign}(a - Y)$, and
+$\mathbb{E}[\operatorname{sign}(a - Y)] = 0$ says exactly that as
+much probability mass lies above $a$ as below: $a^\ast$ is a
+median of $Y$. Conditionally on $x$, minimizing squared risk
+drives $f_\theta(x)$ toward the conditional mean
+$\mathbb{E}[Y \mid x]$ — with no distributional assumption at all —
+and minimizing absolute risk drives it toward the conditional
+median. This is the precise sense in which *the evaluation metric
+is a statement about which statistic of the future the model must
+produce*: an outlier can drag a conditional mean arbitrarily far
+but moves a median only while it is on the majority side.
+
+**$R^2$ and its decomposition.** With
+$\bar{y} = \frac{1}{n}\sum_i y_i$,
+
+$$
+R^2 \;=\; 1 - \frac{\mathrm{SS}_{\mathrm{res}}}{\mathrm{SS}_{\mathrm{tot}}}
+\;=\; 1 - \frac{\sum_{i=1}^n r_i^2}{\sum_{i=1}^n (y_i - \bar{y})^2}.
+$$
+
+For ordinary least squares *with an intercept*, the residuals
+satisfy the orthogonality that makes the sums of squares decompose:
+
+$$
+\mathrm{SS}_{\mathrm{tot}} \;=\; \mathrm{SS}_{\mathrm{reg}} + \mathrm{SS}_{\mathrm{res}},
+\qquad
+\mathrm{SS}_{\mathrm{reg}} = \sum_{i=1}^n (\hat{y}_i - \bar{y})^2,
+$$
+
+so in that special case $R^2 = \mathrm{SS}_{\mathrm{reg}} /
+\mathrm{SS}_{\mathrm{tot}}$ is genuinely a "fraction of variance
+explained", and equals the squared sample correlation between
+prediction and target. **Inflation pitfalls.** (i) In-sample,
+$R^2$ can never decrease when a regressor is added — extra
+parameters can only reduce $\mathrm{SS}_{\mathrm{res}}$ — which is
+why the adjusted form
+$\bar{R}^2 = 1 - (1 - R^2)\frac{n - 1}{n - p - 1}$ (with $p$
+regressors) exists. (ii) Out of sample, nothing protects the
+ratio: a model can score $R^2 < 0$, meaning *worse than predicting
+the training mean*, and comparisons across datasets with different
+$\mathrm{SS}_{\mathrm{tot}}$ are meaningless because the
+denominator changed. (iii) The decomposition itself is a property
+of OLS, not of the metric: for nonlinear models, neural networks,
+or bias-corrected predictions the "explained" part need not even
+be positive, and Kvålseth's cautionary note collects the ways the
+number gets over-interpreted.
+
+**MSLE.** The mean squared *logarithmic* error applies MSE in log
+space:
+
+$$
+\mathrm{MSLE} \;=\; \frac{1}{n}\sum_{i=1}^n
+\big(\log(1 + \hat{y}_i) - \log(1 + y_i)\big)^2,
+\qquad y_i, \hat{y}_i \geq 0,
+$$
+
+so errors are counted *relatively* — a miss of 10 on a target of
+100 and a miss of 1000 on a target of 10000 cost the same. The
+$1+$ inside the logarithm keeps zero targets legal. Because the
+logarithm compresses large values, MSLE penalizes
+*underestimation more heavily than overestimation* (missing a
+target of 100 by predicting 90 costs slightly more than predicting
+110), a bias that is sometimes desired (demand forecasting is
+usually more hurt by under-supply) and sometimes not.
+
+**The Huber compromise.** The Huber loss interpolates between the
+two core averages with a crossover parameter $\delta > 0$:
+
+$$
+\ell_\delta(r) \;=\;
+\begin{cases}
+\tfrac{1}{2} r^2 & |r| \le \delta,\\[2pt]
+\delta\,\big(|r| - \tfrac{1}{2}\delta\big) & |r| > \delta,
+\end{cases}
+$$
+
+quadratic (MSE-like, gradient magnitude proportional to the miss)
+near zero and linear (MAE-like, gradient magnitude bounded by
+$\delta$) in the tails. Trained and evaluated on Huber, a model
+predicts a robust, mean-like location without being held hostage by
+arbitrarily large outliers. The loss's full probabilistic story —
+its maximum-likelihood reading, and where it sits in the
+squared-versus-absolute taxonomy — is the property of the
+loss-functions branch, which this entry reuses rather than
+repeats.
+
+## In context
+
+This family is the evaluation-side twin of the squared and
+absolute losses: the same aggregation rule appears once as a
+*training objective* (where its probabilistic reading as a
+Gaussian or Laplace negative log-likelihood does the work) and
+once as a *measurement* (here, on held-out data, in the target's
+units). The declared edge to that loss entry records the reuse.
+The mean/median alignment is what connects the family to ordinary
+least squares — the model that optimizes the namesake metric in
+closed form — and to robust regression, whose entire program is
+the observation that squared error is the wrong currency when the
+data contain corrupted measurements. The $R^2$ critique connects
+out to model selection practice: an in-sample $R^2$ near 1 is
+testimony about the *fitting*, not the *forecasting*, and the gap
+between the two is the subject of the out-of-sample protocols in
+the forecasting-evaluation entry. The sibling child of this node
+— percentage and quantile errors — takes the same residuals but
+counts them on relative and distributional scales, which is the
+right thing to do whenever the absolute scale of $y$ is arbitrary
+or the quantity to predict is not a mean at all.
+
+## Further reading
+
+The defining works live in `_literature/`.

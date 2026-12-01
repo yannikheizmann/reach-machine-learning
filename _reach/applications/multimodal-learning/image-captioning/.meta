@@ -1,0 +1,39 @@
+---
+id: image-captioning
+---
+# Image Captioning
+
+## What it is
+
+Generating a natural-language description of an image: the machine looks at a photo and writes a sentence about it. As a task it is machine translation where the source language is vision — a sequence-generation problem whose input is not a sequence but a picture. Captioning was the first vision–language task to feel solved-ish (around 2015, the encoder–decoder recipe of neural machine translation ported to images), the first where attention visibly pointed at the right thing, and the task whose crowdsourced paired data — COCO's hundreds of thousands of images with five captions each — became the substrate for the whole multimodal field. It also forced the field to invent how one *evaluates* generated language, since no single reference caption is "the" correct answer.
+
+## The idea
+
+The architecture story has three beats. **Show and tell**: one CNN encodes the image into a single vector; one recurrent decoder generates the caption word by word from it — the seq2seq recipe with the source sentence replaced by an image embedding. **Show, attend and tell**: the decoder stops conditioning on one vector and instead attends over the image's spatial feature map at each step, so that the word "ball" is generated while the network looks at the ball — attention as grounding, and the image-side mirror of the attention-mechanism story. **Bottom-up attention**: features stop being a uniform grid and become region proposals from an object detector (the perceivable objects become discrete tokens the language model can point at).
+
+The training story is the captioning-specific twist: like all sequence decoders, the model is trained with teacher forcing — the gold prefix feeds each step — but captions are generated freely at test time, and the mismatch makes errors compound. Scheduled sampling is the classic patch: during training, with probability rising over time, replace the gold previous word with the model's own sampled one, teaching the decoder to recover from its mistakes. The evaluation story: against a reference set, n-gram matching metrics (BLEU, METEOR) leaked in from translation; CIDEr was designed for captioning specifically — TF-IDF-weighted n-gram consensus over the reference captions, rewarding the phrases this image's annotators repeatedly chose. CLIPScore later offered the reference-free alternative: grade the caption by the CLIP similarity between image and text (that metric is filed with the practice family's generative-model-metrics node).
+
+## Formally
+
+**Model.** Let $v$ be the image and $c = (c_1, \dots, c_T)$ the caption over vocabulary $\mathcal{V}$. An encoder produces feature vectors $R = (r_1, \dots, r_K)$ (a CNN's spatial grid, or detector regions); a decoder (LSTM or transformer) generates autoregressively:
+$$p(c \mid v) = \prod_{t=1}^{T} p(c_t \mid c_{<t}, v),$$
+with the attention-augmented step: decoder state $h_t$ scores each region, $e_{t,k} = h_t^\top W r_k$, weights $a_{t,k} = \mathrm{softmax}_k(e_{t,k})$, context $\gamma_t = \sum_k a_{t,k} r_k$, and output distribution $p(c_t \mid \cdot) = \mathrm{softmax}(W_o [h_t; \gamma_t] + b_o)$ over $\mathcal{V}$, plus an end token.
+
+**Objective.** Token-level cross-entropy over the caption (the cross-entropy-loss node's objective applied per time step), summed:
+$$\mathcal{L}(\theta) = -\sum_{t=1}^{T} \log p_\theta(c_t \mid c_{<t}, v).$$
+
+**Scheduled sampling.** Teacher forcing feeds the true $c_{t-1}$ at every step; exposure to the model's own outputs is introduced by a per-step coin flip with probability $\rho_i$ on training step $i$ (typically a schedule rising from 0 toward ~0.5–1):
+$$\tilde{c}_{t-1} = \begin{cases} c_{t-1} & \text{with probability } 1 - \rho_i \\ \arg\max / \mathrm{sample} \text{ from } p_\theta(\cdot \mid \tilde{c}_{<t-1}, v) & \text{with probability } \rho_i \end{cases}$$
+and the loss is computed on the shifted inputs — closing, imperfectly (the estimator is biased), the train/generate mismatch.
+
+**Evaluation (CIDEr).** For candidate $c$ and reference set $\{c^{(m)}\}$, let $g_n(\omega; c)$ be the TF-IDF-weighted count of n-gram $\omega$ in $c$; then
+$$\mathrm{CIDEr}(c) = \frac{10}{M} \sum_{n=1}^{4} \sum_{m=1}^{M} \frac{1}{Z_n} \sum_{\omega \in \Omega_n} \min\big(g_n(\omega; c),\, g_n(\omega; c^{(m)})\big) \cdot \frac{g_n(\omega; c)\, g_n(\omega; c^{(m)})}{\|g_n(\cdot; c)\| \, \|g_n(\cdot; c^{(m)})\|},$$
+a length-normalized, TF-IDF-weighted n-gram consensus — phrases common in English but rare in *these* references are down-weighted, and consistency across the five COCO captions is what earns score.
+
+## In context
+
+Captioning is the family's translation task from vision to language, and the declared edges tell its lineage: it *reuses* the cross-entropy objective and the attention mechanism (Show, Attend and Tell itself is filed with the attention-mechanism node), and it *follows* into vision-language pretraining — the caption data pairs (COCO's captions, filed with the dense-prediction-metrics node's library as lin-2014-coco) are exactly the supervision CLIP-scale systems scraped and superseded in scale, while captioning survives inside the modern stack as the generative head of contrastive-captioning hybrids (CoCa, filed with the vision-language-pretraining node) and as the interface of multimodal LLMs. Its lasting export is evaluative: CIDEr and the reference-free CLIPScore standard made "grade generated language against multiple truths" a solvable, if still argued-over, problem.
+
+## Further reading
+
+The defining works live in `_literature/`: Vinyals and colleagues' *Show and Tell* (vinyals-2015-showtell), the encoder–decoder baseline; Karpathy and colleagues' deep visual-semantic alignments (karpathy-2015-deep-vis), the pre-neural-to-neural bridge that also gave the field its retrieval framing and region-caption alignments; You and colleagues' semantic attention (you-2016-semantic-attention); Vedantam and colleagues' CIDEr (vedantam-2015-cider), the evaluation standard; and Bengio and colleagues' scheduled sampling (bengio-2015-scheduled), the teacher-forcing patch. Xu and colleagues' *Show, Attend and Tell* is filed with the attention-mechanism node.

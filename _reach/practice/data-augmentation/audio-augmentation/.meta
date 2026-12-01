@@ -1,0 +1,53 @@
+---
+id: audio-augmentation
+---
+# Audio Augmentation
+
+## What it is
+
+Play a recording of a spoken sentence and it can sound endlessly different: a little faster, a little slower, a half-tone higher, recorded on a cheaper microphone in a noisier room. The *words* never changed. **Audio augmentation** is the set of label-preserving transformations that inject exactly this variation into training: time stretching and pitch shifting in the raw waveform, background-noise mixing at controlled loudness, and — the family's most consequential member — **SpecAugment**, which simply zeroes rectangular patches of the spectrogram before the network sees them. That one masking scheme, applied on the fly and costing nothing, carried speech-recognition error rates to new lows without any architectural change: sometimes the cheapest regularizer in the drawer is also the best.
+
+## The idea
+
+A speech signal is the multiplication of two things: the *content* (which words, which speaker) and the *channel* (speaking rate, pitch, room acoustics, recording noise). ASR models need only the first, but a finite training set entangles the two — the model learns that certain channels go with certain content, and fails when a new channel appears. Augmentation's job is to decorrelate them: vary the channel aggressively at training time while provably holding the content fixed, so the network learns that none of that variation matters.
+
+The menu spans both representations. In the *waveform*, the physical manipulations are speed and pitch (a speaker who hurries, a voice that is higher) and additive noise (a worse room). In the *spectrogram* — the time–frequency image of sound that modern ASR pipelines consume — augmentation becomes image-like: masking contiguous bands of frequency or stretches of time. The surprise of SpecAugment is how far that image-like move goes: cutting out spectrogram patches is forcing the model to recognize speech from *partial* evidence, which is both a strong regularizer and a strikingly faithful model of what real listening is like (occlusion by noise, dropouts of attention).
+
+## Formally
+
+**Time stretching.** For a rate factor $s > 0$, resample the waveform $x$ by the time-warp $x'(t) = x(s\,t)$: $s > 1$ speeds the utterance up, $s < 1$ slows it. Implementation by resampling changes pitch along with duration (the tape-speed effect); phase-vocoder methods stretch time while holding pitch — the two variants inject slightly different invariances, and pipelines typically choose rate factors in a band such as $s \in [0.9, 1.1]$.
+
+**Pitch shifting.** Move the fundamental up or down by $n$ semitones: resample by the factor $2^{n/12}$ (one octave is a factor of 2, one semitone a factor of $2^{1/12}$) and correct the duration back — a pitch change with time held fixed, the transpose of time stretching. Rates and pitch shifts of a few percent / a few semitones are label-preserving for *content* labels (transcription, emotion, keyword) and, importantly, mostly *not* for speaker identity — which is why ASR and speaker-recognition pipelines augment differently.
+
+**Background-noise mixing.** Add a noise recording $\eta$ at a controlled signal-to-noise ratio:
+$$
+x' \;=\; x + \sigma\,\eta, \qquad
+\sigma \;=\; \frac{\lVert x \rVert_2}{\sqrt{10^{\mathrm{SNR}_{\mathrm{dB}}/10}}\;\lVert \eta \rVert_2},
+$$
+with the target $\mathrm{SNR}_{\mathrm{dB}}$ (typically $0$–$20$ dB) sampled per example, and the noise corpus drawn from real distractor sets — the MUSAN corpus (snyder-2015-musan) of music, ambient noise, and foreign speech is the standard source. Room-impulse convolution (simulating reverberation) is the same idea with a multiplicative channel: $x' = h \ast x$ for a sampled room impulse response $h$.
+
+**SpecAugment** (Park et al., Interspeech 2019) operates on the log-mel spectrogram $S \in \mathbb{R}^{\tau \times \nu}$ ($\tau$ time steps, $\nu$ mel frequency bins) with three operations:
+
+- *Frequency masking*: draw a width $m_F \sim \mathcal{U}(0, F]$ ($F$ a max width, e.g. $F = 27$ of $\nu = 80$ bins), draw a start $f_0 \sim \mathcal{U}(0, \nu - m_F)$, and set
+$$
+S[t, f] \;\leftarrow\; 0 \qquad \text{for all } t, \; f \in [\,f_0,\; f_0 + m_F\,),
+$$
+zeroing a horizontal band — a temporary removal of a frequency range.
+- *Time masking*: symmetric in the other axis, $m_T \sim \mathcal{U}(0, T]$, $t_0 \sim \mathcal{U}(0, \tau - m_T)$, and
+$$
+S[t, f] \;\leftarrow\; 0 \qquad \text{for all } f, \; t \in [\,t_0,\; t_0 + m_T\,),
+$$
+zeroing a vertical band — a stretch of time in which the model must fill in from context.
+- *Time warping*: a small smooth warping of the time axis ($\pm w$ steps around the center), the only non-mask operation, and the one SpecAugment's own ablations found least essential.
+
+Several masks of each kind are applied per utterance (the reference recipe uses two frequency and two time masks), all on the fly. Formally SpecAugment is Cutout (devries-2017-cutout, filed under *Image Augmentation*) specialized to spectrograms — but two features make it more than occlusion-as-regularizer: the masked-out bands are *frequency- and time-contiguous*, matching how real corruption actually behaves (a noise band, a dropped syllable), and the training procedure had to grow into it — masking is brutal early in training, so ASR models under SpecAugment require longer schedules and larger capacity, learning more as the data gets harder (a textbook instance of augmentation strength as a model-size-dependent hyperparameter).
+
+**The result.** On LibriSpeech, SpecAugment without any architectural change produced state-of-the-art word error rates — the headline numbers of the paper — and the scheme became a default component of ASR pipelines, including the self-supervised era's masked-view models. Ko, Peddinti, Povey and Khudanpur's Interspeech study had earlier mapped the waveform-side menu (speed perturbation by resampling, both stereo channels as extra examples) and shown large ASR gains from those alone; SpecAugment then showed the representation-side menu could do even more for free.
+
+## In context
+
+This node is the audio child of the augmentation family and the clearest case study of the family's core claim — that a label-preserving transform can beat months of architecture work. Its masking member is conceptually image augmentation applied to a spectrogram (Cutout on a time–frequency image), its waveform members are the physical-degradation model of the recording chain, and its consumers are the applications family's speech systems: automatic speech recognition (which this node feeds as a standard component), speaker recognition (which must pick its invariances *against* some of these transforms — a pitch shift is not label-preserving for "who is speaking"), and the self-supervised speech models that build masked prediction on the same insight SpecAugment validated: that corrupted views of speech, not raw speech, are the right training signal. The design rule this node adds to the family: choose transforms by asking what the *channel* can do to the signal — augmentation is the channel's worst case, rehearsed at training time.
+
+## Further reading
+
+SpecAugment (park-2019-specaugment), the waveform-side study of Ko et al. (ko-2015-audio), and the MUSAN noise corpus (snyder-2015-musan) live in `_literature/`.

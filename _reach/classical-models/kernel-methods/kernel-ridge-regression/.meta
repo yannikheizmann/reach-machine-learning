@@ -1,0 +1,61 @@
+---
+id: kernel-ridge-regression
+---
+# Kernel Ridge Regression
+
+## What it is
+
+Kernel ridge regression (KRR) is ridge regression performed in the feature space of a kernel: the cleanest, most complete algorithm of the kernel-methods family. It fits a real-valued function $f$ to a dataset $D = \{(x_i, y_i)\}_{i=1}^n$ by trading off **fit** (squared error on the training set) against **complexity** (the norm of $f$ in the reproducing kernel Hilbert space $\mathcal{H}_k$ that the kernel induces), and — as guaranteed by the representer theorem — the solution is a closed form: one $n \times n$ linear system $(K + \lambda I)\alpha = y$ whose matrix is the Gram matrix of kernel values plus a ridge. The method inherits everything good from its linear ancestor (a unique solution, convexity, one tuning knob $\lambda$) while its hypothesis space, set by the kernel, contains arbitrarily nonlinear functions. It has a famous twin: with a Gaussian process prior and Gaussian noise, the **posterior mean** of Gaussian process regression is *exactly* the KRR predictor — the same formula read probabilistically.
+
+## The idea
+
+Ridge regression balances two demands: fit the data, but keep the weight vector small. In a kernel feature space, "keep the weights small" becomes "keep the *function* smooth" — the RKHS norm $\lVert f \rVert_{\mathcal{H}_k}$ is a roughness measure that the kernel prices coordinate by coordinate (the RKHS and the Representer Theorem node explains this scale). So the primal problem is transparent: minimize squared training error plus $\lambda$ times roughness. What makes KRR special is that nothing else is left to design or iterate: the representer theorem collapses the possibly infinite-dimensional hypothesis space to $n$ coefficients, the squared loss makes those coefficients the solution of a single linear system, and even leave-one-out cross-validation for choosing $\lambda$ has a closed form computed from the same matrix inverse. One solve, done.
+
+The contrast with the family's other flagship is instructive: the support vector machine (the hinge-loss member of the family) solves a quadratic program whose solution is **sparse** — only the support vectors carry nonzero coefficients. KRR keeps every training point: its coefficients are typically all nonzero, but the price is only a single linear solve rather than a constrained optimization, and empirically its accuracy matches SVM regression on many tasks. The other axis is probabilistic: read the same formula as a Gaussian process posterior mean, and the fixed knob $\lambda$ becomes a noise variance $\sigma^2$ that can be *integrated out*, estimated by maximizing the marginal likelihood, and used to produce error bars — a pointer developed in the Gaussian Process Regression node.
+
+## Formally
+
+**The primal problem.** Given a kernel $k$ with RKHS $\mathcal{H}_k$ (the hypothesis space; note this branch's departure from the $f_\theta$ notation: the hypothesis is a function $f \in \mathcal{H}_k$), fit
+$$
+\min_{f \in \mathcal{H}_k}\; \mathcal{L}(f) \;=\; \sum_{i=1}^n \bigl( f(x_i) - y_i \bigr)^2 \;+\; \lambda\, \lVert f \rVert_{\mathcal{H}_k}^2, \qquad \lambda > 0 .
+$$
+
+**Reduction by the representer theorem.** The loss depends on $f$ only through its values at the $n$ training inputs and the penalty is nondecreasing in the norm, so the minimizer takes the form
+$$
+f^*(\cdot) \;=\; \sum_{i=1}^n \alpha_i\, k(x_i, \cdot)
+$$
+for coefficients $\alpha \in \mathbb{R}^n$. Substituting, with the Gram matrix $K_{ij} = k(x_i, x_j)$: the fitted values are $f(x_j) = (K\alpha)_j$, and — by the reproducing property $\lVert \sum_i \alpha_i k(x_i, \cdot) \rVert^2 = \alpha^\top K \alpha$ — the objective in $\alpha$ becomes
+$$
+\mathcal{L}(\alpha) \;=\; \lVert K\alpha - y \rVert_2^2 \;+\; \lambda\, \alpha^\top K \alpha .
+$$
+
+**The closed form.** Since $K$ is positive semidefinite and $\lambda > 0$, the matrix $K + \lambda I$ is positive definite, hence invertible, and the unique solution is
+$$
+\alpha \;=\; (K + \lambda I)^{-1} y, \qquad
+\hat{y} \;=\; f^*(x) \;=\; k_x^\top (K + \lambda I)^{-1} y,
+$$
+where $k_x = \bigl(k(x, x_1), \dots, k(x, x_n)\bigr)^\top$ is the vector of kernel values between the query point and the training set. Training is one $O(n^3)$ solve (plus $O(n^2)$ entries of $K$, each a kernel call); a prediction costs $O(n)$. As $\lambda \to 0$ the fit interpolates the data exactly (assuming invertible $K$); growing $\lambda$ shrinks the coefficients toward smooth, low-norm functions — the same capacity-control dial as in the parent Linear Models branch, now acting on function space.
+
+**Leave-one-out in closed form.** Squared loss admits an exact and cheap model-selection formula: with $\alpha = (K + \lambda I)^{-1} y$ and $M = (K + \lambda I)^{-1}$, the residual of example $i$ when it is *left out* of training is
+$$
+e_i^{\mathrm{LOO}} \;=\; \frac{\alpha_i}{M_{ii}} ,
+$$
+so all $n$ leave-one-out errors for every value of $\lambda$'s candidate set reuse a single factorization — cross-validating $\lambda$ (and kernel hyperparameters such as the length-scale) without ever retraining.
+
+**Multiple outputs.** For vector-valued $y_i \in \mathbb{R}^m$, the same inverse acts columnwise: $A = (K + \lambda I)^{-1} Y$ with $Y \in \mathbb{R}^{n \times m}$ — one factorization, $m$ right-hand sides.
+
+**The Gaussian process duality.** Place a Gaussian process prior $f \sim \mathcal{GP}(0, k)$ on the function and model $y_i = f(x_i) + \varepsilon_i$ with noise $\varepsilon_i \sim \mathcal{N}(0, \sigma^2)$. The posterior mean at $x$ is
+$$
+\mathbb{E}[f(x) \mid D] \;=\; k_x^\top (K + \sigma^2 I)^{-1} y :
+$$
+*identical* to the KRR predictor under $\lambda = \sigma^2$. The difference is what the machinery supplies beyond the point estimate: the GP gives the full posterior — predictive variances and the marginal likelihood $\log p(y)$, a principled score for tuning the kernel hyperparameters. KRR, the frequentist twin, regularizes explicitly and cross-validates instead. This bridge is developed in the Gaussian Process Regression and Gaussian Processes nodes (in Probabilistic ML; the defining monograph of Rasmussen and Williams is filed there).
+
+**Lineage and cost.** The method is the direct descendant of spline smoothing and regularization networks (Kimeldorf–Wahba; Girosi–Jones–Poggio; Poggio–Smale, this node's library): the same variational problem, rewritten in kernel coordinates, and it was first stated in the modern dual form by Saunders, Gammerman and Vovk (1998). Its one structural weakness: nothing is sparse — every prediction touches all $n$ training points, and training memory is $O(n^2)$ — which is precisely the bottleneck that the Kernel Approximation node attacks, and the reason exact KRR is rarely run beyond a few tens of thousands of examples.
+
+## In context
+
+KRR sits at the confluence of the branch's parts: it *reuses* the parent Linear Models branch's ridge estimator (it is that estimator, restated after the kernel trick), and its closed form is the representer theorem made concrete. Outward, its GP duality knits this classical family to the Probabilistic ML branch, and its dense $O(n^2)$/$O(n^3)$ profile is the standing question that kernel approximation answers.
+
+## Further reading
+
+The defining works live in `_literature/`.

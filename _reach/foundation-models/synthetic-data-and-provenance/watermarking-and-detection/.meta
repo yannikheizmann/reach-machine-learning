@@ -1,0 +1,91 @@
+---
+id: watermarking-and-detection
+---
+# Watermarking and Generated-Text Detection
+
+## What it is
+
+The two technologies for telling machine-written text from human writing, and the statistics that discipline them. **Watermarking** is generation-side: the model's owner embeds a secret, pseudorandomly chosen statistical pattern in its outputs during generation, and anyone holding the key can later run a hypothesis test that flags the pattern at a chosen false-positive rate. **Detection** is inference-side: with no cooperation from the generator, classify a given text as machine-written from its statistical fingerprints alone. Both are best understood not as classifiers but as *statistical tests*, because the number that matters in every deployment decision — how often an innocent human gets flagged — is a false-positive rate, and the field's honest conclusion is now stated openly: detection without generation-side control loses the arms race, while watermarks convert the problem into one cryptography and statistics can actually win.
+
+## The idea
+
+**Why it matters.** Contamination: crawls and benchmark sets increasingly contain machine text that must be found and removed before it poisons training or evaluation. Accountability: academic integrity, credential fraud, disinformation tracing, and licensing enforcement all reduce to the same question — was this written by a machine? And provenance for the group this node lives in: if synthetic corpora are the future of training data, being able to *mark* them is how the recursive loops the Model Collapse sibling worries about stay trackable (the MAD authors' own suggestion).
+
+**Watermarks construct their own null hypothesis.** A detector of *human* text faces an unfixable problem: nobody has a tractable model of the human text distribution, so no detector can certify its false-positive rate. The watermark insight (Kirchenbauer and colleagues, ICML 2023) is to flip the construction: during generation, use a keyed pseudorandom hash to split the vocabulary into a "green" and a "red" list at every step, and bias sampling toward green tokens. Human text — any text not produced by this scheme — hits green tokens at chance rate, so under the null hypothesis the green-token count is a simple binomial variable, and the test statistic has a *known* distribution ($z$-score against a standard normal). Detection is then an elementary hypothesis test with an exact false-positive rate, computed in closed form. Later schemes (Kuditipudi and colleagues; Christ, Gunn and Zamir) make the watermark *distortion-free*: the key's pseudorandomness is used as the generation randomness itself, so the marked text's distribution over outputs is provably unchanged — an "undetectable" watermark in the cryptographic sense, detectable only by key holders, and robust to paraphrasing because detection aligns text to a pseudorandom sequence rather than counting specific tokens.
+
+**Post-hoc detection reads the fingerprints.** DetectGPT (Mitchell and colleagues, ICML 2023) found the cleanest signal: machine text sits at local maxima of the model's own log-probability — sampling degrades it more than it degrades human text — so comparing a text's likelihood with the average likelihood of small perturbations gives a zero-shot score. Fine-tuned classifiers, stylometry and retrieval-based methods round out the toolkit.
+
+**The honest ledger.** Sadasivan and colleagues showed that as generators improve, the machine and human distributions converge and *every* zero-shot detector's advantage decays toward chance — and that a good paraphaser evades essentially any published detector. Krishna and colleagues confirmed it empirically (paraphrasing breaks detectors) and proposed the defense that actually works against paraphrase attacks: retrieval — keep a database of the generator's outputs and check for overlap, which is memorization detection rather than style detection. The base-rate trap deserves its own sentence: at any realistic prevalence, a detector with a 1% false-positive rate flags vastly more humans than machines; without watermarking's controllable $\alpha$, accusations based on detectors are statistically indefensible.
+
+## Formally
+
+**The hypothesis-testing frame.** For a text $s = (s_1, \dots, s_T)$ of $T$ tokens, test $H_0$: unwatermarked (human) against $H_1$: watermarked. Choose a statistic $z(s)$ and a level $\alpha$; reject $H_0$ iff $z(s) > F_0^{-1}(1-\alpha)$, where $F_0$ is the statistic's null distribution, so the false-positive rate is exactly
+
+$$
+\mathrm{FPR}
+\;=\;
+\Pr_{H_0}\!\left[z(s) > F_0^{-1}(1-\alpha)\right]
+\;=\;\alpha,
+\qquad
+\mathrm{FNR} \;=\; \Pr_{H_1}[z(s) \le \tau] \;=\; \beta .
+$$
+
+A detector's operating point is the pair $(\alpha, \beta)$, and the trade-off between them is the power curve; the point of watermarking is to make $F_0$ *known by construction* rather than estimated.
+
+**The green-list watermark.** With secret key $k$, at generation step $t$ hash the pair $(t, s_{<t})$ to partition the vocabulary $V$ into a green list $G$ with $|G| = \gamma |V|$ and its complement. Generation adds a constant $\delta$ to the logits of green tokens before sampling (or hard-restricts to them). Under $H_0$, each token of *any* text not produced this way lands in $G$ with probability $\gamma$, so the green count $|s \cap G|$ over the $T$ scored tokens is $\mathrm{Binomial}(T, \gamma)$. The statistic is its standardization,
+
+$$
+z(s)
+\;=\;
+\frac{|s \cap G| \;-\; \gamma T}{\sqrt{\gamma (1-\gamma)\, T}}
+\;\;\xrightarrow{\;H_0\;}\;\;
+\mathcal{N}(0, 1),
+\qquad
+p \;=\; 1 - \Phi(z),
+$$
+
+flagging at, say, $z > 3$ gives $\alpha \approx 10^{-3}$. Under $H_1$, watermarked sampling raises the green probability to some $\gamma + \epsilon$, and the power grows with text length like
+
+$$
+1 - \beta
+\;=\;
+\Phi\!\left(
+\frac{\epsilon \sqrt{T}}{\sqrt{\gamma (1 - \gamma)}} - \Phi^{-1}(1 - \alpha)
+\right),
+$$
+
+which is why tens of tokens suffice at moderate $\epsilon$, and why low-entropy generations (codes, already-likely continuations) are harder to watermark than open-ended text — there is little sampling freedom in which to hide the signal.
+
+**The base-rate correction.** If a fraction $\pi$ of flagged populations' texts is machine-written, then among texts the detector flags,
+
+$$
+\Pr[\text{machine} \mid \text{flagged}]
+\;=\;
+\frac{\pi (1 - \beta)}{\pi (1 - \beta) + (1 - \pi)\, \alpha},
+$$
+
+so with $\pi = 10\%$ machine prevalence, $\alpha = 1\%$ and a perfect detector ($\beta = 0$), only $\approx 92\%$ of flags are correct — and with realistic $\pi \to 0$, the vast majority of flags are false accusations of humans. This single identity is why detection systems must be deployed at extremely low $\alpha$, which only watermarking's constructed null makes rigorous.
+
+**DetectGPT's curvature score.** With a public model $f_\theta$ as the reference and a small perturbation operator $T_{\mathrm{pert}}$ (e.g., swap a few tokens with a masked model's substitutions),
+
+$$
+d(s)
+\;=\;
+\log f_\theta(s)
+\;-\;
+\frac{1}{m} \sum_{j=1}^{m} \log f_\theta\big(\tilde{s}_j\big),
+\qquad
+\tilde{s}_j \sim T_{\mathrm{pert}}(s),
+$$
+
+classify as machine-written iff $d(s) > 0$: model-sampled text sits near a local maximum of $\log f_\theta$, so perturbing it drops likelihood far more than perturbing human text. The statistic needs no training data (zero-shot), but its null distribution is only estimated — the weakness the watermark's constructed null fixes.
+
+**Distortion-free / undetectable watermarks.** Christ, Gunn and Zamir formalize the cryptography-flavored guarantee: generation replaces its sampling randomness with a keyed pseudorandom sequence (inverse-transform or exponential-minimum sampling in Kuditipudi and colleagues' instantiation), so the marginal distribution over texts is unchanged and no keyless detector can distinguish it (undetectability); the key holder detects by recovering which pseudorandom numbers the text aligns with, tolerating edits to a bounded fraction of tokens — detection robust to the substitution/insertion/deletion and paraphrase attacks that break token-counting schemes.
+
+## In context
+
+This node is the traceability child of *Synthetic Data and Provenance*, and its declared `informs` edge points at the branch's *LLM-evaluation* node: contamination auditing (finding benchmark items in a corpus), detector evaluation (the power-curve discipline this node's formalism supplies), and the honest accounting of what a detection claim can and cannot license are measurement problems first. It leans on the pretraining family's *deduplication-and-filtering* node in practice — the same membership-testing machinery (MinHash, Bloom filters, Data-Portraits-style sketches) that decontaminates training sets detects reused generations, and retrieval-based defenses against paraphrasing are exactly near-duplicate search. Against its siblings: watermarks are the proposed bookkeeping for the synthetic corpora the *Synthetic Training Data* child builds, and a marked corpus is one whose recursive reuse can be measured rather than feared — the concrete version of the containment the *Model Collapse* child's analysis calls for.
+
+## Further reading
+
+The defining works live in `_literature/`: Kirchenbauer and colleagues' *A Watermark for Large Language Models* (kirchenbauer-2023-watermark), the green-list scheme and its hypothesis test; Kuditipudi and colleagues' *Robust Distortion-free Watermarks for Language Models* (kuditipudi-2024-robust), the paraphrase-robust keyed-sampling instantiation; Christ, Gunn and Zamir's *Undetectable Watermarks for Language Models* (christ-2024-undetectable), the cryptographic undetectability theory; Mitchell and colleagues' *DetectGPT* (mitchell-2023-detectgpt), the probability-curvature zero-shot detector; Sadasivan and colleagues' *Can AI-Generated Text be Reliably Detected?* (sadasivan-2023-reliably), the reliability decay result every deployment must confront; Krishna and colleagues' paraphrase-attack study with the retrieval defense (krishna-2023-paraphrasing); and Tang, Chuang and Hu's *The Science of Detecting LLM-Generated Text* (tang-2024-science), the practitioner-facing synthesis.

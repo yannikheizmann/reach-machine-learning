@@ -1,0 +1,38 @@
+---
+id: text-to-speech
+---
+# Text-to-Speech
+
+## What it is
+
+Text-to-speech (TTS) is the machine talking: given written text, produce the spoken audio that says it. It is the mirror of automatic speech recognition — text in, waveform out — and the harder direction, because nothing in the text says how the sentence should sound: which rhythm, which stress, which voice, which emotion. Modern TTS is generative modeling conditioned on language; the task has gone from stitching recorded fragments to predicting a full acoustic trajectory, and the field's central design decision has always been *where to put the intermediate representation* between symbols and sound.
+
+## The idea
+
+The classical stack was explicitly layered: a **text frontend** normalized the text ("Dr. Smith" → "doctor smith") and converted it to phonemes; a **duration model** decided how long each phoneme lasts; a parametric **acoustic model** predicted vocal-tract parameters for every instant; a **vocoder** turned parameters into samples. Neural systems kept the layering but replaced each stage with learned models, and then collapsed stages one by one. The pivotal architecture was Tacotron: one sequence-to-sequence network that reads characters and autoregressively emits a frame-by-frame mel spectrogram — the log-mel *spectrogram*, a time–frequency image of the sound — together with a stop-token to end generation; attention inside the decoder learns the text-to-sound alignment that used to be hand-designed. Tacotron 2 added the second half: a WaveNet vocoder that turns the predicted spectrogram into a waveform sample by sample, giving near-human naturalness. FastSpeech replaced the autoregressive decoder with a non-autoregressive one that predicts all frames in parallel once durations are known — faster than real time, robust against the attention collapse of its predecessors.
+
+Why a spectrogram in the middle, rather than generating the waveform directly from text? Invertibility and compression: the mel spectrogram keeps almost everything listeners perceive while discarding raw phase detail, shrinking the output space by orders of magnitude and letting one network (the vocoder) specialize in the phase back-fill. This two-stage factorization — *acoustic model* then *vocoder* — is what the child nodes develop: the neural TTS pipelines node for the stage-by-stage engineering, and the zero-shot voice cloning node for the codec-token revolution that replaced the spectrogram with discrete tokens and made TTS a language-modeling problem.
+
+## Formally
+
+Let $u = (u_1, \dots, u_K)$ be the linguistic input (phonemes or graphemes, after text normalization and grapheme-to-phoneme conversion), $m = (m_1, \dots, m_{T})$ a sequence of 80-dimensional log-mel frames, and $x = (x_1, \dots, x_N)$ the waveform ($N \gg T$: at 22 kHz, a second of audio is 22,000 samples against ~100 frames).
+
+**Acoustic model (Tacotron-style).** An encoder maps $u$ to a text representation; an autoregressive decoder generates one mel frame per step with attention over the text:
+$$p(m \mid u) = \prod_{t=1}^{T} p(m_t \mid m_{<t}, u), \qquad m_t = f_\theta(h_t),$$
+where the hidden state $h_t$ integrates an attention context over text positions. Training regresses the predicted frames on gold mel frames with an $L_1$ loss plus a binary stop-token loss:
+$$\mathcal{L}_{\mathrm{am}}(\theta) = \sum_{t=1}^{T} \| m_t - \hat{m}_t \|_1 \;+\; \sum_{t} \mathrm{BCE}\big( \hat{g}_t, \mathbb{1}[t = T] \big),$$
+with $\hat{g}_t$ the predicted stop probability. This is *regression toward the average*: the loss is deterministic, so the trained model under-commits on the acoustic details that vary between renditions — which is exactly what the vocoder, a proper generative model, is left to add back.
+
+**Neural vocoder.** The waveform side is conditional autoregressive generation at the sample level (WaveNet):
+$$p(x \mid m) = \prod_{n=1}^{N} p(x_n \mid x_{<n}, m),$$
+each $p(x_n \mid \cdot)$ a categorical distribution over quantized sample values, conditioned on the mel frames through an upsampled conditioning path. The full pipeline is the factorization
+$$p(x \mid u) \approx p(m \mid u) \cdot p(x \mid m),$$
+and it is trained in two stages rather than end to end because sample-level gradients over seconds of audio were — and largely remain — impractical.
+
+## In context
+
+TTS is the speech-and-audio family's generative half, standing to ASR as generation stands to recognition: ASR marginalizes alignments, TTS invents acoustics. Its declared edges record the two imported machineries: the autoregressive-generative-models family's chain-rule factorization for both the spectrogram decoder and the vocoder, and the wavenet-architecture node specifically — WaveNet began as a raw-audio generative model that found its most consequential application as the vocoder half of the Tacotron-2 pipeline (van den Oord and colleagues' WaveNet is filed with the applications family's shared library). Against it, adversarial (GAN) vocoders trade likelihood training for speed, and codec-token language models trade the spectrogram for discrete audio — both developed in the children below.
+
+## Further reading
+
+The defining works live in `_literature/`: Taylor's book (taylor-2009-tts), the classical pipeline as a whole engineering discipline; Wang and colleagues' Tacotron (wang-2017-tacotron), the first convincing one-network spectrogram predictor; Shen and colleagues' Tacotron 2 (shen-2018-tacotron2), the pairing with the WaveNet vocoder that set the naturalness bar; and Ren and colleagues' FastSpeech (ren-2019-fastspeech), the parallel decoder that made neural TTS deployable.

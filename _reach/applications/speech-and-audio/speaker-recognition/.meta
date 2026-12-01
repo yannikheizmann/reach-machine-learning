@@ -1,0 +1,36 @@
+---
+id: speaker-recognition
+---
+# Speaker Recognition
+
+## What it is
+
+Speaker recognition is deciding *who* is talking. It has two flavors: **identification** ("which of these $N$ enrolled speakers is this?") and the commercially dominant **verification** ("is this the person who claims to be speaking?"). Verification is what unlocks a phone with your voice, authenticates a bank call, or tracks a speaker across a meeting recording; it is text-independent when any sentence counts, and text-dependent when a fixed passphrase is required. The task is one of the oldest biometrics — "voiceprints" predate machine learning's neural era by decades — and modern systems are embedding models scored by vector similarity, a direct application of metric learning to voice.
+
+## The idea
+
+The signal a voice carries is a tangle of what was said (content), how it was recorded (channel), and who said it (identity). The field's core trick is to train a network to *throw away* everything except identity: give it thousands of speakers' utterances with a plain classification objective, then rip off the softmax and keep the penultimate embedding — a fixed-size "voiceprint" where same-speaker utterances cluster and different speakers separate. Scoring then reduces to comparing two vectors. The lineage runs i-vector → d-vector → x-vector: the i-vector was a generative factor analysis on top of hand-crafted features (identity as a latent variable in a statistical model); the d-vector averaged the hidden states of a text-dependent RNN classifier; the x-vector — today's template — pools frame-level embeddings over time (mean and standard deviation), maps the pooled statistics through a small network to one embedding, and is trained on speaker classification. A test compares a fresh embedding to a stored enrollment average.
+
+The evaluation culture is built around the error trade-off, not accuracy: you can always make the system accept nobody (or everybody), so the meaningful summary is the point where false acceptance and false rejection cross — the equal error rate — plotted on a DET curve across all operating thresholds.
+
+## Formally
+
+**Embedding and scoring.** Let $f_\theta$ map an utterance $x$ to an embedding $z = f_\theta(x) \in \mathbb{R}^d$ (typically $d = 512$, L2-normalized). Enrollment collects $n_e$ utterances of speaker $s$ and stores the average $z_e = \frac{1}{n_e} \sum_i f_\theta(x^{(i)}_s)$. A verification trial with claimed identity $s$ and test utterance $x_t$ accepts iff
+$$s(z_e, z_t) = \cos(z_e, z_t) = \frac{z_e^\top z_t}{\|z_e\| \, \|z_t\|} \;\ge\; \tau,$$
+with threshold $\tau$ set by the application's cost trade-off. (Classical back-ends replace cosine with a generative likelihood-ratio — PLDA, a Gaussian model of within- versus between-speaker covariance — but cosine over normalized embeddings is the neural default.)
+
+**Training.** With $N$ training speakers, $f_\theta$ is trained as a speaker classifier: embeddings are projected to logits $a = W z + b \in \mathbb{R}^N$ and trained with cross-entropy $\mathcal{L}(\theta) = -\sum \log p_\theta(\text{true speaker} \mid x)$ over all utterances — the same train-a-classifier-keep-the-embedding pattern as the metric-learning family; the x-vector architecture computes $z$ from *time-pooled statistics*:
+$$\mu = \tfrac{1}{T}\textstyle\sum_t h_t, \quad \sigma = \sqrt{\tfrac{1}{T}\sum_t (h_t - \mu)^2}, \qquad z = f_\theta([\mu; \sigma]),$$
+so the embedding is invariant to utterance length and alignment.
+
+**Metrics.** Define, at threshold $\tau$: false acceptance rate $\mathrm{FAR}(\tau) = P(\cos(z_e, z_t) \ge \tau \mid \text{different speakers})$ and false rejection rate $\mathrm{FRR}(\tau) = P(\cos(z_e, z_t) < \tau \mid \text{same speaker})$. The **equal error rate** is the value they share:
+$$\mathrm{EER} = \mathrm{FAR}(\tau^\ast) = \mathrm{FRR}(\tau^\ast),$$
+found by sweeping $\tau$; the DET curve plots FAR against FRR on normal-deviate axes, and lower curves mean a better embedding space at *every* operating point simultaneously.
+
+## In context
+
+This node is the audio branch of the metric-learning family's program — the declared edge — with verification by cosine scoring exactly the same geometry as face verification, and the EER/DET evaluation protocol imported wholesale from biometrics generally. It sits inside the speech-and-audio family as the "who" question next to ASR's "what" and separation's "how many": all three share the spectrogram front end, and speaker embeddings are the ingredient that makes diarization (who spoke when) and target-speaker extraction (keep this voice, drop the rest) possible. Its hardest practical enemies are covariates, not architecture: channel changes (phone handset vs studio), language mismatches between training and use, and text-dependence leakage — the reason the field lives on trial lists like VoxCeleb rather than clean lab data.
+
+## Further reading
+
+The defining works live in `_literature/`: Bimbot and colleagues' tutorial on text-independent speaker verification (bimbot-2004-tutorial), the pre-neural canon of the task; Dehak and colleagues' i-vector front-end factor analysis (dehak-2011-iva), identity as a latent factor; Variani and colleagues' d-vector (variani-2014-dvector), the first deep embedding; and Snyder and colleagues' x-vectors (snyder-2018-xvectors), the modern template.

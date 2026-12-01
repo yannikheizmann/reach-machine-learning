@@ -1,0 +1,33 @@
+---
+id: state-space-models
+---
+# State-Space Models
+
+## What it is
+
+State-Space Models (SSMs) are a family of deep sequence architectures whose core layer is a learned linear dynamical system, imported from control theory: an internal state evolves continuously in time under a linear law of motion, driven by the input signal, and everything the model remembers about the past lives inside that state. Turned into a discrete, parallelizable layer — S4 did this in 2021, and Mamba made the dynamics input-dependent in 2023 — this one idea became the most successful alternative to the Transformer's attention: a sequence mixer whose training cost is linear in sequence length and whose inference state is constant, however long the context.
+
+## The idea
+
+The control-theoretic picture is the point. An RNN also keeps a state, but it is an arbitrary nonlinear cell whose behavior must be learned from scratch; a state-space model instead postulates a *linear* law of motion for the memory and learns only the matrices $A$, $B$, $C$ of that law. Linearity is what makes the whole family tractable in both directions at once:
+
+- **Linearity makes training parallel.** A linear recurrence unrolls into a convolution — the same input mixing at every position, just with decaying weights reaching into the past — so the whole sequence can be processed in one shot, like a Transformer, via FFT or an associative scan. A nonlinear RNN admits no such trick; that is why RNNs lost the parallel-training race in the first place.
+- **The continuous-time origin makes the memory principled.** S4's matrices are initialized by the HiPPO framework, which asks the exact question an RNN never could: *what is the optimal fixed-size summary of the entire past?* The answer — projection of the history onto orthogonal polynomials — prescribes $A$ and $B$, and the resulting system provably retains long-range information without vanishing or exploding.
+
+The founding sequence is: HiPPO (2020, the memory mathematics) → LSSL (2021, the linear state-space layer as a unification of RNNs, convolutions, and neural differential equations) → S4 (2021, the efficient structured parameterization that made it competitive) → S5 and S4D (simplifications) → Mamba (2023, selectivity: making $A$, $B$, $C$ functions of the input, which trades the convolution view for a parallel scan and fixes the fixed-dynamics weakness). The children of this node are the two defining architectures — @s4 and @mamba — together with the two foundations beneath them: the @hippo-framework, the polynomial-projection mathematics that prescribes what the state should hold, and the @parallel-scan, the associative-scan algorithm that makes the recurrence parallelizable.
+
+## Formally
+
+(Notation follows the control-theory origin rather than the project's generic table: $u(t)$ the input signal, $x(t) \in \mathbb{R}^N$ the latent state, $y(t)$ the output, and $A, B, C$ the learned system matrices — the subfield's standing departure, developed per architecture in the children.) The core layer is the linear time-invariant system
+
+$$\dot{x}(t) \;=\; A\, x(t) + B\, u(t), \qquad y(t) \;=\; C\, x(t),$$
+
+discretized to a step recurrence $x_k = \bar{A}\, x_{k-1} + \bar{B}\, u_k$ (the quadrature rules defining $\bar{A}, \bar{B}$ belong to the S4 child). Unrolling the recurrence exhibits the layer's two faces: the **recurrence view** steps the state forward in $O(N)$ per token with constant memory, and the **convolution view** — the output is a convolution of the input with the kernel $K_i = \bar{C} \bar{A}^{i} \bar{B}$ built from the system matrices — computes the whole sequence at once. Linearity is the license for both: the same learned matrices serve a parallel-training mode and a streaming-inference mode. Mamba's selectivity makes the matrices functions of the input, keeping the recurrence (now via an associative scan) at the cost of the fixed convolution kernel — the children's subject.
+
+## In context
+
+The state-space program exists because of the two lineages it answers: the vanishing-gradient and sequential-training pathologies of @recurrent-networks shaped its design (keep the recurrence, make it linear and structured), and the quadratic cost of @the-transformer supplies its purpose (a linear-time sequence mixer for long contexts). Within the beyond-the-transformer group it is the *control-theory route*, complementing @linear-recurrent-models (which rebuilds the RNN directly) and feeding @hybrid-architectures, which interleave SSM layers with attention. The survey of Lv et al. (2025) maps the family's full genealogy and its comparisons against Transformers.
+
+## Further reading
+
+The group's library in `_literature/` holds the three works that define the family's arc beyond the child nodes: Gu et al.'s LSSL (2021), the layer that first argued one linear system generalizes RNNs, CNNs, and continuous-time models; Smith et al.'s S5 (2023), the parallel-scan consolidation; and Lv et al.'s survey of the family (2025). HiPPO, S4, S4D and Mamba's own papers live in the `_literature/` folders of @s4 and @mamba; Gu and Dao's Mamba is filed at the neural-networks family level.

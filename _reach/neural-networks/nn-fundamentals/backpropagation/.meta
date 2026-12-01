@@ -1,0 +1,72 @@
+---
+id: backpropagation
+---
+# Backpropagation
+
+## What it is
+
+Backpropagation is the algorithm that makes learning in multi-layer networks computable. When a network with millions of weights gets one training example wrong, the question is: *how much is each individual weight to blame?* Backpropagation answers that for every weight at once, in a single backward sweep through the network whose cost is of the same order as one ordinary forward pass. It does so by applying the calculus chain rule in a particular order — from the loss backward to the inputs, reusing intermediate results at every layer — so that the gradient of the loss with respect to every parameter is obtained exactly, not approximately. Invented in fragments across two decades (Werbos's 1974 thesis; LeCun and Parker in 1985) and delivered to the field by Rumelhart, Hinton & Williams in 1986, it is the load-bearing algorithm of the entire deep-learning enterprise: without it, a multi-layer perceptron is an expressive object nobody can train.
+
+## The idea
+
+Think of the network as a pipeline of simple stages — matrix multiply, add bias, apply nonlinearity — and of the loss as a meter at the far end. The chain rule says the loss's sensitivity to an early parameter is the *product* of the sensitivities of all the stages between them. The naive way to use this is unaffordable: multiply out fresh paths from the loss down to each of millions of weights, and the work explodes. The observation that makes backpropagation cheap is that sensitivity, once computed for a stage, is *shared by everything that feeds into that stage*. So compute the sensitivities in the one order that maximizes sharing: backward. Start at the loss, ask each stage in turn "given how the output already blames you, how does that blame distribute over your inputs?", and carry one small vector per layer — the *error signal* — down the stack. Every weight's gradient then falls out as a cheap combination of the blame vector at its own layer and the activations that flowed into it during the forward pass.
+
+Two things must be stored and reused: the activations from the forward pass (each weight's gradient is its layer's error signal combined with the layer's *inputs*), and the backward-blame vectors themselves, each used twice — once to form the layer's weight gradients, once to produce the layer below's blame. The entire modern recipe — express a network as compositions of differentiable primitives, run forward remembering values, run backward multiplying local derivatives — is exactly this, generalized from layered networks to arbitrary differentiable programs in the automatic-differentiation node.
+
+## Formally
+
+**Setup.** One example $x$ with target $y$, loss $\mathcal{L} = \ell(f_\theta(x), y)$, and an $L$-layer network in this project's notation:
+
+$$a^0 = x, \qquad z^\ell = W^\ell a^{\ell-1} + b^\ell, \qquad a^\ell = \phi\big(z^\ell\big), \quad \ell = 1, \dots, L,$$
+
+with $W^\ell \in \mathbb{R}^{n_\ell \times n_{\ell-1}}$, $b^\ell \in \mathbb{R}^{n_\ell}$, elementwise $\phi$; the prediction $\hat{y}$ is read off $a^L$. The goal: $\nabla_{W^\ell} \mathcal{L}$ and $\nabla_{b^\ell} \mathcal{L}$ for every $\ell$ — all at once, exactly.
+
+**Chain rule on the computational graph.** Every node $v$ of the graph (here: every coordinate of every $z^\ell$, $a^\ell$, and finally $\mathcal{L}$) receives, in the backward pass, the quantity $\bar{v} := \partial \mathcal{L} / \partial v$ — the *adjoint*. The chain rule gives the recurrence: the adjoint of a node is the sum, over all consumers $w$ of $v$, of the consumer's adjoint times the local partial:
+
+$$\bar{v} \;=\; \sum_{w \,:\, v \to w} \frac{\partial w}{\partial v}\, \bar{w}.$$
+
+Applied in reverse topological order, every adjoint is computed exactly once, from adjoints already available. Backpropagation is this recurrence, specialized to the layered graph — and the specialization has a beautiful structure.
+
+**The error signal and its recurrence.** Define the *error signal* at layer $\ell$ as the adjoint of the pre-activations,
+
+$$\delta^\ell \;:=\; \nabla_{z^\ell} \, \mathcal{L} \;\in\; \mathbb{R}^{n_\ell}.$$
+
+*Initialization at the top:* $\delta^L = \nabla_{z^L} \ell$ is the derivative of the loss with respect to the output pre-activations — for the standard classification head (softmax + cross-entropy) it is the celebrated $\delta^L = p - e_y$ (the softmax node derives this).
+
+*Recurrence downward:* since $z^{\ell+1} = W^{\ell+1} a^{\ell}$ with $a^\ell = \phi(z^\ell)$, the chain rule through the two stages gives, componentwise,
+
+$$\delta^\ell_j \;=\; \phi'\big(z^\ell_j\big) \sum_i W^{\ell+1}_{ij}\, \delta^{\ell+1}_i, \qquad \text{i.e.} \qquad \boxed{\;\delta^\ell \;=\; \big(W^{\ell+1}\big)^\top \delta^{\ell+1} \,\odot\, \phi'\big(z^\ell\big)\;}$$
+
+The blame flows backward *through the transpose of the forward weights* — the backward pass is the forward pass with every matrix replaced by its transpose and every activation by its derivative.
+
+**The weight gradients: the outer-product structure.** Layer $\ell$'s pre-activation is the linear map $z^\ell = W^\ell a^{\ell-1} + b^\ell$, so each weight $W^\ell_{ji}$ sits on exactly one path, from $a^{\ell-1}_i$ into $z^\ell_j$ with local partial $a^{\ell-1}_i$. The chain rule collapses to an outer product:
+
+$$\boxed{\;\nabla_{W^\ell} \mathcal{L} \;=\; \delta^\ell \big(a^{\ell-1}\big)^\top\;}, \qquad \nabla_{b^\ell} \mathcal{L} \;=\; \delta^\ell, \qquad \nabla_{a^{\ell-1}} \mathcal{L} \;=\; \big(W^\ell\big)^\top \delta^\ell.$$
+
+Read it aloud: *the gradient of a weight is (the blame on the unit it feeds) times (the activation that flowed in)*. A weight that carried a strong activation into a strongly-blamed unit moves the most — and a weight into a blameless unit does not move at all. Note that everything needed is local: a layer's gradients require only its own $\delta^\ell$ and the activation $a^{\ell-1}$ already computed in the forward pass.
+
+![The two passes of backpropagation around layer l: forward values on top, backward error signals below, and the weight gradient formed from both](diagram-backprop-two-passes.svg)
+
+*Values flow right to the loss, error signals flow left back from it: $\delta^\ell$ is computed once from $\delta^{\ell+1}$ through the transposed weights, and it meets the activation $a^{\ell-1}$ stored during the forward pass to give the whole gradient table $\nabla_{W^\ell}\mathcal{L}$ as one outer product.*
+
+**The two results that make it cheap.** The algorithm above is correct for any ordering; backward is the *cheap* ordering, for two precisely statable reasons.
+
+*Result 1 — reuse of $\delta$ across the graph.* The blame vector $\delta^\ell$ is a summary of everything the loss has to say about layer $\ell$: it is computed once, and then serves *every* parameter of the layer. A layer with $n_\ell \cdot n_{\ell-1}$ weights receives its full gradient table from just two small vectors, $\delta^\ell$ (of size $n_\ell$) and $a^{\ell-1}$ (of size $n_{\ell-1}$), by one outer product. Moreover, the *same* $\delta^{\ell+1}$ that produced the layer's own gradients, when multiplied by $(W^{\ell+1})^\top$, also produces $\delta^\ell$ for the layer below: each backward quantity is consumed by every path that needs it, instead of being recomputed per path. Naive per-parameter application of the chain rule — expanding a fresh product of Jacobians from the loss down to each weight — recomputes these shared sub-products a number of times that grows exponentially with depth; the backward ordering computes each exactly once.
+
+*Result 2 — cost linear in the network's size.* The forward pass costs some $C$ arithmetic operations (dominated by the matrix products, $C \sim \sum_\ell n_\ell n_{\ell-1}$). The backward pass costs the *same order*: each forward edge of the computational graph is touched exactly once more, backward, with the same shapes of matrix products (transposed) and cheap elementwise factors. Hence the full gradient — one partial derivative for *every one* of the millions of parameters — is obtained for a total cost of about $2$–$3$ forward passes:
+
+$$\text{cost}(\nabla_\theta \mathcal{L}) \;=\; O(C) \;=\; O(\text{cost of one evaluation of } f_\theta).$$
+
+The alternatives do not come close: numerical finite differences need $p + 1$ forward passes for $p$ parameters ($p \sim 10^9$ in modern models — a factor of a billion); symbolic differentiation of the composed expression produces an expression graph that itself explodes. The ratio "full gradient at the price of a couple of evaluations" is the single computational fact on which the feasibility of deep learning rests.
+
+**Batches and the training loop.** For a minibatch the losses sum, so gradients sum over examples: $\nabla \mathcal{L} = \sum_i \nabla \ell(f_\theta(x_i), y_i)$, each term backpropagated separately and accumulated (or averaged). Backpropagation's output feeds the optimizer — the training-loop and stochastic-gradient-descent entries of the training family own that half of the recipe.
+
+**What the backward pass needs from the rest of the machine.** (i) *Stored activations:* computing $\nabla_{W^\ell} \mathcal{L}$ needs $a^{\ell-1}$, so the forward pass must remember one vector per layer, per example — memory linear in depth; rematerialization (activation checkpointing) trades this memory for recompute time. (ii) *Derivatives of the activations:* each backward step multiplies by $\phi'$, so saturated sigmoids shrink the signal exponentially (vanishing gradients) and exploding factors blow it up — the training family's gradient-pathologies branch; ReLU's subgradient $\mathbb{1}\{z>0\}$ is handled by the same rule. (iii) *Differentiability:* the chain of local derivatives must exist (or a valid subgradient must be declared) for every primitive — the design constraint that shaped every activation in this family's siblings.
+
+## In context
+
+Backpropagation is the chain rule — the calculus-essentials entry develops the underlying identity and relates itself here — organized backward for maximal reuse. Within this branch it is the learning mechanism of the multi-layer perceptron and the practical answer to the credit-assignment question that the perceptron's XOR failure and Minsky & Papert's analysis left open (the perceptron-era history node declares exactly this). Beyond this branch, it is the parent mechanism of a lineage: backpropagation through time unrolls the same $\delta$-recurrence over a recurrent network's temporal graph; reverse-mode automatic differentiation is the same algorithm stated for arbitrary differentiable programs rather than layered ones — the two are declared same-family here, and the training-loop entry is the consumer that turns these gradients into parameter updates. The 1986 paper of Rumelhart, Hinton & Williams (filed in the neural-networks family library) and the PDP volumes that carried it made backpropagation the field's default; Werbos's earlier thesis, filed here, holds the first statement of the reverse pass for general networks.
+
+## Further reading
+
+One line: Rumelhart, Hinton & Williams (1986) lives in the family library; Werbos (1974) and the PDP volumes live in this node's `_literature/`.

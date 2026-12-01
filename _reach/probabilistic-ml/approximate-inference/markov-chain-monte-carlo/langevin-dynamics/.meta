@@ -1,0 +1,191 @@
+---
+id: langevin-dynamics
+---
+# Langevin Dynamics
+
+## What it is
+
+Langevin dynamics is the physics of a particle diffusing through an energy
+landscape: at every instant it slides downhill along the energy's slope
+while being kicked by random molecular collisions, and the trade between
+those two forces is tuned so that, in the long run, the particle's
+position is distributed exactly as the Boltzmann statistics of the
+landscape dictate — more time in the valleys, exponentially less on the
+peaks. In machine learning the same equation, read as an algorithm, is
+the *gradient-based sampler*: turn the potential energy into the
+negative log-density of a target distribution you want samples from, and
+simulating the particle draws samples from it. It is the conceptual
+ancestor of the Metropolis-adjusted and Hamiltonian samplers of this
+family, the engine of stochastic-gradient MCMC at minibatch scale, and —
+after its greatest plot twist — the sampling half of modern diffusion
+models.
+
+## The idea
+
+Suppose the target is a density $\pi(x) \propto e^{-U(x)}$ over
+$x \in \mathbb{R}^d$, known through $U$ but unnormalized — exactly the
+posterior situation of this whole subtree. A random walk explores; a
+gradient descent gets stuck at the bottom of $U$; what exploring and
+exploiting combined would look like is: drift along $-\nabla U$, plus
+noise that never lets the particle settle. Langevin dynamics is precisely
+that, with one magic constant: if the noise magnitude is $\sqrt{2}$
+times the drift's step, the stationary distribution of the process is
+*exactly* $\pi$. The balance is the detailed-balance condition of
+statistical mechanics — drift pushes toward the valleys, diffusion pushes
+out of them, and where the two fluxes cancel, the density of particles is
+$e^{-U}$. Sampling becomes dynamics: to draw from an unnormalizable
+density, run a stochastic differential equation whose gradient term you
+can compute and whose noise term you can simulate.
+
+Discretizing the continuous process on a computer introduces an
+approximation step with a familiar fork. The plain Euler discretization
+(**unadjusted Langevin**, ULA) just adds the drift and a Gaussian kick at
+each step — it is noisy gradient descent, and like all discretizations it
+has a bias. The **Metropolis-adjusted** variant (MALA) proposes the next
+state from the same noisy-gradient rule but submits it to the
+Metropolis–Hastings acceptance test, restoring exactness at the price of
+rejected moves. The trade is the family's recurring one — speed against
+exactness — and the modern theory quantifies it: for log-concave,
+smooth targets, ULA's bias is provably small and controllable step by
+step, while MALA inherits geometric ergodicity under conditions its
+unadjusted sibling fails.
+
+The third act explains this node's presence in a modern encyclopedia.
+Welling and Teh's 2011 observation — that a *minibatch* gradient estimate
+plus injected noise is already approximately Langevin, so that a
+converging learning rate makes plain SGD on a posterior converge to
+*samples*, not a point estimate — founded stochastic-gradient MCMC. And
+the score-based generative program runs annealed Langevin dynamics with
+a *learned* drift: the score of a noise-blurred data distribution
+replaces $\nabla U$. The particle-in-a-landscape picture of 1908 became
+the sampler inside the image generators of the 2020s.
+
+## Formally
+
+**The overdamped Langevin diffusion.** Let $U : \mathbb{R}^d \to
+\mathbb{R}$ be smooth (write $\pi(x) = e^{-U(x)}/Z$ with $Z$ unknown),
+and let $W_t$ be a standard $d$-dimensional Brownian motion. The
+overdamped Langevin SDE is
+
+$$
+dX_t \;=\; -\,\nabla U(X_t)\, dt \;+\; \sqrt{2}\; dW_t .
+$$
+
+Two facts give it the sampling property. (i) The drift $-\nabla U$ is
+minus the gradient of $\log \pi$ (up to sign and constant); (ii) the
+Fokker–Planck equation for the law's density $p_t$,
+
+$$
+\partial_t p_t \;=\; \nabla \cdot \bigl( p_t \,\nabla U \bigr) + \Delta p_t,
+$$
+
+has $p_t = e^{-U}/Z$ as its unique fixed point: the stationary
+distribution is exactly the target, and expectations
+$\mathbb{E}_\pi[h]$ are the time averages
+$\lim_{T\to\infty}\tfrac{1}{T}\!\int_0^T h(X_t)\,dt$ of the ergodic
+theorem. Jordan, Kinderlehrer and Otto (1998, in `_literature/`) gave
+the variational reading: the Langevin dynamics is the gradient flow of
+the KL divergence $\mathrm{KL}(\cdot \,\|\, \pi)$ in the space of
+probability measures metrized by optimal transport — each infinitesimal
+step descends the KL as steeply as a Wasserstein step allows, which is
+the formal home of the sampler's now-famous descendants.
+
+**Unadjusted Langevin (ULA).** Discretize with step $\varepsilon$
+(Euler–Maruyama):
+
+$$
+x_{k+1} \;=\; x_k \;-\; \varepsilon\, \nabla U(x_k) \;+\; \sqrt{2\varepsilon}\;\xi_k,
+\qquad \xi_k \sim \mathcal{N}(0, I_d).
+$$
+
+The Gaussian kick's scale $\sqrt{2\varepsilon}$ carries the magic
+constant; as a sampler it is "gradient descent plus correctly sized
+noise". The discretized chain's stationary law $\pi_\varepsilon \ne
+\pi$: the bias is $O(\varepsilon)$, decaying as the step shrinks — but a
+shrinking step explores more slowly, the exact bias-versus-mixing dial.
+The nonasymptotic theory, now standard, quantifies both sides: for
+$L$-smooth, $m$-strongly log-concave targets, Dalalyan (2017) and
+Durmus and Moulines (2017, both in `_literature/`) bound the total
+variation or Wasserstein distance between the $k$-step law and $\pi$ by
+terms of the form $c\, d\, \varepsilon + e^{-m k \varepsilon}$ — the
+first term is discretization bias, the second geometric convergence —
+so $\varepsilon \sim 1/d$ and $k \gtrsim d \log(1/\delta)$ samples
+suffice for TV error $\delta$. Roberts and Tweedie (1996, in
+`_literature/`) had earlier settled the asymptotic side: the continuous
+diffusion is exponentially ergodic for suitably convex $U$, MALA
+inherits geometric ergodicity under tail conditions on $U$, while the
+unadjusted chain can fail it — the exactness that the
+Metropolis–Hastings correction buys is not free decoration.
+
+**MALA.** Propose from the ULA transition kernel
+$q(x' \mid x) = \mathcal{N}\bigl(x - \varepsilon \nabla U(x),\,
+2\varepsilon I\bigr)$ and accept with the Metropolis–Hastings ratio
+(the `reuses` edge to that node's machinery). The result is exact,
+reversible with respect to $\pi$, and — because the proposal already
+points along $-\nabla U$ — dramatically more efficient per accepted move
+than a symmetric random-walk proposal. The step $\varepsilon$ is tuned
+to a target acceptance rate of roughly $57\%$ in the scaling limit; its
+sibling Hamiltonian Monte Carlo raises the same construction to
+second-order dynamics.
+
+**Stochastic gradients (SGLD).** Welling and Teh (2011, in
+`_literature/`): replace the exact drift by a minibatch estimate
+$\widehat{\nabla U}(x) = \tfrac{1}{b}\sum_{i \in B} \nabla \log
+p(x_i \mid \theta)\big|_{\theta = x}$ over a random subsample of the
+data. The update keeps the same form, only the noise is now part
+gradient noise (variance $\propto 1/b$) and part injected
+$\sqrt{2\varepsilon_t}$ noise; with $\varepsilon_t \to 0$ and
+$\sum \varepsilon_t = \infty$, the injected noise eventually dominates
+the sampling noise and the chain converges — to approximate samples
+from the posterior, so SGD's last iterate "melts" into a posterior
+sample as the step anneals. This is the founding move of
+stochastic-gradient MCMC and the reason a *training* loop can double as
+a Bayesian inference engine (the probabilistic programming and
+Bayesian-deep-learning branches inherit it).
+
+**The diffusion-model afterlife.** Score-based generative models replace
+the hand-given $\nabla \log \pi$ with a learned score $s_\theta(x,
+\sigma) \approx \nabla_x \log p_\sigma(x)$, where $p_\sigma$ is the
+data distribution convolved with noise of scale $\sigma$; annealed
+Langevin dynamics runs the ULA recursion along a decreasing noise
+ladder $\sigma_1 \gg \dots \gg \sigma_L$, following the coarse arrows
+first and the fine arrows last. The declared edge to
+`score-based-generative-models` records that descent; the SDE view
+there (forward noising, reverse sampling) is the Langevin story lifted
+to the whole noise ladder at once.
+
+## In context
+
+Inside this MCMC family, Langevin dynamics is the gradient-driven member
+of the construction kit: it reuses the Metropolis–Hastings correction
+(the declared edge — MALA is Langevin's proposal wearing the master
+recipe's acceptance test) and it is the underdamped limit of its sibling
+Hamiltonian Monte Carlo — HMC adds momentum to the same
+potential-energy landscape, and the two halves of the family trade
+between them. In Bayesian practice it is the workhorse of
+energy-based-model learning, where the negative samples of the
+likelihood gradient are drawn by (short, warm-started) Langevin runs,
+and of the annealing picture of simulated annealing, where the noise
+temperature is a cooling schedule rather than a constant. Beyond the
+family, its reach is unusually wide: the boltzmann-machines entry runs
+its discrete update as the continuous-space counterpart of Gibbs
+alternation; the probability-flow reformulation of diffusion models
+turns the Langevin SDE into an ODE that transports noise to data; and
+the Wasserstein-gradient-flow view of Jordan–Kinderlehrer–Otto seeded
+the entire JKO-step / sampling-as-optimization literature. The theory
+filed here — exponential convergence of the diffusion, geometric
+ergodicity of the corrected chain, dimension-explicit nonasymptotic
+bounds for the unadjusted one — is the quantitative backbone cited
+throughout.
+
+## Further reading
+
+The defining works live in `_literature/`: Welling and Teh's
+stochastic-gradient Langevin dynamics (2011), Roberts and Tweedie's
+ergodicity analysis (1996), Durmus and Moulines's nonasymptotic ULA
+theory (2017), Dalalyan's theoretical guarantees for approximate
+sampling (2017), and the Jordan–Kinderlehrer–Otto variational
+formulation (1998). The Metropolis correction's general machinery is
+filed with the metropolis-hastings sibling; the sampler's generative
+afterlife with the score-based entry; the MCMC-family surveys with the
+parent and family libraries.

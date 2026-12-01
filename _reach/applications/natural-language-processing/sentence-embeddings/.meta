@@ -1,0 +1,56 @@
+---
+id: sentence-embeddings
+---
+# Sentence Embeddings and Cross-Encoders
+
+## What it is
+
+A sentence embedding maps a whole sentence — or paragraph, or query, or document — to one fixed-size vector, such that geometric closeness means semantic closeness: "how do I reset my password" lands near "recover account access", far from "password reset policy for admins" only if meaning says so. Word embeddings (the parent node's family) gave language a geometry; sentence embeddings made the geometry *usable at scale*: encode every document once, and "find semantically similar text" becomes nearest-neighbor search over vectors — the retrieval half of modern search systems and RAG pipelines. The companion concept in this node's title is the **cross-encoder** — the accuracy-maximal, latency-maximal opposite: a model that reads *two texts together* through one attention stack and scores their relatedness. Every serious semantic-search system uses both: a bi-encoder to fetch candidates, a cross-encoder to rerank them.
+
+## The idea
+
+Averaging word vectors gives sentences a centroid, and it fails for reasons that are the whole node's motivation: order and function words vanish ("dog bites man" ≈ "man bites dog"), negation is invisible ("good" ≈ "not good"), and anaphora ("it") points nowhere. The repair that worked first was *labeled supervision*: train an encoder on natural language inference pairs (premise/hypothesis labeled entail/contradict/neutral — the sibling node) and reuse the encoder; InferSent showed that NLI-taught representations transferred to semantic-similarity tasks almost untouched — the proof that a sentence-level geometry could be *taught*, and (with it) that NLI was a general-purpose supervision source. Sentence-BERT (SBERT) then made the engineering jump that made embeddings cheap: a **siamese** arrangement — the same encoder applied to each sentence separately — so that in production each document encodes once, offline, and queries encode in milliseconds; the cross-attention a cross-encoder would need is exactly what this forbids (attention across the pair), trading accuracy for the ability to precompute. The third act imported self-supervision: SimCSE showed that passing the *same sentence* twice through a dropout-enabled encoder yields two slightly different embeddings — a free "positive pair" — and that the contrastive objective of the self-supervision family, applied to these pairs, beats the labeled-supervision recipe without any labels. The modern production line (E5/BGE-class embedders, and the embedding columns of every vector database) descends from all three: massive weakly-labeled pair corpora, contrastive training, and fine-tuning distilled from cross-encoders.
+
+The evaluation story runs on **STS** — semantic textual similarity: human-rated 0–5 similarity scores for sentence pairs (SemEval task series; the benchmark set STS-B) — reported as the Spearman correlation between cosine and human scores; it saturates near the annotators' own agreement, and the field's honest note is that STS correlation says surprisingly little about retrieval quality, which is now measured on retrieval benchmarks instead (the information-retrieval sibling node owns that, with BEIR's zero-shot lesson).
+
+## Formally
+
+Notation: an encoder $E_\theta$ (any of the family's encoders — SBERT's fine-tuned @bert Transformer, originally), sentences $a, b$, embeddings $u = E_\theta(a)$, $v = E_\theta(b)$, typically $\ell_2$-normalized so that inner product *is* cosine similarity,
+
+$$
+\mathrm{sim}(a, b) \;=\; \cos(u, v) \;=\; \frac{u^{\!\top} v}{\|u\|\, \|v\|}.
+$$
+
+**Bi-encoder vs cross-encoder.** The bi-encoder scores every pair through the cosine above: embeddings are computed per *text*, independent of the other side, so a corpus of $N$ documents encodes once and search over it is nearest-neighbor search on cosine — sublinear-time with the approximate indexes of the classical-models family (the declared edge). The cross-encoder scores a *pair jointly*:
+
+$$
+s(a, b) \;=\; f_\theta\big( [a; b] \big),
+$$
+
+one encoder reading the concatenation, full cross-attention in both directions. Its accuracy is strictly better on similarity judgments — alignment ("they" vs the entities of $a$) happens inside the model — but its cost is per-*pair*: every new query re-scores against every candidate; no precomputation survives. The standard system is therefore a cascade: bi-encoder retrieves top-$k$ by cosine, cross-encoder reranks those $k$ (the reranking step whose pipeline home is the RAG branch's chunking-and-reranking node).
+
+**SBERT's training objective (the NLI softmax loss).** On NLI triples, encode $u = E_\theta(premise)$, $v = E_\theta(hypothesis)$, form explicit comparison features $(u, v, |u - v|)$ and classify the three-way label with a linear layer, training all of it with cross-entropy. The encoder that results is the embedding model — the supervised signal *shapes the geometry* (contradictions pushed apart, entailments aligned, the difference feature forcing the geometry to make inconsistency visible) without the classifier shipping.
+
+**SimCSE (contrastive, unsupervised and supervised).** With $h = E_\theta(x)$ and $h^{+} = E_\theta'(x)$ the same sentence under different dropout masks, train with the InfoNCE-style loss over a batch of $B$ sentences:
+
+$$
+\mathcal{L} \;=\; -\sum_{i=1}^{B} \log \frac{\exp\big(\mathrm{sim}(h_i, h_i^{+}) / \tau\big)}{\sum_{j=1}^{B} \exp\big(\mathrm{sim}(h_i, h_j^{+}) / \tau\big)},
+$$
+
+with temperature $\tau$ — pulling each sentence toward its own dropout twin and pushing it away from the other sentences in the batch, *in-batch negatives doing all the work*; the supervised variant uses entailment pairs as positives and contradiction pairs as hard negatives. The mechanics and the augmentation-invariance principle behind the loss live with the contrastive-self-supervision family (declared edge); the summarizing insight is that dropout alone supplies enough "two views" to learn from.
+
+**STS evaluation.** For a benchmark of pairs with human scores $r_i$ and model cosines $c_i$, report Spearman rank correlation,
+
+$$
+\rho \;=\; \frac{\mathrm{cov}(\mathrm{rank}(r), \mathrm{rank}(c))}{\sigma_{\mathrm{rank}(r)}\, \sigma_{\mathrm{rank}(c)}},
+$$
+
+the Pearson correlation of the *ranks* — robust to the unknown monotone map from cosine to human scale, which is exactly why it is the convention. Retrieval-quality evaluation (Recall@k, nDCG of a query's gold passages — the ranking-metrics node) is the sterner test, and the one modern embedders are selected on.
+
+## In context
+
+This node is the bridge from the family's representation arc to its application arc: it inherits the embedding idea from the word level (parent node), borrows its supervision from NLI (sibling node, declared edge from that side) and its objective from contrastive self-supervision, and exports its machinery to information retrieval (the sibling node that owns corpus-scale search, BM25-vs-dense comparisons, and BEIR's generalization audit) and to the foundation-models branch's retrieval-augmented-generation, whose retrievers are these encoders trained on retrieve-style pairs. Its architecture is the siamese/twin pattern of the metric-learning family with a language encoder in each branch (declared edge), and its scaling history — from 100k NLI pairs to billion-pair weak supervision distilled from cross-encoders — is the family's transfer-learning story at the representation layer. The honest gap worth carrying: cosine in one embedding model is not cosine in another, embedding spaces do not compose across models, and "better STS score" does not certify "better retrieval" — the claims need the retrieval benchmarks.
+
+## Further reading
+
+The defining works live in `_literature/`: InferSent, Sentence-BERT, SimCSE, the multilingual distillation follow-up, and the SemEval STS pilot that defined the evaluation.

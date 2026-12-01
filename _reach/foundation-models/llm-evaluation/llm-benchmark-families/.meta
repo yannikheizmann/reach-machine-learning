@@ -1,0 +1,55 @@
+---
+id: llm-benchmark-families
+---
+# Benchmark Families
+
+## What it is
+
+**Benchmark families** are the fixed, public test suites that LLMs are scored on: collections of questions, problems, or prompts with known answers, administered identically to every model and reduced to a few comparable numbers. MMLU asks 14,000-plus multiple-choice questions across 57 subjects; HumanEval gives 164 Python programming problems with unit tests; GSM8K poses grade-school math word problems; GPQA asks graduate-level science questions written to be "google-proof." This is the workhorse of the entire field — nearly every capability claim, model card, and leaderboard entry is anchored to such a suite — and this node explains what the families are, how their scores are computed, and the statistical caveats (saturation, contamination, prompt sensitivity) without which any single number is meaningless.
+
+## The idea
+
+A benchmark family answers a simple question — "what fraction of the items does the model get right?" — but the families differ in *what an item is* and *how correctness is decided*:
+
+- **Exact-answer multiple choice** (MMLU, ARC, GPQA): each item $x$ has options and one correct letter; the model is scored by whether its chosen letter matches. No judgment involved, fully automatic — and vulnerable to memorization, because the correct letters are public text.
+- **Executable correctness** (HumanEval, MBPP, SWE-bench-style suites): each item is a program specification; the model must write code that passes held-out unit tests. Correctness is mechanical — the tests run or they don't — which makes these suites unusually resistant to the grader problems of the judge-based approaches.
+- **Verifiable math** (GSM8K and descendants): the answer is a number; equality with the reference is the check.
+- **Open-ended QA and knowledge** (TruthfulQA, Natural Questions-style): answers are free text, so scoring needs either reference answers strict enough to compare against (TruthfulQA's per-question sets of true and false reference answers) or a grader — which is where the *LLM-as-Judge* family enters.
+
+The ecosystem runs on shared infrastructure: the **lm-evaluation-harness** (Gao and colleagues, 2021) standardized how a suite is administered — few-shot format, answer extraction, normalization — so that numbers become comparable across models; HELM (Liang and colleagues, 2022) pushed the same standardization further, insisting on many scenarios and many metrics reported together rather than one curated score.
+
+## Formally
+
+**Exact accuracy.** Let a benchmark be a dataset $D = \{(x_i, y_i)\}_{i=1}^n$ of items with reference answers $y_i$ (a letter, a number, or a pass/fail test outcome). For a model $f_\theta$ producing prediction $\hat{y}_i = f_\theta(x_i \mid \pi)$ — where $\pi$ denotes the full evaluation *protocol*: prompt template, number of few-shot exemplars, chat template, decoding temperature, and answer-extraction rule — the reported score is
+
+$$
+\mathrm{acc}(\theta, \pi) = \frac{1}{n} \sum_{i=1}^{n} \mathbb{1}\!\left[\hat{y}_i = y_i\right].
+$$
+
+Two properties of this estimator matter. First, it is a **binomial proportion**, so its own sampling uncertainty is roughly $\pm 1.96\sqrt{\mathrm{acc}(1-\mathrm{acc})/n}$; on MMLU's $\sim$14k test items a 1-point difference is borderline significant, on a 164-item suite like HumanEval it is noise. Second, the protocol $\pi$ is part of the measurement: the same $\theta$ swings several points under different prompt formats and few-shot counts (a *Prompting* brittleness), so cross-provider comparisons are only valid if $\pi$ is matched.
+
+**Code generation: pass@$k$.** For programmatic suites, correctness of one sampled program is a crude measure, so the standard statistic estimates the probability that *at least one* of $k$ samples passes the tests. Drawing $n_s \geq k$ samples per problem and letting $c$ be the number that pass, the unbiased estimator is
+
+$$
+\widehat{\mathrm{pass@k}} = 1 - \binom{n_s - c}{k} \bigg/ \binom{n_s}{k},
+$$
+
+the hypergeometric probability of drawing $k$ failures from the sample pool. This single change — from "the greedy answer" to "the best of $k$ samples" — acknowledges that generation is a distribution, not a point (Chen and colleagues, 2021, the Codex/HumanEval paper).
+
+**Calibration of difficulty: the 4-way guess floor.** On a 4-option multiple-choice suite a random model scores 25%, so per-item probability can be reported as a normalized excess over chance,
+
+$$
+\mathrm{norm\text{-}acc} = \max\!\left(0,\ \frac{\mathrm{acc} - q}{1 - q}\right), \qquad q = \tfrac{1}{4},
+$$
+
+which MMLU-style reports use to make "62%" readable as "half of the way from guessing to perfect." For non-multiple-choice suites $q = 0$ and raw accuracy is used.
+
+**Saturation.** A suite saturates when $\mathrm{acc}(\theta, \pi) \to 1 - \varepsilon$ for all frontier $\theta$ — the ceiling minus a residual error floor $\varepsilon$ set by label noise and genuinely ambiguous items. A saturated suite cannot rank models: differences concentrate in the noise band, and the *useful* signal moves to harder successors (GSM8K $\to$ MATH $\to$ GPQA $\to$ frontier math). Together with **contamination** — the test items appearing, verbatim or paraphrased, in the training corpus, where accuracy stops measuring capability and starts measuring recall (see *Benchmark Contamination*) — saturation is why the field treats any single public-suite number as evidence, not proof. BIG-bench (Srivastava and colleagues, 2022, filed under *Emergent Abilities*) was built explicitly as the escape hatch: hundreds of tasks designed to be hard enough to have headroom.
+
+## In context
+
+This node is the static-method child of *Evaluating LLMs*, and everything else in the group exists because of its two structural weaknesses: *Benchmark Contamination* attacks the validity of the public items, *Chatbot Arena and Preference Evaluation* replaces fixed items with live human comparisons, and *Agentic Evaluation* replaces short questions with end-to-end work. The declared edges say what the node borrows: `reuses` *Benchmark Overfitting* — the train/test-leakage and generalization statistics of the ML canon, applied to whole suites; `reuses` *Paired Significance Tests* — accuracy comparisons between two models over the same items are paired binary data, and the field's habit of publishing rank changes without McNemar-style tests is the recurring scandal. GSM8K's verifier-based framing is also the seed of the *Reasoning Models* family's verifiable-reward RL. The harness itself (gao-2021-framework) belongs to this node's literature.
+
+## Further reading
+
+`_literature/` collects the evaluation harness that standardized administration (Gao and colleagues), HumanEval and the pass@$k$ statistic (Chen and colleagues), TruthfulQA's adversarial-falsehood design (Lin and colleagues), and GPQA as the "google-proof" hard-knowledge suite (Rein and colleagues). MMLU (hendrycks-2021-mmlu) is filed at the foundation-models family level, BIG-bench under *Emergent Abilities*, GSM8K under *RL with Verifiable Rewards* — all referenced in prose above.

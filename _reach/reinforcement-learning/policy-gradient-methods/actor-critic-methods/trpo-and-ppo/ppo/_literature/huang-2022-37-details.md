@@ -1,0 +1,7 @@
+# The 37 Implementation Details of Proximal Policy Optimization
+
+A peer-reviewed blog post (ICLR 2022 Blog Track) that reverse-engineers the official OpenAI Baselines implementation of PPO — the version of the algorithm that actually set benchmarks, as opposed to the two-page paper — and catalogs the 37 small code-level choices responsible for much of its measured performance.
+
+## What the post contains
+
+Huang, Dossa, Raffin, Kanervisto, and Wang work through the history of the Baselines repository commit by commit, documenting each detail with links to the exact lines of code: the vectorized-environment setup (observation normalization, reward scaling and clipping, episode bootstrap handling); the network and optimizer choices (orthogonal weight initialization with scale √2 for hidden layers, Adam with annealed learning rate); the rollout bookkeeping (generalized advantage estimation, advantage normalization, discount handling over episode boundaries); and the update loop (minibatch epochs, the clipped ratio, the entropy bonus, gradient-norm clipping). For each detail the post explains the mechanism and cites the historical commit that introduced it, then reproduces the official results in a clean, single-file implementation (which became CleanRL). The companion finding, consistent with Engstrom et al. (2020), is sobering: many of these details — not the clipped objective itself — account for a substantial share of PPO's benchmark performance, which is why the post exists as the de facto practical specification of the algorithm.

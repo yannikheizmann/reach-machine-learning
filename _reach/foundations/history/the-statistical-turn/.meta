@@ -1,0 +1,42 @@
+---
+id: the-statistical-turn
+---
+# The Statistical Turn
+
+## What it is
+
+From the mid-1980s through the 2000s, machine learning rebuilt itself on the mathematics of statistics. Learning was redefined — quietly, completely — as fitting models to data *with guarantees about when the fit will generalize to new data*. The era's landmarks: Valiant's PAC framework (1984), which defined learnability itself in a way one can prove theorems about; Vapnik and Chervonenkis's theory of generalization, with Vapnik's support vector machines (1995) as its flagship algorithm; Breiman, Friedman, Olshen and Stone's CART (1984), which turned tree-growing into statistics; Pearl's Bayesian networks (1988), which gave probability a tractable symbolic structure; boosting, which turned weak rules into strong ones; and the textbooks (Mitchell 1997; Hastie, Tibshirani and Friedman's *Elements of Statistical Learning*, 2001) that codified the field. Breiman's 2001 essay "Statistical Modeling: The Two Cultures" named the shift in progress. The connectionist revival — backpropagation (1986) — also happened inside this window, but neural networks remained a niche through most of the era. It ended when the one thing the new statistical discipline could not supply — good features for perception problems — had to be *learned*, and deep networks returned to learn them.
+
+## The idea
+
+The intuition that organized everything: a learning algorithm does not merely fit the data in front of it — the point is to fit *the phenomenon*, and the data is a finite sample of it. Fit too simple a model and you miss real structure (*underfit*); fit too rich a model and you memorize the sample's noise instead of the phenomenon's signal (*overfit*). The statistical turn's great contribution was to make this trade-off quantitative: measure a model class's **capacity**, and match capacity to sample size, with bounds — actual guarantees with actual numbers — on how badly the true error can exceed the observed error. This changed the field's culture: model choice stopped being intuition and became principle (margin maximization in SVMs, depth and pruning limits in trees, regularization, priors).
+
+Two forces drove the rebuild. One was the wreckage of the symbolic era: if experts cannot articulate their knowledge, stop interviewing them and start estimating regularities from data — large datasets were becoming cheap (the KDD/data-mining movement), and the statistical machinery was exactly the toolkit for turning data into predictions. The other was mathematics reaching the field: the learning problems inherited from the symbolic era (concept learning, trees) and from the neural underground (multi-layer networks) could all be restated as one problem — pick $f_\theta$ from a hypothesis space $\mathcal{H}$ to minimize average error on a sample — and that problem has a theory. Breiman's "two cultures" captured the tension inside the rebuild: statisticians' *data-model culture* assumes nature generated the data from some explicit stochastic model and tries to recover it, while the emerging *algorithmic-model culture* (machine learning) cares only that predictions are accurate, treating the mechanism as secondary. The essay's target audience was statistics, but its algebraic-modeling prediction — flexible black boxes trained to minimize prediction error, validated on held-out data — described where machine learning was going.
+
+Why the era ended: the statistical toolkit was *shallow*, mostly by conviction. One modeled data that had already been turned into informative features — and on images, speech, and text nobody knew how to design those features. Kernels (SVMs) could not conjure translation-invariant visual structure; hand-engineered vision features plateaued. Meanwhile the neural underground had quietly solved its 1969 problem — backpropagation could train hidden layers — and hidden layers *are* features, learned. After ImageNet-scale data met GPU compute in 2012, the deep-learning era took over; the statistical turn's theory became one branch (learning theory) of a larger field it no longer led.
+
+## Formally
+
+**Empirical risk minimization (ERM).** Given $D = \{(x_i, y_i)\}_{i=1}^n$, a hypothesis space $\mathcal{H}$, and a loss $\mathcal{L}$, define the *empirical risk* of $f \in \mathcal{H}$,
+$$\hat{R}(f) \;=\; \frac{1}{n} \sum_{i=1}^n \mathcal{L}\bigl(f(x_i),\, y_i\bigr),$$
+the average error on the sample; learning means minimizing $\hat{R}$ over $\mathcal{H}$ (optionally plus a complexity penalty). The quantity that matters — the *true risk* $R(f) = \mathbb{E}\, \mathcal{L}(f(x), y)$ over the data-generating distribution — cannot be computed, only bounded.
+
+**The generalization bound** (Vapnik–Chervonenkis; stated in its usual uniform form). Let $d_{\mathrm{VC}}$ be the VC dimension of $\mathcal{H}$ — the largest number of points $\mathcal{H}$ can label in all possible ways. Then with probability at least $1 - \delta$, *simultaneously for every* $f \in \mathcal{H}$,
+$$R(f) \;\leq\; \hat{R}(f) \;+\; O\!\left( \sqrt{ \tfrac{d_{\mathrm{VC}} \log(n/d_{\mathrm{VC}}) + \log(1/\delta)}{n} } \right).$$
+The gap between true and observed error shrinks like $\sqrt{d/n}$: capacity $d_{\mathrm{VC}}$ must grow slower than sample size $n$. This one inequality is the era's intellectual core — it turned overfitting from a cautionary tale into an engineering budget.
+
+**PAC learnability** (Valiant 1984). $\mathcal{H}$ is *probably approximately correctly* learnable if there is an algorithm such that for every error tolerance $\varepsilon$, confidence $\delta$, and data distribution, given $n = \mathrm{poly}(1/\varepsilon, 1/\delta)$ samples it returns $f$ with $R(f) \leq \varepsilon$ with probability at least $1 - \delta$. Learnability became a property of a *class*, provable independent of any particular dataset.
+
+**Support vector machines** (Cortes–Vapnik 1995; labels $y_i \in \{-1, +1\}$ per the SVM literature's convention). Choose $\theta = (W, b)$ by constrained optimization:
+$$\min_{W, b, \xi}\; \tfrac{1}{2}\|W\|^2 \;+\; C \sum_{i=1}^n \xi_i \qquad \text{s.t.} \quad y_i\,(W x_i + b) \;\geq\; 1 - \xi_i,\;\; \xi_i \geq 0,$$
+i.e., maximize the margin between the classes while paying for violations — capacity control expressed as geometry. The *kernel trick* replaces inner products $x_i^\top x_j$ with those of mapped features, raising capacity without ever computing the map explicitly.
+
+**Probabilistic models** (Pearl 1988). Encode the joint distribution of the variables as a directed graph of local conditional probabilities, so that Bayes' rule (posterior $\propto$ likelihood $\times$ prior) becomes tractable modular inference — the coherent replacement for the symbolic era's certainty factors.
+
+## In context
+
+This era absorbed the symbolic era's legacy rather than destroying it: decision trees became CART and C4.5, then random forests and boosting — still among the strongest non-neural methods in practice (classical-models branch). It answered the perceptron era's open credit-assignment problem by adopting backpropagation (1986), trained LeCun's LeNet-5 to read checks (1998), and then — famously — dismissed networks again in the 2000s as the "kernel decade" favored SVMs; that misjudgment is what the deep-learning era corrected. Its theory survives as the learning-theory branch of this encyclopedia (empirical risk, capacity, bias–variance), its probabilistic machinery as the probabilistic-ML branch, and its cultural self-portrait as the two-cultures node in neighboring fields. Declared edges record the flow: the era follows the symbolic era, and informs the ERM, support-vector-machines, and two-cultures nodes.
+
+## Further reading
+
+The defining works live in `_literature/`: Valiant, Vapnik, Cortes–Vapnik, CART, Pearl, Rumelhart–Hinton–Williams, LeCun et al., Duda & Hart, and the two textbooks that codified the era, plus Breiman's two-cultures manifesto.

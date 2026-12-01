@@ -1,0 +1,52 @@
+---
+id: board-game-superhuman
+---
+# Board-Game Superhuman AI
+
+## What it is
+
+The board-game chapter of the game-playing story: the arc from "computers will never beat professionals at Go" to machines that exceed world champions at every classic board game of consequence — Go, chess, shogi — *from self-play alone*. Where the pre-deep era needed human opening books and grandmaster-tuned evaluation, the modern board-game systems learned everything except the rules: AlphaGo needed human games to bootstrap (2016), AlphaGo Zero deleted them (2017), and AlphaZero played all three games with one architecture and no domain knowledge at all (2017; the papers of that lineage are filed with the RL branch's AlphaGo-family node and cited in prose). This node owns the applied aftermath: what superhuman board-game AI actually *is* — engines the public can run — and what the era taught about strength, generality, and the worth of human knowledge in a learning system.
+
+## The idea
+
+**The headline result, precisely stated.** AlphaZero's recipe — deep policy and value networks guiding Monte-Carlo tree search, trained purely by self-play with the search distilling itself back into the networks — produced superhuman play in three games with *zero* human game data, and the search-vs-knowledge debate of the pre-deep era closed: both, fused. But the applied story continues past the Nature papers. Corporate systems retire; engines live on as open-source projects. Leela Chess Zero and Leela Zero reimplemented the AlphaZero pipeline publicly; KataGo (wu-2019-katago, this node's library) became the reference open-source Go engine by showing that the *training recipe itself* had slack left: playout-cap randomization (spend search only on positions that need it, freeing compute for learning), auxiliary targets (predict final ownership and score, not just the winner — richer learning signal from the same games), and warm-starting across board sizes — order-of-magnitude efficiency gains that let a volunteer-compute project out-train the original recipe's budget.
+
+**Engines as measurement instruments.** The aftermath turned superhuman engines into the *arbiters of strength* for the games themselves: chess analysis engines grade human moves ("this is a Centaur-blunder"), and the AlphaZero games changed how human grandmasters *think* — the Sadler–Regan book (filed with the RL branch, cited in prose) documents grandmasters adopting AlphaZero's style of play. This is applied ML at its strangest: a system originally built to answer "can a machine learn Go?" now defines what excellent Go *is* for the human community — a measurement instrument that changed the thing it measures.
+
+**What the era did and did not show.** The honest accounting matters because the board-game result was oversold as "AI is done": these games are perfect-information, zero-sum, with known rules, exact outcomes, and cheap, reversible moves — *every* RL blessing at once, which is precisely why they fell first. The scorecard below's real lesson is about *knowledge transfer*: human game data helped AlphaGo's bootstrap but bounded its ceiling at human play; self-play removed the ceiling and needed more compute. That trade — imitation to start, self-generated experience to exceed — recurs throughout the encyclopedia, from the imitation-learning branch's theory to the vision-language-action models' current fine-tuning debates.
+
+## Formally
+
+Game-notation departures from this encyclopedia's generic letters follow the RL convention: states $s$, actions $a$, policy $\pi$, value $v$.
+
+**1. Strength as a rating.** The applied currency of the board-game era is the Elo rating: players carry scalar ratings $R_A, R_B$; the expected score follows the logistic model
+
+$$
+E_A \;=\; \frac{1}{1 + 10^{(R_B - R_A)/400}},
+$$
+
+and ratings update by comparing realized outcomes to expectations, $\Delta R_A = K\,(S_A - E_A)$ with outcome $S_A \in \{1, \tfrac12, 0\}$. "Superhuman" is a statement about this scale: ratings difference translates to expected score, so a 200-point gap means the weaker side scores ~24% — and modern engines sit far beyond the best humans on their respective scales. Behind Elo sits the simpler statistical truth it approximates: playing strength is a *distribution over game outcomes*, not a scalar, and match design (number of games, tiebreaks) must respect the variance that the scalar hides.
+
+**2. The self-play-plus-search engine (recap; the lineage node owns it).** A move is chosen by search guided by networks: from state $s$, simulations build a visit-count distribution $\pi_{\text{search}}(\cdot \mid s)$; the network trains to match it and predict the outcome,
+
+$$
+\mathcal{L}(\theta) \;=\; \mathbb{E}_s\big[\mathrm{KL}(\pi_{\text{search}}(\cdot \mid s) \,\|\, \pi_\theta(\cdot \mid s)) + (v_\theta(s) - z)^2\big],
+$$
+
+and the improved networks guide the next round of search — the loop in which no human game ever appears (silver-2017-alphagozero, silver-2017-alphazero, cited in prose; the AlphaGo-family node owns the full account, including AlphaGo's supervised bootstrap from human records — maddison-2014-move and clark-2015-teaching, both filed there).
+
+**3. KataGo's recipe as optimization of the loop.** Wu's improvements are three concrete changes to the objective above (wu-2019-katago, this node's library). *Auxiliary targets*: the value head predicts final territory ownership $o \in [0,1]^{\text{points}}$ and score $\sigma \in \mathbb{R}$ in addition to the outcome $z$, changing the loss to
+
+$$
+\mathcal{L}(\theta) \;=\; \mathcal{L}_{\text{policy}} + c_v \mathcal{L}_{\text{value}} + c_o \mathcal{L}_{\text{ownership}} + c_s \mathcal{L}_{\text{score}},
+$$
+
+which densifies the learning signal: one game outcome bit becomes a full-board ownership map, and value learning inherits Go's structure for free. *Playout-cap randomization*: cap search at a random $n \sim \text{Uniform}(1, N_{\max})$ per move during self-play, so the trained policy must play *well with little or no search* — the strong-policy regime that AlphaZero's uniform full-budget search under-trains. *Other tricks* — global pooling across the board, symmetric data augmentation, and training the first $k$ moves of the *next* game to amortize moves — push the same efficiency frontier: strength per unit of self-play compute.
+
+## In context
+
+This node is the era chapter of the game-playing family, standing on the RL branch's machinery and saying so: the `reuses` edges to **the-alphago-family** (the lineage's own account and its papers' home), **monte-carlo-tree-search** (the search half of the engine) and **self-play** (the data-generation mechanism) record the division. The pre-deep sibling owns how the era began and what its question was; the real-time sibling owns where the recipe broke and what replaced search. Within the applications family, the board-game arc is the showcase that funded everything: the credibility of deep RL in 2016–18 was manufactured on these boards, and every downstream claim — robotics' sim-to-real optimism, the VLA bet — spent it.
+
+## Further reading
+
+This node's library holds the applied-era anchor: KataGo's self-play-efficiency paper (wu-2019-katago). The lineage papers — AlphaGo (silver-2016-mastering, in the RL family library), AlphaGo Zero and AlphaZero, the supervised-era Go studies, and the grandmaster-facing Sadler–Regan book on AlphaZero's chess — are filed with the RL branch's AlphaGo-family node and cited in prose above.

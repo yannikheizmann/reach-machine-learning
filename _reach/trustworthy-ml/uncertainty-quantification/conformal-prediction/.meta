@@ -1,0 +1,45 @@
+---
+id: conformal-prediction
+---
+# Conformal Prediction
+
+## What it is
+
+Every other method in this subtree *estimates* how uncertain a model is, and the estimate can be wrong. Conformal prediction does something categorically different: it wraps any trained predictor in a procedure whose output carries a **guarantee** — a prediction set (or interval) that provably contains the true answer with probability at least $1 - \alpha$, whatever $1-\alpha$ you chose, whatever the data distribution is, whatever the model's quality is, and however large or small the dataset is. No smoothness assumptions, no correctness of the model, no asymptotics: the guarantee is exact and finite-sample. The price is a single, explicit assumption — the data must be **exchangeable** — and a widening of the output from a point to a set. Conformal prediction is the statistics of that trade, founded by Vovk and colleagues in the *Algorithmic Learning in a Random World* program, and since the early 2020s it has spread from a niche theory to the default wrapper for honest uncertainty in deep learning, drug discovery, weather forecasting, and large-language-model outputs.
+
+## The idea
+
+The trick is to measure how *strange* a candidate answer would be, and compare it to how strange the training answers were. Fix any **nonconformity score** — for regression, the residual $|y - \hat{f}(x)|$; for classification, one minus the softmax probability of class $y$. A new point $(x, y)$ is "plausible" if its score is no larger than the scores the model produced on data it was calibrated on. If the calibration data and the new point are exchangeable — drawn by a process that treats them symmetrically — then the new point's score is statistically indistinguishable from the calibration scores, so taking the empirical $(1-\alpha)$-quantile of the calibration scores as the cutoff covers the new answer with probability at least $1-\alpha$, by pure symmetry. The classical statistical relative is the confidence interval (this project's statistics coverage treats that machinery; conformal sets are its distribution-free, finite-sample, model-agnostic descendant). What makes the method practical is the **split** (inductive) variant: fit the model on one part of the data, reserve a handful of held-out *calibration* points solely to compute scores, and the guarantee survives untouched — at the cost of the calibration data never touching the fit. What makes it honest is the flip side of the guarantee: it is *marginal*, averaging over all inputs, so a 90% guarantee does not promise 90% coverage on every type of input — a subtlety with real teeth for subpopulations.
+
+## Formally
+
+Let $D = \{(x_i, y_i)\}_{i=1}^n$ be split into a proper training set $D_{\mathrm{tr}}$ and a **calibration set** $D_{\mathrm{cal}} = \{(x_j, y_j)\}_{j=1}^{m}$. Fix a miscoverage level $\alpha \in (0, 1)$ and any score function $s(x, y) \in \mathbb{R}$ (smaller = more conforming), and let the test point $(X, Y)$ be a fresh draw.
+
+**Assumption (exchangeability).** The $m$ calibration pairs and the test pair $(x_1, y_1), \dots, (x_m, y_m), (X, Y)$ are exchangeable: their joint distribution is invariant under permutations. I.i.d. data is the special case; the assumption strictly generalizes it.
+
+**The split-conformal algorithm.**
+1. Fit $\hat{f}$ on $D_{\mathrm{tr}}$ (any model, any algorithm — this step does not enter the guarantee).
+2. Compute the calibration scores $s_j = s(x_j, y_j)$, $j = 1, \dots, m$.
+3. Set $k = \lceil (m+1)(1-\alpha) \rceil$ and let $\hat{q}$ be the $k$-th smallest calibration score (the $\lceil (m+1)(1-\alpha) \rceil$-th order statistic).
+4. Output the **prediction set**
+$$
+C(X) \;=\; \bigl\{\, y : s(X, y) \le \hat{q} \,\bigr\}.
+$$
+
+**The guarantee.**
+$$
+\mathbb{P}\bigl(Y \in C(X)\bigr) \;\ge\; 1 - \alpha .
+$$
+The proof is three lines of symmetry. The $m + 1$ random variables $s_1, \dots, s_m, s(X, Y)$ are exchangeable, so each of them is equally likely to be the $k$-th smallest; the event $Y \in C(X)$ is exactly the event that the test score is among the $k$ smallest of the $m+1$, which has probability $\frac{k}{m+1} \ge \frac{(m+1)(1-\alpha)}{m+1} = 1 - \alpha$. The mysterious $+1$ in step 3 is what makes the inequality hold for *finite* $m$ rather than only in the limit — with $k = \lceil (m+1)(1-\alpha) \rceil$ the bound is exact whenever $(m+1)\alpha$ is an integer. For regression with $s(x,y) = |y - \hat{f}(x)|$ the set is the interval $[\hat{f}(X) - \hat{q},\, \hat{f}(X) + \hat{q}]$; for classification with $s(x,y) = 1 - \hat{p}(y \mid x)$ it is the set of classes whose softmax mass exceeds a shared threshold.
+
+**Choices of score.** The guarantee holds for *any* score; the art is choosing one whose sets are small where the model is good. The **least ambiguous** score $1 - \hat{p}(y \mid x)$ produces classes ranked by softmax confidence; the adaptive score ranks by cumulative mass, tracking per-class heterogeneity. Romano, Patterson and Candès's **conformalized quantile regression** trains a quantile network producing $(\hat{q}_{\mathrm{lo}}, \hat{q}_{\mathrm{hi}})$ and scores by $\max(\hat{q}_{\mathrm{lo}} - y,\, y - \hat{q}_{\mathrm{hi}})$, yielding intervals of *variable width* — wide where the model is unsure, narrow where it is precise — while keeping the same marginal guarantee. Sadinle's set-valued classification turns the sets into classification-with-abstention at controlled error levels.
+
+**When the assumption breaks.** Under distribution shift, exchangeability fails and so does coverage. Gibbs and Candès's **adaptive conformal inference** repairs the online case: update the threshold by feedback $\alpha_{t+1} = \alpha_t + \gamma(\alpha - \mathbf{1}\{y_t \notin C_t\})$, which provably controls the *long-run* miscoverage rate against arbitrary shift sequences. The guarantee also remains marginal, not conditional: $\mathbb{P}(Y \in C(X) \mid X \in \mathcal{B})$ can be far from $1-\alpha$ for a subpopulation $\mathcal{B}$, which is why conditional conformal validity is an open research frontier.
+
+## In context
+
+Conformal prediction grew out of Vovk's online-computability program (the founding book) with the split variant due to Papadopoulos and colleagues and the modern tutorial literature due to Shafer and Vovk; Angelopoulos and Bates's gentle introduction (filed with the family-level library) is the field's standard doorway. Inside the subtree it is the guarantee arm: the *Selective Prediction* sibling turns its sets into abstentions (the declared `informs` edge), it post-processes the *Deep Ensembles* sibling's mixtures, and its marginal-versus-conditional caveat mirrors the fairness family's obsession with disaggregated guarantees. Beyond the family it wraps anything: it is the rare uncertainty method whose guarantee survives contact with the practice family's deployment discipline, which is why monitoring pipelines increasingly report conformal coverage rather than (or alongside) the practice family's calibration metrics, and why the foundation-models family's LLM evaluations have adopted conformal wrappers for abstention. The gap this node deliberately does not fill: the project's statistics coverage does not yet hold a node for exchangeability itself — the probabilistic foundations of the assumption are stated here in prose and deserve their own home.
+
+## Further reading
+
+The defining works live in `_literature/`: the founding book (vovk-2005-alrw), the split-conformal paper (papadopoulos-2002-inductive), the tutorial (shafer-vovk-2008-tutorial), variable-width intervals via quantile regression (romano-2019-cqr), set-valued classification (sadinle-2019-least), and coverage repair under shift (gibbs-2021-adaptive).

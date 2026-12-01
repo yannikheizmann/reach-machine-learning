@@ -1,0 +1,73 @@
+---
+id: roc-and-auc
+---
+# ROC Curves and AUC
+
+## What it is
+
+A classifier that outputs scores — a probability, a margin, any real number — is not one decision but a whole family of them, one per choice of threshold. The **receiver operating characteristic (ROC) curve** draws that family: for every threshold, the trade-off between the rate of true positives caught and the rate of false alarms raised. The **area under the curve (AUC)** compresses the whole curve to a single number that turns out to have an exact ranking interpretation: the probability that a randomly chosen positive example receives a higher score than a randomly chosen negative one. Together they are the field's standard instrument for judging a scoring model *without* committing to a threshold — and, as the imbalance sibling explains, precisely that independence from the base rate is both their virtue and their blindness.
+
+## The idea
+
+Sweeping the threshold from strict to lax moves the operating point from the origin of ROC space (nothing flagged: no hits, no false alarms) to the corner (everything flagged: all hits, all false alarms). The curve in between is the model's full menu of trade-offs: the upper-left corner is the ideal (all hits, no false alarms), the diagonal is coin-flipping, and points *below* the diagonal mean the labels should be flipped. A curve that hugs the upper-left outranks one that sags toward the diagonal at essentially every operating point — which is what "higher AUC" formalizes.
+
+Why not just compare accuracies? Because accuracy is a *point* verdict that depends on where the threshold sits and how the classes are balanced; two researchers reporting accuracies may be comparing different operating points of the same curve. Comparing curves is the fairer, threshold-free comparison — every model's menu is laid open, no one gets credit for a lucky or charitable threshold. But this fairness has a price that the field has learned to state honestly: AUC weights the menu's regions by score-distribution mass *of the classifier being evaluated*, which is itself a choice, and one that (Hand's critique below) is not consistent across classifiers.
+
+## Formally
+
+With evaluation data $D = \{(x_i, y_i)\}_{i=1}^n$, labels $y_i \in \{0,1\}$, a score $\hat{p}(x_i) = f_\theta(x_i)$, and threshold rule $\hat{y}_i = \mathbf{1}\{\hat{p}(x_i) \geq \tau\}$, write $n_1 = \#\{i : y_i = 1\}$ and $n_0 = n - n_1$. The ROC curve is the parametrized path
+
+$$
+\bigl(\mathrm{FPR}(\tau),\; \mathrm{TPR}(\tau)\bigr) \;=\;
+\left(\frac{\#\{i: y_i = 0,\; \hat{p}(x_i) \geq \tau\}}{n_0},\;
+\frac{\#\{i: y_i = 1,\; \hat{p}(x_i) \geq \tau\}}{n_1}\right),
+\qquad \tau \in (-\infty, +\infty),
+$$
+
+traced from $(0,0)$ at $\tau = +\infty$ to $(1,1)$ at $\tau = -\infty$. Because both coordinates condition on the *truth* (confusion-matrix sibling), the curve is invariant to the base rate $\pi = n_1/n$ and to any monotone rescaling of the score. On finite data the curve is a staircase: sorting all $n$ scores in decreasing order and walking down the list, each positive encountered steps up (TPR increases by $1/n_1$), each negative steps right (FPR increases by $1/n_0$).
+
+**AUC and the ranking-probability equivalence.** The area under the staircase counts, for every positive–negative pair, the rectangle each positive contributes: a positive whose score outranks $k$ negatives contributes a block of height $1/n_1$ and width $k/n_0$. Summing blocks,
+
+$$
+\mathrm{AUC} \;=\; \frac{1}{n_1 n_0} \sum_{i:\,y_i=1}\; \sum_{j:\,y_j=0}
+\Bigl[\mathbf{1}\{\hat{p}(x_i) > \hat{p}(x_j)\} + \tfrac12\,\mathbf{1}\{\hat{p}(x_i) = \hat{p}(x_j)\}\Bigr],
+$$
+
+which is exactly the (normalized) **Mann–Whitney U statistic**: with $x_+$ a uniformly random positive and $x_-$ a uniformly random negative,
+
+$$
+\mathrm{AUC} \;=\; \mathbb{P}\bigl(\hat{p}(x_+) > \hat{p}(x_-)\bigr) + \tfrac12\,\mathbb{P}\bigl(\hat{p}(x_+) = \hat{p}(x_-)\bigr)
+\;\approx\; \mathbb{P}\bigl(\hat{p}(x_+) > \hat{p}(x_-)\bigr) \quad \text{(continuous scores)}.
+$$
+
+So AUC is a *ranking* property: it asks only whether positives outrank negatives, never by how much, and it is unchanged by any monotone transformation of the scores. AUC = 0.5 is a ranking indistinguishable from chance; AUC = 1 ranks every positive above every negative. This is the formal bridge to the ranking-metrics family — AUC is a pairwise ranking score with only two "documents" per query, gain $1$ and no position discount.
+
+**AUC versus accuracy.** The two numbers measure different objects, and optimizing one does not optimize the other. Accuracy at threshold $\tau$ is a single point's verdict; AUC integrates the whole curve. Cortes and Mohri's analysis shows the relationship is loose: error-rate-optimal thresholds need not maximize AUC, models with equal accuracy can have different AUCs and vice versa, and the map between them depends on the score distributions. Two further contrasts matter in practice: (i) accuracy depends on $\pi$ and $\tau$, AUC on neither — so AUC is the right comparison when the threshold or the deployment prevalence is not yet known; (ii) accuracy is exactly what a decision will experience, so AUC is a *model-selection* instrument, never a deployment report. The ethics of threshold-free comparison are the reason ROC exists at all: comparing two models at each one's own chosen threshold rewards whoever gamed their threshold harder; comparing full curves makes the whole menu public. But Hand's critique observes that AUC's own weighting — when misclassification costs are unknown, AUC implicitly averages them with weights proportional to the slopes between the evaluated classifier's own operating points — is not a *neutral* default: different classifiers are implicitly judged against different cost distributions, hence "incoherence". Hand's $H$ measure replaces those classifier-dependent weights with a fixed, declared cost distribution: the lesson generalizes — *every* aggregate over thresholds hides a weighting; either declare it or report the curve.
+
+**AUC's blindness under imbalance.** ROC's invariance to $\pi$ is a double-edged instrument. Because FPR's denominator is the (huge) negative class, a model can look unchanged in ROC space while its false-alarm *burden* explodes: at prevalence $\pi = 0.001$, the absolute number of false alarms a deployment faces is $(1-\pi)\,\mathrm{FPR} \cdot n$ per period, and the precision at a fixed operating point is
+
+$$
+\mathrm{PPV} \;=\; \frac{\mathrm{TPR}\,\pi}{\mathrm{TPR}\,\pi + \mathrm{FPR}\,(1-\pi)},
+$$
+
+which collapses as $\pi \to 0$ even for excellent (TPR, FPR) — the confusion-matrix identity again. Concretely: $\mathrm{TPR} = 0.99$, $\mathrm{FPR} = 0.001$ is a near-perfect curve point, yet at $\pi = 0.01$ the same point yields $\mathrm{PPV} \approx 0.91$ while at $\pi = 0.001$ it yields $\mathrm{PPV} \approx 0.50$: half the alarms are false, and nothing in the ROC picture moved. The curve is stable *because* it ignores how the world is populated; the deployment is not. This is exactly the regime the **class-imbalance** sibling owns (its `informs` edge), and it is why the precision–recall sibling — the same threshold sweep drawn in prediction-conditioned coordinates — is the recommended companion whenever positives are rare: where ROC is indifferent to $\pi$, PR keeps score of it.
+
+![One classifier drawn in ROC space and in precision-recall space at prevalence 0.5 and 0.01](diagram-roc-vs-pr-imbalance.svg)
+
+*One scorer (negatives scored $\mathcal{N}(0,1)$, positives $\mathcal{N}(2,1)$, AUC $\approx 0.92$): its ROC curve is the same at $\pi = 0.5$ and $\pi = 0.01$, yet the same operating point (circles) carries precision $0.91$ in the balanced world and $0.09$ in the rare-positive one — ROC's blindness to the base rate, made visible.*
+
+**Multi-class AUC.** With $K$ classes, the pairwise (one-vs-one) construction averages the binary AUCs over all class pairs,
+
+$$
+\mathrm{AUC}_{\text{pair}} \;=\; \frac{2}{K(K-1)} \sum_{j < k} \mathrm{AUC}(j, k),
+$$
+
+requiring only that class $j$'s scores rank above class $k$'s on pairwise examples — Hand and Till's $M$ measure, the standard generalization (filed with the parent group).
+
+## In context
+
+ROC was born in diagnostic medicine and psychophysics — the name is radar receivers — and entered machine learning through the KDD community (Provost and Fawcett's ROC convex-hull program, filed below: performance assessment when costs and class distributions are unknown at evaluation time, which is the operational justification for threshold-free comparison). Within this classification-metrics group, this node is the *truth-conditioned* half of the threshold-sweep story and the precision–recall sibling is its *prediction-conditioned* mirror — the two are transformations of each other given the base rate, and the divergence between their verdicts is the imbalance diagnostic. Its declared `reuses` edge to the ranking-metrics sibling records the Mann–Whitney reading above: AUC is a ranking measure in disguise, the only one most classifier papers ever compute. Its `informs` edge to class-imbalance records the blindness analysis. The canonical tutorial (Fawcett's *An Introduction to ROC Analysis*) is filed with the practice family library; Hanley and McNeil's Radiology paper is the classic statement of the area's statistical interpretation.
+
+## Further reading
+
+The defining works live in `_literature/` below: the ROC-convex-hull robustness program (provost-2001-robust), the probabilistic interpretation of the area (hanley-1982-meaning), the AUC-versus-error-rate theory (cortes-2003-auc), and the coherence critique that produced the $H$ measure (hand-2009-measuring).

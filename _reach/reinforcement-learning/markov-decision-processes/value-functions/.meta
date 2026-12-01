@@ -1,0 +1,63 @@
+---
+id: value-functions
+---
+# Value Functions
+
+## What it is
+
+A **value function** is a learned prediction of long-term reward: a number attached to each state — or to each state–action pair — that says how much total reward the agent can still expect from that point onward, if it keeps behaving in a specified way. The **state-value function** $v_\pi(s)$ answers "how good is it to *be* in state $s$, while following policy $\pi$?"; the **action-value function** $q_\pi(s,a)$ answers "how good is it to *take* action $a$ in state $s$, and *then* follow $\pi$?" Value functions are the agent's map of its world — not of the world's geography, but of its *consequences* — and they are the single most important object in reinforcement learning: nearly every algorithm either estimates one or uses one.
+
+## The idea
+
+Deciding requires comparing futures that pay off at different times — a small reward now against a larger one later. The value functions supply the common currency: they measure every situation in units of *expected discounted return*, the very quantity the agent is trying to maximize. Once that currency exists, the whole difficulty of long-horizon decision-making collapses into a startlingly simple rule: **pick the action with the largest value**. If the agent somehow knew the true $q$ of every action, acting optimally would be trivial — no planning, no lookahead, just a table lookup. That is why the field's first instinct is: learn values, then act greedily with respect to them.
+
+Why two flavors? The action-value $q_\pi(s,a)$ is the one that acts: given $q$, choosing is an argmax, with no knowledge of the environment's dynamics needed. The state-value $v_\pi(s)$ is the one that *compresses*: it summarizes each state in one number, and under a known model it lets you *compute* any action's worth with a one-step lookahead through the transition probabilities. The two are two views of the same information, linked by averaging over what the policy does next — and their difference, the **advantage**, measures how much better one action is than the policy's usual behavior, a quantity that powers both policy improvement and low-variance policy gradients.
+
+The deep reason values are *enough* is the Markov property: because the state already summarizes history, the expected return from a state–action pair is a complete summary of everything the past can contribute to the future. Learning a good value function is therefore not bookkeeping — it is acquiring a sufficient statistic for control.
+
+## Formally
+
+Let the return from time $t$ be the discounted sum of future rewards (defined by the sibling node on rewards, returns and discounting, which this node reuses):
+
+$$G_t \;=\; \sum_{k \geq 0} \gamma^k\, r_{t+k},$$
+
+and let the notation of the parent group be in force (states $s$, actions $a$, transition kernel $P(s' \mid s, a)$, one-step reward $r(s, a, s')$). The two value functions of a policy $\pi$ are the conditional expectations of that return:
+
+$$v_\pi(s) \;=\; \mathbb{E}_{\pi}\!\left[ G_t \mid s_t = s \right], \qquad
+q_\pi(s, a) \;=\; \mathbb{E}_{\pi}\!\left[ G_t \mid s_t = s,\, a_t = a \right],$$
+
+where $\mathbb{E}_\pi$ averages over everything the policy stochasticity and the transition kernel generate. The two functions determine each other through the policy: averaging the action-values over what $\pi$ does recovers the state-values,
+
+$$v_\pi(s) \;=\; \sum_{a \in \mathcal{A}} \pi(a \mid s)\, q_\pi(s, a),$$
+
+and one step of the environment recovers each action-value from the state-values,
+
+$$q_\pi(s, a) \;=\; \sum_{s' \in \mathcal{S}} P(s' \mid s, a)\left[\, r(s, a, s') + \gamma\, v_\pi(s') \,\right].$$
+
+These two identities are the *expectation form of the Bellman equations*, developed in the sibling node: substituting one into the other turns them into fixed-point equations that the value functions of a given policy are the unique solutions of.
+
+**Optimality.** The optimal value functions are the best achievable by any policy,
+
+$$v_*(s) \;=\; \max_{\pi}\, v_\pi(s), \qquad q_*(s, a) \;=\; \max_{\pi}\, q_\pi(s, a),$$
+
+and the point of defining them is the **greedy-policy link**: any policy that puts all its probability on actions that maximize $q_*$ is optimal —
+
+$$\pi(s) \in \operatorname*{arg\,max}_{a} q_*(s, a) \;\text{ for all } s \quad\Longrightarrow\quad \pi \text{ is optimal.}$$
+
+Acting greedily with respect to the *action*-value function therefore needs nothing but the function itself; acting greedily with respect to $v_*$ is not even well-defined without the model, because $v_*$ says which *states* are good, and selecting an action requires a one-step lookahead $r + \gamma\,\mathbb{E}[v_*(s')]$ through the transition kernel. This asymmetry is why action-value methods (Q-learning and its descendants) dominate model-free RL.
+
+**The advantage.** The advantage function of a policy,
+
+$$A_\pi(s, a) \;=\; q_\pi(s, a) - v_\pi(s),$$
+
+compares an action against the policy's own average behavior in that state (so $\mathbb{E}_{a \sim \pi}[A_\pi(s,a)] = 0$). Positive advantage means "better than I usually do here." It is the natural improvement signal: greedy actions are exactly the positive-advantage ones, and in policy-gradient methods the same quantity appears as a baseline-subtracted return whose sampled estimate is the temporal-difference error.
+
+**Estimation.** The values are expectations, so all of statistics applies: Monte Carlo estimation averages observed returns from real trajectories; temporal-difference estimation — the branch's central learning idea — replaces the unavailable true continuation value with the current estimate, turning the expectation Bellman equation itself into the update rule. When the tables grow past enumeration, value functions are approximated within parameterized classes $\hat{v}_\theta, \hat{q}_\theta$ — the neuro-dynamic programming program, and the modern function-approximation branch; the price of approximation, and the instability of bootstrapping it off-policy, is catalogued by that branch's node on the deadly triad.
+
+## In context
+
+Within this group the value functions are the *passive* counterpart of the policies: a policy is evaluated by its $v_\pi$ and $q_\pi$, and improved by acting greedily with respect to them; the Bellman equations of the next sibling are the identities that make evaluation and improvement computable. Downstream, everything consumes them: value-based methods (Q-learning through DQN) learn $q$ and act greedily; actor-critic methods learn $v_\pi$ as the critic that evaluates and baselines policy updates; distributional RL argues the mean is not the whole story and learns the *return distribution* instead. The furthest generalization — general value functions, the Horde architecture — drops the "policy to be evaluated" convention and treats a value function simply as a *prediction about the future* (of any signal, under any policy), making value estimation a general-purpose knowledge representation for an agent. The declared edge to the rewards-returns node records the dependency: the value functions are nothing but conditional expectations of that node's discounted return — $\gamma$ and $G_t$ are the substrate on which all of the above is built.
+
+## Further reading
+
+This node's `_literature/` files two works that define value functions as a *learnable* object: Ernst, Geurts and Wehenkel's tree-based batch-mode RL paper (the origin of fitted value-function iteration — approximate the Bellman-optimal $q$ with a supervised learner, then repeat), and the Horde paper, which generalizes value functions into learned predictive knowledge. Bertsekas and Tsitsiklis's *Neuro-Dynamic Programming* monograph, which established value-function approximation as a discipline, lives in the RL-problem family's library; the estimation methods themselves (temporal-difference learning, Watkins's Q-learning), Sutton and Barto's textbook treatment, and the DQN line are filed in the reinforcement-learning branch library.

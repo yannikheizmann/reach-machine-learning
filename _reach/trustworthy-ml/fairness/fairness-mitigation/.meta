@@ -1,0 +1,48 @@
+---
+id: fairness-mitigation
+---
+# Mitigation Strategies
+
+## What it is
+
+Once a fairness criterion is chosen — and the impossibility results guarantee it *must* be chosen, not derived — the engineering question becomes: how do you make a model satisfy it? Fairness mitigation is the toolbox, organized by the point in the pipeline where the intervention happens: **pre-processing** repairs the data before training, **in-processing** changes the training objective to include the fairness demand, and **post-processing** adjusts the decisions of an already-trained model. Each family embodies a different theory of where bias lives (in the data, in the objective, in the decision rule), has different access requirements (features and labels; group labels at training time; group labels and outcomes only at audit time), and pays a different price — the constraint-versus-remedy mechanics this node makes explicit.
+
+## The idea
+
+The organizing trade-off across all three families: fairness constraints are *constraints*, and every constraint that binds costs accuracy — the only question is where the cost lands and who can see it. **Pre-processing** methods treat the data as the disease: relabel, reweight, or transform features so the training distribution no longer encodes the group gap (Kamiran and Calders' reweighing and massaging; Calmon and colleagues' optimized data transformation, which finds the least-distortion edit of the joint distribution that satisfies parity and keeps individual ranks). Their power: they need no access to the model at all, so they work upstream of any learner, including future ones; their weakness: they repair the *sample*, which fixes nothing if the harm is in the world (selection, measurement — the sources-of-bias sibling), and downstream retraining can resurrect what preprocessing buried. **In-processing** methods treat the objective as the disease: add a fairness penalty to the loss (Kamishima and colleagues' prejudice remover, penalizing the statistical dependence the model is *allowed* to learn between prediction and sensitive attribute), add a convex surrogate of the parity constraint (Zafar and colleagues' covariance constraints — penalize $|\mathrm{Cov}(A, f_\theta(x))|$ instead of the intractable conditional-probability statement), or reduce fair classification to a sequence of ordinary cost-sensitive problems whose duality gap certifies optimality (Agarwal and colleagues' reductions — the family that became the Fairlearn library). **Post-processing** treats the decision rule as the disease: given any trained score, pick per-group thresholds (the equalized-odds construction of Hardt and colleagues — the criterion sibling holds the mechanics) or randomize between them until the chosen criterion holds. Post-processing is the black-box's best friend — no retraining, no features needed — but it inherits a frozen model and cannot improve the frontier the model's ROC already fixes.
+
+The constraint-versus-remedy reading runs through all three: a constraint is a *hard* demand (satisfy parity, whatever it costs), a remedy is a *soft* one (trade off accuracy and fairness through a penalty weight). Hard constraints certify compliance — what law and audit want — but the impossibility sibling's theorem says two hard constraints can be jointly unsatisfiable, and the solver will then fail noisily or silently. Soft remedies always converge to *something*, but the "something" needs its fairness level re-audited. The reductions approach splits the difference: solve a sequence of unconstrained problems, check the duality gap, and return a randomized model whose fairness violation and suboptimality are both certified — Lagrangian optimization with a receipt. This is exactly the mechanism the reinforcement-learning family's **Constrained MDPs** node formalizes for safety constraints; the fairness setting is the supervised twin of the same mathematics.
+
+## Formally
+
+Let $D = \{(x_i, y_i)\}_{i=1}^n$ with sensitive attributes $a_i$, a model $f_\theta$, and a fairness criterion expressed as constraint functions $g_j(\theta) \leq 0$ (e.g. for equalized odds, $g_j$ measures the gap in $P(\hat{Y}=1 \mid Y=y, A=\cdot)$ between groups, for $y \in \{0,1\}$). The canonical program is
+$$
+\min_\theta \;\mathbb{E}\bigl[\ell\bigl(f_\theta(x), y\bigr)\bigr] \quad \text{subject to} \quad g_j(\theta) \leq 0, \; j = 1, \dots, k,
+$$
+and every in-processing method is a relaxation of it.
+
+**Pre-processing (Kamiran–Calders reweighing).** With $p_{y,a}$ the joint empirical frequencies of label and group, replace each instance weight $1$ by
+$$
+w_i \;=\; \frac{P(Y = y_i)\, P(A = a_i)}{P(Y = y_i, A = a_i)},
+$$
+so that the reweighted training distribution makes label and group statistically independent ($Y \perp A$ in the training measure) while preserving each label's and group's marginal mass. "Massaging" goes further and flips a minimal set of labels near the boundary to the same effect; Calmon and colleagues' optimization instead solves for the closest joint distribution (in total variation) subject to parity, individual-level rank preservation, and bounded per-record distortion — data repair as a projection.
+
+**In-processing (Zafar's covariance surrogate; Kamishima's prejudice remover; the Lagrangian reduction).** Conditional-probability constraints like equalized odds are nonconvex in $\theta$, so Zafar and colleagues constrain a convex proxy — the covariance between the sensitive attribute and the *signed decision boundary margin*:
+$$
+\bigl|\operatorname{Cov}\bigl(A, f_\theta(x)\bigr)\bigr| \leq c,
+$$
+added as a penalty or a filtered constraint, yielding a convex program for the separating-hyperplane family. Kamishima and colleagues regularize the *learned* association: $\mathcal{L}(\theta) + \lambda\, \mathrm{MI}\bigl(f_\theta(x);\, A\bigr)$ with $\mathrm{MI}$ the (decomposable, bounded) mutual-information between the discrete prediction and the sensitive attribute — prejudice removal as a prior against encoding what must not be used. Agarwal and colleagues' reduction solves the constrained program through its Lagrangian
+$$
+\mathcal{L}(\theta, \lambda) \;=\; \mathbb{E}[\ell] \;+\; \sum_{j} \lambda_j\, g_j(\theta), \qquad \lambda_j \geq 0,
+$$
+by alternating: best-response cost-sensitive learners against constraint weights $\lambda$, and exponentiated-gradient updates on $\lambda$; the returned mixture of models carries a certificate: expected fairness violation at most $\varepsilon$, accuracy within $\delta$ of the constrained optimum.
+
+**Post-processing.** The equalized-odds sibling holds the full ROC-intersection construction; at this node's level of abstraction: given per-group score distributions, per-group thresholds (or threshold mixtures) are chosen to meet the criterion — demographic parity by matching selection rates, equalized odds by matching the error pair — and the guarantee is exact for the audited criterion on the audited population, with no retraining.
+
+## In context
+
+The three families compete on axes the theory cannot rank: access (post-processing wins when the model is a vendor's black box), contestability (in-processing's certificate beats a post-hoc patch in an audit), the downstream-user problem (pre-processing repairs all future learners but freezes a repaired dataset that drifts), and lawfulness (per-group thresholds implement the criterion but may themselves be the disparate treatment anti-discrimination law forbids — the deployment sibling's tension). The toolbox is institutionalized in the practice: AI Fairness 360 (bellamy-2018-af360, filed here) packages all three families with a common metrics interface; Fairlearn grew directly out of the reductions line. What this node's machinery reuses: the constrained-optimization mechanics of the reinforcement-learning family's **Constrained MDPs** — the same Lagrangian/duality pattern with a different constraint set — and the practice family's **Dataset Construction** discipline, both declared `reuses` edges: pre-processing interventions are dataset-construction operations by another name, and the constraint-solver pattern is imported from the constrained-optimization tradition. What this node cannot deliver, per the impossibility sibling: two criteria at once; and per the sources sibling: any protection against harms that enter after the intervention point (feedback loops in deployment consume mitigation budgets while regenerating the bias).
+
+## Further reading
+
+The defining works live in `_literature/`: reweighing and discrimination-aware preprocessing (kamiran-2012-preprocessing), the prejudice-remover regularizer (kamishima-2012-prejudice), optimized pre-processing (calmon-2017-optimized), covariance constraints (zafar-2017-constraints), the reductions approach (agarwal-2019-reductions), and the reference toolkit (bellamy-2018-af360). Hardt and colleagues' post-processing construction is filed with the family-level library and derived in the equalized-odds sibling.

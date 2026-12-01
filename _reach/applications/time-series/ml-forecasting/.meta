@@ -1,0 +1,152 @@
+---
+id: ml-forecasting
+---
+# Feature-Based ML Forecasting
+
+## What it is
+
+The branch that turns forecasting into ordinary supervised learning:
+compute a vector of *features* from each series (lags, rolling
+statistics, calendar flags, decomposition-based descriptors),
+treat the future value as the label, and hand the resulting
+regression problem to a standard learner — in practice, almost
+always gradient-boosted trees. Two flavors live here: **local**
+models, where the learner is retrained per series, and — far more
+important since the M5 competition — **global** models, where one
+learner trains across thousands of series at once. The branch also
+owns the meta-learning line that measures series by their
+features and predicts *which forecasting method* to apply.
+
+## The idea
+
+The classical branch models the series directly; the deep branch
+learns its own representation of the series. This branch takes the
+third road: extract a fixed, human-designed feature vector that
+*summarizes* each series and window — recent lags, the mean and
+variance of the last $k$ observations, calendar position, the
+strength of trend and seasonality as measured by a decomposition —
+and let a generic tabular learner do the rest. The insight is
+that most of what matters for tomorrow is expressible in maybe a
+few dozen numbers, and tabular learners are the best-tested
+machinery in machine learning for exactly that regime.
+
+The strategy question — how to predict a whole horizon — must be
+answered here because it is the branch's defining design decision.
+The **recursive** strategy trains a one-step model and feeds its
+own predictions back in; over long horizons its errors compound
+and, worse, the model is always evaluated on real data but used on
+its own guesses. The **direct** strategy trains a separate model
+(or a separate output) for each horizon $h$: inputs are features
+of the window, the label is $y_{t+h}$, and at inference each model
+predicts its own step — no compounding, at the cost of one model
+per step (or one multi-output model). The multi-step literature
+(Ben Taieb's NN5 review, filed below) established the practical
+rule that still holds: for long horizons, direct beats recursive;
+for short ones, the difference is noise.
+
+This branch's embarrassment is also its origin story: in
+Makridakis's 2018 head-to-head, popular ML methods lost to simple
+statistical models on 1,045 M3 series at every horizon — because
+they were trained *per series* on a few hundred points. The M5
+competition reversed the verdict by reversing the setting: one
+gradient-boosted model, trained *across* 42,840 store-item series
+with calendar, price, and promotion covariates, won outright. The
+lesson is not that ML beats statistics; it is that cross-learning
+plus good features plus the right horizon strategy beats almost
+everything, and per-series ML beats almost nothing.
+
+## Formally
+
+A notation departure, standard in this subfield: the data is an
+ordered series $y_1, \dots, y_T$ (in practice a panel of many such
+series) rather than the encyclopedia's exchangeable table, and the
+supervised mapping below is what *reconstructs* that table.
+
+**From series to table.** For each target time $t$ and lookback
+$k$, build the feature vector
+
+$$
+x_t = \big(\underbrace{y_{t-1}, \dots, y_{t-k}}_{\text{lags}},\;
+\underbrace{\tfrac{1}{j}\textstyle\sum_{i=1}^{j} y_{t-i},\;
+\mathrm{sd}(y_{t-j..t-1})}_{\text{rolling statistics, several } j},\;
+\underbrace{\cos \tfrac{2\pi d_t}{7}, \dots}_{\text{calendar}},\;
+\underbrace{F(y_{1..t})}_{\text{series features}}\big),
+$$
+
+where $d_t$ is the day-of-period and $F$ holds series-level
+summaries: lag-1 and seasonal autocorrelations, the variance of
+the STL decomposition's trend and seasonal components relative to
+the remainder (trend and seasonal *strength*), spectral peaks,
+linearity, and the like. The recursive strategy fits
+$f_\theta(x_t) \approx y_t$ once and rolls out; the direct
+strategy fits $H$ models $f^{(h)}_\theta(x_t) \approx y_{t+h}$,
+one per horizon step $h \le H$ (or one multi-output learner), and
+predicts the horizon as
+$\big(f^{(1)}_\theta(x_t), \dots, f^{(H)}_\theta(x_t)\big)$.
+
+**Global training.** Given a panel $\{y^{(s)}\}_{s=1}^{S}$, the
+global model pools all series' $(x_t, y_{t+h})$ pairs into one
+training set — with series-identity and covariate features
+carried in $x_t$ — and minimizes
+
+$$
+\mathcal{L}(\theta) = \sum_{s=1}^{S} \sum_{t}
+\ell\!\big(f^{(h)}_\theta(x^{(s)}_t),\; y^{(s)}_{t+h}\big),
+$$
+
+one objective across the whole panel. This pooling is the entire
+empirical difference between the branch's M3-era failures and its
+M5-era wins: with $S$ in the tens of thousands, even a modest
+per-series error reduction accumulates, and series-specific
+effects (this item is promotional, that store is seasonal)
+become learnable features instead of separate models.
+
+**Learner.** The learner is the gradient-boosting family's
+regression mode almost by default: tabular features, mixed types
+(categorical item IDs, continuous statistics), interactions
+(calendar × price), and tolerance of the feature vector's
+arbitrary scaling all point there — the declared edge records the
+debt. The objective $\ell$ is squared or absolute error; the
+probabilistic branch's quantile variants swap in the pinball loss
+to get distributional outputs from the same tree ensembles.
+
+**Meta-learning: FFORMA.** The features $F$ serve a second life:
+predicting *which base forecaster to use*. FFORMA computes a
+feature vector per series, fits a gradient-boosted learner that
+predicts the cross-validated weights
+
+$$
+w^{(s)} = \arg\min_{w \ge 0} \sum_{s} \big\|
+o^{(s)} - \textstyle\sum_{m} w_m(F(y^{(s)}))\, o^{(s)}_m
+\big\|^2,
+$$
+
+over base methods $m$ with per-series errors $o^{(s)}_m$, and
+combines the base forecasters with the learned weights $w$ —
+feature-based *model averaging*, which finished at the top of the
+M4 combination standings and generalizes the classical "comb"
+(findings that simple averages of methods beat most single
+methods) by making the weights data-dependent.
+
+## In context
+
+This branch is the bridge between the classical and deep
+siblings: it uses the classical branch's decomposition tools to
+build features, the evaluation node's rolling-origin protocols to
+validate, and it out-competes both siblings in exactly one regime
+— thousands of series with tabular covariates and short horizons
+— while the deep branch takes over when unstructured
+dependencies outweigh feature engineering. Its Machiavellian
+moment remains M5: every top entry was a gradient-boosted global
+learner, and fewer than half of all teams beat the naive
+baseline — a fact that keeps both this branch and the evaluation
+node honest. The NN5 multi-step review and the strategies it
+systematized are shared vocabulary with the deep branch, whose
+direct-versus-recursive design decision is the same one made
+here; the meta-learning line (FFORMA below) connects back to the
+M-competition tradition of combinations that the evaluation entry
+describes.
+
+## Further reading
+
+The defining works live in `_literature/`.

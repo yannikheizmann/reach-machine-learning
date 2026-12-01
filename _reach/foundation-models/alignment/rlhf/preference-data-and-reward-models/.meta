@@ -1,0 +1,44 @@
+---
+id: preference-data-and-reward-models
+---
+# Preference Data and Reward Models
+
+## What it is
+
+The reward model is the judge at the heart of RLHF: a neural network — almost always the same base model as the policy, with a scalar head — that scores a (prompt, response) pair, trained on human preference data until its scores reproduce human choices. This node is about the *data* that makes this possible and the *artifact* it produces: how preference data is collected and labeled, how exactly the model is fitted to it, what systematic biases both inherit, and how reward models themselves are evaluated and compared. It is the layer between "humans have opinions" and "an optimizer has a number to maximize."
+
+## The idea
+
+**Collecting the data.** Preference data is comparative by construction. The standard protocol: for a prompt $x$, generate several candidate responses (from the current policy, from stronger models, from the SFT model), show a pair to a labeler, ask which is better (often with a tie option), and record $(x, y^{w}, y^{l})$ — winner and loser. What looks like a simple dataset is actually a stack of choices that quietly determine the reward: the *prompt distribution* (who wrote the prompts, and to sample which user population), the *candidate pool* (the reward model only learns to discriminate among the styles it was shown), and above all the *labeling guidelines* — the document that tells annotators what "better" means (helpful? honest? harmless? formatted how?). InstructGPT's insight was that the guideline *is* the specification: alignment goals are written as annotation instructions and reach the model only through the judgments they induce.
+
+**The biases.** Human judgment is not an oracle, and the fitted model inherits its shape faithfully: length bias (longer answers preferred, all else equal — annotators read attentively, and detail reads like effort), self-enhancement and sycophancy (agreement and flattery score high), authority bias (confident tone beats hedged correctness), recency and position effects in the annotation interface, and — irreducibly — genuine disagreement: annotator agreement rates run roughly 60–75%, so a substantial fraction of preference labels are noise *or* honest interpersonal variance that a single fit will average away. The minority-preference-flattening consequence is formalized in the MaxMin-RLHF impossibility result (filed in the parent node's library).
+
+**The artifact and its care.** A trained reward model is a reusable scoring function — and that is dangerous, because anything that optimizes against it will find its errors. Three lines of work make the artifact more trustworthy: *evaluation* (RewardBench: a public benchmark suite where reward models are scored on explicitly chosen-vs-rejected pairs across chat, reasoning, safety — revealing large spread and, notably, that some preference-optimization checkpoints function as reward models with inverted quality on some categories); *comparison theory* (when are two reward models equivalent? — the EPIC distance of Gleave and colleagues: reward functions must be compared up to the potential-shaping and monotone transformations that leave optimal policies unchanged, or naive distance metrics mislead); and *synthetic augmentation* (UltraFeedback: using a strong model to rate and filter preference pairs at scale — the data flywheel that trades annotation cost for the same biases, now automated — a direct bridge to the RLAIF idea and the synthetic-data family's concerns).
+
+## Formally
+
+**Notation:** prompt $x$, responses $y^{w}$ (winner) and $y^{l}$ (loser), reward model $r_\phi(x, y)$ with parameters $\phi$ (a stated departure from the blanket $\theta$, following the RLHF literature so that policy and reward parameters stay distinguishable), and $\sigma(z) = 1/(1+e^{-z})$.
+
+**The preference model.** Human choice is modeled by the Bradley–Terry assumption (Bradley and Terry, 1952; no dedicated node exists — the statistical machinery is pairwise logistic regression, as recorded by the `reuses` edge): a latent score $r$ per option, with
+
+$$
+P(y^{w} \succ y^{l} \mid x) \;=\; \sigma\!\big(r_\phi(x, y^{w}) - r_\phi(x, y^{l})\big).
+$$
+
+**The fit.** Given $\mathcal{D}_p = \{(x_i, y_i^{w}, y_i^{l})\}_{i=1}^{n_p}$, maximum likelihood under the preference model is the pairwise logistic loss:
+
+$$
+\mathcal{L}(\phi) \;=\; -\,\frac{1}{n_p} \sum_{i=1}^{n_p} \log \sigma\!\big(r_\phi(x_i, y_i^{w}) - r_\phi(x_i, y_i^{l})\big).
+$$
+
+Two structural facts, both load-bearing later. **(1) Only differences are identified:** the likelihood is invariant to per-prompt shifts $r_\phi(x, y) \mapsto r_\phi(x, y) + c(x)$ — the *scale* of reward is a convention (hence the reward normalization/whitening folklore in the PPO stage). **(2) The margin, not the score, is the signal:** a pair with a large score gap that humans judged 50/50 is a misfit exactly like a reversed pair; the loss cares about reproducing choice *probabilities*, which is why noisy near-tie pairs dominate gradient direction in practice, and why tie/both-bad labels and margin-weighting enter annotation protocols.
+
+**Architecture and practice.** The reward model is typically the base LM with the language head replaced by a linear scalar projection on the last token: $r_\phi(x, y) = w^\top h_\phi(x, y)_{\text{last}}$ for hidden state $h$. Ensembles (several $r_\phi$ trained on different seeds) are used both to estimate uncertainty (down-weight confident optimization where judges disagree — see the overoptimization sibling) and as a robustness signal; RewardBench-style evaluation scores a candidate $r_\phi$ by accuracy on curated preference pairs, which is cheap but measures *agreement with the benchmark's labels*, not truth — the same proxy caveat, one level up.
+
+## In context
+
+This node is the data-and-judge half of the RLHF parent; its sibling (reward overoptimization) covers what happens when the optimizer meets this artifact, and together they are the two things one must know about stage two. The `reuses` edges record that the entire statistical core comes from the reinforcement-learning family's preference-learning node (with the Bradley–Terry fit being logistic regression in disguise), and that this machinery flows onward: reward models double as automatic evaluators (the `informs` edge to llm-evaluation — LLM-as-judge is a reward model with a verbal interface, and RewardBench-class evaluation of judges descends from reward-model evaluation). UltraFeedback-style synthetic labeling previews the constitutional-AI sibling's full program (replace the human judge entirely), and the annotation-guideline-as-specification observation is the seed of that node's "constitution" idea.
+
+## Further reading
+
+The defining works live in `_literature/`: RewardBench (Lambert and colleagues), the EPIC reward-metric distance (Gleave and colleagues), and UltraFeedback (Cui and colleagues). The Bradley–Terry source, the InstructGPT/HHH pipeline papers, and the overoptimization scaling study are filed elsewhere in the project, as cited in prose above.

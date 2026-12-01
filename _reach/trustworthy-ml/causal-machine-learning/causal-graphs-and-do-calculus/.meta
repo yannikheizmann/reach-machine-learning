@@ -1,0 +1,51 @@
+---
+id: causal-graphs-and-do-calculus
+---
+# Causal Graphs and do-Calculus
+
+## What it is
+
+Potential outcomes reason about the worlds that did not happen; causal graphs draw the machinery that decides which of those worlds the data can stand in for. A **directed acyclic graph (DAG)** over the variables of a domain encodes, in each arrow, a *mechanism* — an autonomous assignment of one variable's value from its parents — and in the graph's independence structure a set of testable claims. This node is the language of such graphs and its calculus of intervention: the $\mathit{do}$-operator that formalizes "force $X$ to value $x$," the graph-surgery account of what that operator does, the **backdoor adjustment formula** that turns interventional quantities into estimable ones, and the do-calculus that decides — completely — which causal questions any given graph can answer from any given data.
+
+## The idea
+
+A causal DAG $g$ over variables $X_1, \dots, X_d$ (notation departs from the encyclopedia table: $g$ here is a causal graph, its vertices the domain's variables, its edge set the direct-cause relation) represents a factorization
+$$P(x_1, \dots, x_d) = \prod_j P(x_j \mid \mathrm{pa}(x_j)),$$
+where $\mathrm{pa}(x_j)$ are $x_j$'s graphical parents. Two graphs are **Markov equivalent** — encode the same conditional independencies — whenever they share the same skeleton and v-structures, which is why observational data alone cannot in general orient arrows: correlation sees the equivalence class, mechanism sees the graph.
+
+The center of the language is the distinction between **seeing** and **doing**:
+
+- **Observation**, $P(Y \mid X)$ — the ordinary conditional: the distribution of $Y$ among units *found* to have $X$.
+- **Intervention**, $P(Y \mid \mathit{do}(X))$ — the distribution of $Y$ after $X$ is *set*, overriding every other cause of $X$.
+
+The two coincide only when nothing else both influences $X$ and influences $Y$ — no **confounding**. When a common cause $Z$ (disease severity → both taking the drug and recovering) exists, $P(Y \mid X)$ reflects the back-alley association carried by $Z$, while $P(Y \mid \mathit{do}(X))$ is what a randomized experiment on the same population would show. Pearl's account of $\mathit{do}$ is **graph surgery**: intervening on $X$ deletes the arrows *into* $X$, leaving $X$'s outgoing mechanisms — how $X$ affects its children — intact. That is the formal content of "mechanism autonomy": the drug's effect on recovery is the same mechanism whether the drug was swallowed by choice or forced by a trial.
+
+The practical engine is the **backdoor criterion**: a set $Z$ of covariates blocks every path from $X$ to $Y$ that starts with an arrow *into* $X$ (a **backdoor path** — the confounding corridors), while containing no descendant of $X$. Given such a $Z$, the intervention distribution is identified from observational data by the **adjustment formula**, and do-calculus — three rewrite rules for expressions involving $\mathit{do}(\cdot)$ — gives the complete general theory: Shpitser and Pearl proved that whenever any graphical criterion identifies an effect, the calculus derives it, and whenever the calculus cannot, no method can without further assumptions.
+
+## Formally
+
+Let $P$ be the distribution compatible with causal DAG $g$ over variables $V$, $X$ a treatment, $Y$ an outcome.
+
+**Truncated factorization.** The $\mathit{do}$-distribution is defined by surgery: delete $P(x \mid \mathrm{pa}(x))$ from the factorization and substitute the point mass $X = x'$:
+$$P\big(Y = y \mid \mathit{do}(X = x')\big) = \sum_{v \setminus \{X, Y\}} \prod_{j \,:\, v_j \neq X} P(v_j \mid \mathrm{pa}(v_j))\Big|_{X = x'}$$
+— in words: set $X$, let every other mechanism run.
+
+**Backdoor adjustment.** If the covariate set $Z$ satisfies the backdoor criterion relative to $(X, Y)$ — no $z \in Z$ is a descendant of $X$, and $Z$ blocks every path between $X$ and $Y$ containing an arrow into $X$ — then
+$$P\big(Y = y \mid \mathit{do}(X = x)\big) \;=\; \sum_z P\big(Y = y \mid X = x, Z = z\big)\, P\big(Z = z\big).$$
+This is the formula everything in the estimation nodes operationalizes: average the stratum-wise outcome among the treated with the stratum weights of the *whole population* — reweighting who gets treated, not what treatment does. The front-door criterion (a mediator $M$ fully carrying the effect when a backdoor set is unmeasurable) identifies effects through $P(Y \mid M, X)\,P(M \mid X)\,P(X)$ in the same spirit, and is the canonical demonstration that identification does not require measuring the confounders themselves.
+
+**The three rules of do-calculus.** For disjoint variable sets $X, Y, Z, W$, with $g_{\overline{X}}$ the graph of $X$'s arrows deleted, $g_{\underline{X}}$ the graph of $X$'s outgoing arrows deleted, and $g_{\overline{X}, \underline{Z}}$ both:
+
+1. **Insertion/deletion of observations:** $P(y \mid \mathit{do}(x), z, w) = P(y \mid \mathit{do}(x), w)$ whenever $Y \perp Z \mid X, W$ holds in $g_{\overline{X}}$.
+2. **Exchange of action and observation:** $P(y \mid \mathit{do}(x), \mathit{do}(z), w) = P(y \mid \mathit{do}(x), z, w)$ whenever $Y \perp Z \mid X, W$ holds in $g_{\overline{X}, \underline{Z}}$.
+3. **Insertion/deletion of actions:** $P(y \mid \mathit{do}(x), \mathit{do}(z), w) = P(y \mid \mathit{do}(x), w)$ whenever $Y \perp Z \mid X, W$ holds in $g_{\overline{X}, \overline{Z(W)}}$, where $Z(W)$ is the set of $Z$-nodes not ancestors of $W$ in $g_{\overline{X}}$.
+
+Tian and Pearl (2002) and Shpitser and Pearl (2006) turned repeated application of these rules into an algorithm whose completeness is the branch's identification-theoretic capstone: **every** identifiable interventional distribution is derivable, and failure to derive is a proof that only untestable assumptions (or new data) can help.
+
+## In context
+
+This node supplies the **Causal Machine Learning** branch its formal language; the sibling **Potential Outcomes** node is its translational double — the backdoor formula and the ignorability-based adjustment formula are the same mathematics read from opposite ends, and the branch's estimation children all estimate the graph-derived quantity $P(Y \mid \mathit{do}(X))$. Its declared edge records that it **reuses** the **probabilistic graphical models** branch: DAGs, d-separation, and factorization are that branch's machinery, upgraded from "encoding of independencies" to "encoding of mechanisms"; the discovery and structure-learning works of that branch (Spirtes, Glymour and Scheines' *Causation, Prediction, and Search*, Chickering's optimal identification — both filed with the learning-graphical-models node in the probabilistic-ML family) are here read causally and extended by the **Causal Discovery** sibling that infers the arrows from data. The counterfactual rung above — $P(Y_{X=x'} = y \mid X = x, Y = y')$, the probability the *other* world would have shown — lives in Pearl's *Causality* (filed at the trustworthy-ML family level) and in the consistency-ladder of the potential-outcomes framework: same surgery, plus abduction on the specific unit's residuals. The lattice of rungs is closed here: association is conditioning, intervention is surgery, counterfactuals are surgery plus evidence about the unit — each strictly more expressive than the last, exactly as the branch's opening ladder promises.
+
+## Further reading
+
+The defining works live in `_literature/`: Pearl's 1995 Biometrika paper that introduced the backdoor criterion and do-calculus (pearl-1995-backdoor); Tian and Pearl's general identification condition (tian-2002-general); Shpitser and Pearl's completeness result (shpitser-2006-identification); and Morgan and Winship's social-science-oriented synthesis (morgan-2015-counterfactuals). The book that contains the whole theory — Pearl's *Causality* — is filed at the family level (pearl-2009-causality).

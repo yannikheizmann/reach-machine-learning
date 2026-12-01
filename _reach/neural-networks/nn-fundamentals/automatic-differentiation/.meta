@@ -1,0 +1,68 @@
+---
+id: automatic-differentiation
+---
+# Automatic Differentiation
+
+## What it is
+
+Automatic differentiation (AD) is the software machinery that computes exact derivatives of programs. Give it the code that evaluates a function — a neural network's forward pass, a physics simulation, a log-posterior density — and it produces, automatically, code that evaluates that function's derivatives, to machine precision, at whatever points you like. It is not symbolic differentiation (which manipulates formulas and blows up in size) and not numerical differentiation (finite differences, which approximate and cost one extra evaluation per parameter). AD executes the chain rule at runtime, on the program's actual computational graph, breaking every computation into elementary operations whose derivatives are known exactly and composing them mechanically. Every modern learning framework — PyTorch, JAX, TensorFlow — is at heart a reverse-mode automatic differentiation engine wrapped in a library of differentiable operations, and the availability of gradients-for-almost-free is the reason "differentiable programming" became a paradigm: any computation you can write, you can optimize by gradient descent.
+
+## The idea
+
+Any program, however complicated, is a composition of tiny steps the computer already knows how to differentiate: add, multiply, a sine, a matrix product. Record what the program actually computed — the *trace*, or tape — and you have a graph whose nodes are intermediate values and whose edges carry the local derivatives. The chain rule then reduces to bookkeeping: to differentiate the whole composition, walk the graph and multiply the local derivatives along the paths. The one design decision that matters is *which way to walk*.
+
+Walking forward with the computation (**forward mode**) pushes a small perturbation of the inputs through every operation, alongside the values themselves: carry pairs $(v, \dot v)$, each step computing the new value and, in the same arithmetic, the new sensitivity $\dot v$ along a fixed input direction. One pass computes one *directional derivative* — the derivative of every output along one chosen direction of the input space. Walking backward (**reverse mode**) instead starts from the end — "the output should have been bigger" — and asks each operation, in reverse, how that blame distributes over its own inputs. One pass computes the derivative of *one output* with respect to *every input at once*.
+
+These two passes are duals — the same local derivative information, multiplied on opposite sides of the Jacobian — and the choice between them is pure arithmetic: a function with few inputs and many outputs wants forward mode (sensitivity analysis: one parameter, everything it affects); a function with many inputs and *one scalar output* wants reverse mode (one pass, the whole gradient). A neural network's loss is exactly the second case: millions of parameters on one scalar number. That is why every ML framework is reverse-mode-first — and why backpropagation, the layered special case, was the right algorithm all along.
+
+## Formally
+
+**Programs as compositions.** Let the computation of interest be $w = F(\theta)$, written as a sequence of elementary operations $F = f_k \circ \cdots \circ f_2 \circ f_1$ acting on intermediates $v_0 = \theta$, $v_i = f_i(v_{i-1})$, $v_k = w$. Each elementary $f_i$ has a known local Jacobian $J_{f_i}$. The chain rule makes the total derivative a product of local Jacobians:
+
+$$J_F(\theta) \;=\; J_{f_k}(v_{k-1}) \cdots J_{f_2}(v_1)\, J_{f_1}(\theta).$$
+
+AD's content is the *order of evaluation* of this product, never expanding it as a formula — only ever multiplying local pieces at runtime.
+
+**Forward mode: the Jacobian–vector product (jvp).** Carry a *tangent* $\dot v \in \mathbb{R}^{|\theta|}$ (or a bundle of tangents) alongside every intermediate, initialized with the chosen input direction $t$ (i.e. $\dot v_0 = t$):
+
+$$v_i = f_i(v_{i-1}), \qquad \dot v_i \;=\; J_{f_i}(v_{i-1})\, \dot v_{i-1}.$$
+
+One pass evaluates both recursions at a cost of a small constant times the primal pass, and returns
+
+$$\operatorname{jvp}_t(F, \theta) \;=\; J_F(\theta)\, t \;\in\; \mathbb{R}^{|w|},$$
+
+the directional derivative of every output along $t$. To obtain the full Jacobian of $F: \mathbb{R}^n \to \mathbb{R}^m$, run $n$ passes with $t = e_1, \dots, e_n$; a full pass per column.
+
+**Reverse mode: the vector–Jacobian product (vjp).** Instead propagate an *adjoint* (cotangent) $\bar v$ — the gradient of a scalar output with respect to the intermediate $v$ — backward through the recorded trace, starting from the output with the seed $\bar w \in \mathbb{R}^{|w|}$ (for a scalar loss, $\bar w = 1$):
+
+$$\bar v_{i-1} \;=\; J_{f_i}(v_{i-1})^\top \bar v_i.$$
+
+One backward pass returns
+
+$$\operatorname{vjp}_{\bar w}(F, \theta) \;=\; J_F(\theta)^\top \bar w \;\in\; \mathbb{R}^{|\theta|},$$
+
+and for a scalar-valued $\mathcal{L}: \mathbb{R}^p \to \mathbb{R}$ with seed $\bar{\mathcal{L}} = 1$, this single pass is the full gradient: $\nabla_\theta \mathcal{L} = J^\top \cdot 1$, all $p$ components, at a cost of a small constant times the primal evaluation.
+
+**The duality.** The two modes are transposes of one another in the exact sense of the identity
+
+$$\langle J_F(\theta)\, t, \; \bar w \rangle \;=\; \langle t, \; J_F(\theta)^\top \bar w \rangle,$$
+
+valid for every tangent $t$ and cotangent $\bar w$: pushing a perturbation forward and reading it off at the output agrees with pulling a blame vector backward and reading it off at the input. They consume the *same* local derivatives $J_{f_i}$, multiply them on opposite sides, and traverse the trace in opposite directions. The transpose duality is also why the two modes compose: frameworks offer `jvp` and `vjp` as orthogonal primitives, and higher-order derivatives are built by nesting them (forward-over-reverse gives Hessian–vector products at the cost of two passes).
+
+**The cost arithmetic that decides the mode.** For $F: \mathbb{R}^n \to \mathbb{R}^m$, the full Jacobian costs $n$ forward passes or $m$ reverse passes (each at $O(1)$ primal-pass cost):
+
+$$\text{full } J_F: \quad n \times \operatorname{jvp} \quad \text{versus} \quad m \times \operatorname{vjp}.$$
+
+Deep learning sits at $n = p \sim 10^6$–$10^{12}$ parameters, $m = 1$ (a scalar loss): reverse mode wins by a factor of $p$. Gradient-based optimization of any big-parameter, scalar-objective model — the defining shape of the field — is therefore computationally feasible *only* in reverse mode. The reverse-mode price is memory: the backward pass needs the primal intermediates $v_i$ (backpropagation needs the stored activations $a^\ell$ for exactly this reason), so the tape, of size $O(\text{trace length})$, must be recorded. Rematerialization (checkpointing) trades this memory back against recompute time, storing a coarse skeleton forward and recomputing segments on demand — Griewank's *revolve* scheme made the tradeoff provably near-optimal, with memory growing only logarithmically in trace length at a bounded recompute factor.
+
+**Implementation.** The primal trace with adjoint bookkeeping is classically a *Wengert list* of assignment statements — the original 1964 formulation. Modern frameworks attach, to every primitive operation, both its primal rule and its vjp rule (for multiplication $z = xy$: given $\bar z$, hand back $\bar x = \bar z \cdot y$ and $\bar y = \bar z \cdot x$); composing primitives composes gradients. Two architectures exist: define-and-run (the program is first traced into a static graph, then differentiated — TensorFlow's original design) and define-by-run (the tape is recorded as the program executes, gradients follow control flow naturally — PyTorch's eager design, and the composable-transformations design of JAX, which exposes `vjp`, `jvp`, and higher-order nesting as first-class functions over any code). Backpropagation is the special case where the program is a layered network: the adjoint recurrence $\bar v_{i-1} = J^\top \bar v_i$ over the layer graph *is* the $\delta^\ell$ recurrence of the sibling node — reverse-mode AD applied to $z = W a + b$ and $\phi$ reproduces, line by line, $\nabla_{W^\ell} \mathcal{L} = \delta^\ell (a^{\ell-1})^\top$.
+
+**What AD does not do.** It computes derivatives; it does not decide what to do with them (that is the optimizer's job), it does not make the loss convex (it is not), and it does not protect the backward signal from degenerate forward factors — saturating activations and exploding weights still poison the products, the training family's gradient-pathologies branch. It merely guarantees: *the gradients your optimizer consumes are exact derivatives of the loss your code computes, at a cost proportional to evaluating that loss.*
+
+## In context
+
+Automatic differentiation is the general theory of which backpropagation is the founding special case — same-family, with the historical arrow pointing the unexpected way: the neural network algorithm (1980s) predates the general theory's systematization (Griewank and others in the late 1980s–2000s). The calculus-essentials entry supplies its mathematical backbone (Jacobian composition, the chain rule) and relates itself here. Its consumers run through the whole encyclopedia: every gradient-based optimizer and the training loop presuppose it; Hamiltonian Monte Carlo and its NUTS refinement require exact gradients of the log-posterior, which is why probabilistic-programming systems are built on AD engines — those nodes declare their dependence; differentiable simulation and physics-informed methods are AD applied outside learning altogether. This node's library holds the founding survey's ancestors (Wengert's lists, Griewank's revolve and monograph) and the two framework papers that put reverse mode in every practitioner's hands.
+
+## Further reading
+
+One line: Baydin et al.'s survey (2018) is filed in the training family; Wengert (1964), Griewank's revolve and monograph, and the PyTorch and TensorFlow system papers live in `_literature/`.

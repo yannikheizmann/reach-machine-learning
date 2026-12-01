@@ -1,0 +1,77 @@
+---
+id: state-space-models-and-kalman
+---
+# State-Space Models and Kalman Filtering
+
+## What it is
+
+A state-space model (SSM) describes a system whose true internal state — position and velocity of an aircraft, water level in a tank, the "state of the economy" — drifts through time according to simple dynamics, while we only ever see noisy measurements of it. The state is latent; the measurements are what reach us. The Kalman filter is the famous algorithm for this model in its cleanest case, where both the dynamics and the measurements are *linear* and all noise is *Gaussian*: it maintains, at every time step, a Gaussian belief over the state — a mean and a covariance — and updates that belief optimally each time a new measurement arrives, in two moves called predict and update. The Rauch–Tung–Striebel smoother then refines those estimates retrospectively using the whole sequence. Born for spacecraft tracking in 1960, the Kalman filter runs today everywhere signals and dynamics meet — navigation, control, robotics, time-series forecasting, economics — and the linear-Gaussian SSM is the continuous-state sibling of the hidden Markov model.
+
+## The idea
+
+Think of trying to track a ship in fog. You hold a *belief* about where it is — some best guess with uncertainty around it. Physics tells you where it probably drifted since your last look: that's a prediction, and uncertainty grows as time passes without news. Then a sonar ping arrives: it is noisy, but it is evidence, and you fold it into your belief — pulling your guess toward the measurement by exactly as much as the measurement deserves relative to your prediction. Then you predict again, hear another ping, update again, forever.
+
+Two things make this loop principled rather than ad hoc. First, the model is explicit: a state equation (how the state evolves) and an observation equation (how measurements arise from the state), each linear, each corrupted by Gaussian noise. Second, in a linear-Gaussian world every belief stays Gaussian — so the entire infinite-dimensional object "probability distribution over the state" is carried by just two matrices, a mean and a covariance, and Bayes' rule for combining prediction and measurement becomes a handful of matrix formulas. The *Kalman gain* is the natural constant that emerges: big when you trust the measurement more than the prediction, small when the reverse. The filter is, provably, the exact posterior; nothing is approximated. After the fact, the smoother replays the sequence backwards to fold future evidence into past beliefs — the two-pass structure the forward–backward algorithm has on discrete chains.
+
+## Formally
+
+The linear-Gaussian state-space model, with latent state $z_t \in \mathbb{R}^m$ and observation $x_t \in \mathbb{R}^d$:
+
+$$
+z_t = A z_{t-1} + w_t, \qquad w_t \sim \mathcal{N}(0, Q),
+\qquad
+x_t = C z_t + v_t, \qquad v_t \sim \mathcal{N}(0, R),
+$$
+
+with initial state $z_0 \sim \mathcal{N}(\mu_0, P_0)$, transition matrix $A$, observation matrix $C$, process noise covariance $Q \succeq 0$ and measurement noise covariance $R \succ 0$. Every conditional distribution of this model is Gaussian with closed-form parameters — the one latent-chain family where *exact* inference is cheap. The three standard inference questions: filtering $p(z_t \mid x_{1:t})$, prediction $p(z_{t+1} \mid x_{1:t})$, and smoothing $p(z_t \mid x_{1:T})$.
+
+**Filtering: the predict–update recursions.** Let $\hat z_{t|t-1} = \mathbb{E}[z_t \mid x_{1:t-1}]$ with covariance $P_{t|t-1}$, and $\hat z_{t|t} = \mathbb{E}[z_t \mid x_{1:t}]$ with covariance $P_{t|t}$.
+
+*Predict* — evolve the belief through the dynamics (uncertainty grows by $Q$):
+
+$$
+\hat z_{t|t-1} = A\, \hat z_{t-1|t-1}, \qquad
+P_{t|t-1} = A\, P_{t-1|t-1}\, A^\top + Q.
+$$
+
+*Update* — fold in the measurement $x_t$. The innovation (prediction error) $e_t = x_t - C \hat z_{t|t-1}$ has covariance (innovation covariance) $S_t = C P_{t|t-1} C^\top + R$, and the **Kalman gain** is
+
+$$
+K_t \;=\; P_{t|t-1}\, C^\top S_t^{-1},
+$$
+
+which updates the belief by exactly the fraction of the innovation the state genuinely explains:
+
+$$
+\hat z_{t|t} = \hat z_{t|t-1} + K_t\, e_t, \qquad
+P_{t|t} = (I - K_t C)\, P_{t|t-1}.
+$$
+
+The gain is the optimal mixing weight: when measurements are very noisy ($R$ large), $K_t$ is small and the belief barely moves; when the prediction is very uncertain ($P_{t|t-1}$ large), $K_t$ approaches the trust-everything regime. Running predict–update over a sequence costs $O(m^3)$ per step (the matrix inversions) — real time, and the recursion is *the* discrete-time solution of the linear-quadratic-Gaussian estimation problem Kalman posed; his paper is the 1960 origin of the whole apparatus.
+
+**Smoothing: the Rauch–Tung–Striebel recursions.** Filtering uses only the past; smoothing uses the entire sequence. The RTS smoother runs the filter forward once, then sweeps backwards, telling each past belief what the future knows. With the smoother gain
+
+$$
+J_t \;=\; P_{t|t}\, A^\top \big(P_{t+1|t}\big)^{-1},
+$$
+
+the backward recursions are
+
+$$
+\hat z_{t|T} = \hat z_{t|t} + J_t \big( \hat z_{t+1|T} - \hat z_{t+1|t} \big), \qquad
+P_{t|T} = P_{t|t} + J_t \big( P_{t+1|T} - P_{t+1|t} \big) J_t^\top,
+$$
+
+initialized at $\hat z_{T|T}, P_{T|T}$. The correction term is the surprise in the future: if the future ended up where the filter predicted ($\hat z_{t+1|T} = \hat z_{t+1|t}$), the past belief is left alone. This is precisely the backward pass of forward–backward with Gaussian factors — sum-product message passing on the chain — and it is exact.
+
+**Learning.** Parameters $\theta = (A, C, Q, R)$ are estimated by maximum likelihood, whose likelihood needs the smoothing posterior — so the EM algorithm applies: Shumway and Stoffer (1982) ran the E-step with the Kalman filter and RTS smoother (expected sufficient statistics: state means, covariances, and cross-covariances from $\hat z_{t|T}$, $P_{t|T}$) and a closed-form M-step re-estimating $(A, C, Q, R)$ — the SSM instance of the branch's one fitting scheme, and the standard way to identify linear dynamics from noisy series (including series with missing observations, the paper's own motivation).
+
+**Beyond linear-Gaussian.** Exactly one corner is exact; the rest of the field is exit strategies from it. The extended Kalman filter (EKF) linearizes nonlinear dynamics and measurements at the current mean and reuses the Kalman formulas on the linearization; the unscented Kalman filter (UKF) of Julier and Uhlmann propagates a small deterministic cloud of "sigma points" through the true nonlinearity and refits a Gaussian — typically more accurate at the same cost. When Gaussianity fails entirely — multimodal beliefs, discrete/continuous mixtures — one passes to particle filters, the sequential Monte Carlo methods that represent the belief by weighted samples (see the particle-MCMC literature filed in the family library). Between those exits lives the hidden Markov model of this branch: the same chain factorization with a *discrete* latent state, where the forward–backward algorithm plays the role of Kalman/RTS.
+
+## In context
+
+The state-space model is the continuous-state sibling of the hidden Markov model — one factorization, two religions: discrete states with tabular emissions (HMM) or continuous states with linear-Gaussian emissions (SSM); forward–backward vs. Kalman; Baum–Welch vs. Shumway–Stoffer. The grouping-node recipe — sum out the latent chain to get a likelihood, fit with EM — is identical, and the general message-passing view collects both. The model's lineage runs from Kalman's 1960 aerospace-filter paper through control and time-series econometrics (West and Harrison's Bayesian forecasting program builds the fully Bayesian treatment), with Särkkä's book the modern unified exposition of filtering and smoothing. Its afterlife in machine learning is twofold: as the probabilistic backbone of classical time-series modeling, and — via the linear-recurrent state idea — as the namesake and structural ancestor of the modern deep state-space sequence architectures (S4, Mamba) in the neural branch, which recycle the "state evolves, observations read it out" design with learned (and discretized) continuous dynamics. For all its classical dress, the Kalman filter remains the first non-trivial exact inference algorithm every probabilistic-ML course teaches, and the standard baseline any new sequence model is quietly patterned on.
+
+## Further reading
+
+The defining works live in `_literature/`; Kalman (1960) is the origin, Rauch, Tung and Striebel (1965) the smoother, and Särkkä (2013) the comprehensive modern treatment.

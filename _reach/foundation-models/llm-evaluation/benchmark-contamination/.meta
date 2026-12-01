@@ -1,0 +1,50 @@
+---
+id: benchmark-contamination
+---
+# Benchmark Contamination
+
+## What it is
+
+**Benchmark contamination** is the presence of evaluation data — verbatim, paraphrased, or rephrased — in a model's training corpus. A model that has *seen the test set* can score high on it by memorizing the answers, exactly like a student who read the exam the night before, and the score then measures recall rather than capability. For LLMs the problem is structural, not accidental: models are trained on large fractions of the public internet, benchmarks live on the public internet, and the naive defense (dedup the benchmark strings out of the training corpus) fails against paraphrase. Contamination is the single strongest argument for distrusting headline numbers on any benchmark that existed before a model's training data was collected — and it is why the field's response (encrypted test sets, one-time private exams, live arenas) increasingly looks like exam security.
+
+## The idea
+
+Three facts make contamination the evaluation problem of the LLM era. **The corpus is the internet.** Pretraining mixes Common Crawl-derived web text, arXiv, GitHub, and QA sites — the same places benchmarks are published, discussed, and *solved* (a GitHub gist with MMLU answers is training data). **Detection is one-sided.** For open-weight models one can grep the training set directly; for closed API models nothing is disclosed, so contamination can only be *inferred* from the model's behavior. **Paraphrase defeats string matching.** A paraphrased test item shares no n-grams with the original, so the standard decontamination step (n-gram overlap filtering, the same machinery as *Deduplication and Filtering* in the pretraining pipelines) misses it — and Yang and colleagues (2023) showed that training a 13B model on lightly rephrased benchmark data lifts its score to GPT-4-adjacent territory on MMLU, GSM8K, and HumanEval: the contamination is real, large, and cheap.
+
+The *detection* literature turns this into measurement. Oren and colleagues (2024) gave the cleanest black-box proof: guide the model to complete the *question alone*, without any answer options — a contaminated model completes real benchmark items at far above chance rates (it has memorized question-answer text), while on scrambled control questions it cannot, and this asymmetry is statistically decisive. Golchin and Surdeanu's "time travel" probe (filed with the dataset-construction family) does the same by asking the model to *finish naming the paper* that a benchmark question comes from. Where behavioral evidence is impossible, the *prevention* literature takes over: Jacovi and colleagues (2023) argue the only durable defenses are procedural — never upload test data in plain text at all: keep live test items encrypted or held out, demand training-exclusion controls from API providers, prefer items guaranteed unseen, and expect any public plain-text item to be in the next training run. This is the logic behind private held-out eval suites at frontier labs and one-time "exam" benchmarks.
+
+## Formally
+
+Let the training corpus be $S$ and the benchmark $D = \{(x_i, y_i)\}_{i=1}^n$. An item is **contaminated** if there exists $s \in S$ containing the item's content in decodable form:
+
+$$
+\exists\, s \in S: \quad (x_i, y_i) \in \mathrm{content}(s) \quad \text{exactly or by paraphrase,}
+$$
+
+where *by paraphrase* means a semantic-preserving transformation $\phi$ with low lexical overlap, $\mathrm{ngram}(x_i) \cap \mathrm{ngram}(\phi(x_i)) \approx \emptyset$. The score decomposition makes the damage precise. Write expected accuracy as a mixture over the contaminated set $C \subseteq D$:
+
+$$
+\mathbb{E}\,[\mathrm{acc}] = \frac{|C|}{n}\,\underbrace{\mathbb{E}\,[\mathrm{acc} \mid C]}_{\text{memorization + capability}} \;+\; \frac{n-|C|}{n}\,\underbrace{\mathbb{E}\,[\mathrm{acc} \mid \overline{C}]}_{\text{capability}},
+$$
+
+and note $\mathbb{E}[\mathrm{acc} \mid C] \to 1$ as memorization strengthens, while the clean term stays at the capability level — so reported accuracy is
+
+$$
+\mathrm{acc} = \mathrm{cap} + \frac{|C|}{n}\left(\mathrm{mem} - \mathrm{cap}\right),
+$$
+
+an inflation linear in the contaminated fraction $|C|/n$ and the memorization-capability gap. **Detection as a paired hypothesis test.** The Oren-style probe builds two item populations: real items $x_i$ and matched controls $\tilde{x}_i$ (rewritten or scrambled variants that no corpus would contain). For a completion-style hit rate $h$ over real and control items,
+
+$$
+H_0: h_{\text{real}} = h_{\text{ctrl}} \qquad \text{vs.} \qquad H_1: h_{\text{real}} > h_{\text{ctrl}},
+$$
+
+a paired two-proportion test on the counts; rejection at level $\alpha$ certifies contamination *in a black-box model* without any access to $S$. The design mirrors McNemar's paired structure (see *Paired Significance Tests*): the control population is the same items under a transformation that destroys the memorizable signal while preserving task surface. **Prevention** is then an information-flow constraint: keep $D_{\text{test}}$ out of $S$ by construction — held-out data that has never been plain text on the web, or canary-encrypted releases whose decryption key is never published — trading public verifiability for validity.
+
+## In context
+
+Within *Evaluating LLMs*, this node is the attack on its sibling *Benchmark Families*: a declared `limits` edge — contamination bounds what any fixed public suite can certify. It `informs` *Benchmark Overfitting* (the general methodology node): contamination is that phenomenon's training-side mechanism, the LLM-scale instance of train/test leakage. It `reuses` *Deduplication and Filtering* — the pretraining pipeline's exact- and fuzzy-dedup machinery is the same tooling repurposed for decontamination, with the paraphrase results marking exactly where that machinery's precision ends. The prevention side feeds the private-test-set movement discussed at the group root, and the detection side is standard practice in technical reports: frontier labs publish contamination-assessment sections precisely because the accusation is now the default reading of any suspiciously high score.
+
+## Further reading
+
+`_literature/` collects the black-box contamination proof (Oren and colleagues), the rephrase-based contamination and decontamination study (Yang and colleagues), and the plain-text prevention position (Jacovi and colleagues). The "time travel" probe (Golchin and Surdeanu) is filed with the dataset-construction family's cleaning node.

@@ -1,0 +1,78 @@
+---
+id: expectation-propagation
+---
+# Expectation Propagation
+
+## What it is
+
+**Expectation propagation (EP)** is a deterministic approximate-inference method that fits a tractable stand-in for the posterior *factor by factor* instead of all at once. A Bayesian model's posterior always factorizes into pieces — a prior, and one likelihood term per observation — and each piece alone is often simple even though their product is not. EP approximates each piece separately by a member of a tractable family (typically Gaussian), and passes "messages" between the pieces so that the local approximations stay mutually consistent. The result is a global approximation that is usually far better than the one global fitting step of variational inference — at the price of losing the guarantee that each step improves anything. It is the method behind Microsoft's TrueSkill matchmaking system, the standard treatment of Gaussian-process classification, and a whole family of message-passing schemes that generalize belief propagation.
+
+## The idea
+
+The ancestor idea is **assumed-density filtering**: whenever an intractable joint distribution arrives as a *stream* of factors, keep a tractable running summary — say, a Gaussian — and after each new factor arrives, replace your current summary by the member of the tractable family closest to (summary × new factor). Processing data points one at a time this way gives an online approximation, but the order of arrival matters: the first factors are approximated crudely, and that crudeness is frozen in.
+
+Minka's 2001 insight was to make the procedure *iterative*: after one pass, go back and refine each factor's approximation given everything learned since — and keep sweeping until no local refinement changes anything. The refined approximation of each factor is built against a **cavity distribution**: the current global approximation with that factor's own contribution *divided out*. One then forms the "tilted" distribution — the exact factor times the cavity — and finds the tractable term closest to *that*. This is a purely local fit, which is why EP can beat global fitting: each factor is approximated in the context where it actually appears, not averaged over contexts it never sees.
+
+The second insight is *which* notion of "closest". Minimizing the Kullback–Leibler divergence in the inclusive direction — matching the tractable term to the tilted distribution — turns out to be exactly **moment matching**: equating the mean and covariance (for Gaussians) or, in general, the expected sufficient statistics. This is the *opposite* KL direction from the one the ELBO minimizes, and the difference is qualitative, not cosmetic: inclusive KL is mass-covering where the exclusive KL is mode-seeking, so EP spreads probability over every region the posterior visits while variational inference concentrates on one mode. The two methods are the two faces of the same deterministic program.
+
+## Formally
+
+Following the convention established at the ELBO node, $z$ collects all unobserved quantities (latents and parameters) — a departure from the project's $z$-for-pre-activation convention for networks, kept for consistency with the variational literature (Minka, 2001; Blei, Kucukelbir & McAuliffe, 2017).
+
+**The factorized posterior.** Let the joint over unknowns $z$ given data factor into exact terms,
+
+$$
+p(z \mid x) \;\propto\; \prod_{a=1}^{M} f_a(z),
+$$
+
+where each factor is one piece of the model: the prior, and one likelihood contribution per data point (or per clique of a graphical model). Choose an exponential-family approximating family $\mathcal{Q}$ (see the distributions-and-exponential-family node), with densities of the form $q_\theta(z) \propto \exp\!\big(\theta^\top T(z)\big)$ in natural parameters $\theta$ and sufficient statistics $T(z)$. Replace each exact factor by a tractable *site term* $\tilde f_a(z)$ from (a reparameterized version of) the same family, so that the global approximation factorizes compatibly:
+
+$$
+q(z) \;\propto\; \prod_{a=1}^{M} \tilde f_a(z).
+$$
+
+**The local KL problem.** For site $a$, define the **cavity distribution** — the current global approximation with site $a$'s term removed —
+
+$$
+q^{\setminus a}(z) \;\propto\; \frac{q(z)}{\tilde f_a(z)},
+$$
+
+and the **tilted distribution** — the exact factor in the context of everything else,
+
+$$
+\tilde q_a(z) \;\propto\; f_a(z)\, q^{\setminus a}(z).
+$$
+
+The EP update chooses the new site term to make the *refined global approximation* closest to the tilted distribution in the **inclusive KL**:
+
+$$
+\tilde f_a^{\text{new}}
+\;=\;\arg\min_{\tilde f}\;
+\mathrm{KL}\Big( \tilde q_a(z) \,\Big\|\, \tilde f(z)\, q^{\setminus a}(z) \Big).
+$$
+
+This is a KL divergence with the *intractable* distribution in front — the direction the ELBO cannot touch, computable here only because the tilted distribution is low-dimensional: one exact factor against an exponential-family base. For an exponential family, minimizing $\mathrm{KL}(p \| q_\theta)$ over $\theta$ has the closed-form solution $\mathbb{E}_{q_\theta}[T(z)] = \mathbb{E}_{p}[T(z)]$: **moment matching**. For Gaussian $\mathcal{Q}$, match the mean and covariance of the tilted distribution; since Gaussian sites are closed under multiplication and division, the whole algorithm is bookkeeping in natural parameters.
+
+**The algorithm.** Sweep the sites in any order (sequential, parallel with damping, or by traversing a graphical model's structure), updating each in turn:
+
+1. Remove the current site: $q^{\setminus a} \propto q / \tilde f_a$.
+2. Form the tilted distribution $\tilde q_a \propto f_a\, q^{\setminus a}$ (by moments only — it need never be normalized).
+3. Match moments: $\tilde f_a^{\text{new}} \propto \arg\min_{\tilde f} \mathrm{KL}(\tilde q_a \| \tilde f\, q^{\setminus a})$.
+4. Reinsert: $q^{\text{new}} \propto \tilde f_a^{\text{new}}\, q^{\setminus a}$.
+
+Repeat until the natural parameters stop moving. When the model is a tree and all exact factors lie in $\mathcal{Q}$, EP reduces to exact sum-product belief propagation — EP is belief propagation's extension to continuous, non-conjugate factors, with the sum-product messages replaced by moment-matched exponential-family messages.
+
+**The fixed point and what it minimizes.** At convergence, every site satisfies exact local moment consistency. There is no global objective that the sweeps monotonically decrease. Instead, EP's fixed points coincide with the *stationary points* of a "Bethe-like" energy: Minka's weak-consistency view, and Opper and Winther's expectation-consistent free energy (2005, filed with the coordinate-ascent-mean-field library), split the sufficient statistics into those under the exact factors and those under the approximate ones and impose consistency between the two at the optimum. This is the source of both EP's charm and its caveat:
+
+- **No convergence guarantee.** The energy is non-convex and the iteration is not a descent method: EP can oscillate, and its stationary points need not be minima. Damping the site updates (interpolating between old and new messages) is the standard practical remedy; Minka's *power EP* (2004) interpolates more generally by minimizing $\alpha$-divergences, and double-loop schemes wrap EP in an outer algorithm that provably decreases a true objective. The JMLR treatment by Vehtari, Gelman and colleagues (2020) documents the numerical-stabilization steps any serious implementation needs.
+- **Biased evidence estimates.** The approximation's normalizing constant is a useful but not provably-bounded estimate of the marginal likelihood — unlike the ELBO, which is at least a lower bound.
+
+**Worked intuition: Gaussian sites.** For classification with a linear-Gaussian prior — logistic regression with a Gaussian prior on weights — each likelihood factor $f_a(z) = \sigma(\pm z^\top x_a)$ is non-Gaussian, but the tilted distribution (one logistic factor times a Gaussian cavity) is nearly Gaussian. Moment-matching it costs a one-dimensional integral; sweeping over all data points yields the "Gaussian" posterior that the Laplace approximation would also produce, but fitted inclusively rather than at the mode — typically a better covariance, and the approximation Kim and Ghahramani (2006) turned into the standard EM-EP algorithm for Gaussian-process classification.
+
+## In context
+
+Within the approximate-inference branch, EP is the *local* route: where variational inference fits one global approximation to the whole posterior (mode-seeking, exclusive KL — the ELBO node carries that geometry), EP fits the pieces (mass-covering, inclusive KL), and the Laplace approximation fits nothing but the local curvature at the mode. The declared relations record the kinship: EP and the ELBO are the two KL directions of the deterministic program; EP extends the mean-field idea by keeping one factor exact at a time — the two are unified as stationary points of the expectation-consistent free energy; and its tractability rests entirely on the exponential-family algebra (moment matching *is* KL minimization there) catalogued at the distributions-and-exponential-family node. Its natural territory is the latent-variable family — Gaussian-process classification (where the GP library's standard treatment builds on it, and Kim and Ghahramani's EM-EP paper is the reference implementation), sparse GP approximations (Csató and Opper's online EP-style compression is filed with the sparse-GP library), and text models (Minka and Lafferty's aspect-model application). Its most famous deployment is TrueSkill, the Xbox matchmaking system whose entire ranking engine is one EP message-passing loop. The distributed-inference revival — partitioning big data across machines and reconciling local posteriors, EP-style (Vehtari, Gelman et al., 2020) — is the method's modern afterlife, and the reason Minka called it "a way of life": any time a tractable summary must absorb intractable evidence piecemeal, the same cavity-tilt-match loop applies.
+
+## Further reading
+
+The defining work — Minka's UAI 2001 paper — lives in the family library one level up; this node's `_literature/` adds his thesis (the full derivation and the roadmap of variants), the Power EP extension, the exponential-family tutorial view (Seeger), the generative-aspect-model application (Minka and Lafferty), the EM-EP algorithm for GP classification (Kim and Ghahramani), and the modern JMLR treatment of EP as a framework for partitioned-data inference (Vehtari, Gelman et al.).

@@ -1,0 +1,52 @@
+---
+id: accelerated-failure-time-models
+---
+# Accelerated Failure Time Models
+
+## What it is
+
+The accelerated failure time (AFT) model is survival analysis's other regression scale. Where Cox's model says covariates multiply the event *rate*, the AFT model says covariates multiply *time itself*: a subject with twice the risk lives their life on a compressed clock, experiencing in five years what a baseline subject experiences in ten. Formally it is a linear regression on the logarithm of the event time — $\log T = \beta^\top x + \sigma\varepsilon$ — with the error $\varepsilon$ drawn from a named distribution (extreme-value, logistic, or normal, giving Weibull, log-logistic, or log-normal lifetimes). Because the error distribution is specified, the model is fully parametric: it is fitted by exactly the maximum likelihood machinery of the censoring node, in closed form, with no risk sets and no partial likelihood. Its coefficients are **time ratios** rather than hazard ratios — "this drug doubles the median survival time" — which is often the quantity clinicians and engineers actually want to say, and which the Cox machinery cannot express without extra work. Its semiparametric version, which drops the named error distribution, is one of the classical hard problems of the field.
+
+## The idea
+
+The physical picture is an accelerated clock. Write the baseline subject's survival function as $S_0(t)$. A subject with covariates $x$ runs the same aging process at speed $e^{-\beta^\top x}$: their survival probability at calendar time $t$ equals the baseline subject's at $t\,e^{-\beta^\top x}$ — an adverse covariate ($\beta > 0$) speeds the clock so a year of their life does more aging. That single sentence *defines* the model, $S(t \mid x) = S_0(t\,e^{-\beta^\top x})$, and everything else follows. It is a statement about the *whole timeline* being rescaled, not about an instantaneous rate — which is why AFT can describe situations Cox's proportional hazards cannot: when the effect of a covariate is to change the *tempo* of the process, the hazard ratio it induces generally *drifts over time*, the proportional-hazards assumption fails, survival curves cross — and AFT still describes it perfectly with three or four stable numbers.
+
+The statistical picture is ordinary regression with an incomplete label. Take logs: $\log T = \beta^\top x + \sigma\varepsilon$. If all times were observed, this would be plain linear regression of $\log T$ on $x$. Censoring breaks the regression — for a censored subject, the response is not a number but the statement "$\log T > c$" — and the field repaired it twice: parametrically, by naming the error distribution and maximizing the censored likelihood (clean and efficient, but a bet on a shape), and semiparametrically, by leaving the error distribution unspecified and repairing least squares or rank tests directly for censoring (robust, but computationally and asymptotically much harder — the Buckley–James and rank-based estimators below). The Weibull distribution plays a special junction role: it is the *only* family that is both an AFT model and a proportional-hazards model, so on Weibull data the two frameworks are reparameterizations of one another, and disagreement between Cox and AFT fits is itself diagnostic of which scale the data lives on.
+
+## Formally
+
+**Model.** With the branch's notation (event time $T_i$, covariates $x_i$, observed $(\tilde T_i, \delta_i)$ from the censoring node), the AFT model specifies
+
+$$\log T_i \;=\; \beta^\top x_i + \sigma \varepsilon_i, \qquad \varepsilon_i \sim G \text{ i.i.d.},$$
+
+with $\sigma > 0$ a scale parameter and $G$ a fixed error distribution on $\mathbb{R}$: the **smallest extreme value** distribution gives Weibull lifetimes (including the exponential as its $\sigma$-limit shape, the constant-hazard case), the **logistic** gives log-logistic, the **standard normal** gives log-normal. Exponentiating,
+
+$$T_i \;=\; T_{0,i}\, e^{\beta^\top x_i},$$
+
+so covariates act multiplicatively on the time scale. Equivalently, on the survival-function level with $S_0$ the baseline survival function,
+
+$$S(t \mid x) \;=\; S_0\bigl(t\, e^{-\beta^\top x}\bigr),$$
+
+and differentiating gives the induced hazard $h(t \mid x) = e^{-\beta^\top x}\, h_0\bigl(t\,e^{-\beta^\top x}\bigr)$ — a time-varying hazard ratio whenever $h_0$ is not a power of $t$. **Interpretation:** $e^{-\beta_k}$ is the **time ratio** for a one-unit increase in $x_k$: life is stretched by that factor — median and all quantiles alike, since $S^{-1}(u \mid x) = e^{\beta^\top x} S_0^{-1}(u)$. A coefficient $\beta_k = -\log 2$ reads as "one unit of $x_k$ doubles survival time."
+
+**The Weibull junction.** For the extreme-value error ($G$ smallest extreme value), the lifetime is Weibull, $S(t \mid x) = \exp(-\lambda e^{p\beta^\top x}\, t^p)$, whose hazard $h(t \mid x) = p\,\lambda\, e^{p\beta^\top x}\, t^{p-1}$ factors as $h_0(t)\,e^{\tilde\beta^\top x}$ with $\tilde\beta = p\beta$ — proportional hazards with a reparameterized coefficient vector. No other error family produces a time-constant hazard ratio, so AFT $\cap$ PH = Weibull: on Weibull data the two models of this branch fit the same curves with different-named coefficients, and this identifiability is why the Weibull is the reliability engineer's default.
+
+**Fully parametric fitting.** With $G$ named, the censored likelihood of the censoring node is fully specified:
+
+$$\mathcal{L}(\beta, \sigma) \;=\; \prod_{i=1}^n \Bigl[f\bigl(\tilde T_i \mid x_i\bigr)\Bigr]^{\delta_i}\, \Bigl[S\bigl(\tilde T_i \mid x_i\bigr)\Bigr]^{1-\delta_i},$$
+
+where $f(\,\cdot \mid x) = S_0(\cdot\, e^{-\beta^\top x})\, e^{-\beta^\top x}\, h_0(\cdot\, e^{-\beta^\top x})$ from the induced-hazard formula above. This is smooth parametric maximum likelihood — Newton–Raphson, standard errors from the observed information — and it extends verbatim to interval-censored data (replace the factors by $S(L_i \mid x_i) - S(R_i \mid x_i)$, which no risk-set method can consume as cleanly). Interval censoring, in fact, is the setting where parametric AFT is often the *only* practical regression.
+
+**Semiparametric AFT: repairing least squares — Buckley–James.** Drop the assumption on $G$; the model is then just "the residuals $\log T_i - \beta^\top x_i$ are i.i.d. from an unspecified distribution." Censored responses make least squares infeasible — the residual is known only to exceed a value. The **Buckley–James estimator** replaces each censored response with a conditional expectation computed from the *current* residuals: iterating, estimate the residual distribution by the Kaplan–Meier estimator of the residuals $\log \tilde T_i - \beta^\top x_i$ (reverse-Kaplan–Meier, since the censored residuals are right-censored), substitute $E[\log T_i \mid \log T_i > c, x_i]$ for censored cases, refit least squares to the completed data, and cycle to a fixed point. It is the direct censored analogue of the EM logic in imputation — but imputing a conditional mean computed from the model itself, not a guess. The theory is delicate (the estimating equation is discontinuous in $\beta$, roots can be multiple or absent), which is the historical price of the robustness.
+
+**Rank-based AFT.** The other classical route avoids least squares altogether: if the residuals are i.i.d., their *ranks* carry $\beta$ and nothing else. Weighted log-rank statistics computed on the residuals — the same statistic families as the Kaplan–Meier node's tests, with the Gehan and log-rank weight functions the standard choices — yield estimating equations $U(\beta) = 0$ whose solutions are consistent; Jin, Lin, Wei and Ying made them usable by showing that the Gehan-weighted equation is the gradient of a convex program solvable by linear programming, with general weights reached by a monotone iteration and covariance by an auxiliary resampling scheme. The semiparametric AFT estimator that results inherits the rank tests' efficiency without ever naming $G$.
+
+**AFT versus Cox — choosing the scale.** Both models regress the event time on $x$; they differ in *what is multiplied*. Cox: $h(t \mid x) = h_0(t) e^{\beta^\top x}$ — a time-constant rate multiplier, hazard-ratio interpretation. AFT: a time multiplier, time-ratio interpretation. On non-Weibull data they are genuinely different: crossing survival curves are compatible with AFT and incompatible with proportional hazards; early-fading effects are the reverse. Parametric AFT is more efficient when its error family is right and handles interval censoring naturally; Cox is more robust to the baseline's shape and has the richer diagnostic and software ecosystem. Wei's 1992 review is the standard field guide to the comparison.
+
+## In context
+
+This node is the branch's second regression pillar, positioned as the alternative to Cox whenever the effect of covariates is more naturally a change of *tempo* than of *rate*. Its parametric form is the purest expression of the branch's likelihood foundation: the censoring node's construction with a named failure-time family substituted — Weibull, log-normal, log-logistic, the location-scale workhorses of the exponential-family toolkit. Its semiparametric form is a censored repair of linear regression, the Buckley–James estimator being least squares with Kaplan–Meier-imputed conditional expectations — so the node touches both the linear-regression tradition and the rank-test tradition that the log-rank node develops. Its application home is reliability engineering, where Weibull regression on machine lifetimes has been standard since Weibull's 1951 distribution paper, and its interpretation advantage (time ratios, median multiplication) keeps it in clinical use whenever "how much longer" is the question. The declared relations record these ties.
+
+## Further reading
+
+The defining works live in `_literature/`: Weibull's 1951 paper (the failure distribution that anchors both this model and the PH junction), Buckley and James's 1979 censored least-squares estimator, Wei's 1992 review (the case for AFT as "a useful alternative to the Cox model", its title the field's shorthand), Jin, Lin, Wei and Ying's rank-based inference paper (the computation that made semiparametric AFT practical), and Lawless's *Statistical Models and Methods for Lifetime Data* (the parametric reference for the whole log-location-scale family).

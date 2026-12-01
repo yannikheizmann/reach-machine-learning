@@ -1,0 +1,52 @@
+---
+id: sim-to-real-transfer
+---
+# Sim-to-Real Transfer
+
+## What it is
+
+The gap between working in simulation and working on the robot — and the engineering discipline of closing it. Modern robot learning trains almost exclusively in simulation, because simulation is the only place where a learning algorithm's appetite for experience (millions of trials) is affordable, parallelizable and safe. But the simulator is *wrong*: contacts are stiff approximations, motors are idealized, rendered images are too clean — and a learning algorithm, being an optimizer, will find and exploit exactly those wrongnesses. Sim-to-real transfer is the applied practice of making policies robust to everything the simulator got wrong: it is the difference between a paper video and a robot that ships. The RL branch of this encyclopedia owns the transfer methodology as reinforcement learning; this node is the deployment-side account from robotics — the simulators themselves, the identification and debugging loops, and the honest checklist of what transferring costs.
+
+## The idea
+
+**Why the gap is adversarial.** Any mismatch between simulator and world would hurt a controller; it devastates a *learner*, because learning amplifies mismatch into strategy. If the simulated friction is slightly wrong, RL doesn't just tolerate it — it *uses* it: the policy that wins in sim leans on the torque responses, contact tricks and camera regularities that reality doesn't honor. The gap decomposes into dynamics (masses, friction, contact), actuation (delays, torque limits, backlash) and perception (lighting, blur, occlusion) — the RL-side diagnosis, which this node inherits rather than repeats.
+
+**The cures, read from the deployment side.** *Domain randomization* — never train on one simulator, train on a distribution: randomize textures, lighting, masses, latencies each episode, so no single wrong world survives long enough to be exploited, and reality becomes one more draw from the family. The bet is that reality lands *inside* the randomized support — a bet you check empirically, because there is no test that proves it. *Learned correction* — spend scarce real data making the simulator less wrong: system identification to fit parameters, or a learned residual that corrects predicted transitions, then train against the corrected model. *Fencing* — whatever transfers, wrap it: torque limits, collision stops, emergency reflexes; the residual mismatch is what the fence is sized for.
+
+**What the deployment side adds.** The RL-side node treats the simulator as given; the applied side knows the simulator is a *product* — MuJoCo (Todorov and colleagues, cited in prose from the DDPG node's library where the engine paper is filed), PyBullet (coumans-2019-pybullet, this node's library), Isaac-style GPU engines with thousands of parallel robots. Choosing one is choosing your gap: physics-engine contact models differ enough that policies do not transfer *between simulators* without care (the sim-to-sim problem, which at least is a debuggable proxy for sim-to-real). The applied craft is the loop: randomize broadly → transfer → watch the failure mode → randomize or correct *that* → repeat; and the acceptance discipline: a policy that has never touched hardware is a hypothesis, and the transfer test is the experiment. Surveys of the practice (zhao-2020-sim2real, this node's library) codify what every lab learns the hard way — randomization ranges are tuned by transfer failure, not by theory.
+
+## Formally
+
+Reinforcement-learning notation (a stated departure from this encyclopedia's generic letters): states $s$, actions $a$, policy $\pi_\theta(a \mid o)$ on observations $o$, reward $r$, return $R$; $\xi$ collects simulator parameters.
+
+**1. The deployment-side statement.** Training optimizes
+
+$$
+\max_\theta \;\; \mathbb{E}_{\xi \sim p(\xi)}\; \mathbb{E}_{\tau \sim \pi_\theta, M_\xi}\big[R(\tau)\big]
+$$
+
+— the domain-randomized mixture objective (the RL-side sim-to-real node owns this and the ADR curriculum over $p(\xi)$; Tobin's visual and Peng's dynamics randomization, Tan's identification-first transfer, and OpenAI's automatic randomization are all filed in that node's library, cited in prose). The deployment question this node adds is the *coverage check*: letting $d(\xi)$ denote the effective mismatch between $M_{\text{real}}$ and the randomized family, transfer succeeds to the degree $M_{\text{real}}$ is an in-distribution member — and since $d$ is unmeasurable a priori, the engineering proxies are proxy-domain tests: transfer to *other simulators* and to *held-out randomization draws*, which bound the policy's sensitivity to the randomized axes but say nothing about unmodeled axes.
+
+**2. Making the simulator less wrong: identification as estimation.** Given real transitions $D_{\text{real}} = \{(s_i, a_i, s_i')\}_{i=1}^n$, parameter identification is maximum likelihood under the simulator family:
+
+$$
+\hat{\xi} \;=\; \arg\max_{\xi}\; \prod_{i=1}^{n} \; p\big(s_i' \mid s_i, a_i; \xi\big),
+$$
+
+a tractable objective when $p$ is the physics engine's own transition model; the residual form replaces the parameter search with a learned correction $\Delta_\phi$,
+
+$$
+\hat{s}' \;\approx\; f_{\text{sim}, \xi_0}(s, a) \;+\; \Delta_\phi(s, a),
+$$
+
+fit by minimizing one-step prediction error $\sum_i \|\Delta_\phi(s_i, a_i) - (s_i' - f_{\text{sim}, \xi_0}(s_i, a_i))\|^2$. The learned-dynamics-models node owns the caveat that dominates practice: low one-step error does not imply accurate long rollouts, and policy optimization exploits long rollouts — hence short rollouts, ensembles, and the humility of the field that randomization (fixing *coverage* with no real data) often beats correction (fixing *fidelity* with scarce real data).
+
+**3. The transfer test as a measurement.** The honest practitioner treats sim-to-real as a measurable: define a hardware task suite, run the transferred policy $N$ times, and report success with a binomial confidence bound — a policy at $90\% \pm$ requires roughly $N$ such that the interval excludes the deployment floor. The discipline exists because the alternative, anecdote-driven transfer, is exactly the failure mode the field's critics cite: policies that work "in the video" fail on the third attempt on hardware, and the debugging loop (which randomization axis? which latency?) is unanswerable without the measurement.
+
+## In context
+
+The RL branch's sim-to-real robotics node and this one are the two halves of one subject, declared `same-family` from both sides: that node owns the reality-gap diagnosis, the two cures' mechanisms and the landmark scorecard; this node owns the simulators, the identification-and-debugging loop, and the acceptance discipline of the transfer test. The **safe-exploration** `reuses` edge records the fence: constrained-MDP costs and runtime safety filters are what stand between a transferred policy and the residual mismatch, and that branch's account is the specification language for the fence's size. Within the family, every sibling is downstream: locomotion and manipulation train through this pipeline, vision-language-action models transfer less (they train on real demonstrations) but inherit the acceptance discipline, and autonomous driving's shadow-mode validation is the same measurement logic at industrial scale.
+
+## Further reading
+
+This node's library holds the practice-level anchors: the sim-to-real survey of the deep-RL-for-robotics era (zhao-2020-sim2real) and PyBullet (coumans-2019-pybullet), the open physics engine that made sim-to-real a default workflow. The defining methodology papers — domain randomization (Tobin, Peng), identification-first transfer (Tan), automatic domain randomization (Akkaya), and the MuJoCo engine paper (Todorov) — are filed at the RL branch's sim-to-real robotics node and the DDPG node respectively, cited in prose above.

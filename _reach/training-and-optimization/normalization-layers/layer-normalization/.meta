@@ -1,0 +1,36 @@
+---
+id: layer-normalization
+---
+# Layer Normalization
+
+## What it is
+
+Layer normalization (Ba, Kiros & Hinton, 2016) is batch normalization with the axis choice transposed: instead of computing the mean and variance of each feature across the *mini-batch*, it computes them across *all features of a single example*, and rescales that one example's activations by its own statistics — followed, as always, by a learned gain $\gamma$ and shift $\beta$. The change sounds cosmetic; it removes everything that made batch normalization awkward outside vision. No output ever depends on another example, so the computation at training time and test time is *identical* — no running averages, no train/test mismatch. No dependence on batch size, so a batch of one works. And the statistics are available per position in a sequence, so recurrent networks — where a "batch statistic" over time steps is meaningless — can be normalized too. This is the normalization the transformer adopted: every "add & norm" sublayer of the original block is layer normalization, and it remained the standard inside language models until its own simplification (RMSNorm) displaced it.
+
+## The idea
+
+Batch normalization's trouble is that its statistics come from *other examples*. In a convolutional network with big uniform batches of images that works well enough. But in a recurrent network processing sequences of unbounded length, in a model serving one example at a time, or in a model trained on batches padded to a common length, borrowing statistics across examples is either impossible or a liability. Ba, Kiros and Hinton's move: a layer's summed inputs already form a population of their own — the $d$ values feeding the layer's units. Standardize *those*, per example, and the network gets the same self-stabilization of activation scale without ever looking sideways at the batch.
+
+The result inherits everything desirable from the family skeleton and drops the rest. Because each example is normalized by its own statistics, the train-time and test-time functions coincide exactly: what you evaluate after training is what you trained. The batch becomes irrelevant — small batches, large batches, batch-of-one inference, and per-time-step statistics in recurrent networks are all the same operation. What layer normalization loses is the two things the batch axis provided: the cross-example noise that turned out to be a mild regularizer, and the population-level statistics that in batch normalization estimate the "true" per-feature scale. Per-example statistics are noisier estimators of anything global — but nothing about the smoothness benefit of the family requires global statistics, as the demystification account in the batch-normalization entry explains: what matters is that gradients are re-centered and re-scaled into a well-behaved regime, and that works per example.
+
+## Formally
+
+Following the family template (stated in full in the batch-normalization entry), layer normalization picks the set $S$ = *all features of one example*. For a single example whose layer input is $h \in \mathbb{R}^d$ — in the network notation of this notebook, the pre-activation $z$ of the layer's units — the operation is
+
+$$\mu = \frac{1}{d}\sum_{j=1}^{d} h_j, \qquad \sigma^2 = \frac{1}{d}\sum_{j=1}^{d}(h_j - \mu)^2, \qquad y_j = \gamma_j\,\frac{h_j - \mu}{\sqrt{\sigma^2 + \epsilon}} + \beta_j,$$
+
+with learned per-feature parameters $\gamma, \beta \in \mathbb{R}^d$ and a fixed small $\epsilon$. Two properties follow immediately. **Train/test identity:** the statistics depend only on $h$, never on the batch, so inference repeats the training computation verbatim — there are no running averages to maintain. **Batch-size independence:** the same forward pass results whether $m = 1$ or $m = 10^6$; in a recurrent network, $h_t \in \mathbb{R}^d$ at each time step $t$ is normalized by its own $(\mu_t, \sigma_t)$, which is what stabilizes the hidden-state dynamics Ba et al. set out to fix. The operation is differentiable with $\mu$ and $\sigma^2$ as computation-graph nodes, exactly as in batch normalization; the backward pass re-centers and re-scales the gradient within each example (Xu, Sun, Zhang, Zhao & Lin, NeurIPS 2019, filed here, show these *derivatives of the statistics* — not the forward standardization — are the active ingredient, and that dropping the learned $\beta$ and $\gamma$ often helps: the "LayerNorm-simple" finding).
+
+**The transformer wiring.** In a transformer block the layer's residual stream is a vector $h \in \mathbb{R}^d$ per token, and layer normalization enters as the "add & norm" of each sublayer. The placement is the block's key wiring decision:
+
+$$\text{post-LN:} \quad h' = \mathrm{LN}(h + \mathrm{F}(h)), \qquad\qquad \text{pre-LN:} \quad h' = h + \mathrm{F}(\mathrm{LN}(h)),$$
+
+where $\mathrm{F}$ is the attention or feed-forward sublayer and $\mathrm{LN}$ is the operation above. Post-LN (the original block's choice, and BERT's) normalizes the residual path itself at every hop, keeping every layer's input scale controlled — but at initialization the gradients near the output layers are badly behaved, which is why post-LN transformers need learning-rate warmup. Pre-LN leaves the residual stream as an unnormalized identity highway and normalizes only inside the branches: gradients flow to the input through the untouched residual path, training is stable from step one without warmup, at the cost of a somewhat different convergence profile. Xiong et al. (2020) analyze this gradient asymmetry, Wang et al. (2019) and Liu et al. (2020) establish the pre-LN stability empirically, and Narang et al. (2021) audit how well such modifications transfer — all filed in the-transformer's library, since the placement question belongs to the block.
+
+## In context
+
+Layer normalization is the second member of the family: it reuses batch normalization's standardize-then-affine skeleton with a different axis set ($S$ = one example's features instead of the batch's), and it exists precisely because the batch axis failed for sequences — the batch-normalization entry carries that failure analysis. Its declared edges run outward to the two architectures that made it famous: it *informs* the transformer, whose add & norm sublayers are this operation, the reciprocal of the block's reuses-edge (and whose pre-LN vs post-LN wiring debate is fought over this layer), and it *informs* BERT, whose encoder stack is post-LN layer normalization — the normalization choice is part of the pretraining recipe BERT inherited from the block. Within the group it is the pivot: instance and group normalization are its channel-level relatives for vision tensors (group normalization with a single group over all channels *is* layer normalization), and RMSNorm directly extends it by dropping the mean-centering that Xu et al. showed to be dispensable. What replaced it in the largest models — and why the modern default is the scale-only variant — is the RMSNorm entry.
+
+## Further reading
+
+The defining paper (Ba, Kiros & Hinton, 2016) and the mechanism study (Xu et al., NeurIPS 2019) live in `_literature/`; the pre-LN vs post-LN placement analyses are filed in the-transformer's library.

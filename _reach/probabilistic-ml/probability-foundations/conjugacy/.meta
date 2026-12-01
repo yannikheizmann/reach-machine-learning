@@ -1,0 +1,106 @@
+---
+id: conjugacy
+---
+# Conjugacy
+
+## What it is
+
+Conjugacy is a compatibility arrangement between two distributions that makes Bayesian updating *arithmetic*. Bayesian inference wants a posterior — the product of a likelihood and a prior, renormalized — and that product is, in general, an integral nobody can do. **Conjugacy** is the special case where it is easy: a prior family is *conjugate* to a likelihood family when multiplying a member of the one by the other produces a posterior that lands back in the prior's family, with updated parameters. Multiply a Beta prior by a Bernoulli likelihood: the posterior is a Beta. Multiply a Dirichlet by a multinomial, a Gaussian by a Gaussian, a Gamma by a Poisson: same trick, every time. The posterior hyperparameters turn out to be just the prior hyperparameters *plus a summary of the data* — which is why conjugate updating runs in closed form, in constant time per observation, forever, without ever computing an integral.
+
+## The idea
+
+The conjugate pairs everyone learns first:
+
+| likelihood on data | prior on its parameter | posterior hyperparameters |
+|---|---|---|
+| Bernoulli / binomial ($p$) | $\text{Beta}(\alpha, \beta)$ | $(\alpha + s,\; \beta + n - s)$ |
+| categorical / multinomial ($\pi_1..\pi_K$) | $\text{Dirichlet}(\alpha_1..\alpha_K)$ | $(\alpha_k + c_k)$ per category |
+| Poisson ($\lambda$) | $\text{Gamma}(a, b)$ | $(a + \textstyle\sum x_i,\; b + n)$ |
+| Gaussian mean $\mu$, known $\sigma^2$ | $\mathcal{N}(\mu_0, \sigma^2/\kappa_0)$ | $(\mu_n, \kappa_n)$ below |
+| Gaussian precision $\lambda = 1/\sigma^2$, known $\mu$ | $\text{Gamma}(a, b)$ | $(a + n/2,\; b + \frac12\sum(x_i - \mu)^2)$ |
+| Gaussian $(\mu, \sigma^2)$ jointly | Normal–Inverse-Gamma $(\mu_0, \kappa_0, a_0, b_0)$ | all four, below |
+
+Here $n$ is the number of observations, $s$ the number of successes, $c_k$ the count of category $k$. Two things in this table deserve to be stared at. First, the updates are **additions of counts**: the Beta's $\alpha$ and $\beta$ behave exactly like heads and tails you *pretend* to have seen before the experiment, which is why $(\alpha + s, \beta + n - s)$ is called a **pseudocount** update — the Dirichlet row is literally the mechanism behind Laplace smoothing. Second, the update is **modular in the data**: whatever order the observations arrive in, and whether they arrive one at a time or all at once, the posterior depends on the data only through the totals. That is the sufficiency of the likelihood doing its work, and it is why conjugate updating is the engine of *streaming* inference: today's posterior is tomorrow's prior, and the running update never needs the raw history.
+
+Why does this miracle exist at all? Because of the exponential family. The likelihood of an exponential-family model is, up to constants, an exponential whose exponent is "natural parameter dot sufficient statistic"; a prior shaped like a likelihood of *imaginary* data — an exponential tilt of the same form — multiplies into a posterior of the same form with the imaginary data added to the real data. Conjugate priors are "likelihoods of pseudo-datasets", and updating is pseudo-data plus real data. This is the content of the general construction (due to Raiffa and Schlaifer, 1961, who coined the term, and characterized by Diaconis and Ylvisaker, 1979), and it exists for *every* exponential-family likelihood — which, by the Pitman–Koopman–Darmois theorem, is essentially every likelihood worth doing Bayesian inference with.
+
+The honest caveat: conjugacy is a statement about *computational convenience*, not about *truth*. Nothing says your genuine prior beliefs are Beta-shaped; using a conjugate prior because it makes the algebra work is a modeling assumption like any other, and it can go wrong — Diaconis and Freedman (1986) showed that some priors that look harmless produce inconsistent posteriors. When the belief and the algebra conflict, modern practice keeps the belief and pays for the integration with Markov chain Monte Carlo or variational inference.
+
+## Formally
+
+### Definition
+
+A family $\mathcal{P}$ of prior distributions is **conjugate** to a likelihood family $\{p(x \mid \theta)\}$ if for every prior $p(\theta) \in \mathcal{P}$ and every dataset $D$,
+
+$$
+p(\theta \mid D) \;\propto\; p(D \mid \theta)\, p(\theta) \in \mathcal{P}.
+$$
+
+That is, closure of the prior family under Bayes' rule. (The slightly weaker notion *conjugate in the Bayesian sense* is sometimes reserved for the case where $\mathcal{P}$ is additionally the family of *all* distributions for which the posterior family is parametric — the nuance is not needed here.)
+
+### The exponential-family construction
+
+Let the likelihood be an exponential-family member in natural parameter $\eta$ (notation as in Distributions and the Exponential Family):
+
+$$
+p(x \mid \eta) = h(x)\, \exp\!\big(\eta^\top T(x) - A(\eta)\big).
+$$
+
+For $n$ i.i.d. observations the likelihood is $\big(\prod_i h(x_i)\big)\exp\big(\eta^\top \sum_i T(x_i) - nA(\eta)\big)$. Define the prior over $\eta$, for hyperparameters $\kappa_0 > 0$ (pseudo-count) and $\chi_0$ (pseudo-average statistic):
+
+$$
+p(\eta \mid \kappa_0, \chi_0) \;\propto\; \exp\!\big(\kappa_0\,[\eta^\top \chi_0 - A(\eta)]\big),
+$$
+
+i.e. proportional to the likelihood of $\kappa_0$ pseudo-observations whose sufficient statistic sums to $\kappa_0 \chi_0$ — a "pretend likelihood", normalized over parameters instead of data. Multiplying by the true likelihood and collecting exponents:
+
+$$
+p(\eta \mid D) \;\propto\; \exp\!\Big(\eta^\top\big(\kappa_0\chi_0 + \textstyle\sum_i T(x_i)\big) - (\kappa_0 + n)\, A(\eta)\Big),
+$$
+
+which has exactly the prior's form with the updates
+
+$$
+\kappa_n = \kappa_0 + n, \qquad \kappa_n\, \chi_n = \kappa_0 \chi_0 + \sum_{i=1}^n T(x_i).
+$$
+
+The pseudo-count grows by one per observation, and the pseudo-statistic absorbs the sufficient statistics of the real data. Every row of the table above is this equation dressed in the parameters of a specific family. Diaconis and Ylvisaker (1979) proved the converse: within this construction, these are precisely the priors under which the **posterior expectation of the mean parameter is linear in the data** — $\mathbb{E}[\,\mathbb{E}[T(X) \mid \eta] \mid D\,] = a\,\bar T + b$ — the property that makes conjugate posteriors feel like "weighted averages of prior belief and observed average". The Beta-Bernoulli case displays it immediately: the posterior mean of $p$ is $\frac{\alpha + s}{\alpha + \beta + n}$ — prior successes plus observed successes over prior plus real trials.
+
+### Worked updates, verified
+
+- **Beta–Bernoulli / binomial.** Prior $\text{Beta}(\alpha, \beta)$: $p(p) \propto p^{\alpha-1}(1-p)^{\beta-1}$. Likelihood of $s$ successes in $n$: $p^s(1-p)^{n-s}$. Posterior: $\text{Beta}(\alpha + s,\, \beta + n - s)$.
+- **Dirichlet–multinomial.** Prior $\text{Dirichlet}(\alpha_1, \dots, \alpha_K)$, data with counts $c_1, \dots, c_K$: posterior $\text{Dirichlet}(\alpha_1 + c_1, \dots, \alpha_K + c_K)$. The posterior mean of $\pi_k$ is $\frac{\alpha_k + c_k}{\sum_j \alpha_j + n}$ — add-$\alpha$ smoothing.
+- **Gamma–Poisson.** Prior Gamma with shape $a$, rate $b$: $p(\lambda) \propto \lambda^{a-1}e^{-b\lambda}$. Likelihood: $e^{-n\lambda}\lambda^{\sum x_i}$. Posterior: $\text{Gamma}(a + \sum_i x_i,\; b + n)$.
+- **Gaussian–Gaussian (unknown mean, known variance $\sigma^2$).** Prior $\mu \sim \mathcal{N}(\mu_0, \sigma^2/\kappa_0)$ — think of $\kappa_0$ as the number of pseudo-observations. Completing the square:
+
+$$
+\kappa_n = \kappa_0 + n, \qquad
+\mu_n = \frac{\kappa_0 \mu_0 + n\,\bar x}{\kappa_n}, \qquad
+p(\mu \mid D) = \mathcal{N}\!\big(\mu_n,\; \sigma^2/\kappa_n\big):
+$$
+
+a precision-weighted average — prior precision $\kappa_0/\sigma^2$ plus data precision $n/\sigma^2$.
+- **Normal–Inverse-Gamma (both mean and variance unknown).** Prior on $(\mu, \sigma^2)$: $\sigma^2 \sim \text{InvGamma}(a_0, b_0)$, $\mu \mid \sigma^2 \sim \mathcal{N}(\mu_0, \sigma^2/\kappa_0)$. Posterior hyperparameters:
+
+$$
+\kappa_n = \kappa_0 + n,\qquad
+\mu_n = \frac{\kappa_0\mu_0 + n\bar x}{\kappa_n},\qquad
+a_n = a_0 + \tfrac{n}{2},\qquad
+b_n = b_0 + \tfrac12\sum_i (x_i - \bar x)^2 + \frac{\kappa_0 n (\bar x - \mu_0)^2}{2\kappa_n}.
+$$
+
+The multivariate versions (Gaussian vectors, unknown covariance) swap Inverse-Gamma for **Inverse-Wishart**; the algebra is heavier, the pattern identical.
+
+### Streaming, modularity, and what breaks
+
+Because the posterior depends on the data only through sufficient statistics, updating is *associative*: batch and streaming produce the same result, and each step costs the same as updating the counts. $p(\theta \mid x_1, \dots, x_t)$ becomes the prior for $x_{t+1}$, recursively — the structure behind the Kalman filter (conjugate Gaussians, step by step) and every Bayesian online learner.
+
+What breaks: (i) the conjugate prior to a given likelihood is a *family*, and within it, misbehavior is possible — heavy concentrations in the wrong place yield posteriors that never converge to the truth (Diaconis and Freedman, 1986), so pseudocounts must be chosen as honest beliefs, not free parameters; (ii) important likelihoods have **no** conjugate prior with a fixed-dimensional family — the Bernoulli with a Gaussian-probability link, and most famously logistic regression, whose likelihood admits no tractable conjugate closure at all. The classical escape is *data augmentation*: introduce latent variables whose conditional distributions are conjugate and average over them (the Polya–Gamma scheme of Polson, Scott and Windle, 2013, restores conjugacy for logistic models); the general escape is modern approximate inference — Markov Chain Monte Carlo and Variational Inference — which pays the integral's true price and thus never needs the prior to be cooperative.
+
+## In context
+
+Conjugacy is the tractability engine of the entire closed-form Bayesian corpus. It *reuses* Distributions and the Exponential Family (the general conjugate prior is that node's $\eta$–$A$ structure reflected; the Diaconis–Ylvisaker form is a likelihood in disguise) and *informs* **Bayesian Updating** (closed-form posterior hyperparameter arithmetic is what makes the updating formula usable by hand and in production). The declared edges then walk the graph to its users: conjugacy *informs* **Naive Bayes** (Dirichlet–multinomial makes the classifier's parameter updates one line), *informs* **Latent Dirichlet Allocation** (Dirichlet conjugacy keeps every full conditional in the family — exactly what Gibbs sampling there needs), *informs* **Thompson Sampling** (Beta–Bernoulli conjugacy puts bandit posteriors in closed form), and *informs* **State-Space Models and Kalman** (the Kalman filter *is* streaming Gaussian conjugacy). Sibling-wise, it is the technical reason the Posterior Predictive Distributions node's examples close, and it supplies the conjugate half of the prior-selection story in MAP Estimation and Priors. Its limits mark the boundary of exact inference: beyond conjugacy begins the approximate-inference family.
+
+## Further reading
+
+One line: the defining works live in `_literature/` — Raiffa and Schlaifer (1961) coined the concept and built the tables, Diaconis and Ylvisaker (1979) characterized conjugate priors through linear posterior expectations, Diaconis and Freedman (1986) drew the cautionary line on consistency, Polson, Scott and Windle (2013) showed how augmentation restores conjugacy for logistic models, and Bernardo and Smith (1994) is the systematic modern treatment — with Bishop (2006, §2.2), Murphy (2022) and Gelman et al. (2013) covering the tables pedagogically.

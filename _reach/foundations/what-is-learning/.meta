@@ -1,0 +1,58 @@
+---
+id: what-is-learning
+---
+# What Is Learning?
+
+## What it is
+
+Ordinary software is *programmed*: a person works out every rule the machine must follow, writes the rules down as code, and the machine follows them exactly. **Machine learning** is the other way around. Instead of writing the rules, we show the machine *examples* of the task being done well, and the machine works the rules out for itself. "Learning," in this context, means exactly this: a machine's performance on a task improves with experience, without a person having to spell out each rule.
+
+The classic example is a spam filter. Nobody can write a complete list of every rule that distinguishes spam from legitimate mail — spammers keep inventing new tricks. But given thousands of emails already labeled "spam" or "not spam" by users, a learning program can find the patterns itself: certain words, certain senders, certain formats. Crucially, the resulting filter is not just a lookup table of those thousands of emails. It works on the *next* email, one it has never seen. That is the essential property of learning: improvement must show up on **new, unseen cases**, not merely on the cases the machine was shown. A machine that only "improves" on data it has already memorized has not learned anything.
+
+What counts as "experience" varies, and this variation organizes most of the field. Learning from examples with correct answers attached (the spam filter) is *supervised learning*. Learning from raw, unlabeled data — finding clusters, compressions, or structure — is *unsupervised learning*. Learning from delayed reward signals, the way a game player learns from winning and losing, is *reinforcement learning*. And there are many refinements: learning from partially labeled or noisy data, learning from sequentially arriving data, learning to learn. All of them are variations on one theme: **performance on a task, measured somehow, improves with experience of some kind.**
+
+This node establishes that theme as a concept — what is being learned, from what, and measured by what. It has a formal twin, the sibling node *The Learning Problem, Formally*, which turns the idea into precise mathematics; a companion, *Inductive Bias*, which explains why experience can help at all; and a backstory told by the *History of Machine Learning* family.
+
+## The idea
+
+Why would anyone want machines to learn? Because for many tasks that humans do effortlessly, nobody can write down the rules. Recognizing handwritten digits, understanding speech, detecting a cat in a photograph — humans do this instantly, yet no programmer has ever produced a satisfying rule list for it ("a cat has pointy ears, unless they are folded..."). The knowledge is real, but it is *tacit*: it lives in thousands of tiny pattern-judgments that resist explicit description. Machine learning's wager is that while the rules cannot be *written*, they can be *extracted* — from enough examples.
+
+The first famous demonstration came early. In the 1950s, Arthur Samuel wrote a checkers program at IBM that did not contain strong playing rules. Instead, it played games, observed which positions led to wins and losses, and adjusted its internal evaluation of positions accordingly — until it played well enough to beat its creator. Samuel's phrase for what he was doing became the field's informal motto: programming computers to *learn*, so that they do not have to be *programmed* for the task itself.
+
+Two definitions make the idea crisp. Herbert Simon (1983): learning denotes changes in a system that are adaptive, in the sense that they enable the system to do the same task, or tasks from the same population, more efficiently and more effectively. And Tom Mitchell (1997), in the definition this encyclopedia repeatedly returns to: *a computer program is said to learn from experience $E$ with respect to some class of tasks $T$ and performance measure $P$, if its performance at tasks in $T$, as measured by $P$, improves with experience $E$.* For the spam filter: $T$ is "classify emails," $E$ is "labeled examples of emails," $P$ is "fraction classified correctly."
+
+Notice what this definition leaves out, deliberately: *how* the improvement happens. A learning system is any system with three ingredients — a task, an experience source, and a performance measure — plus a mechanism that uses the experience to get better at the task as measured. The mechanism is what the rest of this encyclopedia is about. What the mechanism actually adjusts is typically not rules in the human sense but *parameters*: numbers inside a mathematical model, nudged this way and that until the measured performance goes up. The human designer still supplies plenty — the choice of what to learn from, the measure of success, the shape of the model — but the rules connecting inputs to outputs are fit to the data, not authored.
+
+One more idea completes the picture, and it is the deep one. When the spam filter works on a *new* email, it is extrapolating from past experience to an unseen case. Nothing in logic forces the future to resemble the past: the new email could follow entirely different rules. Learning is only possible because the world is *regular* — spam today resembles spam last month — and a learner must somehow be built to exploit that regularity. Which regularities a learner is prepared to exploit is a design choice with a name, *inductive bias*, treated in its own node. Learning without any such preparation is provably impossible.
+
+## Formally
+
+The concept can be written in the notation the rest of the encyclopedia uses.
+
+A **task** is a relation between **inputs** and **outputs**: let $\mathcal{X}$ be the input space and $\mathcal{Y}$ the output space. The task's underlying regularity is an unknown target behavior, which for concreteness one may think of as a function $f : \mathcal{X} \to \mathcal{Y}$ (the formalism below does not actually require $f$ to exist — only a probability distribution over input–output pairs).
+
+**Experience** is data: a dataset
+$$D = \{(x_i, y_i)\}_{i=1}^n,$$
+of example input–output pairs, assumed to be drawn from some fixed but unknown probability distribution $\mathcal{D}$ over $\mathcal{X} \times \mathcal{Y}$. (Calligraphic $\mathcal{D}$ denotes the distribution, to distinguish it from the dataset $D$; the convention holds throughout the encyclopedia.) This is the formal expression of "the examples resemble the cases the machine will later face."
+
+The learner holds a **model** $f_\theta : \mathcal{X} \to \mathcal{Y}$, whose behavior is controlled by parameters $\theta$, and produces predictions $\hat{y} = f_\theta(x)$. **Performance** is measured by a loss function $\ell(\hat{y}, y) \geq 0$, which scores how wrong a prediction is, and the quality of a parameter setting is its **risk**
+$$R(\theta) = \mathbb{E}_{(x, y) \sim \mathcal{D}}\left[\ell(f_\theta(x), y)\right],$$
+the average loss over the whole distribution — that is, over all future cases, weighted by how often they occur.
+
+In this language, Mitchell's definition becomes: a **learner** is a procedure $\mathcal{A}$ that maps a dataset $D$ to parameters $\hat{\theta} = \mathcal{A}(D)$; it *learns* if $R(\hat{\theta})$ improves — shrinks — as the experience $D$ grows. The strongest classical reading is Valiant's **probably approximately correct** (PAC) criterion: for every target accuracy $\varepsilon > 0$ and confidence $\delta > 0$, there is a sample size $n(\varepsilon, \delta)$ such that, with probability at least $1 - \delta$ over the random draw of $D$ of size $n \geq n(\varepsilon,\delta)$, the learner achieves $R(\hat\theta) \leq \varepsilon$. Learning, so formalized, is the reliable convergence of performance from experience.
+
+Everything else is bookkeeping around one structural fact: the risk $R$ cannot be computed — $\mathcal{D}$ is unknown — so the learner must settle for the **empirical risk** $\hat{R}$, the average loss on the dataset actually seen. Learning theory is the study of when $\hat{R}$ is a trustworthy stand-in for $R$, and learning algorithms are procedures that minimize $\hat{R}$ (possibly with correction terms) over a chosen **hypothesis space** $\mathcal{H}$ of candidate models. The complete development — risk, empirical risk minimization, the capacity of $\mathcal{H}$, guarantees — is the subject of the sibling node *The Learning Problem, Formally*.
+
+The variations by experience type are then specializations of $\mathcal{D}$ and of what is observed. In supervised learning the experience is $\{(x_i, y_i)\}$ pairs. In unsupervised learning only the inputs $\{x_i\}$ are seen. In reinforcement learning the experience is a sequence of situations, chosen actions, and reward signals. In online learning the examples arrive one at a time. The concept stays the same; the distribution and observation model change.
+
+## In context
+
+This node is the head of the encyclopedia's conceptual spine: every branch below instantiates the same scheme with a different kind of experience, a different hypothesis space, or a different performance measure. The *Learning Paradigms* family collects the settings by experience type; the *Learning Theory* family asks when the scheme provably works; the practice families study how to run it honestly.
+
+The idea itself has several lineages, and the field has argued about their relative weight. One lineage descends from statistics and pattern recognition: learning as fitting a model to data sampled from a population. Another descends from artificial intelligence: learning as acquiring knowledge and rules. Leo Breiman's essay *Statistical Modeling: The Two Cultures* names the resulting tension — modeling the data-generating mechanism versus letting an algorithm extract predictive rules — and defended the latter as the engine of modern machine learning. A third view, prominent in David MacKay's work, treats learning as *inference*: reasoning under uncertainty in the Bayesian tradition, where experience updates beliefs rather than merely fitting parameters. These are less rival definitions than different emphases within Mitchell's $T$, $E$, $P$ scheme — where the performance measure is explicit prediction, or internal belief, or expected reward.
+
+This concept node poses two questions its siblings answer. *What exactly does "improving with experience" mean, and when does it work?* — answered by the formal setup. *Why should past experience ever justify expectations about unseen cases at all?* — answered by inductive bias. The historical route to the idea — Turing's learning machines, Samuel's checkers, the perceptron, the statistical turn — is told in the history family; the field's placement inside and beside AI is treated in *Machine Learning and AI*. What the field called itself before the name stuck — and still calls itself on the statistics side — is *pattern recognition*.
+
+## Further reading
+
+The defining works — Mitchell's textbook with the $T$, $E$, $P$ definition, Simon's essay, Samuel's checkers paper, Turing's, and the modern overviews — live in `_literature/`.

@@ -1,0 +1,26 @@
+---
+id: cross-validation
+---
+# Cross-Validation
+
+Reusing data for both selection and assessment, done right.
+
+## What it is
+
+Cross-validation (CV) is the practice of evaluating a learning procedure by rotating the data through both of its possible roles: every point gets used for fitting, and every point also gets used for scoring — never both at once, never the same point in both roles in the same round. Where the train/validation/test split buys its honesty by *discarding* data into sealed portions, cross-validation buys it by *rotation*: partition the dataset, hold one piece out, fit on the rest, score on the held-out piece, rotate, and average the scores. The result is an estimate of out-of-sample performance that draws on all $n$ points' evidence instead of one arbitrary subset's. The children here refine one scheme in three directions: *$k$-fold* is the rotation itself, analyzed; *nested* cross-validation adds a second rotation when many models are being compared; and *group- and time-aware* splits repair the rotation's independent-and-identically-distributed assumption when rows travel in packs or time flows one way.
+
+## The idea
+
+Two pressures created CV. The first is small data: with a few hundred rows, sealing 30% of them into a test set starves the model — but scoring a model on its own training data is meaningless (it would just recite). Rotation resolves the conflict: no single round has more data than a split would, yet across rounds every point contributes to both learning and measurement. The second pressure is *selection*: machine learning is rarely one fit, it is a search — over models, hyperparameters, feature sets — and the search must be scored on data that did not steer it. Cross-validation therefore appears at every level of the practice: as the scorer inside hyperparameter search, as the honest evaluator of a whole tuned pipeline, and — nested — as both at once without contamination.
+
+The family's central caution follows from this double life. A CV score used to *choose* between models is consumed: the winner of a noisy comparison wins partly by luck, and its own CV score is therefore optimistically biased (Varma and Simon's empirical anatomy, varma-2006-bias; Cawley and Talbot's full treatment at the family library). So the field's discipline distinguishes two quantities that a naive practitioner conflates: *selection* (use CV freely, on training data, to steer choices) and *assessment* (report only scores from a rotation that never influenced any choice). The nested child is the machinery that keeps the two apart when every model was chosen by CV scores.
+
+Historically the rotation idea crystallized in Stone's *cross-validatory choice and assessment* (stone-1974-cross-validatory) and Geisser's *predictive sample reuse* (filed with the $k$-fold child), which gave the procedure its name and its statistical identity: it estimates the predictive, not the descriptive, quality of a fit — a change of target that predates machine learning and defines it.
+
+## In context
+
+Inside the *Data Splitting and Resampling* group, cross-validation is the middle child between the single-split scheme and the bootstrap: more thorough than *Train, Validation, and Test Splits* (every point scored instead of a subset), and — for error estimation — different in kind from the *Bootstrap*, which resamples with replacement and is at its best producing uncertainty intervals rather than model-selection scores (Kohavi's family-anchored study compared the two empirically). The group's leakage contract runs through this node with special force, because rotation only works if *everything* fitted — scalers, encodings, selected features, imputers — rotates with it; a preprocessing statistic computed once on all data before rotation re-contaminates every fold. Upstream, the theory of what CV actually estimates (and how the selection bias behaves) is owned by the *Statistical Methodology* group and the learning-theory family's model-selection node; downstream, every *Hyperparameter Optimization* algorithm runs CV scores as its objective function.
+
+## Further reading
+
+Three anchors live in `_literature/` here: Stone's *Cross-Validatory Choice and Assessment of Statistical Predictions* (stone-1974-cross-validatory), the founding paper; Arlot and Celisse's *A Survey of Cross-Validation Procedures for Model Selection* (arlot-2010-survey), the modern map of the whole procedure family; and Bengio and Grandvalet's *No Unbiased Estimator of the Variance of K-Fold Cross-Validation* (bengio-2004-no), the impossibility result that disciplines every variance claim built on fold scores — filed here at the group level because it binds all three children. The selection-bias study (Varma and Simon) is filed with the parent group; the corrected-variance machinery for comparing two algorithms (Nadeau and Bengio's *Inference for the Generalization Error*, and Dietterich's comparison protocols) is filed with the *Paired Significance Tests* sibling's library in the statistical-methodology group. The $k$-fold mechanics and the leave-one-out extreme are documented with the *$k$-Fold Cross-Validation* child.

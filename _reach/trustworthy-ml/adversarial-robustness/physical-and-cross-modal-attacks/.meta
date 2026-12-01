@@ -1,0 +1,36 @@
+---
+id: physical-and-cross-modal-attacks
+---
+# Physical-World and Cross-Modal Attacks
+
+## What it is
+
+Everything in this family so far assumed the attacker can edit the digital input, pixel by pixel, before it reaches the model. The physical-world line asks the question that actually keeps security engineers awake: do adversarial examples survive the meat grinder between the attack and the sensor? Print the perturbation on paper, photograph it through a phone camera under fluorescent light, and the attack must survive rotation, distance, lighting, JPEG compression, motion blur, and printer color gamut — thousands of uncontrolled transformations of the exact pattern the optimizer chose. The answer, found in 2016–2018, is yes: adversarial images printed on paper still fool classifiers, stickers on a stop sign make a detector misread it from across the road, and printed eyeglass frames let their wearer impersonate someone else to state-of-the-art face recognition. The cross-modal half of this node carries the same question to every other input modality: audio recordings that transcribe as any sentence the attacker chooses, text, and — the field's current main event — the attack surface of deployed language models, where the adversarial-example story merges with the jailbreak arms race.
+
+## The idea
+
+The technical core is one insight, due to Athalye and colleagues' *expectation over transformation* (EOT): if the attack cannot control which version of the perturbation the camera will produce, it should optimize the *average* loss over the distribution of transformations — rotations, scalings, brightness shifts, print noise — instead of the loss on a single clean copy. EOT is PGD with an expectation inside the gradient: sample a random transformation of the current perturbed input at each step, take the gradient, average, step, project. Robustness to the whole family of camera effects falls out of averaging over it. The second key observation, from Kurakin, Goodfellow and Bengio, is that imperceptibility is the *wrong* constraint for the physical attacker: a printed sticker can be fully visible, as in Brown and colleagues' adversarial patch — a bright, obvious, garbage-class sticker that, pasted anywhere in a scene, drags the detector's attention to itself — because the attacker's threat model there grants visibility in exchange for placement. The physical attacks differ from digital ones only in their threat model: EOT buys robustness to the sensor pipeline, patch-style attacks drop the imperceptibility clause, and the eyeglass-frame attack of Sharif and colleagues adds *inconspicuousness* — the perturbation must look like an ordinary accessory to a human.
+
+## Formally
+
+Let $f_\theta$ be a classifier or detector, $x$ a physical scene, $T$ a random variable ranging over transformations $t$ (rotation, scaling, lighting, sensor noise) applied to the perturbed input, and $p(t)$ its distribution.
+
+**EOT.** The attack optimizes the expected loss over the transformation distribution:
+$$\max_{\delta} \;\; \mathbb{E}_{t \sim p}\Big[\mathcal{L}\big(f_\theta(t(x + \delta)),\, y\big)\Big] \quad \text{s.t.} \quad \|\delta\|_\infty \le \epsilon,$$
+solved by projected gradient ascent where each gradient step uses a Monte Carlo sample: $\nabla_\delta \approx \nabla_\delta \mathcal{L}(f_\theta(t(x+\delta)), y)$ for $t \sim p$. The perturbation found is robust *in distribution*: it succeeds on most camera conditions, not all — a certificate-free, average-case guarantee, in contrast to the certified-robustness branch's worst-case program.
+
+**Adversarial patch.** The perturbation is confined to a small region (a mask $m \in \{0,1\}^d$ applied within the image plane, position randomized):
+$$\max_{\delta} \;\; \mathbb{E}_{\substack{t \sim p \\ \text{pos}}}\Big[\mathcal{L}\big(f_\theta(t(x + m_{\text{pos}} \odot \delta)),\, y\big)\Big],$$
+with no $\epsilon$-ball constraint on the patch contents at all. The success of this attack says something architectural: localized, high-contrast patterns can dominate a convolutional detector's evidence pooling — the model is not merely perturbable but *distractable*.
+
+**Audio.** Carlini and Wagner transplanted the strong-attack program to speech: over-the-air audio that any listener hears as one sentence, while a state-of-the-art transcriber outputs an attacker-chosen other sentence, built by gradient ascent on the transcription loss under waveform-norm constraints — the audio domain's version of the minimum-norm attack, and the proof that the phenomenon is not visual.
+
+**The generalization.** The pattern — find the model's objective, ascend it under the constraints the *physical channel* imposes — is modality-independent, which is why the same mathematics reappears, reworked, wherever deployed models read the world: on graphs, where perturbations are discrete edge flips and imperceptibility means preserving graph statistics (the graph-learning family's attack chapter); and on language models, where the strong-attack program in token space — GCG's gradient-guided adversarial suffixes — produced attacks that transfer between models, the LLM chapter of this arms race, filed with *Safety Training and Refusal*.
+
+## In context
+
+This node is the deployment-reality child of the **Adversarial Robustness** family: it takes the attacks of the sibling nodes (FGSM, PGD, Carlini–Wagner — hence the declared `reuses` edge to the strong-attack node) and stress-tests them through sensors. It is the branch that made adversarial robustness a *security* topic rather than a benchmark curiosity — the stop-sign result lands directly in the responsibility lap of the self-driving pipeline, connecting to the **applications** family, and the patch attack's distractability result echoes the attention-failure reading of what vision models actually compute. The imperceptibility-free threat models here (patches, stickers, glasses) also cut both ways: the same mask-and-place machinery powers benign uses such as privacy-preserving anti-facial-recognition accessories. For the LLM-side continuation — prompt injection, jailbreaks, and the benchmark-driven arms race — the **foundation-models** family holds the deep treatments; this node records only the family tree, since the shared ancestor is the attack program defined here.
+
+## Further reading
+
+The defining works live in `_literature/`: the first printed attacks (kurakin-2016-physical); the stop-sign attack (eykholt-2018-robust); the adversarial patch (brown-2018-patch); the transformation-averaged EOT method (athalye-2018-synth); the eyeglass-frame attack (sharif-2016-glasses); and the audio attacks (carlini-2018-audio).

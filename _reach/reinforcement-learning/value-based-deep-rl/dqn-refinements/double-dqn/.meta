@@ -1,0 +1,163 @@
+---
+id: double-dqn
+---
+# Double DQN
+
+## What it is
+
+Double DQN — van Hasselt, Guez and Silver's 2016 AAAI paper *Deep
+reinforcement learning with double Q-learning* — is the fix for
+value-based deep RL's most damaging systematic error: Q-learning's
+**overestimation bias**, the tendency of the update to believe an
+action is better than it is, because taking a *maximum over noisy
+estimates* selects for lucky noise as well as for true quality. The
+paper first proved the bias was real at scale — DQN's learned values
+on some Atari games inflated far beyond the best returns actually
+achievable — then showed that splitting the $\max$'s two jobs
+between two estimates shrinks the bias, and that this alone buys a
+large performance gain. The change to DQN is a one-line rewrite of
+the target.
+
+## The idea
+
+The disease was diagnosed long before the cure worked at scale.
+Tabular Q-learning takes $\max_{a'} Q(s', a')$ inside every target,
+and Thrun and Schwartz showed in 1993 (the paper is filed with the
+Q-learning node, whose `asks` edge into this node hands the problem
+over) that the max of *estimates* systematically exceeds the max
+of *true values*: when several actions' estimates carry independent
+noise, the largest estimate is usually the one with the luckiest
+noise, not the best action. Each update then builds that luck into
+the next state's value — and because Q-learning *bootstraps*, the
+error is not averaged out but compounded, drifting upward through
+the value function. Van Hasselt's tabular **Double Q-learning**
+(2010) gave the first structural cure: keep two independent value
+tables, use one to *select* the best next action and the other to
+*evaluate* that action's value — the noise that won the selection in
+one estimate is unseen by the other, so it cannot be cashed in.
+
+The 2016 deep version is that idea with a beautiful economy: DQN
+*already runs two networks* — the online network and the target
+network. Instead of introducing a second whole network, Double DQN
+just re-aims the existing pieces. Standard DQN's target computes
+selection and evaluation both with the frozen parameters, $\max_{a'}
+Q(s', a'; \theta^-)$: the same noisy table picks its own winner and
+scores it — overestimation, then bootstrapped. Double DQN splits the
+roles: the **online** network picks which action looks best in
+$s'$, and the **target** network says what that action is worth:
+
+$$y = r + \gamma\, Q\Bigl(s',\; \underset{a'}{\arg\max}\;
+Q(s', a'; \theta);\; \theta^-\Bigr).$$
+
+No new parameters, no new machinery — a redistribution of the two
+networks it already had. The paper measured the effect directly:
+values stopped inflating, and on the games where DQN's
+overestimation was worst (Seaquest, Asterix and the like), scores
+rose sharply. One caveat the theory predicts and experiments
+confirm: decoupling selection from evaluation trades overestimation
+for a slight *under*estimation bias — the error is spread around
+zero rather than pushed upward, which bootstrapping can live with.
+
+The same disease has a name outside RL, and it is worth meeting it
+there: Smith and Winkler's *optimizer's curse* (2006, filed here)
+observes that any decision made by maximizing noisy estimates —
+picking projects by estimated returns, drilling the best-rated wells
+— disappoints systematically on average, even from unbiased
+estimates, because the estimate that won the maximization is
+conditioned on its own luck. Q-learning's $\max$ is the optimizer's
+curse run in a loop, and the loop is what makes it dangerous.
+
+## Formally
+
+**The bias.** Let each action's estimate be the true value plus
+independent, zero-mean noise, $\hat{q}(a) = q_\star(a) + \epsilon_a$
+(even perfectly unbiased estimates qualify). Jensen's inequality
+gives
+
+$$\mathbb{E}\Bigl[\max_a \hat{q}(a)\Bigr] \;=\; \mathbb{E}\Bigl[\max_a
+\bigl(q_\star(a) + \epsilon_a\bigr)\Bigr] \;\ge\; \max_a
+q_\star(a),$$
+
+with strict inequality whenever the noise can change which action
+attains the max — i.e., whenever two or more actions have close true
+values but different noise. The target DQN actually regresses
+toward, $\mathbb{E}[y] = \mathbb{E}[r + \gamma \max_{a'} Q(s',
+a')]$, therefore exceeds the true Bellman value $r + \gamma
+\max_{a'} q_\star(s', a')$ at every update, and bootstrapping
+propagates the excess through the value function: overestimates
+flow into the very $Q(s,a;\theta)$ that later feed new targets, a
+positive feedback that in deep networks can dominate the signal.
+Van Hasselt et al. verified it empirically as *the* Q-value
+inflation: DQN's learned values on several Atari games exceeded the
+largest possible game returns by large factors.
+
+**The decomposition fix.** Write the standard target's error source
+explicitly. With the same noisy estimates in both slots,
+
+$$\max_{a'} Q(s', a') = Q\bigl(s', a^*\bigr) \quad\text{where}\quad
+a^* = \underset{a'}{\arg\max}\; Q(s', a'),$$
+
+the selection error (the noise that made $a^*$ the winner) and the
+evaluation error (the noise in $Q(s', a^*)$) are *the same noise*,
+selected twice — the term that makes Jensen strict. Double DQN
+breaks the dependence by making the two estimates different
+functions:
+
+$$y^{\mathrm{DDQN}} = r + \gamma\, Q\bigl(s', a^{*}; \theta^-\bigr),
+\qquad a^{*} = \underset{a'}{\arg\max}\; Q(s', a'; \theta),$$
+
+so the noise that selected $a^*$ in the online estimate is
+(nearly) independent of the noise in the target network's
+evaluation of $a^*$ — selection luck can no longer be pocketed as
+value. The original tabular Double Q-learning is the fully
+symmetric version: two entirely independent estimators $Q^A, Q^B$,
+each learning from the other's action (update $Q^A$ toward $r +
+\gamma Q^B(s', \arg\max_{a'} Q^A(s', a'))$ with a random role swap
+per update), proved to converge to the optimum in the tabular
+case. Double DQN approximates this with the online/target pair,
+which are *not* independent — the target is a lagged copy of the
+online network — so the decoupling is partial; Nagarajan, White and
+Machado's *Deep Double Q-learning* (2026, filed here) closes the
+gap by training two genuinely separate Q-functions, and reports
+Double DQN's overestimation reduced further, with aggregate gains
+over Double DQN on Atari. The pattern repeats downstream: TD3
+applied the same twin-estimate skepticism to the critic of
+actor-critic methods (filed with the reinforcement-learning branch
+library), and offline RL treats overestimation of out-of-distribution
+actions as its central pathology.
+
+**Cost and caveat.** One extra argmax over an already-computed
+vector; nothing else. The residual bias of Double DQN is negative
+but small (the evaluation estimate is still selected-conditioned
+only through the *parameters*' shared history), and the paper's
+own analysis — underestimation can also grow under bootstrapping,
+just less catastrophically — is why the family kept the fix anyway:
+an error centered near zero beats one with a ratchet.
+
+## In context
+
+The declared edges say the lineage. From Q-learning: its `asks`
+edge names the maximization-bias problem; this node's `answers`
+edge completes it. To DQN: the `amends` edge marks Double DQN as a
+correction of the base algorithm's specific defect (the standard
+target $\max_{a'} Q(s', a'; \theta^-)$ is exactly what this node
+replaces). Within the refinements group, it is the component that
+Rainbow adopted verbatim, and the diagnosis it established —
+selection/evaluation coupling — reappears in every off-policy value
+method since: twin critics in TD3 and SAC, conservative penalties
+in offline RL, and the 2026 return to fully separate
+Q-functions. The tabular root (van Hasselt 2010) and the
+decision-analysis root (Smith and Winkler 2006) are both filed
+below, with the deep paper itself — the three tell one story:
+diagnose, decouple, deploy.
+
+## Further reading
+
+Filed here: the tabular origin (van Hasselt 2010), the deep
+adaptation (van Hasselt, Guez and Silver 2016), the
+decision-theoretic statement of the bias (Smith and Winkler 2006),
+and the modern fully-decoupled version (Nagarajan, White and
+Machado 2026). The 1993 first diagnosis is Thrun and Schwartz's
+*Issues in using function approximation for reinforcement
+learning*, filed with the Q-learning node; the DQN that exhibited
+the bias is filed with the reinforcement-learning branch library.

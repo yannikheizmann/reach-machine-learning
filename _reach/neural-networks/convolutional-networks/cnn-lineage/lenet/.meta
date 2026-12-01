@@ -1,0 +1,59 @@
+---
+id: lenet
+---
+# LeNet
+
+## What it is
+
+LeNet is the family of small convolutional networks that Yann LeCun and colleagues at AT&T Bell Labs developed between 1989 and 1998 to read handwritten digits — first zip codes, then bank checks — and it is the first demonstration that a neural network trained **end to end by gradient descent** could perform a real, deployed visual task directly from raw pixels. LeNet-5, the mature 1998 form, contains the entire canonical shape of a convolutional network in miniature: alternating convolutional and pooling layers, then fully connected layers, then an output classifier — all trained as one differentiable whole. Every convolutional network since, including everything else in this lineage, is a scaled descendant of it.
+
+## The idea
+
+In the late 1980s, "recognizing a digit" meant engineering a pipeline by hand: find the strokes, extract features someone designed, feed them to a small classifier. The intelligence lived in the feature design, and the learning was a minor last step. Backpropagation had just been popularized (Rumelhart, Hinton & Williams, 1986 — filed at the family level), and LeCun's insight was to move the prior knowledge out of the *preprocessing* and into the *architecture*: if you already know images are locally correlated and that a useful detector is useful everywhere on the image, don't extract features by hand — build those facts into the network's wiring and let the features themselves be learned.
+
+That wiring had a precedent. Hubel and Wiesel's (1962) discovery of simple and complex cells in the visual cortex, and Fukushima's Neocognitron (1980) — a self-organizing network of alternating feature-extracting and pooling layers built on it — supplied the hierarchical structure. What the Neocognitron lacked was a learning rule that could tune the whole hierarchy from labeled data. LeCun's contribution was to join this architecture to backpropagation: a **convolutional layer** applies the same small filter at every image position (weight sharing — one edge detector, learned once, used everywhere), and a **subsampling layer** pools nearby responses to buy tolerance to small shifts. Stack those, and the network learns its own feature hierarchy, from strokes to digit parts to whole digits. Pixels go in, the class comes out, and every weight in between is learned.
+
+The systems were not lab curiosities: they ran in production, reading handwritten and printed amounts on bank checks for large US and European banks in the mid-1990s. The 1998 paper that consolidated the work, *Gradient-Based Learning Applied to Document Recognition*, is as much a training manual — learning-rate schedules, minibatch stochastic gradient descent, the general recipe — as an architecture paper, and its title names the idea: the point of the architecture is to make the whole system amenable to **gradient-based learning**.
+
+## Formally
+
+The task: a dataset $D = \{(x_i, y_i)\}_{i=1}^n$ of images $x_i \in [0,1]^{32\times32}$ (grayscale, size-normalized) with class labels $y_i \in \{0,\dots,9\}$; the network produces $\hat{y} = f_\theta(x)$ and training minimizes a loss $\mathcal{L}(\theta)$ by backpropagation.
+
+**The convolutional layer.** The input $a^{(l-1)}$ is a tensor with $C_{l-1}$ channels (for the input image, $C_0 = 1$). A convolutional layer has one $k \times k$ filter per output channel per input channel, plus a bias:
+
+$$z^{(l)}_{c,p,q} \;=\; b^{(l)}_c \;+\; \sum_{c'=1}^{C_{l-1}} \sum_{i,j=1}^{k} W^{(l)}_{c,c',i,j}\; a^{(l-1)}_{c',\,p+i-1,\,q+j-1}, \qquad a^{(l)} = \tanh\!\big(z^{(l)}\big),$$
+
+where $(p,q)$ indexes the spatial position and $c$ the output channel. LeNet uses $k = 5$ and $\tanh$ (with a scaled argument) as the activation. The defining property is **weight sharing**: the same $W_{c,c',\cdot,\cdot}$ slides over all positions, so the layer has only $k^2 C_{l-1} C_l + C_l$ parameters regardless of image size, and shifting the input shifts the output — the layer is translation-equivariant, and the learning problem is not re-solved at every position.
+
+**The subsampling layer.** LeNet's pooling averages $2\times2$ blocks and — a detail later designs dropped — learns a gain and bias per channel:
+
+$$a^{(l)}_{c,p,q} \;=\; \tanh\!\Big(\beta_c \cdot \tfrac{1}{4}\sum_{i,j=0}^{1} a^{(l-1)}_{c,\,2p+i,\,2q+j} \;+\; b_c\Big),$$
+
+which halves the spatial resolution, doubles the tolerance of each feature to small translations, and multiplies the receptive field of subsequent layers.
+
+**LeNet-5.** The architecture is a short stack of such layers:
+
+| layer | form | output size | parameters |
+|---|---|---|---|
+| input | — | $32\times32$ | — |
+| C1 | conv, $6$ channels, $5\times5$ | $28\times28\times6$ | $156$ |
+| S2 | subsample $2\times2$ | $14\times14\times6$ | $12$ gains + biases |
+| C3 | conv, $16$ channels, $5\times5$ | $10\times10\times16$ | $1{,}516$ |
+| S4 | subsample $2\times2$ | $5\times5\times16$ | $32$ |
+| C5 | conv, $120$ channels, $5\times5$ | $1\times1\times120$ | $48{,}120$ |
+| F6 | fully connected, $\tanh$ | $84$ | $10{,}164$ |
+| output | 10 units, one per class | $10$ | $840$ |
+
+Two early pieces of parameter craft are worth noticing. C3's filters connect to *subsets* of S2's six channels (each C3 unit sees three to six of them, not all — hence only 1,516 parameters): an early lesson that sparse, structured connectivity is cheaper and generalizes better than dense. And C5 is a convolutional layer only by courtesy — by that depth the feature maps are exactly $5\times5$, so a $5\times5$ filter is a fully connected layer; calling it a convolution is what lets the trained network run on larger inputs.
+
+**The output layer and loss.** LeNet-5's output units are radial basis functions measuring the distance of the 84-dimensional last hidden layer to a fixed per-class prototype vector $P_c$: $a_c = \sum_j (z^{(\mathrm{F6})}_j - P_{c,j})^2$, and training minimizes the mean squared error between the output vector and a one-hot-with-smoothing target encoding, $\mathcal{L}(\theta) = \frac{1}{n}\sum_i \frac{1}{2}\sum_{c} \big(\hat{y}_{i,c} - y_{i,c}\big)^2$. The modern replacement — a softmax layer $\hat{y}_c = \mathrm{softmax}(z)$ trained with the cross-entropy loss — is behaviorally equivalent for classification and is the form every later network in this lineage uses; LeNet predates its standardization.
+
+**Training.** All weights are learned jointly by minibatch stochastic gradient descent, $W \leftarrow W - \eta\,\nabla_W \mathcal{L}$, with a hand-scheduled decaying learning rate $\eta$ — the procedure the 1998 paper treats as the centerpiece, on the argument that the architecture's job is to make this optimization behave well.
+
+## In context
+
+LeNet reuses the backpropagation machinery (the sibling family nn-fundamentals treats it in depth) and the convolution-with-pooling hierarchy of the Neocognitron; the general forms of its two layer types are treated by the sibling nodes convolution-operation and pooling. Its application home is document recognition — the ocr-and-document-ai node in applications continues that story. Within this lineage, everything downstream follows from it: AlexNet is its direct scaling descendant (its authors describe it as a large, deep convolutional net of exactly the LeNet type, trained with more data, more compute, and a better nonlinearity), and the designs after AlexNet — VGG's stacks, GoogLeNet's modules, ResNet's residual blocks — are rearrangements of the same conv/pool grammar on top of it. What LeNet *lacked* — data, compute, a non-saturating activation — is precisely the list AlexNet checked off.
+
+## Further reading
+
+The defining work, LeCun et al.'s *Gradient-Based Learning Applied to Document Recognition* (1998), is filed at the neural-networks family level. This node's own `_literature/` holds the two founding papers — LeCun et al. (1989), the first convolutional network trained by backpropagation on zip codes, and LeCun et al. (1990), the NIPS version reporting 1% error with rejection on USPS data — together with Fukushima's Neocognitron (1980), the architectural ancestor without gradient learning, and Hubel & Wiesel (1962), the neurophysiology both cite.

@@ -1,0 +1,40 @@
+---
+id: receptive-fields
+---
+# Receptive Fields
+
+## What it is
+
+The **receptive field** of a unit in a convolutional network is the patch of the input that can influence that unit's activation — literally, what the unit can see. A first-layer unit sees a handful of pixels; a unit many layers deep sees a wide region assembled from everything beneath it. Receptive-field arithmetic answers the engineer's question "how wide does a unit see by layer $L$?" from the kernel sizes, strides and dilations alone. The **effective** receptive field adds the empirical twist: measured rather than counted, a unit's actual dependence on its patch is strongly Gaussian — concentrated in a bright center with a wide, dim halo that contributes surprisingly little.
+
+## The idea
+
+Each convolutional unit reads a small window of the layer below it. Stack layers and the windows nest: the visible patch of a deep unit is built from the visible patches of the units it reads, so the field grows with every layer — linearly for plain stacks, faster wherever a stride or a dilation stretches the reach. The naive arithmetic promises that a sufficiently deep convnet unit sees a huge patch of the image.
+
+The measurement says otherwise. Perturb the input, backpropagate a unit's gradient, and look at where the influence lands: it is not spread evenly over the theoretical patch but concentrated in the middle, falling off like a Gaussian; and as the network gets deeper, the *effective* width grows only about like the square root of depth, while the theoretical patch grows linearly. A deep unit "sees" a small bright center inside a large nominal field. This one finding reshaped how the family thinks about depth: stacking layers is a poor way to buy context, dilation and striding are better ones, and tasks that need genuinely wide views — segmenting a large object, detecting context — must engineer their fields deliberately.
+
+## Formally
+
+**The recursive accounting.** Consider a stack of convolution or pooling layers $\ell = 1, \dots, L$, each with kernel size $k_\ell$, stride $s_\ell$, and dilation $d_\ell$ ($d_\ell = 1$ for plain convolution and pooling). With $r_0 = 1$ (a single input pixel),
+
+$$r_\ell \;=\; r_{\ell-1} + \big(d_\ell\,(k_\ell - 1)\big) \prod_{i=1}^{\ell-1} s_i,$$
+
+so each layer adds to the field its *stretched* kernel span $(d(k-1))$, scaled by how much the layers before it have already jumped — the stride product $j_{\ell-1} = \prod_{i < \ell} s_i$ is the **jump**: the input displacement that moves a layer-$\ell$ unit's window by one cell. Worked example, all strides 1: a $3 \times 3$ convolution sees $r = 3$; the second sees $5$; the third sees $7$ — each layer adds $2$. Inserting a $2 \times 2$ max-pool (stride 2) after two convolutions makes the next convolution's contribution $(3 - 1) \cdot 2 = 4$ per side, so $r$ climbs $3 \to 5 \to 6 \to 10$: striding multiplies the reach of everything downstream. With dilation the same formula shows its power: $k = 3$ with dilations $1, 2, 4, \dots$ covers $3, 5, 9, \dots$ pixels per layer — exponential growth of $r_L$ in the number of layers at constant parameter cost, which is exactly how dense-prediction networks buy context without losing resolution (Yu & Koltun, 2016).
+
+**The effective receptive field.** The recursion counts *possible* influence; the effective receptive field (Luo, Li, Urtasun & Zemel, 2016) measures *actual* influence. Fix an activation $a_L$ of a deep unit and perturb each input pixel; the influence of input $(i, j)$ is the backpropagated gradient magnitude $\left| \partial a_L / \partial x(i, j) \right|$. Three findings:
+
+1. the influence over the theoretical field is well fit by a **Gaussian** — a bright center, a wide dim halo;
+2. the effective field occupies only a fraction of the theoretical one;
+3. for plain convolutional stacks ($s = 1$) the effective width grows roughly like $O(\sqrt{L})$ in the depth $L$, while the theoretical $r_L$ grows like $O(L)$.
+
+The mechanism: the input gradient of a deep unit is a long chain-rule product of layer Jacobians, and products of many quasi-random terms concentrate their mass near the center of the patch — a random-walk, central-limit effect on top of the deterministic arithmetic. The same measurement also explains the levers that spread the field: subsampling (which multiplies all the sums by the stride product) and, in their analysis, skip connections and dropout flatten the Gaussian and brighten the periphery. Note what the instrument is: the backpropagated gradient — the very signal whose decay with depth is the vanishing-gradient problem, so the geometry of the field and the health of the gradient path are two views of one computation.
+
+**The biological origin of the term.** The word comes from neurophysiology: Hubel & Wiesel (1962) mapped the receptive fields of neurons in the cat's visual cortex — each cell responding only to stimuli in a local patch of the visual field, with *simple* cells detecting oriented edges at specific positions and *complex* cells responding to the same pattern with position tolerance. That two-stage local-then-coarse hierarchy is the blueprint convolutional networks transposed into learned, weight-shared form.
+
+## In context
+
+This node is the accounting layer of the convolutional-network family: it follows directly from stacking the convolution operation — kernel, stride and dilation compose into a unit's field — and it explains why pooling is used at all, since the stride product is what makes fields explode cheaply. Its findings inform the dense-prediction side of the family, where how much of the image an output unit genuinely sees decides whether a segmentation model can label large objects; the dilation trick that keeps resolution while growing fields is one direct answer. The gradient-based measurement reuses the machinery analyzed in the vanishing-gradients entry — backpropagated sensitivity — turning a trainability diagnostic into a geometric instrument. The design pressure also runs in the opposite direction: since effective fields grow far slower than nominal ones, the modern answer is to stop stacking small kernels and widen them instead — depthwise convolutions as large as $31 \times 31$ turn out to give large, genuinely used effective fields and ViT-like shape bias at competitive accuracy (Ding et al., 2022), trading depth for width of view. The contrast that closes the circle: an attention layer gives every output position a direct, learned-weight path to *every* input position in a single layer — an effective receptive field spanning the whole sequence at depth one — which is precisely the property a convolutional network must spend depth, stride and dilation to approximate.
+
+## Further reading
+
+Luo et al. (2016) is the canonical effective-receptive-field paper; Araujo, Norris & Sim (2019) tabulates the modern arithmetic for whole architectures, and Ding et al. (2022) marks the large-kernel endgame — the defining works live in `_literature/`; the biological origin, Hubel & Wiesel (1962), is held by the classification lineage's earliest entries, whose architecture it inspired.

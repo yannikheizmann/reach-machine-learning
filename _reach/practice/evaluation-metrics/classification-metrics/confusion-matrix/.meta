@@ -1,0 +1,96 @@
+---
+id: confusion-matrix
+---
+# The Confusion Matrix
+
+## What it is
+
+Before any sophisticated evaluation, a binary classifier makes a limited number of kinds of decisions on a labeled test set, and each decision is either right or wrong in one of two ways: it can raise an alarm that turns out to be false, or it can stay silent when it should have spoken. The **confusion matrix** is the 2×2 table that counts all four cases — hits, false alarms, misses, and correct rejections — and its multi-class generalization, the K×K table that counts every predicted class against every true class, is where every classification metric begins. It is the *raw material* of evaluation: accuracy, precision, recall, F1, the Matthews correlation, and both families of threshold curves are all functions of this one table.
+
+## The idea
+
+The table's name is its purpose: it shows not just *that* a model is confused but *where* — which true class is being mistaken for which predicted class. A 94%-accurate model and a 99%-accurate model may both be unacceptable because each puts the errors in the one place the application cannot afford; the aggregate percentage cannot express this, the matrix can. Its four cells carry the vocabulary the entire field speaks:
+
+- **TP** — true positives: positive cases predicted positive (the hits).
+- **FP** — false positives: negative cases predicted positive (the false alarms).
+- **FN** — false negatives: positive cases predicted negative (the misses).
+- **TN** — true negatives: negative cases correctly rejected.
+
+The deeper idea in the table is **conditioning**. Every rate you can read off it is a conditional frequency, and there are exactly two directions to condition: given the *truth* (what fraction of true positives did we catch? what fraction of true negatives did we flag?) or given the *prediction* (of the alarms we raised, what fraction were justified?). These two families behave completely differently when the base rate of positives shifts, and the entire ROC-versus-precision-recall story in the sibling nodes is the story of that difference.
+
+## Formally
+
+Let $D = \{(x_i, y_i)\}_{i=1}^n$ be a labeled evaluation set with binary labels $y_i \in \{0, 1\}$, where $1$ denotes the positive class. A scoring model $f_\theta$ outputs a positive-score $\hat{p}(x_i) = f_\theta(x_i)$, which is turned into a decision by thresholding at some $\tau$:
+
+$$
+\hat{y}_i \;=\; \mathbf{1}\{\hat{p}(x_i) \geq \tau\} \in \{0, 1\}.
+$$
+
+The four counts are
+
+$$
+\mathrm{TP} = \sum_{i=1}^n \mathbf{1}\{y_i = 1, \hat{y}_i = 1\}, \quad
+\mathrm{FP} = \sum_{i=1}^n \mathbf{1}\{y_i = 0, \hat{y}_i = 1\},
+$$
+$$
+\mathrm{FN} = \sum_{i=1}^n \mathbf{1}\{y_i = 1, \hat{y}_i = 0\}, \quad
+\mathrm{TN} = \sum_{i=1}^n \mathbf{1}\{y_i = 0, \hat{y}_i = 0\},
+$$
+
+with $\mathrm{TP} + \mathrm{FP} + \mathrm{FN} + \mathrm{TN} = n$. Writing $n_1 = \mathrm{TP} + \mathrm{FN}$ for the number of true positives and $n_0 = \mathrm{FP} + \mathrm{TN}$ for the number of true negatives, the **prevalence** (base rate) is $\pi = n_1 / n$.
+
+**The rates conditioned on truth.** These describe the model's behavior on each true class separately, so they are *invariant to the base rate* $\pi$:
+
+$$
+\mathrm{TPR} = \frac{\mathrm{TP}}{\mathrm{TP} + \mathrm{FN}} \;\; (\text{recall, sensitivity}), \qquad
+\mathrm{FPR} = \frac{\mathrm{FP}}{\mathrm{FP} + \mathrm{TN}} \;\; (\text{false-alarm rate}),
+$$
+
+with complements $\mathrm{FNR} = 1 - \mathrm{TPR}$ and $\mathrm{TNR} = 1 - \mathrm{FPR}$ (specificity).
+
+**The rates conditioned on prediction.** These ask: of the cases the model flagged (or passed), what fraction deserved it? Let $\hat{\pi} = (\mathrm{TP}+\mathrm{FP})/n$ be the *predicted* positive rate. Then
+
+$$
+\mathrm{PPV} = \frac{\mathrm{TP}}{\mathrm{TP} + \mathrm{FP}} \;\; (\text{precision}), \qquad
+\mathrm{NPV} = \frac{\mathrm{TN}}{\mathrm{TN} + \mathrm{FN}},
+$$
+
+and these *do* depend on $\pi$ through an exact identity. Expand each count as its rate times its row mass, $\mathrm{TP} = \mathrm{TPR} \cdot \pi n$ and $\mathrm{FP} = \mathrm{FPR} \cdot (1 - \pi) n$, and divide:
+
+$$
+\mathrm{PPV} \;=\; \frac{\mathrm{TPR}\,\pi}{\mathrm{TPR}\,\pi + \mathrm{FPR}\,(1 - \pi)}.
+$$
+
+This single formula — Bayes' rule in confusion-matrix clothing — is the algebra behind the entire imbalance discussion. **Worked example.** A screening test with excellent operating characteristics, $\mathrm{TPR} = 0.99$ and $\mathrm{FPR} = 0.05$, deployed on a population with prevalence $\pi = 0.01$:
+
+$$
+\mathrm{PPV} \;=\; \frac{0.99 \cdot 0.01}{0.99 \cdot 0.01 + 0.05 \cdot 0.99} \;=\; \frac{0.0099}{0.0594} \;\approx\; 0.167.
+$$
+
+The test catches 99% of cases, yet roughly 83% of its positive calls are false — not because the model is bad but because $1 - \pi$ multiplies the false-alarm stream. Nothing in the model changed between $\pi = 0.3$ (where the same test would have $\mathrm{PPV} \approx 0.895$) and $\pi = 0.01$; only the base rate did. Rates conditioned on truth are properties of the model; rates conditioned on prediction are properties of the model *in the world it is deployed in*.
+
+**The multi-class extension.** With $K$ classes, the confusion matrix is the $K \times K$ table
+
+$$
+C_{jk} \;=\; \sum_{i=1}^n \mathbf{1}\{y_i = j,\; \hat{y}_i = k\},
+\qquad j, k \in \{1, \ldots, K\},
+$$
+
+rows indexing truth, columns indexing predictions. Diagonal cells are correct; each off-diagonal cell is a specific, named confusion (cats called dogs) that aggregate metrics silently merge. Every binary metric survives via the **one-vs-rest reduction**: treat class $j$ as "positive", merge all others into "negative", and read off
+
+$$
+\mathrm{TP}_j = C_{jj}, \qquad
+\mathrm{FN}_j = \sum_{k \neq j} C_{jk}, \qquad
+\mathrm{FP}_j = \sum_{l \neq j} C_{lj}, \qquad
+\mathrm{TN}_j = n - \mathrm{FN}_j - \mathrm{FP}_j - C_{jj}.
+$$
+
+The per-class rates obtained this way are the ingredients of the macro- and micro-averages defined in the F1 sibling. Row-normalizing $C$ (dividing row $j$ by its sum) gives per-class recall patterns — the diagnostic view used in error analysis: which class absorbs which, and how much of the error mass one class pair carries.
+
+## In context
+
+The table's ancestry is **signal detection theory** (Green and Swets): radar operators deciding signal versus noise, judged by hits and false alarms — the $d'$ (sensitivity) of that literature is the ancestor of the ROC sibling's operating points. Within the classification-metrics group this node is the foundation: the accuracy/F1 sibling reads point-ratios off the table, and both curve siblings sweep the threshold $\tau$ that generates it. Its declared `informs` edge to **class-imbalance** records that the imbalance problem is *visible first here*: the matrix is where one discovers that a 99%-accurate model can have an empty TP column, and the PPV formula above is the quantitative core of that discussion. Stehman's remote-sensing literature (filed below) is the canonical treatment of accuracy assessment as contingency-table analysis; Sokolova and Lapalme's systematic analysis derives the multi-class behavior of the standard rates from exactly the one-vs-rest reduction formalized above.
+
+## Further reading
+
+The defining works live in `_literature/`: the signal-detection-theory origin of the table's four cells (Green and Swets 1966), the contingency-table treatment of classification accuracy (Stehman 1997), and the systematic multi-class analysis of the derived rates (Sokolova and Lapalme 2009).

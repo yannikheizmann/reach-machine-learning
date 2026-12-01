@@ -1,0 +1,39 @@
+---
+id: likelihood-free-inference
+---
+# Likelihood-Free Inference
+
+## What it is
+
+Every other method in this branch assumes the model gives you one thing: a formula for the *likelihood* — the probability of the observed data under any fixed setting of the parameters. **Likelihood-free inference** (also called **simulation-based inference**) is the branch for models that cannot even offer that. These are models you can *run* — a stochastic simulator that takes parameters $\theta$ in and spits synthetic datasets $x \sim p(x \mid \theta)$ out — but whose likelihood $p(x \mid \theta)$ is impossible to write down, because it would amount to integrating over every random choice, every intermediate state, every path the simulation could have taken. Epidemic spreading through a population, a galaxy-formation cosmological code, a neuron firing under stochastic ion channels, an agent-based market model, the genealogy of sampled DNA: science is full of models like this, and likelihood-free inference is how they meet statistics anyway. This node groups the approaches; its children are the two great families the field has produced.
+
+## The idea
+
+The situation is strictly worse than the one that motivates the rest of this branch. There, the posterior $p(\theta \mid x)$ is hard to normalize or sample; here, even the *likelihood factor* $p(x \mid \theta)$ of Bayes' rule is unavailable — not intractable to integrate, but never written down at all. What the modeler has instead is something paradoxically powerful: the ability to generate from the model. The forward direction — $\theta \mapsto x$ — is one click of a simulator; the backward direction — from observed $x$ to beliefs about $\theta$ — is the whole inference problem.
+
+All likelihood-free methods share one recipe on top of this. *Simulate*: draw parameter candidates from a prior or proposal, run the simulator at each, and obtain synthetic datasets. *Reduce*: compress each dataset — simulated and observed alike — to a vector of low-dimensional summary statistics, because comparing full datasets is hopeless. *Compare or learn*: either accept parameter candidates whose synthetic summaries land close enough to the observed ones (the rejection logic of **Approximate Bayesian Computation**, ABC), or feed the (parameter, summary) pairs to a learning algorithm that regresses the correspondence — training a conditional density model for the posterior or likelihood (the **Neural Simulation-Based Inference** family). Every method in the group is one more way of turning the simulator into an implicit likelihood.
+
+The idea is old and arrived independently in several fields. Population geneticists, facing genealogical models with no closed likelihood, formalized the rejection recipe (Pritchard and colleagues, 1999, and Tavaré and colleagues before them); econometricians, facing macro models too complicated to integrate, invented the parallel route of *indirect inference* — match parameters by matching a tractable auxiliary model's statistics (Gouriéroux, Monfort and Renault, 1993); ecologists systematized the "simulation models as statistical models" view (Hartig and colleagues, 2011). The modern synthesis came when machine learning supplied expressive conditional density estimators — neural networks, above all normalizing flows — and the classic acceptance-based schemes were reframed as the low end of a spectrum running toward learned amortized posterior machines (Cranmer, Brehmer and Louppe, 2020).
+
+Two framing questions organize the group, and the children split along them:
+
+- **How faithfully to approximate the likelihood?** ABC tolerates an explicit error knob — accept anything within distance $\epsilon$ of the data — paying bias for simplicity. The neural family replaces the knob with a statistical-learning problem: given simulation pairs, *learn* the conditional distribution, paying approximation error of a different, statistical kind.
+- **Where to spend the simulation budget?** Simulators are often the expensive part — minutes or hours per run — so the group's central trade-off is between *amortization* (train once on simulations, answer any future dataset instantly) and *focus* (spend every simulation near the single observed dataset, as sequential methods do).
+
+Why the group sits under approximate inference: its methods inherit everything this branch knows. ABC samplers are MCMC and SMC in disguise; neural methods are amortized density estimation with variational-flavored losses; validation is borrowed from Bayesian model checking — simulation-based calibration (Talts and colleagues, filed with the posterior-predictive-checks library) is the standard audit that a likelihood-free method's posterior behaves like a posterior at all. What is genuinely new in the group is only the starting point: replace the likelihood formula with a simulation oracle, and check how much of the standard machinery survives. The answer, it turns out, is nearly all of it.
+
+## Formally
+
+The setting: a parameter vector $\theta$ with prior $p(\theta)$, and a **simulator** — a stochastic program that can be *run*, $x \sim p(x \mid \theta)$, but whose likelihood density $p(x \mid \theta)$ is never written down (evaluating it would mean integrating over every random choice and latent path inside the simulation). The target of inference remains the posterior,
+
+$$p(\theta \mid x_{\mathrm{obs}}) \;\propto\; p(x \mid \theta)\, p(\theta),$$
+
+with $x_{\mathrm{obs}}$ the observed dataset — Bayes' rule is never abandoned; only the likelihood's *evaluation* is replaced by simulation. Every method in the group inserts, between oracle and posterior, a **summary statistic** $s(x) \in \mathbb{R}^{k}$ with $k$ small (comparing full datasets is hopeless; exactness survives only if $s$ is sufficient, which in complicated simulators never quite holds). The two families then differ in the last step: **ABC** accepts simulated pairs whose summaries land within a tolerance $\epsilon$ of the observed ones — recovering the posterior as $\epsilon \to 0$, at an acceptance rate that dies with the tolerance (the child's analysis) — while **neural simulation-based inference** learns a conditional density $\hat p(\theta \mid s(x))$ directly from simulation pairs, trading the tolerance knob for statistical approximation error (the child's subject).
+
+## In context
+
+This node is the *simulation* route of the approximate-inference branch: the fourth escape after optimization (variational inference), sampling (MCMC, sequential Monte Carlo), and local approximations (EP, Laplace) — needed when the wall is not an integral you cannot normalize but a likelihood you cannot evaluate. Its two children carry the field's two eras: Approximate Bayesian Computation, the classical rejection-and-tolerance family with its MCMC and SMC-based samplers; and Neural Simulation-Based Inference, the density-estimation family that grew out of ABC's failure modes and now dominates at moderate simulation budgets. The declared relation records the debt every likelihood-free method still owes: Bayes' rule is never abandoned — $p(\theta \mid x) \propto p(x \mid \theta)\, p(\theta)$ still defines the target; only the likelihood's *evaluation* is replaced by simulation. Cross-links to the rest of the branch live at the children: ABC's samplers reuse the MCMC and SMC machinery, and the neural child reuses normalizing flows and simulation-based calibration.
+
+## Further reading
+
+The three survey-grade anchors of the whole field live in `_literature/`: the PNAS synthesis of the simulation-based-inference frontier (Cranmer, Brehmer and Louppe 2020), the econometric origin of the auxiliary-model route (Gouriéroux, Monfort and Renault 1993), and the ecology-side unification of simulator-based statistics (Hartig and colleagues 2011). The children's libraries carry the method-specific defining works.

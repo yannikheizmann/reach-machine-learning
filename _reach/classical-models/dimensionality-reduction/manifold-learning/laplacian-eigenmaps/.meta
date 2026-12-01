@@ -1,0 +1,143 @@
+---
+id: laplacian-eigenmaps
+---
+# Laplacian Eigenmaps
+
+## What it is
+
+Laplacian Eigenmaps (Belkin & Niyogi, 2001–2003) is the local-school
+manifold-learning method that embeds data by *smoothness*: points that
+are neighbors in the data must land close together in the embedding, and
+nothing else is promised — no distances to reproduce, no geometry to
+flatten, just locality preserved. The trick is that this soft
+requirement, written as a weighted penalty over a neighborhood graph,
+turns out to have a closed-form solution: the embedding coordinates are
+the bottom eigenvectors of the graph Laplacian. Where Isomap asks "where
+should everything sit, given how far apart things are?" Laplacian
+Eigenmaps asks only "where should neighbors sit, given that they are
+neighbors?" — and lets the rest of the picture assemble itself.
+
+## The idea
+
+Build the neighborhood graph, then pose the embedding as the solution
+of the most modest optimization imaginable: penalize any embedding that
+separates graph neighbors, weighted by how strongly they are connected.
+Naively minimized, this collapses every point onto one spot — a
+degenerate embedding has zero disagreement. So the method adds
+normalization constraints that force the coordinates to spread out (zero
+mean, unit variance) and stay mutually uncorrelated, and the
+constrained minimum lands where calculus says it must: at an
+eigenvector. Locality for the whole map falls out of an eigenproblem,
+one coordinate per eigenvector.
+
+The reason this is not merely computational convenience is that the
+graph Laplacian is a *discrete Laplace operator*. On a smooth manifold,
+the Laplace–Beltrami operator's eigenfunctions are the surface's natural
+vibration modes — functions that oscillate as slowly as the surface
+permits — and a neighborhood graph with heat-kernel weights converges to
+that operator as data thicken. So Laplacian Eigenmaps places each point
+by the slowest-varying "standing waves" of the data's own shape: the
+embedding is a low-frequency description of the manifold, the
+manifold-learning analogue of throwing away a signal's high harmonics.
+The guarantee, proven in the follow-up literature, is consistency: as
+the sample grows, the discrete embedding converges to coordinates built
+from genuine Laplace–Beltrami eigenfunctions.
+
+## Formally
+
+**Data and graph.** With the branch's notation $D = \{x_i\}_{i=1}^n
+\subset \mathbb{R}^d$, connect $x_i$ and $x_j$ if one is among the
+other's $k$ nearest neighbors, and weight the edge with the **heat
+kernel**
+$$
+w_{ij} \;=\; \exp\!\Bigl( -\frac{\|x_i - x_j\|^2}{t} \Bigr)
+$$
+with bandwidth $t > 0$ (per-vertex bandwidths $t_i t_j$ in the
+adaptive variant), symmetrizing $W \leftarrow (W + W^\top)/2$. Write
+$D_W = \operatorname{diag}(W \mathbf{1})$ for the diagonal degree matrix
+and
+$$
+L \;=\; D_W - W
+$$
+for the unnormalized graph Laplacian, symmetric and positive
+semidefinite, with $L \mathbf{1} = 0$.
+
+**The objective.** A single embedding coordinate $z \in \mathbb{R}^n$
+should not separate neighbors: minimize the weighted Dirichlet sum
+$$
+\sum_{i,j} w_{ij} \, \bigl( z_i - z_j \bigr)^2 \;=\; 2\, z^\top L z .
+$$
+Without constraints the minimum is the collapse $z = 0$. Impose the
+scale and centering constraints
+$$
+z^\top D_W z = 1, \qquad z^\top D_W \mathbf{1} = 0 ,
+$$
+and minimize: the Lagrange conditions give the **generalized
+eigenproblem**
+$$
+L v \;=\; \lambda\, D_W v .
+$$
+The smallest eigenvalue is $0$ with eigenvector $\mathbf{1}$ (excluded
+by the centering constraint — it is the collapse, caught). The embedding
+takes the next $m$ eigenvectors, smallest-eigenvalue first:
+$$
+z_i \;=\; \bigl( v_2(i),\; v_3(i),\; \dots,\; v_{m+1}(i) \bigr)
+\;\in\; \mathbb{R}^m .
+$$
+Each coordinate is $D_W$-orthogonal to the previous ones, so the
+constraints make them automatically "uncorrelated" under the
+neighborhood-weighted measure — the method's built-in answer to the
+scale-collapse that any pure locality penalty invites. As with all
+spectral embeddings, $m$ is chosen by the eigengap or the spectrum's
+elbow, and out-of-sample points can be placed afterwards with the
+Nyström extension, at the cost of the closed-form guarantees.
+
+**Why these are the right eigenvectors.** The objective $z^\top L z /
+z^\top D_W z$ is a Rayleigh quotient: it measures how much a function
+on the graph varies across well-connected points. Its minimizers are
+precisely the graph's smoothest functions, and under the heat-kernel
+construction the graph Laplacian is the discrete stand-in for the
+Laplace–Beltrami operator $\Delta_{\mathcal{M}}$ of the data manifold:
+$z^\top L z$ discretizes the Dirichlet energy
+$\int_{\mathcal{M}} \|\nabla_{\mathcal{M}} f\|^2$. The convergence
+results (this node's library) make this precise: with appropriate
+normalization, graph-Laplacian eigenvectors converge to Laplace–Beltrami
+eigenfunctions as $n \to \infty$, bandwidth shrinking at the right
+rate — so the embedding coordinates converge to intrinsic coordinates
+of the manifold itself, the closest thing this branch has to a
+theoretical foundation.
+
+## In context
+
+Laplacian Eigenmaps sits in the local school of the Manifold Learning
+group, the direct sibling of Locally Linear Embedding — both solve a
+sparse eigenproblem for locality, and LLE's reconstruction-error matrix
+is a Laplacian-type quadratic form in disguise; the two are best read as
+one idea (smooth over the neighborhood graph) with two penalty
+functions. Its downstream reach is unusually wide. Add $k$-means on top
+of the embedding and the method becomes spectral clustering — the same
+normalized-Laplacian eigenvectors power both, and the Spectral
+Clustering library holds that half of the story. Replace the hard
+neighborhood weights by a full kernel and the same Dirichlet penalty
+becomes *manifold regularization* for semi-supervised learning
+(Belkin, Niyogi & Sindhwani, 2006), which is why the family's founding
+paper — Belkin & Niyogi's 2003 *Neural Computation* article, "Laplacian
+Eigenmaps for Dimensionality Reduction and Data Representation" — is
+filed in the Label Propagation library of the semi-supervised branch.
+A linearized variant (Locality Preserving Projections) keeps the
+objective but constrains $z = X^\top w$ to a linear map, trading
+expressiveness for out-of-sample ease. The heat-kernel weighting also
+foreshadows diffusion maps, which build a whole family of embeddings
+from Laplacian powers, and the soft-graph thinking of UMAP. The
+operator theory that the consistency results lean on is developed in
+the Graph Laplacian node.
+
+## Further reading
+
+This node's library holds the theoretical foundation: the NIPS
+convergence analysis and the Journal of Computer and System Sciences
+paper that grounds Laplacian-based manifold methods in Laplace–Beltrami
+asymptotics. The defining 2003 article is filed in the Label Propagation
+library (the semi-supervised lineage); the surrounding literature —
+spectral clustering, graph Laplacians — is in the Clustering and Graph
+Learning branches.

@@ -1,0 +1,194 @@
+---
+id: ddim
+---
+# DDIM
+
+## What it is
+
+DDIM — *denoising diffusion implicit models* (Ho, Jain, and Abbeel,
+2021) — is the paper that made diffusion sampling cheap. DDPM needs
+hundreds of denoising steps to make one image; DDIM makes comparable
+images in ten to fifty. The trick is purely conceptual: DDPM's
+generative process is a *Markov* chain, where each step may depend
+only on its immediate predecessor, and that is what forces small
+steps — undoing a huge noise dose in one Markov step is asking for a
+miracle. Ho et al. show that the DDPM *training* objective, which
+only ever looks at pairs $(x_t, x_0)$, is shared by a whole family of
+*non-Markovian* forward processes whose reverse steps are allowed to
+peek at the predicted clean image. Within that family there is a
+parameter that shrinks the injected randomness to zero — and at
+$\sigma = 0$ the sampler becomes a deterministic walk through the
+sequence, one that can stride across hundreds of training timesteps
+per model evaluation. Sampling becomes following a curve, and
+curves can be subsampled. DDIM turned the diffusion sampler into an
+ODE solver — years before that phrasing became standard.
+
+## The idea
+
+Recall what DDPM training actually optimizes: at a random timestep
+$t$, a noised $x_t$ is formed and the network regresses the noise
+$\epsilon$. Notice what does *not* appear in that objective: any
+statement about how $x_t$ relates to $x_{t-1}$ or $x_{t+1}$. The
+Markov chain structure of the forward process — the thing that
+determines how big each generative step must be — was never fitted;
+it was merely an assumption that made the ELBO derivation tidy. Ho et
+al. therefore ask: which *other* joint processes produce exactly the
+same per-step marginals $q(x_t \mid x_0)$ — the same training data —
+but permit different, larger reverse steps? Their answer: processes
+that skip, i.e. in which $x_{t-1}$ is generated from $x_t$ *and* the
+endpoint $x_0$, with an adjustable amount of fresh noise. All of
+them yield the same training objective as DDPM, so the same trained
+network — $\epsilon_\theta$, unchanged — can be sampled by any of
+them.
+
+The freedom to choose the noise level $\sigma_t$ of each reverse step
+spans a spectrum. At $\sigma_t = \tilde\beta_t$ (the DDPM posterior
+variance) one recovers the ancestral DDPM sampler. At $\sigma_t = 0$
+the sampler is fully deterministic: given the same starting noise,
+it produces the same image; given a real image, it can encode it
+(noise it deterministically to $x_T$) and decode it back. And because
+the steps no longer need to be small — they are consistent jumps
+along a well-defined implicit trajectory — one can walk the *same*
+trajectory using a subsequence of, say, 50 of the 1000 training
+timesteps, evaluating the network only at those. Quality degrades
+gracefully, not catastrophically, as steps are removed. The
+deterministic mode also has a property Markov samplers lack:
+interpolation and editing. Encode two images to their $x_T$ codes,
+interpolate *there* (where everything is unstructured noise and the
+geometry is simple), decode — and get a morph that stays on the data
+manifold. SDEdit-style editing (Meng et al., 2022) is the same lever
+used for real-image manipulation: add a bit of noise, denoise
+deterministically.
+
+## Formally
+
+Notation is that of @ddpm: schedules $\beta_t$, $\alpha_t = 1 -
+\beta_t$, $\bar\alpha_t = \prod_{s \le t} \alpha_s$; the noised
+sample $x_t = \sqrt{\bar\alpha_t}\, x_0 + \sqrt{1 - \bar\alpha_t}\,
+\epsilon$; the trained noise predictor $\epsilon_\theta(x_t, t)$.
+
+**The non-Markovian forward family.** For a fixed $\sigma =
+(\sigma_1, \dots, \sigma_T)$ with $\sigma_t \ge 0$, define the
+forward process directly by its joint,
+
+$$
+q_\sigma(x_{1:T} \mid x_0)
+  = q_\sigma(x_T \mid x_0)
+    \prod_{t=2}^{T} q_\sigma(x_{t-1} \mid x_t, x_0),
+$$
+
+where the *edge* from $x_t$ to $x_{t-1}$ — now conditioned on the
+origin $x_0$, the non-Markovian move — is Gaussian:
+
+$$
+q_\sigma(x_{t-1} \mid x_t, x_0)
+  = \mathcal{N}\Bigl(
+      \sqrt{\bar\alpha_{t-1}}\, x_0
+      + \sqrt{1 - \bar\alpha_{t-1} - \sigma_t^2}\,
+        \epsilon_t(x_t, x_0),\;
+      \sigma_t^2 I
+    \Bigr),
+$$
+
+with $\epsilon_t(x_t, x_0) = (x_t - \sqrt{\bar\alpha_t}\, x_0)
+/ \sqrt{1 - \bar\alpha_t}$ the noise implicit in $x_t$, and the
+marginal $q_\sigma(x_T \mid x_0) = \mathcal{N}(\sqrt{\bar\alpha_T}\,
+x_0, (1 - \bar\alpha_T) I)$ as in DDPM. Two facts do the work:
+
+1. *Shared objective.* Because every $q_\sigma(x_t \mid x_0)$ equals
+   the DDPM marginal, the variational bound of the reverse chain
+   decomposes into terms whose only $\theta$-dependence is through
+   $\epsilon_\theta$ — and the resulting loss is identical, up to
+   $t$-independent constants, to DDPM's $L_{t-1}$ *for every
+   $\sigma$*. One trained model serves the whole family.
+2. *The ancestral edge is recovered at one setting.* With $\sigma_t^2
+   = \tilde\beta_t$ (the DDPM posterior variance), the Gaussian
+   above matches $q(x_{t-1} \mid x_t, x_0)$ of the true Markov
+   posterior — the new family strictly contains the old sampler.
+
+**The generalized sampler.** The reverse step replaces the unknown
+$x_0$ by the model's own estimate, as DDPM's mean does, but keeps the
+free $\sigma_t$ explicit:
+
+$$
+\hat{x}_0(x_t) = \frac{x_t - \sqrt{1 - \bar\alpha_t}\,
+   \epsilon_\theta(x_t, t)}{\sqrt{\bar\alpha_t}},
+\qquad
+x_{t-1} = \sqrt{\bar\alpha_{t-1}}\, \hat{x}_0
+  + \sqrt{1 - \bar\alpha_{t-1} - \sigma_t^2}\,
+    \epsilon_\theta(x_t, t)
+  + \sigma_t z, \quad z \sim \mathcal{N}(0, I).
+$$
+
+Each step says: guess the clean image, then re-noise it to *level
+$t-1$ of your choosing* — where the chosen level $\sigma_t$ controls
+how much fresh randomness the guess is corrupted with.
+
+**Deterministic sampling ($\sigma = 0$).** Setting every $\sigma_t =
+0$ removes $z$ entirely: the map $x_t \mapsto x_{t-1}$ is a fixed
+function, and sampling is the iteration
+
+$$
+x_{t-1} = \sqrt{\bar\alpha_{t-1}}\,
+  \frac{x_t - \sqrt{1-\bar\alpha_t}\, \epsilon_\theta(x_t, t)}
+       {\sqrt{\bar\alpha_t}}
+  + \sqrt{1 - \bar\alpha_{t-1}}\; \epsilon_\theta(x_t, t),
+$$
+
+an ODE-like walk through $\bar\alpha$-space. The **subsequence**
+property is its economic payoff: for a subsequence $\tau = (\tau_1 <
+\dots < \tau_S) \subseteq \{1, \dots, T\}$ with $\tau_S = T$, run the
+same update from $x_{\tau_S}$ down through $x_{\tau_1}$, evaluating
+$\epsilon_\theta$ only $S$ times. DDIM reports CIFAR-10 and
+CelebA-HQ samples with $S = 10$–$100$ instead of $T = 1000$, and
+image quality roughly matching the full ancestral chain at the same
+$S$ — the divergence from the ancestral sampler grows only as steps
+are removed. The **interpolation property** is its geometric
+payoff: define the encoder as the same iteration run *forward*
+(deterministically from a real $x_0$ to its code $x_T$); codes mix
+linearly,
+
+$$
+\bar{x}_T = \lambda\, x_T^{(a)} + (1-\lambda)\, x_T^{(b)},
+$$
+
+and decoding $\bar{x}_T$ yields semantically blended images. This
+works because in the $x_T$ space the coordinates are roughly
+isotropic noise, where straight lines are harmless — unlike in pixel
+space, where they leave the manifold.
+
+**The ODE connection.** In continuous time, DDIM's $\sigma = 0$
+iteration is exactly a discretization of the *probability-flow ODE*
+of the score framework (Song et al., 2021) — the deterministic
+process with the same marginals as the reverse SDE (see
+@score-based-generative-models). This explains both its consistency
+across subsampled timesteps and its invertibility, and it set the
+agenda of diffusion sampling ever since: treat the sampler as an ODE
+initial-value problem and give it a real numerical solver, as
+DPM-Solver (Lu et al., 2022) does — 10–25 steps of a
+solver-aware discretization that became the standard sampler of
+production systems.
+
+## In context
+
+DDIM's contribution is the clearest example in the diffusion story of
+a *training-free* improvement: nothing about the model changes, only
+the meaning of the chain around it (edge to @ddpm — the same
+objective, re-derived; the ODE interpretation is recorded as an edge
+to @score-based-generative-models, whose probability-flow ODE is the
+continuous-time object DDIM discretizes). Its determinism seeded two
+further threads: latent-space interpolation and noise-then-denoise
+editing (SDEdit, in `_literature/`), and the ODE-solver acceleration
+line (DPM-Solver, also in `_literature/`) that interacts with
+@flow-matching's straightened trajectories — the straighter the
+path, the fewer solver steps needed. Production samplers today are
+DDIM-style deterministic walks with better solvers; the stochastic
+DDPM sampler survives mainly in heavily guided settings. The paper
+itself (Ho, Jain, and Abbeel, ICLR 2021) and the two follow-ups that
+made its walk practical live in `_literature/`.
+
+## Further reading
+
+The defining works live in `_literature/`: the DDIM paper, the
+DPM-Solver ODE-solver successor, and SDEdit's noise-then-denoise
+editing application.

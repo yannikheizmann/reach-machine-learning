@@ -1,0 +1,142 @@
+---
+id: q-learning
+---
+# Q-Learning
+
+## What it is
+
+Q-learning, invented by Chris Watkins in 1987–89, is the
+temporal-difference algorithm for control that learns the value of the
+*best* action in every state, directly — regardless of what the agent
+is actually doing. Its update target replaces the action actually
+taken next with a $\max$ over all next actions, which makes it
+**off-policy**: the estimates it learns describe the optimal policy,
+while the behavior generating the data can be anything sufficiently
+exploratory. This single design choice is what later made experience
+replay, learning from demonstrations, and offline RL possible, and it
+is the algorithm underneath DQN and most of value-based deep
+reinforcement learning.
+
+## The idea
+
+An agent needs to know two different things, and Q-learning collapses
+them into one. "How good is what I am doing?" is the question SARSA
+answers; "how good is the *best thing I could do*?" is the question
+Q-learning answers. Because the update target takes the max over the
+next state's actions, the sampled behavior never enters the target —
+so the data can come from anywhere: a random exploration policy, an
+old version of the agent, a replay buffer of last month's episodes,
+a human demonstrator. The learned table $Q$ still tracks the optimal
+action values the whole time.
+
+The price is paid in the same coin as the gain. First, since the
+policy being learned is not the policy being run, Q-learning's
+values do not warn the agent about the dangers of its own
+exploration — on the cliff example of the SARSA node, Q-learning
+happily learns the cliff-edge path that its own $\epsilon$-greedy
+stumbling then falls off. Second, the $\max$ is systematically
+over-optimistic when the estimates are noisy: if several actions have
+similar true values but *different* estimation noise, the largest
+*estimate* usually belongs to the luckiest noise, not the best
+action. Repeating this in every update compounds the optimism — the
+**maximization bias** first identified by Thrun and Schwartz (1993).
+The fix — keeping two decoupled estimates and taking the max under
+one, the value under the other — is Double Q-learning, whose node in
+the DQN-refinements family is the direct descendant of this problem.
+Third, off-policy learning with function approximation is one leg of
+the *deadly triad* — the instability that node is named for.
+
+## Formally
+
+The optimal action-value function is $q_\star(s,a) = \max_\pi
+q_\pi(s,a)$ — the expected discounted return of taking $a$ in $s$ and
+behaving optimally thereafter. The **Q-learning update** after a
+transition $(s_t, a_t, r_{t+1}, s_{t+1})$ sampled under *any*
+sufficiently covering behavior policy is
+
+$$Q(s_t, a_t) \leftarrow Q(s_t, a_t) + \alpha \bigl[ r_{t+1} +
+\gamma \max_{a'} Q(s_{t+1}, a') - Q(s_t, a_t) \bigr],$$
+
+with step size $\alpha \in (0,1]$ and discount $\gamma \in [0,1)$.
+The bracketed term is the TD error of the optimal-value estimate,
+$\delta_t = r_{t+1} + \gamma \max_{a'} Q(s_{t+1}, a') - Q(s_t,
+a_t)$; as in all TD methods it is a semigradient step on the squared
+TD error.
+
+**Convergence to the optimum.** In the tabular case, Watkins's
+theorem — given in his 1989 Cambridge thesis and stated with a
+corrected proof by Watkins and Dayan (1992; the paper is filed with
+the reinforcement-learning branch library) — says: if every
+state-action pair is visited infinitely often and the per-pair step
+sizes satisfy the Robbins–Monro conditions $\sum_t \alpha_t(s,a) =
+\infty$, $\sum_t \alpha_t(s,a)^2 < \infty$, then $Q \to q_\star$
+with probability one, *whatever* the behavior policy (as long as it
+keeps visiting). The reason is that the update is a stochastic
+form of **value iteration** on the Bellman optimality operator
+$T_\star$, defined by
+
+$$(T_\star Q)(s,a) = \mathbb{E}\bigl[ r_{t+1} + \gamma \max_{a'}
+Q(s_{t+1}, a') \mid s_t = s, a_t = a \bigr],$$
+
+which is a $\gamma$-contraction in the sup norm — $\| T_\star Q_1 -
+T_\star Q_2 \|_\infty \le \gamma \| Q_1 - Q_2 \|_\infty$ — and so,
+by Banach's fixed-point theorem, has the unique fixed point
+$q_\star$. Q-learning is asynchronous stochastic approximation on
+top of that contraction: one sampled component of the operator per
+step, weighted by the step sizes. Jaakkola, Jordan and Singh (1994)
+and Tsitsiklis (1994) prove the general asynchronous convergence
+results this argument needs (both filed here); Even-Dar and Mansour
+(2001) quantify *how fast* — giving learning-rate families for which
+the number of samples needed to get within $\epsilon$ of $q_\star$
+is polynomial, and showing the commonly used linearly decaying rate
+1/t is not among the universally good ones. Because the max makes
+$T_\star$ a contraction, all of this is the control-side twin of the
+convergence-under-contraction story told in the TD error node.
+
+**The maximization bias, precisely.** For any collection of random
+variables $X_1, \dots, X_k$ (here: the noisy estimates
+$\hat q(a') = Q(s', a')$), Jensen's inequality gives
+$\mathbb{E}[\max_i X_i] \ge \max_i \mathbb{E}[X_i]$, with strict
+inequality whenever the noise differs across actions — so the max of
+*estimates* overestimates the max of *true values*, even when every
+individual estimate is unbiased. The bias is positive at every
+update, propagates through bootstrapped targets, and with function
+approximation and bootstrapping it can blow up rather than average
+out — the phenomenon DQN showed at scale and Double Q-learning
+(hence Double DQN) removed by decoupling the *selection* of the best
+action from the *evaluation* of that action's value. The declared
+`asks` edge to the double-dqn node marks this as the problem that
+node answers.
+
+## In context
+
+Q-learning's historical role is hard to overstate: it was the first
+provably convergent model-free control algorithm that did not need to
+know the environment's dynamics, and the proof (with Dayan) that a
+learning machine could converge to optimal behavior from raw
+experience is one of the founding results of the field. Within the
+temporal-difference family it is the off-policy twin of SARSA (the
+declared `same-family` edge marks the instructive pair: one symbol —
+max versus the sampled next action — separates courage from
+caution), and the on-policy/off-policy node develops the axis it
+defines. Its descendants dominate value-based deep RL: DQN is
+literally this update with a network $f_\theta$ in place of the
+table, stabilized by the target networks and replay buffers of that
+family (the `informs` edges record the lineage), and the refinements
+— Double DQN above all — are the repair shop for the biases the max
+introduces. In actor-critic methods the Q-learning-style max or the
+off-policy critic supplies the value half, while the on-policy
+SARSA-style update is preferred where stability is scarce. Watkins's
+1989 thesis, the primary source of it all, is filed in this node's
+library.
+
+## Further reading
+
+The origin and the theory are filed here: Watkins's 1989 thesis
+(*Learning from Delayed Rewards*), the Jaakkola–Jordan–Singh and
+Tsitsiklis 1994 convergence proofs, Even-Dar and Mansour's 2001
+learning-rate analysis, and Thrun and Schwartz's 1993 paper where
+the maximization bias was first diagnosed. The Watkins–Dayan 1992
+proof is filed with the reinforcement-learning branch library; the
+textbook treatment with the cliff and bias examples is Sutton and
+Barto (2018), same library.

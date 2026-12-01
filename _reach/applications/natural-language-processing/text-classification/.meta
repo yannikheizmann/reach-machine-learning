@@ -1,0 +1,48 @@
+---
+id: text-classification
+---
+# Text Classification and Sentiment
+
+## What it is
+
+Text classification is the assignment of a fixed set of labels to a whole piece of text: is this email spam, is this review positive, is this ticket about billing or shipping, which news section does this article belong in, is this sentence toxic? It is NLP's canonical supervised task — the one where the ML machinery is closest to the textbook version — and it is the task that demonstrated the pretrain-then-fine-tune pattern most dramatically: in 2018, swapping a hand-engineered pipeline for a fine-tuned BERT moved every GLUE benchmark at once, and sentiment analysis went from a research problem to a commodity feature almost overnight.
+
+## The idea
+
+Classifying text differs from classifying a table row in exactly one structural way: the input is a *variable-length sequence of symbols*, and everything in the field's history is a different answer to "how do I turn a variable-length sequence into one fixed-size thing a classifier can consume?" The classical answer threw word order away: a bag of words (or TF-IDF-weighted bag) — one giant sparse vector of counts per document — fed a linear model, and that baseline was shockingly hard to beat for decades. The neural-era answers kept some order: average word embeddings, or a shallow convolution whose max-pooled feature detectors fire on phrases anywhere in the sentence (Kim's 2014 CNN — the field's simplest famous model), or, at full strength, a Transformer encoder whose special classification token pools the sentence bidirectionally. Sentiment analysis — the task's most public face — adds the point that meaning is compositional: "not just good, but great" flips and amplifies, which is why Socher and colleagues built the sentiment treebank with labels on *every subtree* of the parse, exposing how sentiment composes (and how often it reverses under negation). fastText closed the loop by showing that a bag of *subword* vectors with a linear layer gets within a few points of the best 2017-era systems while training in seconds.
+
+The modern recipe is uniform: take a pretrained encoder (@bert's masked-language-model recipe — the model lives in the neural-networks family), attach a one-layer head on the pooled representation, fine-tune everything with a cross-entropy loss. Every downstream detail — how much of the model to freeze, whether to re-pretrain on domain text, how large a head — is the transfer-learning family's subject.
+
+## Formally
+
+Let $D = \{(x_i, y_i)\}_{i=1}^n$ with $x_i$ a token sequence and $y_i \in \{1, \dots, K\}$ a label over $K$ classes; the model is $f_\theta$ with parameters $\theta$ and the loss is the standard cross-entropy $\mathcal{L}(\theta) = -\sum_i \log p_\theta(y_i \mid x_i)$ — the mechanics of that loss live in its own node; what is specific here is the *pooling map* that turns the sequence into the classifier's input.
+
+**Bag of words / TF-IDF.** With vocabulary $V$, $\phi(x)_v = \#\{t \in x : t = v\}$, or the TF-IDF weight
+
+$$
+\phi(x)_{v} \;=\; \mathrm{tf}(v, x) \cdot \log \frac{n}{\mathrm{df}(v)},
+$$
+
+where $\mathrm{df}(v)$ counts the documents containing $v$ — common words are discounted. The classifier is linear: $p(y = k \mid x) = \mathrm{softmax}(W \phi(x) + b)$, with $W \in \mathbb{R}^{K \times |V|}$ — one interpretable weight per (class, word) pair, which is why this era's models could be audited by reading their weights.
+
+**Convolutional sentence model (Kim, 2014).** Over an embedding matrix, a filter $w \in \mathbb{R}^{h d}$ of width $h$ slides over consecutive windows: the pre-activation $z_j = w^{\!\top} x_{j:j+h-1} + b$, activation $a_j = \rho(z_j)$, and one feature per filter is the max-over-time $\max_j a_j$ — "this phrase pattern occurred *somewhere*". A few hundred such features over window sizes 3–5, concatenated, feed a softmax head; dropout on the concatenated features was the whole regularization story.
+
+**Fine-tuned encoder (the BERT recipe).** A pretrained Transformer encoder produces contextual states $h_1, \dots, h_T$; the pooled vector for classification is the state of the prepended classification token, $u = h_{[\mathrm{CLS}]}$, and the head is linear:
+
+$$
+p(y = k \mid x) \;=\; \mathrm{softmax}(W u + b).
+$$
+
+Training runs cross-entropy over the whole corpus with small learning rates, and *all* of $\theta$ — the pretrained encoder included — updates; the head is typically a rounding error's worth of parameters. The same encoder, different head, different labels, serves every classification task in this family.
+
+**Sentiment as classification — and where it breaks.** Sentiment is text classification with $K = 2$ (or a scale: the treebank labels are $0$–$4$), but its treebank annotation exposed compositionality: a negator under a constituent's root flips the subtree's polarity in ways no bag of words captures, and aggregated review-level polarity is routinely *wrong at sentence level yet right on average* — an honest deployment caveat for the "sentiment as a 5-line feature" era.
+
+**Evaluation and saturation.** Accuracy/F1 over a held-out split is the whole protocol (the metrics live in the practice family), but the field's scoreboard was **GLUE** (filed below): nine understanding tasks — sentiment (SST-2), paraphrase (MRPC, QQP), textual similarity (STS-B), and the inference tasks of the sibling node — designed in 2018 with average human baselines. Within roughly a year of BERT, single models passed the reported human averages on most tasks, and GLUE was superseded by SuperGLUE; the honest note every generation relearns is that a saturated benchmark certifies its distribution, not understanding — annotation artifacts and single-word shortcuts (recorded under the natural-language-inference node) were found in several of its tasks after the fact.
+
+## In context
+
+This node is the simplest instantiation of the family's task arc and the pipeline's most common end: sequence labeling feeds it entity features, retrieval feeds it candidate texts, and dialogue systems run it as intent classification every turn. It reuses the loss and architecture machinery of other families (the declared edges) and its history is the compressed history of the whole field: bag of words → averaged embeddings → CNNs over embeddings → pretrained-encoder fine-tuning, each step a better answer to the pooling question. What it does *not* solve: label sparsity (solved by the pretraining it leans on), compositionality (solved only as well as the encoder solves it), and the drift of language itself — spam and abuse classifiers are retrained forever because their adversaries adapt, a deployment truth the practice family owns. The bag-of-tricks baseline (filed below) is the artifact to keep in mind whenever a fine-tuned giant is proposed for a task a linear model with the right features might do.
+
+## Further reading
+
+The defining works live in `_literature/`: Pang and Lee's opinion-mining survey, the sentiment treebank, Kim's CNN, fastText's classifier, and GLUE.

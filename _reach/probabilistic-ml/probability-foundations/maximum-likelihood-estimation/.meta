@@ -1,0 +1,114 @@
+---
+id: maximum-likelihood-estimation
+---
+# Maximum Likelihood Estimation
+
+## What it is
+
+Maximum likelihood estimation (MLE) is the most influential answer to the most basic question in statistics: given data, which value of the model's parameters should I use? Its principle is disarmingly simple — pick the parameters under which the data you actually observed is the *most probable* thing that could have happened. If a coin comes up heads 7 times out of 10, choose $p = 0.7$, because among all possible biases, that one makes "7 heads out of 10" the likeliest outcome. Behind that one sentence stands the machinery of a century of statistical theory: Fisher named the method in 1922, and it turned out to be not just intuitively appealing but (under conditions) *provably optimal* — the estimate that wastes the least information as samples accumulate. It is also the quiet engine underneath most of machine learning training: minimizing cross-entropy, squared error on Gaussian-noise models, and Poisson count losses are all, exactly, maximum likelihood.
+
+## The idea
+
+A model is a family of distributions $\{p(x \mid \theta)\}$, and data arrives one sample at a time. Every candidate $\theta$ assigns your observed data a probability (or density) — the **likelihood**. The likelihood is *not* the probability of $\theta$; it is a score each candidate theory earns for how well it explains the sample. MLE says: use the theory with the highest score.
+
+Why would this be a good idea? Three complementary intuitions:
+
+1. **Fitting frequencies.** For the coin, the likelihood of $s$ heads in $n$ flips is maximized exactly at $p = s/n$ — the observed frequency. MLE generalizes "match the frequencies" to any model, even when the frequencies cannot be matched exactly.
+2. **Explaining vs. memorizing, and the distance view.** Think of the data as defining an **empirical distribution** $\hat p_D$ that puts mass $1/n$ on each observed point. For any candidate $\theta$, the average negative log-likelihood is exactly the cross-entropy between $\hat p_D$ and $p_\theta$; MLE therefore *minimizes the KL divergence* from the empirical distribution to the model. It is a projection: find the member of the model family closest to what you saw.
+3. **Information.** Fisher's own framing: the log-likelihood curvature measures how much information the sample carries about $\theta$; MLE uses the sample with asymptotically perfect efficiency, in a sense made precise below.
+
+The method's failure modes are just as important as its successes, and they organize much of the rest of the field. When the model family contains the truth and the sample is large, MLE converges to the truth. When the model family is *wrong* (misspecification), MLE still converges — but to the family member closest to the truth in KL distance, with optimality guarantees that now carry a correction (White, 1982). When the model family is too *flexible*, the KL-to-empirical view turns sinister: a rich enough family can set $p_\theta = \hat p_D$ exactly — zero distance, perfect score, total memorization — which is overfitting stated as a theorem. That is where regularization (and the priors of the next node) enter.
+
+## Formally
+
+### Likelihood, log-likelihood, score
+
+Let the data be $n$ i.i.d. observations $x_1, \dots, x_n$ (for supervised problems read $D = \{(x_i, y_i)\}_{i=1}^n$ and let each pair be the observation; the development is identical). A parametric model is a family $\{p(\cdot \mid \theta) : \theta \in \Theta \subseteq \mathbb{R}^d\}$. The **likelihood** and **log-likelihood** are
+
+$$
+L(\theta) = \prod_{i=1}^n p(x_i \mid \theta), \qquad
+\ell(\theta) = \sum_{i=1}^n \log p(x_i \mid \theta),
+$$
+
+and the **maximum likelihood estimator** is
+
+$$
+\hat\theta_n \in \arg\max_{\theta \in \Theta} \ell(\theta).
+$$
+
+One caution belongs at the top: $L(\theta)$ is a function of $\theta$ with the data fixed — it is not a distribution over $\theta$ and does not sum to $1$. Statements like "the true parameter is probably near $\hat\theta$" are Bayesian statements and need a prior; frequentist likelihood reasoning carefully avoids them.
+
+The gradient of the log-likelihood is the **score function**,
+
+$$
+s(\theta) = \nabla_\theta \log p(x \mid \theta), \qquad \nabla \ell(\theta) = \sum_{i=1}^n s_i(\theta),
+$$
+
+with the fundamental identity $\mathbb{E}_\theta[s(\theta)] = \nabla_\theta \int p(x \mid \theta)\, dx = 0$: at the true parameter, the score of a single observation averages to zero. MLE solves the **score equation** $\nabla \ell(\hat\theta) = 0$. For exponential-family models (see Distributions and the Exponential Family) the score equation is the moment-matching condition $\nabla A(\hat\eta) = \frac{1}{n}\sum_i T(x_i)$ and is concave — hence the clean fits of logistic regression and GLMs. Outside the family there is generally no closed form, and one climbs $\ell$ numerically — by gradient ascent, Newton's method, or (in modern practice, at scale) stochastic gradient descent on minibatches of the negative log-likelihood.
+
+### The empirical-distribution view: MLE as KL minimization
+
+Let $\hat p_D = \frac{1}{n}\sum_i \delta_{x_i}$ be the empirical distribution. Then
+
+$$
+\mathrm{KL}\big(\hat p_D \,\big\|\, p_\theta\big)
+= \underbrace{-H(\hat p_D)}_{\text{independent of }\theta}
+\; - \; \frac{1}{n}\sum_{i=1}^n \log p(x_i \mid \theta),
+$$
+
+so $\arg\max_\theta \ell(\theta) = \arg\min_\theta \mathrm{KL}(\hat p_D \| p_\theta)$, and likewise $\frac{1}{n}\ell(\theta)$ is the negative of the cross-entropy between empirical distribution and model. Two consequences: (i) MLE is Empirical Risk Minimization with the model's own negative log-density as the loss function — every sample point contributes $\mathcal{L}(\theta) = -\log p(x_i \mid \theta)$, which is why the training losses of neural practice are called cross-entropies; (ii) if the family is flexible enough that some $\theta$ has $p_\theta = \hat p_D$ (e.g. an unconstrained categorical over all observed values, or a nonparametric density estimator at zero bandwidth), MLE achieves it — likelihood can be driven by memorization, and nothing in the principle itself warns you. The overfitting pathology is intrinsic to the objective, not an implementation bug.
+
+### Fisher information and error bars
+
+The **Fisher information** of one observation is
+
+$$
+I(\theta) = \mathbb{E}_\theta\!\big[s(\theta)\, s(\theta)^\top\big] \;=\; -\,\mathbb{E}_\theta\!\big[\nabla^2 \log p(x \mid \theta)\big],
+$$
+
+the two forms equal by differentiating the identity $\mathbb{E}_\theta[s(\theta)] = 0$. It measures how sharply the log-likelihood peaks: at the maximum, $\ell''(\hat\theta) \approx -n I(\theta)$, so the likelihood's curvature *is* its information content. For $n$ i.i.d. observations, information adds: $I_n(\theta) = n I(\theta)$ — the natural "amount of evidence" scale. This is the same curvature that appears as $\operatorname{Cov}[T(X)]$ in the exponential-family node, and the same matrix that the natural-gradient literature uses to precondition learning.
+
+### Asymptotics: why MLE is the reference point
+
+Under regularity conditions (the true parameter lies in the interior of $\Theta$; the family is correctly specified and smooth; moments up to second order behave), three classical results hold.
+
+**Consistency.** $\hat\theta_n \to \theta^\ast$ in probability, where under correct specification $\theta^\ast$ is the true parameter. The KL view explains the mechanism: $\mathrm{KL}(\hat p_D \| p_\theta)$ concentrates on its expectation $\mathrm{KL}(p_{\text{true}} \| p_\theta)$ by the law of large numbers, so the maximizer converges to the minimizer of the expected KL — the truth when the family contains it. Under *misspecification* the same argument makes $\hat\theta_n$ converge to the KL-projection $\theta^\ast = \arg\min_\theta \mathrm{KL}(p_{\text{true}} \| p_\theta)$: MLE of a wrong model is still the best approximation available in that family, in exactly this sense (White, 1982; Huber, 1967, for weaker regularity).
+
+**Asymptotic normality.** Expanding the score equation around $\theta^\ast$:
+
+$$
+0 = \nabla \ell(\hat\theta_n) \approx \nabla \ell(\theta^\ast) + \nabla^2 \ell(\theta^\ast)(\hat\theta_n - \theta^\ast)
+\;\;\Longrightarrow\;\;
+\hat\theta_n - \theta^\ast \approx \big[n I(\theta^\ast)\big]^{-1} \sum_{i=1}^n s_i(\theta^\ast).
+$$
+
+The score sum has mean zero and covariance $n I(\theta^\ast)$, so the central limit theorem gives
+
+$$
+\sqrt{n}\,\big(\hat\theta_n - \theta^\ast\big) \;\xrightarrow{d}\; \mathcal{N}\!\big(0,\; I(\theta^\ast)^{-1}\big).
+$$
+
+Read operationally: the estimate wobbles around the truth at scale $1/\sqrt{n}$, and the wobbling is Gaussian with a computable covariance — error bars, from the curvature of the likelihood at the maximum ($I(\hat\theta_n)$ suffices in practice). Under misspecification the covariance becomes the sandwich $A^{-1} B A^{-1}$ with $A = -\mathbb{E}[\nabla^2 \ell/n]$, $B = \mathbb{E}[s s^\top]$: the robust ("heteroskedasticity-consistent") standard errors of econometrics.
+
+**Efficiency.** The **Cramér–Rao bound** says any unbiased estimator $\tilde\theta$ satisfies $\operatorname{Cov}(\tilde\theta) \succeq [n I(\theta)]^{-1}$. MLE attains this bound asymptotically: its limiting covariance *is* the bound. In this precise sense no estimator extracts more information per sample than MLE, asymptotically — the optimality Fisher built the method to deliver.
+
+**The likelihood ratio.** Wilks (1938) completes the toolkit: for testing $d$ restrictions, twice the maximized log-likelihood ratio $2\,(\ell(\hat\theta_n) - \ell(\tilde\theta_n))$ converges under the null to a $\chi^2_d$ — the source of the deviance statistics of GLMs and of most classical model comparison.
+
+### Biases, pathologies, and repairs
+
+MLE is generally *biased* at finite $n$: the MLE of a Gaussian variance divides by $n$ rather than $n-1$ and underestimates; the phenomenon is generic (curvature interacts with the peak), and Firth's correction — subtracting first-order bias via the Jeffreys prior, filed in this project with Logistic Regression — is the classic repair. Known degeneracies: for mixture models and other latent-variable models the likelihood is typically *unbounded* (driving one component's variance to zero through a data point sends $L \to \infty$), so "the" MLE does not exist and one settles for good local maxima — the practical home of the EM algorithm; on boundaries of parameter spaces (separable logistic regression) the maximum may escape to infinity; and with non-identifiable parameterizations the argmax is a manifold, not a point.
+
+### Examples that anchor the whole field
+
+- Bernoulli: $\hat p = s/n$ (the observed frequency).
+- Gaussian with unknown mean: $\hat\mu = \bar x$; with unknown variance: $\hat\sigma^2 = \frac{1}{n}\sum (x_i - \bar x)^2$ (biased, as above).
+- Linear regression with Gaussian noise $y_i = f_\theta(x_i) + \varepsilon_i$, $\varepsilon \sim \mathcal{N}(0, \sigma^2)$: maximizing the likelihood is *exactly* minimizing $\sum_i (y_i - \hat y_i)^2$ — ordinary least squares is MLE. Replacing the Gaussian by a Laplace noise model yields least absolute deviations. The Losses as Likelihoods node runs this dictionary in reverse: every standard loss is an MLE in disguise.
+- Categorical with softmax: cross-entropy minimization (see Cross-Entropy Loss).
+
+## In context
+
+This node sits at the junction of the probabilistic and the optimization-driven halves of ML. It *follows* Probability Essentials, which supplies the distribution vocabulary, and it is the flat-prior limit of MAP Estimation and Priors, the node that shows what happens when the likelihood is joined by a prior. Its declared relations record the spillovers: MLE *informs* **Empirical Risk Minimization** (negative log-likelihood is the canonical instance of a loss whose sample average defines the ERM objective), *informs* **Losses as Likelihoods** (the loss/likelihood dictionary), *informs* **The EM Algorithm** (latent-variable MLE, where the same likelihood is climbed via surrogate), *informs* **Bayesian Inference** (the likelihood is half of Bayes' rule), and *limits* **Latent Variable Models** (unbounded likelihoods mean MLE must be reinterpreted there — local maxima, penalization, or constraints). Fisher's 1922 founding paper and its history (Stigler, 2007) anchor the literature; Lehmann and Casella's text is the complete classical treatment.
+
+## Further reading
+
+One line: the defining works live in `_literature/` — Fisher (1922) founded the method, Wilks (1938), Huber (1967) and White (1982) built the asymptotic and misspecification theory, Birnbaum (1962) analyzed what the likelihood principle does and does not say, Lehmann and Casella (1998) is the complete modern theory, and Stigler (2007) tells the story.

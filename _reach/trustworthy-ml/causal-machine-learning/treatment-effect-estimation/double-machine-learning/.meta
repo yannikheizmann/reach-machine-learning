@@ -1,0 +1,45 @@
+---
+id: double-machine-learning
+---
+# Double Machine Learning
+
+## What it is
+
+Causal questions usually need two models: one for how treatment is assigned (the propensity score) and one for the outcome. If those models are flexible machine learners — forests, boosted trees, neural networks — something subtle breaks: the nuisance models' *bias* leaks into the causal estimate, and with it the asymptotic distribution theory that confidence intervals depend on. **Double machine learning** (Chernozhukov, Chetverikov, Demirer, Duflo, Hansen, Newey and Robins, 2018 — filed at the trustworthy-ML family level, chernozhukov-2018-dml) is the repair, and it has two halves: **Neyman orthogonality**, a way of constructing the estimating equation so that first-order errors in the nuisance models cancel, and **cross-fitting**, a sample-splitting procedure that removes the overfitting bias that flexible learners introduce by predicting their own training data. Together they give a causal estimate that behaves like classical econometrics — $\sqrt{n}$-convergent, asymptotically normal, with honest standard errors — while every nuisance function inside it is fit by arbitrary black-box ML.
+
+## The idea
+
+The problem is easiest to feel in one dimension. To estimate an average treatment effect you might naively plug ML-based estimates $\hat\mu_a(x)$, $\hat\pi(x)$ into the adjustment formula and average. Two failure modes follow.
+
+**Bias from slow nuisance convergence.** Even a *consistent* ML nuisance estimator converges slowly — its error shrinks at some rate $n^{-r}$ with $r < 1/2$ in flexible nonparametric settings. Plug that estimate into a naive estimating equation and the error enters *first order*: it contaminates the effect at rate $n^{-r}$, swamping the $n^{-1/2}$ sampling noise and destroying the normal approximation. The econometric answer is old — **Neyman-orthogonal moments**: an estimating equation whose derivative with respect to each nuisance component vanishes at the truth. Then nuisance errors enter only *second order* (as products of two errors), and all that is demanded of the ML models is a modest convergence rate, not a fast one. The parent's AIPW pseudo-outcome is exactly such an orthogonal moment: the outcome-model error is weighted by the propensity's error and vice versa — that is the "double robustness" of the estimation nodes, and orthogonality is the same property read asymptotically.
+
+**Bias from own-data overfit.** Fit the nuisance on the same sample you then estimate on, and the residuals you plug in are biased small — the learner has already explained part of the noise, in-sample, so the residual-based correction is muted. Classical semiparametrics handled this with delicate undersmoothing; DML's answer is brutally simple: **cross-fitting**. Split the data into $K$ folds; for each fold, fit every nuisance model on the *other* $K{-}1$ folds and construct the estimating equation on the held-out fold, where the nuisances are honest out-of-sample predictions; average over folds. No undersmoothing, no tuning tricks — the independence between nuisance fit and evaluation does the whole job.
+
+The procedure's payoff is the DML theorem: with an orthogonal score and cross-fitting, the estimate is $\sqrt{n}$-consistent and asymptotically normal, centered on the true parameter, under weak-rate conditions on the learners — conditions modern ML meets routinely. The framework is not about ATEs specifically: any causal/structural parameter with an orthogonal score (partially linear regression, average derivative, LATE-type, treatment effects with panels, ...) plugs in.
+
+## Formally
+
+Let the target be a scalar parameter $\theta_0$ (for the ATE, $\theta_0 = \tau$), with nuisance functions $\eta_0$ (e.g. $\eta_0 = (\mu_0(\cdot), \mu_1(\cdot), \pi(\cdot))$) estimated by ML from data $D = \{(x_i, a_i, y_i)\}_{i=1}^n$ (causal notation as in the parent nodes: $A$ treatment, $Y$ outcome, $X$ covariates).
+
+**Orthogonal score.** A score $\psi(\theta, \eta)$ with $\mathbb{E}[\psi(\theta_0, \eta_0)] = 0$ is **Neyman-orthogonal** if the pathwise derivative in the nuisance vanishes at the truth:
+$$\partial_r\, \mathbb{E}\big[\psi(\theta_0, \eta_0 + r(\eta - \eta_0))\big]\Big|_{r=0} = 0 \qquad \text{for all admissible } \eta,$$
+so that for nuisance error $\|\hat\eta - \eta_0\|$ the score's bias is second order: $\big|\mathbb{E}[\psi(\theta_0, \hat\eta)]\big| \lesssim \|\hat\eta - \eta_0\|^2$. The canonical example is the AIPW score for the ATE,
+$$\psi_i(\theta, \eta) = \mu_1(x_i) - \mu_0(x_i) + \frac{a_i\,(y_i - \mu_1(x_i))}{\pi(x_i)} - \frac{(1-a_i)\,(y_i - \mu_0(x_i))}{1 - \pi(x_i)} - \theta,$$
+whose mixed-error structure delivers orthogonality and the parent node's double robustness in one construction.
+
+**Cross-fitting.** Partition $\{1, \dots, n\}$ into folds $I_1, \dots, I_K$. For each $k$: fit $\hat\eta^{(-k)}$ on $\{i \notin I_k\}$, and evaluate the score on $\{i \in I_k\}$ using $\hat\eta^{(-k)}$ only. The estimator and its estimated variance are
+$$\hat\theta = \frac{1}{n}\sum_{k=1}^{K}\sum_{i \in I_k} \psi_i\big(\hat\theta^{(-k)}, \hat\eta^{(-k)}\big)^{\text{(centered)}}, \qquad \hat\sigma^2 = \frac{1}{n}\sum_{i} \big(\psi_i - \hat\theta\big)^2.$$
+
+**The theorem (in its simplest form).** If $\psi$ is Neyman-orthogonal, the nuisances' products of estimation errors are $o(1/\sqrt{n})$ (e.g. $\|\hat\mu_a - \mu_a\|\,\|\hat\pi - \pi\| = o(n^{-1/2})$ per fold — achievable by any of the learners converging at $n^{-1/4}$ or better, which forests and boosted trees do under smoothness), and scores are suitably bounded, then
+$$\sqrt{n}\,\big(\hat\theta - \theta_0\big) \;\xrightarrow{d}\; \mathcal{N}\big(0, \;\mathbb{E}[\psi(\theta_0, \eta_0)^2]\big),$$
+and $\hat\sigma^2$ consistently estimates the variance — so Wald confidence intervals apply. Nothing in the conditions cares *which* learner produced $\hat\eta$; the ML is interchangeable, the inference classical.
+
+**Heterogeneity.** The same pattern powers the parent's DR-learner: regress the cross-fitted pseudo-outcome $\hat\varphi(z_i) = \hat\mu_1(x_i) - \hat\mu_0(x_i) + \frac{a_i - \hat\pi(x_i)}{\hat\pi(x_i)\{1-\hat\pi(x_i)\}}\big(y_i - \hat\mu_{a_i}(x_i)\big)$ on $x$ for the CATE $\tau(x)$; Kennedy (2023) shows the CATE error exceeds the oracle's only by the *product* of nuisance errors. The general theory — orthogonal statistical learning, Foster and Syrgkanis — abstracts further: orthogonal scores let any target be estimated with nuisance quality affecting rates only through second-order remainders.
+
+## In context
+
+This node is the child of **Treatment Effect Estimation** that explains why its ML fusion works: the AIPW pseudo-outcome it theorizes is the same one the parent's DR-learner regresses on covariates, and the honest-splitting discipline it formalizes is the generalization of the causal trees' sample-splitting trick. Its intellectual ancestry is the semiparametrics of the 1990s — Newey's asymptotic-variance program, Robins and colleagues' efficient influence functions — which DML operationalized for the ML era; its immediate precursors were Belloni, Chernozhukov and Hansen's post-double-selection lasso papers in econometrics (the **econometrics-and-ml** node in the applications family is where this line meets practice, and the branch's declared edge from the parent records the flow). Within the trustworthy-ML family it is the estimation arm of the causal branch's honest close: identification remains an assumption problem (ignorability is untouched by any of this), but with orthogonality and cross-fitting, *estimation* stops being one — the error bars tell the truth about the data's noise, and sensitivity analysis tells the truth about the assumptions.
+
+## Further reading
+
+The defining paper — Chernozhukov and colleagues' *Double/debiased machine learning for treatment and structural parameters* (chernozhukov-2018-dml) — is filed at the trustworthy-ML family level, where the family's other anchors can see it. The works not already filed live in `_literature/`: Newey's semiparametric-variance foundation (newey-1994-variance), the post-double-selection precursor (belloni-2014-inference), and the general orthogonal-learning theory (foster-2023-orthogonal).

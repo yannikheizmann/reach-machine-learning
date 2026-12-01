@@ -1,0 +1,68 @@
+---
+id: task-vectors
+---
+# Task Vectors
+
+## What it is
+
+When a large language model reads a few examples of a task in its context, it does not keep re-reading them for every step of its answer. Instead — this is the discovery this node covers — the forward pass **compresses the examples into a compact internal representation of the task itself**, a direction in the model's activation space now standardly called a **task vector** (or, when the task is an arbitrary input–output function, a **function vector**). Add that vector to a completely unrelated context and the model performs the task zero-shot; subtract it from a prompted context and in-context learning is degraded. Tasks, it turns out, have addresses inside the model. This node is the mechanistic middle layer of the *In-Context Learning* group: it takes the phenomenon established in *The Phenomenon* and shows that the "implicit learning" the theories argue about has a concrete, extractable object at its center.
+
+## The idea
+
+The finding has three parts, each of which came from a different experiment family.
+
+**Compression.** Hendel, Geva and Globerson (2023) observed that GPT-2-class models solve few-shot tasks even when the examples are *removed from the prompt* and replaced by a single token of "filler": the model had already computed, in its activations at that token, whatever it needed from the demonstrations. By optimizing the embedding of one such token offline, they could reconstruct the task from a single input — an explicit, minimal representation of "the task" they named a task vector.
+
+**Causal role.** Todd and colleagues (2024) made the step from correlation to causation with causal mediation analysis: across dozens of ICL tasks, a small set of attention heads in middle layers carries the task information, their summed value outputs form the function vector, and injecting the vector into *zero-shot or even unrelated natural text* contexts triggers the task — antonym generation, translation, category conversion — with the examples nowhere in the prompt. Function vectors are also composable: adding the vectors of two simple tasks can yield a model that performs their composition.
+
+**Portability across spaces.** Ilharco and colleagues (2023) — in a result that shares the name but lives in *weight* space — defined task vectors as fine-tuning deltas, $\tau = \theta_{\mathrm{ft}} - \theta_{\mathrm{pre}}$, and showed they too obey arithmetic: negation removes a capability, addition combines capabilities, and "task analogies" ($A$ is to $B$ as $C$ is to $D$) transfer. The name collision is meaningful, not confusing: whether a task is acquired in-context or by fine-tuning, the resulting change in model behavior behaves like a linear, composable object — evidence that the model's task knowledge is organized in directions, in both activation space and (approximately, in the tangent space of parameterized models) weight space.
+
+The upshot for the parent group's debate: the "task recognition vs. task learning" question is not merely behavioral. There is a thing in the middle of the network whose content is the inferred task, transported by identifiable attention heads — the induction-head circuits of the mechanistic account supply the transport, and the Bayesian/meta-learning accounts describe what is being inferred.
+
+## Formally
+
+Let the few-shot prompt be $s_{1:k} = (x_1, y_1, \ldots, x_k, y_k)$ with query $x_\mathrm{q}$, and let $a^{(\ell)}_i \in \mathbb{R}^d$ denote the residual-stream activation at layer $\ell$ and position $i$ (the notation $a$ for an activation follows this encyclopedia's convention; the residual stream is the running activation state to which each attention and MLP block adds).
+
+**Task vectors from example compression** (Hendel et al.). Choose an "encoding token" position $e$ (e.g. the last demonstration token or a filler token following the demonstrations). Define the task vector of prompt $s$ at layer $\ell$ as
+
+$$
+\tau^{(\ell)}(s) \;=\; a^{(\ell)}_e \;\in\; \mathbb{R}^d,
+$$
+
+read out of the network after it has processed the demonstrations. The claim of compressibility is operational: there exists a layer $\ell^\ast$ and a *learned single token* $e^\ast$ (found by optimizing the embedding of one input token with gradient descent against the model's task loss) such that the prompt $(x_1, y_1, \ldots, x_k, y_k, e^\ast, x_\mathrm{q})$ — demonstrations *replaced by the single token* $e^\ast$ — performs the task nearly as well as the full prompt. Formally, if $L$ is the task loss and $g_s$ the in-context predictor, then for the optimized token embedding $z_{e^\ast}$ (added via the embedding lookup, i.e. a soft prompt in the sense of the *Soft Prompting* node),
+
+$$
+\mathcal{L}\big(g_{s_{1:k}}\big) \;\approx\; \mathcal{L}\big(g_{e^\ast}\big),
+$$
+
+and intermediate activations at $e^\ast$ linearly decode to the task's input–output behavior. The task vector is thus the smallest input-side object whose presence in the context reproduces in-context learning.
+
+**Function vectors as summed attention-head outputs** (Todd et al.). Let $\mathcal{A}$ be a selected set of attention heads (identified by causal mediation: ablating each head and measuring the effect on task accuracy across many ICL contexts). For the query position, each head $h \in \mathcal{A}$ at layer $\ell_h$ produces an attention output
+
+$$
+a_h \;=\; \sum_{i} \alpha^{(h)}_i \, W_v^{(h)} a^{(\ell_h)}_i,
+$$
+
+with attention weights $\alpha^{(h)}_i$ over the demonstration positions $i$. The **function vector** is the sum
+
+$$
+v_t \;=\; \sum_{h \in \mathcal{A}} a_h,
+$$
+
+which is added into the residual stream and, empirically, causally sufficient: writing $v_t$ into the residual stream of an *unrelated* context at the answer position makes the model execute task $t$ on whatever input appears there, with accuracy approaching the prompted-ICL accuracy across models (GPT-J, Llama-2 families) and tasks. The vector is *not* a probability distribution over output words — it transfers across symbol mappings of the same abstract function — and it composes: for a task whose output space is the product of two sub-task output spaces, $v_{t_1 \circ t_2}$ can be built from $v_{t_1} + v_{t_2}$ to first order, because attention outputs add linearly in the residual stream and downstream MLPs read the sum.
+
+**Weight-space task vectors and arithmetic** (Ilharco et al.). For a pretrained model $\theta_{\mathrm{pre}}$ fine-tuned on task $t$ to $\theta_{\mathrm{ft}}$, the task vector is the parameter difference
+
+$$
+\tau_t \;=\; \theta_{\mathrm{ft}} - \theta_{\mathrm{pre}},
+$$
+
+and behavior is steered by $\theta' = \theta_{\mathrm{pre}} + \lambda \,\tau_t$ with scaling $\lambda$: $\lambda = 1$ recovers the fine-tuned model, $\lambda = -1$ *negates* the task (performance on $t$ drops far below the pretrained baseline while control tasks are nearly unchanged), and sums $\theta_{\mathrm{pre}} + \tau_{t_1} + \tau_{t_2}$ act like a multi-task model. When fine-tuning stays in a small neighborhood, $\tau$ behaves like a tangent-space displacement, which is why linear combinations remain functional; follow-up work (and the tangent-space refinements it inspired) characterizes exactly when the linear picture breaks down. The formal parallel with the activation-space definition is the point: in both spaces the map task $\mapsto$ vector is approximately linear, so task behavior supports arithmetic.
+
+## In context
+
+Inside the *In-Context Learning* group, this node is the bridge between *The Phenomenon*'s theories and the circuits that implement them: the attention heads that Todd et al. identify as carrying the function vector include the induction-head family, so the compression story and the copying-circuit story converge on the same mechanism from two ends. The weight-space variant ties the node to the *Efficient Adaptation* branch — LoRA-style methods also steer models with low-dimensional parameter directions, and the tangent-space view of task arithmetic is shared mathematics. The interpretability method (causal mediation analysis on attention heads) comes from the trustworthiness family's *Mechanistic Interpretability* research program. A declared edge records the group's structural relation to the meta-learning branch; the discovery that the same task can be carried by a context, a single soft token, a mid-layer activation vector, or a weight delta is the cleanest demonstration the field has that "adapting a foundation model" is a continuum from prompting to fine-tuning.
+
+## Further reading
+
+The defining works live in `_literature/` here: the compression study (Hendel, Geva and Globerson), the causal function-vector study (Todd and colleagues), the weight-space task-arithmetic paper (Ilharco and colleagues), and the demonstration that task vectors arise in visual prompting models too (Hojel and colleagues).

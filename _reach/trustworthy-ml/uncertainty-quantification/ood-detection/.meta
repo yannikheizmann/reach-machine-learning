@@ -1,0 +1,49 @@
+---
+id: ood-detection
+---
+# Out-of-Distribution Detection
+
+## What it is
+
+A classifier trained on cats and dogs knows only two answers. Shown a mushroom, it will still answer — and because softmax outputs are normalized over the training classes, it answers with high confidence in one of them. Out-of-distribution (OOD) detection is the field that builds the alarm: at test time, score each input for how far it lies from the training distribution, and refuse to answer the ones that come from a regime the model never saw. It is the practical face of epistemic uncertainty: an input the training data never covered is exactly where a model is confidently wrong, so the defense is to detect the situation *before* predicting. The problem emerged as a named field in 2017 with deep networks in the driver's seat — autonomous driving handing over on unseen road scenes, medical triage flagging images from a different scanner — and the field's history is a long lesson that confidence in the answer channel is not enough.
+
+## The idea
+
+A deep classifier computes rich internal features, and in-distribution examples live in a tight, class-structured region of that feature space. OOD inputs, whatever they are, fall outside — so a score should measure distance from that region, in some space, by some statistic. The naive score, the maximum softmax probability, already does surprisingly well (this is Hendrycks and Gimpel's baseline), which sounds like the confidence channel is meaningful — but the field then discovered two things. First, the *logit scale* carries extra information that the softmax normalization throws away: unnormalized logits (or simple functions of them, like the energy score) separate in-distribution from OOD better. Second, the *feature space* is better still: fit a simple Gaussian model to the class-conditional penultimate features and measure the Mahalanobis distance to the nearest class center — OOD inputs stick out of the feature clusters even when their softmax outputs look confident. From there the field branched into likelihood ratios (to correct density models' bias toward low-complexity images), nonparametric nearest-neighbor distances in feature space, and ensemble-disagreement scores. The discipline the field had to learn was evaluation: on easy benchmarks (CIFAR vs. noise), everything works, because trivial statistics (image statistics, batch-norm anomalies) separate the sets by accident; on *near*-OOD benchmarks (CIFAR-10 vs. CIFAR-100), the real gaps between methods appear. The sibling questions are distinguished carefully: this node asks "is this input from the training regime?", while the learning-paradigms family's open-world node asks the follow-on question "if not, what should the model do about the new class?".
+
+## Formally
+
+Let $D = \{(x_i, y_i)\}_{i=1}^n$ be the in-distribution training data with labels $y \in \{1, \dots, C\}$, and let $f_\theta$ be the trained classifier. Let $p_{\mathrm{in}}$ be the in-d input distribution and $p_{\mathrm{out}}$ an OOD distribution; detection is the binary problem of deciding which of the two generated a test input $x$, using only in-distribution training data. Any detector is a score $S(x) \in \mathbb{R}$ (higher = more in-distribution) with a threshold $\tau$; quality is reported by AUROC, or the false-positive rate at 95% true-positive rate (FPR@95) — in this context "positive" means in-distribution.
+
+**Confidence and logit-based scores.** With softmax probabilities $p(y = c \mid x) = \mathrm{softmax}(z)_c$ computed from the logits $z = (z_1, \dots, z_C)$, the baseline is the maximum softmax probability $\mathrm{MSP}(x) = \max_c p(y = c \mid x)$ (Hendrycks and Gimpel, filed with the practice family's model-monitoring node). The **energy score** of Liu and colleagues reads the unnormalized logits through the log-sum-exp of the Gibbs distribution:
+$$
+E(x; f_\theta) \;=\; -T \,\log \sum_{c=1}^{C} e^{z_c / T},
+$$
+with temperature $T > 0$. The logits define a Gibbs distribution over inputs, $p(x \mid f_\theta) = \frac{1}{Z}\sum_c e^{z_c/T}$ with normalizer $Z = \int \sum_c e^{z_c/T}\,dx$, so
+$$
+E(x; f_\theta) \;=\; -T\,\log Z \;-\; T \,\log p(x \mid f_\theta),
+$$
+that is, the score is (up to a constant) the negative log-likelihood of the input under the classifier's own energy model — and in-distribution inputs (high $E$) separate from OOD inputs (low $E$) better than the normalized confidence does.
+
+**Feature-space scores: the Mahalanobis line.** Lee and colleagues take the penultimate features $u = h(x) \in \mathbb{R}^d$ and fit class-conditional Gaussians with a tied covariance, estimated from the training set:
+$$
+\hat{\mu}_c = \frac{1}{n_c} \sum_{i: y_i = c} h(x_i), \qquad
+\hat{\Sigma} = \frac{1}{n} \sum_{c=1}^{C} \sum_{i: y_i = c} \bigl(h(x_i) - \hat{\mu}_c\bigr)\bigl(h(x_i) - \hat{\mu}_c\bigr)^{\top},
+$$
+and score by the negative Mahalanobis distance to the nearest class center,
+$$
+M(x) \;=\; \max_{c} \; -\bigl(h(x) - \hat{\mu}_c\bigr)^{\top} \hat{\Sigma}^{-1} \bigl(h(x) - \hat{\mu}_c\bigr).
+$$
+The distance itself — its definition and why covariance whitening matters — is the foundations family's **Mahalanobis Distance** node, which this field reuses wholesale. Two refinements from the same paper: a small input perturbation that *increases* the score (ascend $M$ by one FGSM-style step, exploiting that OOD inputs move toward the region more than in-distribution inputs do), and score averaging across several layers' features.
+
+**Density and distance scores.** A direct approach fits a generative density $\hat{p}(x)$ and flags low-density inputs — but a well-known failure mode is that deep densities assign *higher* likelihood to some OOD datasets; Ren and colleagues' likelihood-ratio correction compares the input's likelihood under the full model to its likelihood under a background model, canceling the complexity bias. Sun and colleagues drop the parametric shell entirely: the score is the distance from $h(x)$ to its $k$-th nearest neighbor among the training features, which requires no distributional fit at all and became the modern strong baseline.
+
+**Evaluation discipline.** Detector comparisons must hold the near-OOD line: with far-OOD test sets, spurious signals (low-level statistics leaking through the network) inflate scores, and a detector can win the benchmark while failing the deployment. The survey literature (Yang and colleagues) unifies OOD detection with its cousins — anomaly, novelty and outlier detection, open-set recognition — as one family of "generalized OOD" problems differing only in what is trained on and what must be flagged.
+
+## In context
+
+This node is the trustworthy family's answer to the question the sibling *Robustness to Distribution Shift* asks from the training side: that branch trains against the shift; this branch detects the shift's arrival at test time, and the declared edges of the parent record how the uncertainty branch informs it. Within the subtree, OOD detection is the alarm that the *Selective Prediction* sibling acts on and a core use case of the *Deep Ensembles* sibling (member disagreement is a classic OOD score) and the *Epistemic vs Aleatoric* node's prior networks (distributional uncertainty). The learning-paradigms family's **Open-World and Open-Set Learning** node holds the constructive continuation — open-set recognition classifies while rejecting, open-world learning admits the new class — and the declared `informs` edge records that its machinery builds on this node's scores. The energy line connects back to the neural-networks family's energy-based models in prose; the practical monitoring side (thresholds in production, drift alarms) lives with the practice family's model-monitoring node, where the Hendrycks baseline is filed. The honest caveat inherited from the parent: every score here is estimated *from the in-distribution data*, so a new regime that happens to look in-distribution by that statistic passes the alarm in disguise — detection is a property of the pair (in-distribution, shift), never of the input alone.
+
+## Further reading
+
+The defining works live in `_literature/`: the Mahalanobis framework (lee-2018-mahalanobis), the energy score (liu-2020-energy), likelihood-ratio correction (ren-2019-likelihood), deep nearest neighbors (sun-2022-knn), and the unifying survey (yang-2024-generalized). The softmax baseline (hendrycks-2017-baseline) is filed with the practice family's model-monitoring node.

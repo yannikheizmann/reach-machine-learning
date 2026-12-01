@@ -1,0 +1,59 @@
+---
+id: variational-autoencoders
+---
+# Variational Autoencoders
+
+## What it is
+
+The variational autoencoder (VAE) is a latent-variable generative model in which a *decoder* network turns a random latent code $z$ into data $x$, and an *encoder* network turns data back into a distribution over codes — two networks trained simultaneously by maximizing the evidence lower bound (ELBO) on the model's likelihood. Introduced by Kingma and Welling (2014) and, independently, Rezende, Mohamed and Wierstra (2014), it became the workhorse of the mid-2010s generative world because it is principled (it optimizes a genuine lower bound on likelihood, unlike a plain autoencoder) and fast (both inference and generation are single network passes, unlike MCMC-based models). The name is honest in both halves: it is *variational*, because the encoder is a variational approximation to the true posterior, and it is an *autoencoder*, because that approximation is computed by a network that codes and decodes.
+
+## The idea
+
+**The generative model.** As in every latent-variable model, the story runs backwards: first draw a code from a simple prior — a standard Gaussian — then render data through a learned decoder network whose output is (the parameters of) a data point. With the decoder's likelihood taken Gaussian and its variance held fixed, the expected reconstruction term is exactly a squared-error loss — the Gaussian-likelihood decoder.
+
+**Why the exact likelihood is out of reach.** The marginal likelihood of a datapoint requires integrating the decoder over all possible codes, and for a neural decoder this integral has no closed form — even evaluating the *true posterior*, the distribution of codes given the data, needs the same integral for its normalizer. This is precisely the wall that the ELBO node exists to breach: pick a tractable family for the posterior, and maximize the computable bound.
+
+**The encoder as amortized inference.** The VAE's move — the one that separates it from classical variational inference — is to learn the approximate posterior $q_\phi(z \mid x)$ *as a network* with parameters $\phi$: an encoder that outputs a Gaussian $\mathcal{N}\!\big(\mu_\phi(x), \operatorname{diag}(\sigma_\phi^2(x))\big)$ for each input, trained jointly with the decoder across the whole dataset. This is **amortized inference**: instead of re-running an optimization to fit a separate posterior for every datapoint (as coordinate-ascent or black-box VI does), one network evaluation supplies the approximation for any $x$, and the cost of inference is paid once during training and then reused forever. The price is that $q_\phi$ is now part of the model being trained — the bound being maximized has two sets of parameters, $\theta$ and $\phi$.
+
+**The ELBO.** The general bound (derived in full in the ELBO node, which this family reuses) splits into two terms that are the two halves of the autoencoder in probabilistic clothing: a *reconstruction* — the expected fit of the decoded code under the Gaussian likelihood, a squared error in practice — and a *regularizer* charging, in nats, for every bit of code the encoder uses beyond the prior. Maximizing over $\phi$ alone squeezes the gap to the true posterior; maximizing jointly trains both networks, one gradient step at a time, on minibatches.
+
+**The reparameterization trick.** The expectation's gradient with respect to $\phi$ has a random variable inside it, and differentiating through a sample naively is impossible. The VAE's second key move rewrites the Gaussian sample as a deterministic, differentiable function of a fixed noise source, so that the code's dependence on $\phi$ flows through the network outputs and the Monte Carlo estimate of the bound becomes differentiable by ordinary backpropagation. The gain is variance: this *pathwise* estimator (filed in detail with the reparameterization-trick node) has dramatically lower gradient variance than the alternative score-function estimators, which is the practical reason VAEs trained smoothly where earlier stochastic variational methods struggled.
+
+![The VAE: encoder, reparameterized latent code, decoder, and the two terms of the ELBO](diagram-vae.svg)
+
+*The whole objective on one path: the encoder $q_\phi(z \mid x)$ outputs $\mu_\phi(x)$ and $\sigma_\phi(x)$, the code is formed as $z = \mu_\phi + \sigma_\phi \odot \varepsilon$ with the randomness entering only through $\varepsilon$, the decoder $p_\theta(x \mid z)$ maps it back, and the ELBO scores the round trip (reconstruction) minus the encoder's distance from the prior (KL).*
+
+**Posterior collapse.** The bound has a failure mode that became a research topic of its own: if the decoder is powerful enough to model the data alone — an autoregressive decoder above all — the optimum of the bound is achieved with $q_\phi(z \mid x) = p(z)$ for every input, the KL term vanishing, and the latents carry *no information*: the model has "collapsed the posterior to the prior". The classic demonstration is in text generation (Bowman et al., 2016 — KL annealing and word dropout as remedies), and the later analysis (Lucas et al., 2019) traced the phenomenon even to linear VAEs, showing the blame lies with optimization geometry and observation noise, not just decoder capacity. The two children of this node are the two most consequential responses: **β-VAE** moves the KL weight to buy disentangled codes, and **VQ-VAE** removes the KL pressure entirely by making the code discrete.
+
+## Formally
+
+Data is unlabeled, $D = \{x_i\}_{i=1}^n$, and $z$ is the latent variable throughout — the established notation of the variational literature, not a pre-activation (the same stated departure as in the ELBO node). The generative model draws a code from the prior and decodes it,
+
+$$z \sim p(z) = \mathcal{N}(0, I), \qquad x \sim p_\theta(x \mid z),$$
+
+with the decoder's likelihood typically Gaussian with a network-predicted mean,
+
+$$\log p_\theta(x \mid z) \;=\; -\frac{1}{2\sigma^2}\big\| x - \mu_\theta(z) \big\|^2 \;-\; \text{const},$$
+
+so that with fixed variance the expected reconstruction term is exactly a squared-error loss. The marginal likelihood of a datapoint,
+
+$$\log p_\theta(x) \;=\; \log \int p_\theta(x \mid z)\, p(z)\, dz,$$
+
+has no closed form for a neural decoder, and the true posterior $p_\theta(z \mid x)$ needs the same integral for its normalizer. The encoder is the tractable substitute, $q_\phi(z \mid x) = \mathcal{N}\big(\mu_\phi(x), \operatorname{diag}(\sigma_\phi^2(x))\big)$ — a network with parameters $\phi$, trained jointly with the decoder. Writing the general bound in its expected-likelihood-minus-KL form gives the VAE objective:
+
+$$\boxed{\;\log p_\theta(x) \;\ge\; \mathcal{L}_{\text{ELBO}}(\theta, \phi; x) \;=\; \mathbb{E}_{q_\phi(z \mid x)}\big[\log p_\theta(x \mid z)\big] \;-\; \mathrm{KL}\big(q_\phi(z \mid x) \,\big\|\, p(z)\big).\;}$$
+
+The bound is tight exactly when $q_\phi(z \mid x) = p_\theta(z \mid x)$: maximizing over $\phi$ alone closes the gap, maximizing jointly trains both networks. The reparameterization trick makes the expectation differentiable,
+
+$$z \;=\; \mu_\phi(x) + \sigma_\phi(x) \odot \varepsilon,
+\qquad \varepsilon \sim \mathcal{N}(0, I),$$
+
+after which the single-sample estimate $\mathcal{L}_{\text{ELBO}} \approx \log p_\theta(x \mid z) - \mathrm{KL}\big(q_\phi(z \mid x) \,\|\, p(z)\big)$ is an ordinary function of network outputs and trains by backpropagation.
+
+## In context
+
+The VAE reinterprets the classical autoencoder probabilistically — the declared `informs` edge to the autoencoder node records that it is what gave the code-and-decode structure its modern, principled reading (the denoising autoencoder line, filed next to it, is the other probabilistic bridge). Its engine room is borrowed intact from the probabilistic-ML family — the declared `reuses` edges point to the ELBO node (the bound and its derivation) and the reparameterization trick (the low-variance gradient) — while the VAE's own contribution is the *amortization*: inference as a network, trained by the bound it serves. Against its generative siblings: GANs traded the likelihood for sample sharpness, normalizing flows kept the likelihood but paid invertibility, EBMs faced the partition function head-on; the VAE's compromise — a bound, a free-form decoder, a one-pass encoder — made it the default probabilistic deep generative model of its era, and the base model for its era's representation-learning work. The defining papers are filed elsewhere by the project's one-key rule: Kingma and Welling's "Auto-Encoding Variational Bayes" in the neural-networks family library, Rezende, Mohamed and Wierstra's "Stochastic Backpropagation" with the reparameterization-trick node, and Kingma and Welling's long introduction with the black-box-VI node; this node's library carries Doersch's tutorial, the posterior-collapse papers, and the defining works of the two children in their own folders.
+
+## Further reading
+
+Doersch's tutorial and the two posterior-collapse papers live in `_literature/`. The two founding papers and the definitive introduction are filed with the libraries named above; the β-VAE and VQ-VAE defining works are in the children's own libraries.

@@ -1,0 +1,66 @@
+---
+id: survival-evaluation
+---
+# Evaluating Survival Models
+
+## What it is
+
+Every standard evaluation metric silently assumes the true label is known. Accuracy needs to know what actually happened; the ROC curve needs to know who truly was a case; the Brier score compares a predicted probability to an observed outcome. In survival analysis those ground truths are only partially available — for censored subjects, the event time is known only to exceed the last observation — so each metric has to be rebuilt before it can be used honestly. This node is the censoring-aware metric toolkit: the **concordance index** (the survival analogue of the AUC, defined over *comparable pairs* of subjects), **time-dependent AUCs** (ROC curves re-derived around a prediction horizon, with cases and controls defined at each time), the **Brier score for censored data** (Graf's inverse-probability-of-censoring version, the branch's proper scoring rule, measuring calibration and discrimination jointly), and the practical protocol for using them. The recurring technical device is the same everywhere: reweight the observations that the censoring mechanism let us see, by the inverse of the probability of *not* being censored, so that the weighted survivors of each moment stand in for the ones who were lost.
+
+## The idea
+
+Two of the branch's models produce *risk scores* (Cox and its neural variants) and the others produce *survival distributions* (Kaplan–Meier, AFT, survival forests, DeepHit), and evaluation differs by prediction type.
+
+For **rankings**, the honest question is the pairwise one the data can actually answer. Take two subjects; if the one with the higher predicted risk had their event first — and that event was *observed* — the pair is evidence that the ranking works; if the higher-risk one was censored before the other's time, the pair says nothing, because they might still have died sooner. So: over all pairs whose ordering is actually determined by the data (the **comparable pairs**), count how often the model's risk ranking agrees with the outcome ordering. That fraction is the concordance index, and it is the field's headline metric — the AUC generalized to censored, time-structured labels. Its weakness is the mirror of its definition: with heavy censoring, most pairs are incomparable, and what the index measures starts to drift with the censoring pattern — the repair is, again, inverse-probability weighting.
+
+For **distributions**, the honest question is the proper-scoring-rule question: how far is the predicted probability of being event-free at time $t$ from the indicator of actually being event-free at $t$? Squaring that difference is the Brier score — but averaging it over the raw data is biased, because the censored subjects' indicators are wrong (censored at $t$ is not the same as event-free at $t$, and neither is it an event). Graf's repair reweights each usable observation by the probability that censoring would have let us see it, turning the censored sample into an unbiased estimate of the population Brier score. Unlike the concordance index, the Brier score is a *proper* scoring rule: it is minimized by the true survival probabilities, so it punishes badly calibrated models that a pure ranking metric rewards — a model can rank perfectly while its predicted probabilities are systematically wrong, which is exactly why the toolkit needs both, plus calibration plots to see the error's shape.
+
+## Formally
+
+**Setup.** Test data $(\tilde T_i, \delta_i, x_i)_{i=1}^n$ as in the censoring node, a fitted model producing either a risk score $r_i = r(x_i)$ (higher $=$ riskier) or a predicted survival curve $\hat S_i(t) = \hat S(t \mid x_i)$, and a horizon $\tau$ within the support of the follow-up (predictions beyond the last observed censoring time are not estimable). Let $\hat G(t)$ be the Kaplan–Meier estimate of the **censoring** survival function $G(t) = \mathbb{P}(C > t)$ — the KM machinery of the Kaplan–Meier node applied with events and censorings swapped.
+
+**Concordance index.** The population target is
+
+$$C \;=\; \mathbb{P}\bigl(r_i > r_j \;\bigm|\; T_i < T_j,\; \delta_i = 1\bigr),$$
+
+the probability that, of two subjects, the one with higher risk is the one who has the (observed) earlier event. A pair $(i,j)$ is **comparable** if $\tilde T_i < \tilde T_j$ with $\delta_i = 1$ (or vice versa); pairs where the earlier subject was censored are *incomparable* — their true ordering is unknown. Harrell's estimator is the concordant fraction over comparable pairs, with ties in risk counted half:
+
+$$\hat C_{\mathrm{H}} \;=\; \frac{\#\{\text{comparable pairs with correct ranking (ties } \tfrac12)\}}{\#\{\text{comparable pairs}\}},$$
+
+read like an AUC ($1$ perfect, $0.5$ random, and with a *risk* score, note, an AUC-like quantity where higher risk must come first, so $C > 0.5$ is skill). The censoring weakness is structural: incomparable pairs are discarded, and which pairs those are depends on the censoring distribution, so under heavy censoring $\hat C_{\mathrm{H}}$ converges to a censoring-dependent number and overweights the earliest events. **Uno's C** repairs it with inverse probability of censoring weights (IPCW), truncated at $\tau$:
+
+$$\hat C_{\tau} \;=\; \frac{\sum_{i \ne j} \delta_i\, \hat G(\tilde T_i)^{-2}\, \mathbb{1}\{\tilde T_i < \tilde T_j,\, \tilde T_i < \tau\}\, \mathbb{1}\{r_i > r_j\}}{\sum_{i \ne j} \delta_i\, \hat G(\tilde T_i)^{-2}\, \mathbb{1}\{\tilde T_i < \tilde T_j,\, \tilde T_i < \tau\}},$$
+
+which consistently estimates a censoring-free concordance over $(0, \tau)$. Two definitions must not be conflated: **Antolini's $C^{td}$** evaluates *distribution* predictions time point by time point — a pair is concordant at $t$ if $\hat S_i(t) < \hat S_j(t)$ when subject $i$'s event (or censoring) came first — so it can compare two whole survival curves where Harrell's and Uno's compare one scalar risk per subject. Modern practice insists the *variant* be named, because the values are not comparable across definitions — silently switching definitions is "C-hacking" (Sonabend, Bender and Vollmer's term for the reporting failure their survey documents).
+
+**Time-dependent AUC.** Fix a horizon $t \le \tau$. Define the cases at $t$ as subjects with $T_i \le t$ and the controls as $T_i > t$; a risk score defines sensitivity and specificity at cutoff $c$, and the **cumulative/dynamic AUC** integrates them:
+
+$$\mathrm{AUC}^{\mathrm{CD}}(t) \;=\; \mathbb{P}\bigl(r_i > r_j \;\bigm|\; T_i \le t,\; T_j > t\bigr),$$
+
+computable with IPCW from the censored data (Heagerty, Lumley and Pepe; the incident/dynamic variant of Heagerty and Zheng uses cases whose event happens *at* $t$'s neighborhood, matching prediction targets that change with follow-up). Plotting $\mathrm{AUC}(t)$ over $t$ shows whether a model's discrimination holds over the horizon or fades — a single global C-index hides the answer. The binary-degenerate case is exact: with no censoring and a single horizon, $\mathrm{AUC}(t)$ is the ordinary ROC AUC of the classification-metrics branch, which is what makes the correspondence a strict generalization.
+
+**Brier score for censored data.** The population score at horizon $t$ is
+
+$$\mathrm{BS}(t) \;=\; \mathbb{E}\Bigl[\bigl(\mathbb{1}\{T \ge t\} - \hat S(t \mid x)\bigr)^2\Bigr],$$
+
+the mean squared error of the predicted *survival probability* against the indicator of actually being event-free. The naive plug-in average is biased because for a subject censored before $t$ the indicator $\mathbb{1}\{\tilde T_i \ge t\}$ is zero *by censoring, not by death*. Graf, Schmoor, Sauerbrei and Schumacher's IPCW estimator uses exactly the observations the censoring mechanism renders truthful, each reweighted by the probability of remaining under observation:
+
+$$\widehat{\mathrm{BS}}(t) \;=\; \frac{1}{n} \sum_{i=1}^{n} \Biggl[ \frac{\bigl(1 - \hat S_i(t)\bigr)^2\, \mathbb{1}\{\tilde T_i \le t,\, \delta_i = 1\}}{\hat G(\tilde T_i)} \;+\; \frac{\hat S_i(t)^2\, \mathbb{1}\{\tilde T_i > t\}}{\hat G(t)} \Biggr].$$
+
+The first term scores observed events against their predicted failure probability, weighted by $1/\hat G(\tilde T_i)$ to stand in for all who might have died at that time; the second scores the still-under-observation at $t$ against their predicted survival. The **integrated Brier score** over a horizon $[0, \tau]$ summarizes the whole curve,
+
+$$\mathrm{IBS} \;=\; \frac{1}{\tau}\int_0^{\tau} \widehat{\mathrm{BS}}(t)\,dt,$$
+
+and prediction-error curves plot $\widehat{\mathrm{BS}}(t)$ against $t$ so models can be seen competing over time (the `pec` framework of Mogensen, Ishwaran and Gerds standardizes this for random forests and everything else). The Brier score is a *proper* scoring rule — the minimum over predictors is attained at the true $S(t \mid x)$ — so it jointly measures discrimination and calibration, decomposing (like its binary counterpart in the calibration-metrics node) into discrimination and miscalibration components; concordance measures only the first.
+
+**Calibration of survival predictions.** The binary calibration plot generalizes: group subjects by predicted $\hat S_i(t)$ (bins or smooth strata), and compare against the IPCW estimate of observed event-free frequency at $t$ within each group; the points should lie on the diagonal. Calibration-at-a-horizon plus discrimination-at-a-horizon is the honest pair — DeepHit, for instance, is documented to discriminate strongly while its survival probabilities are poorly calibrated, a trade the ranking metrics alone would conceal.
+
+**Protocol.** Evaluation must respect the branch's structure or it will leak: resampling splits must be time-aware (features known at origin only; risk sets not shared between train and test), $\tau$ must lie inside the follow-up's support, the censoring distribution for $\hat G$ must be estimated consistently with the split, and the reported numbers should state which concordance variant, which horizon, and which weighting produced them. Report $\hat C$ (definition named), $\widehat{\mathrm{BS}}(t)$ or IBS at clinically chosen horizons, and a calibration plot — one number is never enough, because ranking skill and probability skill come apart precisely when it matters.
+
+## In context
+
+This node is the evaluation leg of the survival branch, the censoring-aware repair of the practice family's metric stack. Its concordance index is the ranking logic of the ROC-AUC family rebuilt over comparable pairs; its time-dependent AUC is the ROC curve proper, redefined horizon by horizon; its Brier score is the proper-scoring-rule spine of the calibration-metrics node, extended by inverse probability of censoring weights. The IPCW idea — reweight by $\hat G^{-1}$, with $\hat G$ itself a Kaplan–Meier fit — recurs in all three, so the node is as much about that one weighting device as about any single metric. It closes the branch's loop: the models of the preceding nodes (Cox, AFT, forests, DeepSurv, DeepHit) are all routinely tuned and selected on the concordance index, but compared and audited with the Brier-based scores and calibration — and the classic failure mode of modern survival ML, a model that ranks well while its probabilities drift, is invisible to the first and exposed only by the second. The declared relations record these ties.
+
+## Further reading
+
+The defining works live in `_literature/`: Harrell, Lee and Mark's multivariable-prognostic-models paper (the concordance index and the validation framework), Graf and colleagues' Brier-score estimator for censored data, Heagerty, Lumley and Pepe's time-dependent ROC curves, Heagerty and Zheng's incident/dynamic definitions, Antolini and colleagues' time-dependent concordance for distribution predictions, Uno and colleagues' censoring-consistent C-statistics, Mogensen, Ishwaran and Gerds' prediction-error-curves framework, and Sonabend, Bender and Vollmer's "C-hacking" survey of discrimination-measure misuse.

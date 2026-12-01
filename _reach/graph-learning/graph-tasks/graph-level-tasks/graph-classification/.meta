@@ -1,0 +1,40 @@
+---
+id: graph-classification
+---
+# Graph Classification
+
+## What it is
+
+Graph classification is the task of assigning a class label to a **whole graph**: toxic or not, active or inactive, functional family of a program property graph, real or synthetic. The dataset is many small graphs $D = \{(g_i, y_i)\}_{i=1}^n$, each independently labeled — the graph-level counterpart of ordinary image classification, with the twist that the input has no fixed size and no canonical left-to-right order.
+
+## The idea
+
+The pipeline everyone uses has two stages. First, message passing turns each graph into vertex representations — this part is shared with every other graph task. Second, a **readout** squashes the vertex representations into one graph vector $\mathbf{h}_g$, and an ordinary classifier — usually a small multi-layer perceptron — predicts the label from $\mathbf{h}_g$. The readout stage is where graph classification lives or dies, and it has its own node (`graph-pooling`); this node is about the task as a whole, and about the two questions that dominate its literature: **what can the pipeline actually distinguish**, and **do the benchmarks measure anything real**.
+
+The pre-neural history frames the first question. Graph kernels — the Weisfeiler–Leman kernel lineage of Shervashidze and colleagues, treated at `graph-kernels` — computed graph similarity by comparing recursive vertex-label refinements; the neural readout pipeline turns out to compute a learned version of the same statistics. That connection gives the task its expressiveness theorem and its limits at once.
+
+## Formally
+
+**The pipeline.** Let each graph $g_i = (v_i, E_i)$ have features $X_i$. A message-passing network (the `the-mpnn-framework` core) computes vertex embeddings $h_u \in \mathbb{R}^{d}$ for $u \in v_i$ after $T$ rounds. A readout $\mathrm{READOUT}: \mathbb{R}^{|v_i| \times d} \to \mathbb{R}^{d}$ compresses them:
+$$
+\mathbf{h}_{g} = \mathrm{READOUT}\bigl(\{h_u : u \in v_i\}\bigr), \qquad \hat{y} = \mathrm{softmax}\!\bigl(W_2\, \phi(W_1 \mathbf{h}_g)\bigr),
+$$
+with $\phi$ a nonlinearity — i.e., an MLP classifier on top — trained with the standard per-graph cross-entropy loss $\mathcal{L}(\theta) = -\sum_{i=1}^{n} \log \hat{y}_{i, y_i}$. The readout must be **permutation-invariant** — permuting the vertex order of $g_i$ may not change $\mathbf{h}_g$ — which is the one hard architectural constraint the task imposes.
+
+**Expressiveness: the subgraph-count relation.** What can such a pipeline distinguish? The answer is a theorem, not a hope: the pair (message passing + any readout) is bounded by the **1-dimensional Weisfeiler–Leman test** (treated at `the-weisfeiler-lehman-test`). If 1-WL maps two graphs to the same refined coloring, then *no* message-passing network with any readout can produce different $\mathbf{h}_g$ for them — the graph-level representations are provably equal. Xu and colleagues' GIN (`gin`, xu-2019-gin in the family `_literature/`) made this an *equality*: with a sum-based injective readout and sufficient width, a GNN is exactly as powerful as 1-WL — as powerful as the test, and no more. The practical sting is in what 1-WL cannot see: **substructure counts**. Two graphs with different numbers of triangles, or different cycle lengths, can fool 1-WL — locally identical refinements, globally different structure — and every plain readout inherits the blindness. A classifier whose labels depend on, say, the count of a pharmacological motif cannot learn it from this pipeline; the fixes (higher-order tests, subgraph-augmented readouts, positional encodings) are the subject of the `gnn-expressive-power` family.
+
+**Dataset shift: the molecule-benchmark problem.** Graph classification is evaluated overwhelmingly on molecular datasets, and *how those are split changes the conclusions*.
+
+- **Random splits** scatter near-duplicates across train and test: a molecule with a one-atom difference in training is effectively the test molecule with its label leaked. Scores are inflated and say little about new chemistry.
+- **Scaffold splits** — introduced with the MoleculeNet benchmark (wu-2018-moleculenet) and standard in its modern form by Open Graph Benchmark (hu-2020-ogb, family `_literature/`) — group molecules by their carbon skeleton, so test molecules are structurally *new*. Scores drop hard, and the drop is honest: it measures generalization across chemical scaffolds, which is the setting drug discovery actually cares about. This is textbook dataset shift: the test distribution is deliberately displaced from the training one.
+- **Scale and selection**: classic academic sets are tiny (hundreds of molecules), and model selection on the test fold is endemic. Errica, Podda, Bacciu and Micheli (errica-2020-fair) audited the whole ritual: with fold-level cross-validation — model selection inside each training fold only — a **non-GNN baseline** (a graph featurization with a classical classifier) matches or beats most published GNNs on the classic benchmarks. Much of the reported GNN advantage over baselines was evaluation methodology, not architecture.
+
+The third branch of the classical tree — Niepert, Ahmed and Kutzkov's PATCHY-SAN (niepert-2016-patchysan) — sidestepped readouts entirely by extracting fixed-size local neighborhoods and feeding them to an ordinary CNN; it marks the road not taken, and its comparison against graph kernels was the honest evaluation of its day.
+
+## In context
+
+Graph classification reuses the expressiveness machinery (`gin`, `the-weisfeiler-lehman-test`) and follows the graph-kernel tradition it superseded but never escaped — its most powerful readouts compute learned WL-style statistics. Its readout mechanics, from global means to hierarchical coarsening, live at `graph-pooling`, which exists as a node precisely because the aggregation is the task's bottleneck. Molecule workloads connect the branch to the applications family, and every caution about splits belongs to the `graph-benchmarks` story.
+
+## Further reading
+
+The task's defining and auditing works live in `_literature/`: the MoleculeNet benchmark that brought scaffold splits to machine learning (wu-2018-moleculenet), the fair-comparison audit of Errica and colleagues (errica-2020-fair), and the PATCHY-SAN architecture of Niepert and colleagues (niepert-2016-patchysan).

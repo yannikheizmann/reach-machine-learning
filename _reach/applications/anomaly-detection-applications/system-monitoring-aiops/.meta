@@ -1,0 +1,54 @@
+---
+id: system-monitoring-aiops
+---
+# System Monitoring and AIOps
+
+## What it is
+
+Machine learning pointed at the operations of computing itself: detecting when servers, services, pipelines and spacecraft misbehave — from the traces they leave in telemetry (metric time series, logs, traces) — and increasingly doing so at fleet scale and with the triage layer automated too (AIOps: *artificial intelligence for IT operations*). The domain's raw materials are the biggest data in industry — millions of metrics sampled every few seconds, gigabytes of log lines per hour — and its anomalies are the ones with real operational stakes: a latency spike means customers are waiting; a memory leak means an outage is coming; a stuck valve on a spacecraft means a mission. The applied story here has two halves: a set of genuinely deployed techniques (forecasting-based thresholding, log-mining, per-service baselines), and a benchmark-culture scandal — the time-series anomaly-detection literature's evaluation practices were so broken that a *trivial baseline beat the published state of the art*, and the field had to be told (wu-2023-benchmarks, cited in prose — filed with the time-series family) that a decade of progress was partly an illusion.
+
+## The idea
+
+**Anomaly detection on time series, with operations' constraints.** The classical applied recipe: predict the metric's next value (or distribution) from its history — seasonality, trend, day-of-week patterns — and alarm when observation and forecast disagree. Hundman's spacecraft-anomaly work (hundman-2018-spacecraft, cited in prose — filed with the time-series family's anomaly node) is the exemplar: an LSTM forecasts telemetry channels on live spacecraft data, and the *threshold on the forecast error is itself learned* — a nonparametric, adaptive schedule that keeps false negatives near zero while tolerating the noise floor, because a missed anomaly on a spacecraft can end a mission. Operations' constraint stack is the real content: the detector must run cheaply per-channel (there are millions of channels), it must not alarm on the eleven routine patterns that look anomalous (deploy dips, holiday lulls, cache warm-ups), and it must produce alerts an on-call engineer can *act* on — the semantic-actionability requirement the intrusion-detection sibling states for its own alerts.
+
+**Logs as text turned into structure.** Console and application logs were the domain's first ML target (Xu's SOSP work, xu-2009-console, this node's library, mined console logs of large systems: first learn the normal message-type vocabulary, project message counts into a low-dimensional "normal" subspace, and alarm on the residual — detecting a bad-deployment fault in production data from which the operators later found its root cause). The modern form: parse log lines into templates (a surprisingly effective classical step — logs are mostly generated from a small number of format strings), then model template-occurrence patterns — sequence mining over the structured stream. The deep-logging's quiet truth: log parsing, not the learning, is the hard half.
+
+**The benchmark scandal, and the repair.** The applied literature on time-series AD benchmarked on public datasets (Yahoo, Numenta, etc.) with *point-adjust* scoring — a forgiving protocol that credits an alert anywhere near an anomaly segment — and the published methods under it were, as the Wu–Keogh audit showed, mostly *worse than a one-line baseline that predicts the last value and alarms on change*. Flawed metrics plus forgiving protocols produced the illusion of progress (a story the game-playing family's benchmark-rigging notes tell from engines). The repair ran through the time-series family's benchmark node — realistic scoring, trivial baselines mandatory, and the same diagnosis the fraud and intrusion siblings know intimately: the gap between a metric and the decision (page the on-call human) is where evaluation credibility goes to die.
+
+**AIOps: from detection to response.** The domain's industrial consolidation, surveyed from practice (dang-2019-aiops, this node's library, Microsoft's empirical study of what AIOps actually means in production): the ML is not one detector but a *pipeline* — incident detection, alert correlation (fifty alarms from one root cause should become one ticket), triage ranking, and increasingly automated remediation. This is anomaly detection embedded in the practice family's MLOps loop at fleet scale: the monitors are models, the monitored include the models, and drift-detection is both the technique and the object.
+
+## Formally
+
+**1. Forecasting-based detection.** For a telemetry channel $\{x_t\}$, learn a forecaster $\hat{x}_t = f_\theta(x_{t-1}, \dots, x_{t-H})$ (classical seasonal models or neural sequence predictors — the time-series family's forecasters) and a scoring rule; Hundman's nonparametric dynamic thresholding sets
+
+$$
+\text{alarm at } t \iff \big|\, e_t \,\big| \;>\; \mu_e + z\,\sigma_e,
+$$
+
+where $e_t = x_t - \hat{x}_t$ is the prediction error and $\mu_e, \sigma_e$ are estimated robustly from a *window* of past errors (median and MAD-like statistics), with $z$ chosen by a small optimization: minimize false alarms subject to a constraint on false-negative rate over the recent labeled window, plus a "patience" rule — errors must persist $p$ steps before alarming — trading latency for silence.
+
+**2. Log-mining as subspace projection (Xu's method).** Discretize the log into message types $\{1, \dots, m\}$ and let $x_t \in \mathbb{R}^m$ count each type's occurrences in window $t$. Estimate the *normal subspace* from attack-free (fault-free) windows by PCA: the top-$k$ eigenvectors $U_k$ of the empirical covariance capture recurring message co-occurrence (redundancy structure of a healthy system), and the anomaly score is the projection onto the residual space,
+
+$$
+s_t \;=\; \big\| (I - U_k U_k^\top)\, x_t \big\|_2,
+$$
+
+alarmed when $s_t$ exceeds its learned normal range — messages appearing in *combinations* the healthy system never produced. The algebra is the classical one (linear-Gaussian normality models, the autoencoder family's linear ancestor), applied when "normal behavior" is a low-dimensional manifold inside a high-dimensional count space.
+
+**3. The evaluation lesson, formally.** The point-adjust trap: scoring an alert correct if *any* point of a true anomaly segment is hit inflates precision by counting near-misses as wins,
+
+$$
+\text{PA-precision} \;=\; \frac{\#\text{segments hit}}{\#\text{alerts}} \quad\text{vs.}\quad \text{true precision} \;=\; \frac{\#\text{alert points in segments}}{\#\text{alert points}},
+$$
+
+and under segment-heavy ground truth, a detector that fires continuously scores perfectly under PA and terribly in reality — which is roughly what happened, and why the trivial baseline's dominance (predict $\hat{x}_t = x_{t-1}$, alarm on change) was the audit's indictment: the *simplest possible* forecaster beat published methods when the forgiving protocol was removed.
+
+**4. Fleet scale.** With $M \sim 10^6$ channels sampled every $s$ seconds and a per-channel false alarm rate $\mathrm{FAR}$, the operator's inbox sees $M \cdot \mathrm{FAR} / s$ alerts per second — so *alert budget*, not accuracy, is the binding constraint: per-channel $\mathrm{FAR}$ must be pushed to $10^{-5}$-ish before a detector is even deployable (the intrusion sibling's base-rate wall, rebuilt with metric channels instead of packets), which is why per-service learned baselines and alert correlation dominate the deployed stack.
+
+## In context
+
+The node is the operations child of this family, and its `reuses` edges record its imports: **classical-anomaly-detection** (the density/subspace toolkit and the model-the-normal paradigm — including the time-series family's dedicated anomaly node, where Hundman's spacecraft work and the benchmark-critique papers are filed and cited in prose), **time-series** (the forecasting substrate: seasonality, calendar effects, and the forecaster-under-detector pattern of §1), and **drift-detection-and-monitoring** (operations is the discipline of monitoring nonstationary systems — and the special twist that the monitored system's *deployments* cause the drift, so change-points must be classified as incident-or-release before anyone is paged). The Microsoft AIOps empirical survey (dang-2019-aiops) anchors the pipeline view from production. Within the family, the node shares with fraud and intrusion the alert-economics discipline and with inspection the benign-anomaly setting — what makes it distinctive is scale (fleet, not product) and the fact that its ground truth, spacecraft aside, is often a human's after-the-fact incident report.
+
+## Further reading
+
+Two production anchors live in `_literature/`: Xu's console-log mining (xu-2009-console) and the Microsoft AIOps empirical study (dang-2019-aiops). The forecasting-based detection exemplar (hundman-2018-spacecraft) and the benchmark-critique papers (wu-2023-benchmarks; kim-2022-rigorous) are filed with the time-series family's anomaly-detection node, cited in prose.

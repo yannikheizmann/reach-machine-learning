@@ -1,0 +1,62 @@
+---
+id: apriori
+---
+# Apriori
+
+## What it is
+
+Apriori is the 1994 algorithm of Rakesh Agrawal and Ramakrishnan Srikant that made association rule mining tractable, and the ancestor of a decade of mining algorithms. Its observation is one sentence long: an itemset can only be as frequent as its subsets, so an infrequent itemset forbids every superset of itself — and that *a priori* knowledge lets the search prune whole branches of the exponentially large space before ever counting them. The algorithm walks the itemset lattice level by level — frequent single items first, then pairs, then triples — each time generating only candidates whose every subset has already proven frequent, then counting those survivors against the database. From the frequent itemsets it then reads off all rules that clear the confidence threshold. Two-phase, breath-first, provably complete: everything in this family since is either an engineering refinement of it or a rebellion against it.
+
+## The idea
+
+The problem it solved is the market-basket one defined one node up: a database of transactions (baskets), and rules $A \Rightarrow B$ graded by support and confidence. The naive attack counts every subset of the item universe — with $m$ products, $2^m$ candidates — and dies. The insight is that frequency can only shrink as an itemset grows: every basket containing $\{\text{milk}, \text{bread}, \text{butter}\}$ necessarily contains $\{\text{milk}, \text{bread}\}$. Read in contrapositive, an infrequent itemset is a *proof* that all of its supersets are infrequent — no basket lacking the pair can contain any triple built on it. So instead of counting everything, the algorithm counts only itemsets whose lower story is already solid: level 1 gives the frequent items; only these are paired into level-2 candidates; only frequent pairs are extended into level-3 candidates; and so on until a level produces nothing. The lattice is searched breadth-first, and the anti-monotone property is the fence that keeps the frontier narrow.
+
+Counting is the cost that remains: each level must scan the database to test its candidates. The 1990s database-engineering tradition around Apriori attacked exactly this residue — hashing away hopeless pairs before counting, splitting the database into partitions needing only two scans, mining a sample and verifying once, counting candidates while the scan is still running, or expressing the whole loop in SQL — and this node's library collects those refinements.
+
+## Formally
+
+The notation departs from the encyclopedia's labeled-dataset convention, as the subfield requires: there are no labels. Let $I = \{i_1, \dots, i_m\}$ be a universe of items and $D = \{T_1, \dots, T_n\}$ a set of transactions, each a subset $T \subseteq I$. (The same departure is used by the KDD node.)
+
+**Rule quality.** For an itemset $A \subseteq I$, its absolute support is the count
+$$
+\sigma(A) \;=\; \bigl|\{\,t : A \subseteq T_t\,\}\bigr|,
+\qquad
+\mathrm{supp}(A) \;=\; \frac{\sigma(A)}{n},
+$$
+and the rule $A \Rightarrow B$ (with $A, B \subset I$, $A \cap B = \emptyset$, $B \neq \emptyset$) is graded by
+$$
+\mathrm{supp}(A \Rightarrow B) = \mathrm{supp}(A \cup B), \qquad
+\mathrm{conf}(A \Rightarrow B) = \frac{\mathrm{supp}(A \cup B)}{\mathrm{supp}(A)} \approx \widehat{\Pr}(B \mid A).
+$$
+Confidence alone is treacherous: if bread is in $90\%$ of baskets, then $\mathrm{conf}(\text{anchovies} \Rightarrow \text{bread})$ is at least $0.8$ for almost any antecedent, and the rule says nothing about bread *caused by* the antecedent. The correction is **lift**,
+$$
+\mathrm{lift}(A \Rightarrow B) \;=\; \frac{\mathrm{conf}(A \Rightarrow B)}{\mathrm{supp}(B)} \;=\; \frac{n\,\sigma(A \cup B)}{\sigma(A)\,\sigma(B)} \;=\; \frac{\widehat{\Pr}(A \cap B)}{\widehat{\Pr}(A)\,\widehat{\Pr}(B)},
+$$
+the ratio of the observed joint frequency to what independence would predict. $\mathrm{lift} > 1$ means positive dependence, $\mathrm{lift} < 1$ negative dependence, $\mathrm{lift} \approx 1$ a rule worth discarding even at high confidence. The mining problem: given thresholds $\mathrm{minsup}$ and $\mathrm{minconf}$, find *all* rules with $\mathrm{supp} \geq \mathrm{minsup}$ and $\mathrm{conf} \geq \mathrm{minconf}$. It decomposes into two phases: first find all **frequent itemsets** ($\mathrm{supp} \geq \mathrm{minsup}$), then generate rules from them — because once the frequent itemsets and their supports are known, no further database access is needed.
+
+**The anti-monotone (Apriori) property.**
+> If $X \subseteq Y$ then $\sigma(Y) \leq \sigma(X)$.
+
+*Proof.* $\{t : Y \subseteq T_t\} \subseteq \{t : X \subseteq T_t\}$, since a transaction containing $Y$ contains every subset of $Y$. A superset of transactions can only be at least as large. $\square$
+
+The contrapositive does the pruning: if $\sigma(X) < \mathrm{minsup} \cdot n$, then $\sigma(Y) < \mathrm{minsup} \cdot n$ for every $Y \supseteq X$. The itemset universe $2^I$ ordered by $\subseteq$ is the **frequent-itemset lattice** over which the search runs; anti-monotonicity says the frequent sets form a downward-closed family, so the frontier between frequent and infrequent — the *border* — fences off everything above it.
+
+**The algorithm.** Let $L_k$ be the frequent itemsets of size $k$ and $C_{k+1}$ the candidates of size $k+1$.
+
+1. **Join step.** Fix any total order on items and write itemsets sorted. Join each pair $X, Y \in L_k$ that agree on their first $k-1$ items and differ in the last: $X = \{x_1, \dots, x_{k-1}, x_k\}$, $Y = \{x_1, \dots, x_{k-1}, x'_k\}$, $x_k < x'_k$, into the candidate $\{x_1, \dots, x_{k-1}, x_k, x'_k\} \in C_{k+1}$.
+2. **Prune step.** Delete every candidate of which some $k$-subset is not in $L_k$ — by the property above it cannot be frequent.
+3. **Count step.** Scan the database once and count $\sigma(C)$ for each $C \in C_{k+1}$ (candidates are held in a hash tree or trie so each transaction's subsets are found quickly); keep $L_{k+1} = \{C \in C_{k+1} : \sigma(C) \geq \mathrm{minsup} \cdot n\}$.
+
+*Completeness.* Every frequent $(k{+}1)$-itemset $Y$ is generated and survives: its two $k$-subsets obtained by deleting the two largest items are frequent (anti-monotonicity), agree on their common $k-1$ smallest items, and so join to produce $Y$; and no $k$-subset of $Y$ is infrequent, so the prune step cannot delete it. *Soundness* is the prune step itself: whatever survives has all frequent $k$-subsets. The loop starts from $L_1$ (one scan to count items) and halts at the first empty level. The database is scanned once per level.
+
+**Rule generation.** For each frequent $X$ and each nonempty proper subset $A \subset X$, the candidate rule $A \Rightarrow X \setminus A$ has $\mathrm{conf} = \mathrm{supp}(X)/\mathrm{supp}(A)$, computable from stored supports. Confidence is anti-monotone in the *consequent*: if $A \Rightarrow B$ and $A \Rightarrow C$ share an antecedent and $B \subseteq C$, then $\mathrm{conf}(A \Rightarrow B) \geq \mathrm{conf}(A \Rightarrow C)$ (same numerator count argument, with $\sigma(A)$ fixed). So consequents can be grown levelwise too, pruning any $B$ whose subsets' rules failed — the same trick reused one phase later.
+
+**Cost and the engineering decade.** The pass count is the depth of the deepest frequent itemset plus two; the candidate count before pruning can reach $\binom{m}{k}$ at level $k$, worst at $k = 2$ with $\binom{m}{2}$ pairs. The refinements in the library each attack one cost: **DHP** (Park, Chen and Yu) hashes each transaction's pairs into buckets during the first two passes and discards candidates whose bucket count is already below threshold, killing most 2-candidates before counting; **Partition** (Savasere, Omiecinski and Navathe) mines each in-memory partition locally, observing that a globally frequent itemset is frequent in at least one partition, then verifies the union of local findings in a second full scan — two scans regardless of depth; **Toivonen's sampling** mines a random sample with a lowered threshold, verifies the result plus its *negative border* (minimal infrequent itemsets) in one full pass, and repeats with a new sample in the rare event the border check fails; **DIC** (Brin, Motwani, Ullman and Tsur) starts counting $k{+}1$-candidates *during* a pass as soon as all their $k$-subsets are known frequent, interleaving levels within few scans; **SETM** (Houtsma and Swami) expresses the levelwise loop in pure SQL over relational tables, using sorting and merge-scan joins — the set-oriented route; and **item-constraint pushing** (Srikant, Vu and Agrawal) integrates boolean constraints on which items may appear into candidate generation itself, since filtering after mining wastes the whole enumeration. Apriori-TID, in the original paper, replaces late-pass database scans by per-transaction id lists maintained in memory.
+
+## In context
+
+Apriori is the founding algorithm of this family and its `contains` parent names the market-basket problem it solved; the defining VLDB 1994 paper is filed with the classical-models family library, and this node's library holds the surrounding engineering tradition. Its reach exceeds the family: anti-monotone levelwise search over a lattice with a pruned border is a general discovery principle — Mannila and Toivonen formalized it independently as *levelwise search* over theories — and it reappears wherever a monotone predicate screens a subset-closed search space. Its limits motivated everything after: one database scan per level, candidate sets that explode at low support or dense data, and 2-candidates by the millions. The direct rebellion is **FP-Growth**, which grows patterns from a compressed tree and generates no candidates at all (the `supersedes` edge is declared from that side); the closest sibling rebellion is Eclat's vertical re-indexing, treated alongside FP-Growth. **Sequential pattern mining** then lifted the anti-monotone lattice walk from itemsets to ordered sequences — its `reuses` edge records the inheritance. One branch over, rule induction shares the IF–THEN output form but learns it supervised, as its declared `same-family` edge to this family's parent records. In the modern landscape Apriori is the pedagogical entry point — the first mining algorithm every data-science course teaches — and remains a reasonable choice on sparse, wide, shallow-support data where trees give back little compression.
+
+## Further reading
+
+The defining works live in `_literature/`: the levelwise-search precursor of Mannila, Toivonen and Verkamo, the SQL route of Houtsma and Swami, and the refinements DHP, Partition, Toivonen's sampling, DIC, and constraint pushing. Agrawal and Srikant's original Apriori paper (VLDB 1994) is filed with the classical-models family library.

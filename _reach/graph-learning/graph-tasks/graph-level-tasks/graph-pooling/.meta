@@ -1,0 +1,53 @@
+---
+id: graph-pooling
+---
+# Graph Pooling
+
+## What it is
+
+Graph pooling is the operation that turns a set of vertex representations into one vector representing the whole graph — the aggregation by which a model reads out a graph-level answer. In its simplest form it is a fixed reduction (sum, mean, or max over all vertices); in its elaborate form it is a learned, hierarchical coarsening of the graph that builds cluster-level representations layer by layer, the graph analogue of the pooling that lets a CNN abstract from pixels to parts to objects.
+
+## The idea
+
+A graph's vertices have no order, so the aggregation must treat them as a **set** — the same graph must produce the same summary under any relabeling. But "treat as a set" leaves a surprisingly rich choice, because different reductions preserve different information. Averaging preserves the *distribution* of what vertices look like but forgets *how many* there are; taking the maximum preserves *which kinds* of vertices exist but not how many of each; summing preserves counts but entangles them with everything else. Which loss is acceptable depends on the task — and the fact that none of them can count *structured* motifs at all is precisely the expressiveness ceiling of `graph-classification`.
+
+Global pooling also compresses in **one jump**: whatever the message passing layers produced, a single reduction must carry it to the classifier. Hierarchical pooling methods therefore ask whether the graph itself can be *coarsened* progressively — vertices merged into supernodes, supernodes into bigger ones — so that each level's representations get a round of message passing on a smaller, more abstract graph, the way vision pipelines alternate convolution and pooling. The hard part is that, unlike an image's grid, a graph's merging pattern is not given: **which** vertices belong together is exactly the kind of structure the model is supposed to discover — so hierarchical pooling must learn its own coarsening, and the field's methods differ mainly in how they make that learnable.
+
+## Formally
+
+**Global pooling and its multiset limitations.** Let $\{h_u \in \mathbb{R}^{d} : u \in v\}$ be the vertex embeddings of graph $g$. The three classical readouts are
+$$
+\mathbf{h}_g^{\mathrm{sum}} = \sum_{u \in v} h_u, \qquad
+\mathbf{h}_g^{\mathrm{mean}} = \frac{1}{|v|} \sum_{u \in v} h_u, \qquad
+\mathbf{h}_g^{\mathrm{max}} = \max_{u \in v} h_u \ \ (\text{elementwise}).
+$$
+Each is permutation-invariant; each forgets something different. Treat the input as a **multiset** of vectors. Mean pooling sees only the multiset's *average* — multiply every element's multiplicity by the same constant and the mean is unchanged, so two graphs of different sizes with proportional vertex composition are indistinguishable. Max pooling sees only the *support* — the maximal value per coordinate — so duplicates are invisible entirely: $\{x\}$ and $\{x, x, x\}$ pool identically. Sum pooling is the only one of the three that is **injective on multisets** of a countable feature space (two multisets with the same sum, in general position, are the same multiset), which is exactly the argument behind GIN's choice of sum aggregation (`gin`, filed in the family `_literature/`): sum readout makes the pipeline lose nothing the message passing preserved. The price: the sum grows with $|v|$, mixing "what the vertices are" with "how many there are" — an asset when size matters, a confounder when it should not.
+
+**Hierarchical pooling — DiffPool.** The learned coarsening of Ying and colleagues (ying-2018-diffpool, filed in the family `_literature/`) introduces, at each layer $l$, a soft cluster-assignment matrix
+$$
+S^{(l)} \in \mathbb{R}^{n_l \times n_{l+1}}, \qquad S^{(l)}_{ij} \geq 0, \quad \sum_{j=1}^{n_{l+1}} S^{(l)}_{ij} = 1,
+$$
+row-stochastic by a softmax — row $i$ is vertex $i$'s membership over the $n_{l+1}$ clusters of the next level, so $n_{l+1} < n_l$ coarsens the graph. Two things must be produced from level $l$'s features $H^{(l)}$ and adjacency $A^{(l)}$: a *new embedding* per cluster and a *new adjacency* linking clusters. DiffPool runs two message-passing modules in parallel — an embedding module producing $Z^{(l)}$ and an assignment module producing $S^{(l)}$ from $A^{(l)}, H^{(l)}$ — and coarsens:
+$$
+H^{(l+1)} = S^{(l)\top} Z^{(l)}, \qquad
+A^{(l+1)} = S^{(l)\top} A^{(l)} S^{(l)} ,
+$$
+so pooled adjacency entries sum the connecting edges: $A^{(l+1)}_{ij} = \sum_{u \text{ in } i} \sum_{w \text{ in } j} S_{ui} A^{(l)}_{uw} S_{wj}$ is a soft edge-density between clusters.
+
+The learning problem: nothing in a downstream classification loss tells $S$ what clusters *should mean* — the assignment module could drift into degenerate solutions (all vertices in one cluster, or assignments oscillating between layers). DiffPool therefore adds two auxiliary losses. The **link-prediction loss** forces the coarsening to *preserve connectivity*: the original adjacency must be reconstructible by "un-pooling" the pooled one, $A^{(l)} \approx S^{(l)} A^{(l+1)} S^{(l)\top}$, via
+$$
+\mathcal{L}_{\mathrm{LP}} = -\sum_{i,j \in v_l} \Bigl[ A^{(l)}_{ij} \log \bigl(S^{(l)} A^{(l+1)} S^{(l)\top}\bigr)_{ij} + \bigl(1 - A^{(l)}_{ij}\bigr) \log \bigl(1 - (S^{(l)} A^{(l+1)} S^{(l)\top})_{ij}\bigr) \Bigr],
+$$
+so that vertices pooled together are exactly those whose neighborhoods the pooling should make adjacent — a self-supervised contract on the coarsening. An **entropy regularizer** on the rows of $S^{(l)}$ sharpens assignments toward (near-)hard clusterings, trading expressiveness for interpretability.
+
+**Selection-based pooling in prose.** A second family coarsens by *dropping* vertices instead of merging them, CNN-style. **SortPool** (zhang-2018-sortpool, the DGCNN architecture) sorts all vertices by one learned channel of their embeddings, keeps the top $k$, and concatenates them into a fixed-size vector — a differentiable-friendly "keep the most informative $k$" that is permutation-invariant because sorting is. **TopK pooling** (gao-2019-graph-unet) scores each vertex, keeps the top $k$, and *masks the adjacency* accordingly, building a U-Net that pools and un-pools graph structure. **SAGPool** (lee-2019-selfatt) computes the keep/drop scores with a self-attention layer over the vertex embeddings — the score is a learned measure of each vertex's importance to the graph-level summary. **ASAP** (ranjan-2020-asap) sparsifies the DiffPool idea: instead of dense $n \times k$ assignments, it scores candidate local clusters adaptively and pools only those that win. All of these inherit TopK's honest weakness: dropping vertices discards their (possibly label-relevant) information entirely, where soft merging at least averages it in.
+
+**The coarsening-as-partition view.** Strip the learning away and every hierarchical method is a **graph partition**: a map $\pi : v \to \{1, \dots, k\}$, supernode features $= \sum_{\pi(u) = j} h_u$ (weighted by membership mass), supernode edges $= \sum_{\pi(u)=i, \pi(w)=j} A_{uw}$ — and a good partition, by the normalized-cut intuition, cuts few edges relative to cluster volume, which is the same trade-off spectral clustering solves. DiffPool learns $\pi$ softly end-to-end; SortPool/TopK/SAGPool learn a *selection* (a partition into "kept" and "discarded"); and the classical pre-neural precedent is the fixed multilevel coarsening of the ChebNet pipeline (defferrard-2016-chebnet, family `_literature/`), where Graclus partitions the graph so that fast spectral filters can be computed on the hierarchy — pooling methods differ in exactly one axis from this ancestor: whether the partition is learned, and whether it is soft.
+
+## In context
+
+Pooling informs `graph-classification` — it is the bottleneck operation of that task, and every expressiveness statement about readouts is a statement about pooling. It reuses `message-passing-networks` twice over: the coarsened levels of a hierarchical pool run message passing between pooling steps, and DiffPool's assignment and embedding modules are themselves MPNNs. Within this family it sits nearest to `gnn-pathologies`: repeated global pooling after repeated propagation is one more way to make deep graph networks hard to train, and over-squashing arguments caution against collapsing long-range structure into single supernodes too early.
+
+## Further reading
+
+The selection-based pooling papers live in `_literature/`: SortPool/DGCNN (zhang-2018-sortpool), Graph U-Nets (gao-2019-graph-unet), SAGPool (lee-2019-selfatt), and ASAP (ranjan-2020-asap). The hierarchical origin, DiffPool, is filed in the family `_literature/` (ying-2018-diffpool) alongside its ChebNet ancestor (defferrard-2016-chebnet).

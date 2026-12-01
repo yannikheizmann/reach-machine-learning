@@ -1,0 +1,64 @@
+---
+id: attention-mechanism
+---
+# The Attention Mechanism
+
+## What it is
+
+Attention is the operation that lets a neural network look things up. Given a **query** — a vector describing what is being looked for — and a set of **key–value** pairs — vectors describing what is available and what each entry holds — attention scores the query against every key, turns the scores into a probability distribution, and returns the values blended by those weights. It is the soft, differentiable version of a dictionary lookup, and it is the operation that replaced recurrence as the standard way for a network to process sequences.
+
+## The idea
+
+The problem attention was invented to solve is *context access*. A network that translates a sentence, describes an image, or answers a question must combine information from distant places in its input. Before attention, sequence models passed everything through one fixed-size state moving forward in time: to relate the current word to one ten steps back, the model had to keep that information alive across ten intervening states. The result was a compression bottleneck — most visible in early encoder–decoder translation, where a whole source sentence had to be summarized in a single vector before the decoder could start.
+
+Attention's answer: do not summarize and carry — let the model read the original inputs again at every step, and let *content* decide what is read. Each position emits a query ("what am I looking for?"), every candidate emits a key ("what do I offer?"), and well-matching keys get their values read into the output. Because "matching" is a dot product and "reading" is a weighted average, the entire lookup is differentiable and learned end to end: the model learns what to ask, what to advertise, and what to hand over. The same soft-addressing idea appeared independently in the differentiable memory reads of neural Turing machines and memory networks; machine translation made it central, and the transformer then made it the *whole* network — attention over its own input (self-attention), with no recurrence at all.
+
+One caveat belongs to any honest introduction: because attention weights say *how much each position was read*, it is tempting to read them as explanations of the model's decisions. The evidence is mixed — attention distributions can be substantially redistributed with little change in predictions — so they should be treated as a mechanism, not as a certificate of importance.
+
+## Formally
+
+*Notation follows the field's established convention for attention — $Q, K, V, d_k$ — which is a stated departure from the project's default table, since these symbols cannot be renamed without breaking the literature.*
+
+Let $x_1, \dots, x_n \in \mathbb{R}^{d_{\text{model}}}$ be a sequence of vectors, stacked as rows of $X$. Three learned linear maps produce, from each representation, a query, a key, and a value:
+
+$$Q = XW^Q, \qquad K = XW^K, \qquad V = XW^V,$$
+
+with $W^Q, W^K \in \mathbb{R}^{d_{\text{model}} \times d_k}$ and $W^V \in \mathbb{R}^{d_{\text{model}} \times d_v}$. Intuitively: row $i$ of $Q$ states what position $i$ is looking for, row $j$ of $K$ advertises what position $j$ contains, and row $j$ of $V$ is the content actually handed over if position $j$ is selected.
+
+**Scaled dot-product attention.** Compatibility between query $i$ and key $j$ is the inner product $q_i^\top k_j$. A softmax turns scores into weights, and the output for position $i$ is the value mixture:
+
+$$\mathrm{Attention}(Q, K, V) \;=\; \mathrm{softmax}\!\left(\frac{QK^\top}{\sqrt{d_k}}\right)V.$$
+
+![Attention as a soft lookup: one query scored against four keys, softmax weights, and the weighted blend of the values](diagram-attention-lookup.svg)
+
+*One row of the formula: the query $q_i$ is scored against every key, the softmax turns the scaled scores into weights $\alpha_{ij}$ that sum to $1$, and the output is the blend $\sum_j \alpha_{ij} v_j$ — dominated by the best-matching key's value, but with every value contributing a little.*
+
+**Why the $\sqrt{d_k}$?** Suppose the components of $q$ and $k$ are independent, zero-mean, unit-variance random variables — the natural starting point early in training. Then $q^\top k = \sum_{l=1}^{d_k} q_l k_l$ has mean $0$ and variance
+
+$$\mathrm{Var}(q^\top k) \;=\; \sum_{l=1}^{d_k} \mathrm{Var}(q_l k_l) \;=\; d_k,$$
+
+so the raw logits have standard deviation $\sqrt{d_k}$. For $d_k = 64$ that is a spread of $8$ before any learning happens, and the softmax is pushed deep into saturation: one weight near $1$, the rest near $0$. In that regime the softmax's derivative is nearly zero and gradients through the normalization vanish — training stalls. Dividing by $\sqrt{d_k}$ restores unit variance and keeps the softmax in its responsive regime. This is the single most consequential implementation detail in the architecture.
+
+**Additive attention.** The original translation formulation (Bahdanau et al., 2015) scored compatibility with a small feed-forward network instead of a dot product:
+
+$$e_{ij} = v_a^\top \tanh\!\big(W_a q_i + U_a k_j\big), \qquad \alpha_{ij} = \frac{\exp e_{ij}}{\sum_{j'} \exp e_{ij'}}, \qquad c_i = \sum_j \alpha_{ij}\, v_j,$$
+
+with learned $v_a$, $W_a$, $U_a$. Dot-product attention does the same job with one matrix multiply, which is why it won in practice (Luong et al., 2015 compared the scoring functions).
+
+**Who queries whom.** The three standard forms:
+
+- *Self-attention*: queries, keys, and values all come from the same sequence — every position reads every other position of its own layer's input. This is the transformer's core.
+- *Cross-attention*: queries come from one sequence (say, a decoder state), keys and values from another (the encoder outputs) — the encoder–decoder attention of translation.
+- *Masked (causal) attention*: scores against future positions are set to $-\infty$ before the softmax, restricting the lookup to the past — the standard form for language-model training and generation.
+
+**Soft and hard attention.** Everything above is *soft* attention: every value contributes a little, so gradients flow everywhere. *Hard* attention selects positions discretely (a glimpse); the selection is non-differentiable and must be trained by reinforcement learning, as in Mnih et al. (2014) for visual attention. Soft attention's everywhere-at-once differentiability is exactly why it became the default.
+
+**Cost.** The score matrix $QK^\top$ has $n \times n$ entries: attention costs $O(n^2 d_k)$ time and $O(n^2)$ memory in sequence length $n$. This quadratic dependence is the operation's defining weakness — the question posed to the efficient-attention branch, whose children (FlashAttention, linear attention, sparse and sliding-window attention) answer it with exact IO-aware kernels, kernelized approximations, and sparsity patterns. One structural compensation noted at the architecture level: the path connecting any two positions is a single attention hop (length $O(1)$), not the $O(n)$ chain a recurrent network must traverse, which is why long-range dependencies are so much easier to learn through attention.
+
+## In context
+
+Attention was born as a patch on recurrent translation: Bahdanau et al. (2015) introduced it so a decoder could read all encoder states instead of one summary vector, and Luong et al. (2015) simplified the scoring. Its ancestors are the differentiable memory reads of neural Turing machines and end-to-end memory networks and Graves' (2013) soft alignments for handwriting synthesis; the modern Hopfield networks entry develops the deeper view that attention *is* one step of associative-memory retrieval. Within two years the mechanism had spread across modalities — image captioning (show, attend and tell), hard visual glimpses, speech recognition, and natural-language inference — before Vaswani et al. (2017) made attention the entire network; that architecture has its own entry in this branch. The declared relations record the rest: the mechanism reuses the softmax as its normalizer, informs the transformer, poses the cost question that efficient attention answers, and informed graph attention networks, which carry content-based weighting into graph neighborhoods.
+
+## Further reading
+
+The defining works live in `_literature/`.

@@ -1,0 +1,123 @@
+---
+id: portfolio-optimization
+---
+# Portfolio Optimization
+
+## What it is
+
+Deciding *how much of each asset to hold*, given forecasts of returns and
+risk: the allocation step that sits between prediction and trading. A
+quantitative pipeline forecasts returns (the markets node), estimates risk,
+and then solves an optimization problem whose answer is a weight vector —
+40% equities, 10% this, 0.3% that. The founding idea is Markowitz (1952):
+diversification is the only free lunch, and it can be computed. The
+discipline's founding scandal is that the computation amplifies every
+estimation error it is fed.
+
+## The idea
+
+The intuition is a seesaw. Holding one asset, your outcome is its outcome —
+full exposure to its risk. Holding many imperfectly correlated assets, the
+risks partly cancel: the portfolio's variance is less than the sum of its
+parts, while the expected return is the weighted average. Markowitz turned
+this into an optimization: pick weights that maximize expected return for a
+given level of variance (or, equivalently, minimize variance for a target
+return). Sweep the risk tolerance and you trace the *efficient frontier* —
+the set of portfolios no free lunch exists beyond. Sharpe added the market
+dimension: with a risk-free asset, one portfolio on the frontier is special
+(the *tangent* portfolio, maximum reward-to-risk), every investor holds a
+mix of it and the risk-free asset, and its weights must equal the market's —
+the Capital Asset Pricing Model, the first equilibrium theory of finance,
+falls straight out of the optimization.
+
+Then comes the operational reality. The optimizer needs $\mu$ and $\Sigma$
+— expected returns and the covariance matrix — as *inputs*. But these are
+estimates, from finite samples, and the optimal-weight formula inverts
+$\Sigma$, concentrating weight wherever the sample says covariance is low
+and return is high. Sample noise in exactly those entries produces exactly
+those signals: the optimizer is a machine that hunts its own estimation
+errors ("error maximization," in Michaud's famous indictment). The practical
+literature is therefore largely a catalog of remedies — covariance
+shrinkage (Ledoit–Wolf), norm constraints on the weight vector, robust
+optimization, Bayesian blending of views with priors — and of the
+humiliation that a naive equal-weight ($1/N$) portfolio is remarkably hard
+to beat out of sample (DeMiguel et al. 2009), especially once estimation
+noise is priced in.
+
+## Formally
+
+Let $w \in \mathbb{R}^n$ be portfolio weights over $n$ assets, $\mu \in
+\mathbb{R}^n$ expected (excess) returns, $\Sigma \in \mathbb{R}^{n\times n}$
+the return covariance matrix. The portfolio's expected return is
+$\mu_p = w^\top \mu$, its variance $\sigma_p^2 = w^\top \Sigma w$.
+
+**The Markowitz program.** With risk-aversion $\lambda > 0$ and the
+budget constraint $\mathbf{1}^\top w = 1$ (fully invested):
+$$\max_w \; w^\top \mu - \frac{\lambda}{2}\, w^\top \Sigma w
+\qquad \text{s.t.} \quad \mathbf{1}^\top w = 1.$$
+The Lagrangian is
+$$\mathcal{L}(w, \eta) = w^\top \mu - \frac{\lambda}{2} w^\top \Sigma w + \eta\,(\mathbf{1}^\top w - 1),$$
+and the stationarity conditions $\partial \mathcal{L}/\partial w = 0$ and
+$\partial \mathcal{L}/\partial \eta = 0$ give
+$$\mu - \lambda \Sigma w + \eta \,\mathbf{1} = 0
+\;\Longrightarrow\;
+w^\star = \frac{1}{\lambda}\,\Sigma^{-1}(\mu + \eta\,\mathbf{1}),
+\qquad
+\eta = \frac{\lambda - \mathbf{1}^\top \Sigma^{-1}\mu}{\mathbf{1}^\top \Sigma^{-1}\mathbf{1}}.$$
+The solution has exactly two ingredients, $\Sigma^{-1}\mu$ and
+$\Sigma^{-1}\mathbf{1}$: *any* efficient portfolio is a combination of the
+**mean-variance-scaled returns** portfolio and the **minimum-variance**
+portfolio $w_{\min\mathrm{var}} \propto \Sigma^{-1}\mathbf{1}$ — the
+*two-fund separation* theorem, and Merton's (1972) closed form for the whole
+frontier. With a risk-free asset $r_f$, the tangency (maximum Sharpe)
+portfolio is
+$$w_{\mathrm{tan}} \propto \Sigma^{-1}(\mu - r_f\,\mathbf{1}),$$
+and every investor mixes it with the risk-free asset according to
+appetite; the CAL line $r_f + \frac{\mu_p - r_f}{\sigma_p}\sigma$ replaces
+the curved frontier — the pricing logic that leads to CAPM (Sharpe 1964).
+
+**Why the formula betrays you.** Every quantity above is estimated. Write
+$\hat\Sigma$ from $T$ observations of $n$ assets: when $n$ approaches $T$,
+$\hat\Sigma$ is nearly singular — $\hat\Sigma^{-1}$ has eigenvalues spread
+across orders of magnitude, and $w^\star \propto \hat\Sigma^{-1}(\dots)$
+happily holds enormous offsetting long–short positions in the directions
+where noise made the sample covariance small. The standard remedies all
+shrink the solution space: (i) **covariance shrinkage**
+$\hat\Sigma_{\mathrm{shrink}} = \delta\, F + (1-\delta)\hat\Sigma$ toward a
+structured target $F$ (the Ledoit–Wolf estimator — the entry is filed with
+the LDA node, where the same estimator solves the same conditioning
+problem); (ii) **weight-norm constraints**, solving the program above under
+$\|w\|_1 \le c$ or $\|w\|_2 \le c$ (DeMiguel et al. 2009), which bounds how
+much the optimizer can chase noise; and (iii) the benchmark that shames them
+all, equal weights $w_i = 1/n$, which is estimation-free. Constraints like
+$\|w\|_1 \le c$ also play the role of the finance practitioner's
+regularization: the Markowitz objective with a budget constraint is exactly
+a quadratic program, and the whole family — shrinkage, norm penalties,
+robust worst-case-over-uncertainty-set variants — is that objective under
+different priors about the reliability of $\hat\mu$ and $\hat\Sigma$.
+
+**Extensions in words.** Black–Litterman blending: start from the market's
+implied $\mu$ (reverse-engineering $\hat\Sigma^{-1}(\mu - r_f\mathbf{1})$ from
+market weights) and update with an investor's views. Transaction costs and
+turnover penalties make it multi-period — rebalancing trades cost money,
+so the static solution is only the first step. Multi-period, factor-based,
+and distributionally robust portfolio choice are the active research
+frontier.
+
+## In context
+
+Portfolio optimization is the allocation sibling of the markets node: it
+consumes the return forecasts and risk estimates that prediction produces,
+and its honest verdict — that naive diversification is brutally hard to
+beat — is the allocation-side mirror of the prediction side's low-signal
+regime. It follows the Markowitz tradition that predates machine learning
+by half a century; ML's role in this branch is mostly in producing the
+inputs (expected returns from the markets node, covariance forecasts) and
+in the shrinkage/robust machinery, all of which is prediction and
+regularization wearing an allocator's suit. Its deepest lesson for the rest
+of the encyclopedia: an optimizer does not remove uncertainty, it
+*concentrates* it — wherever the estimate says the free lunch is.
+
+## Further reading
+
+The defining works live in `_literature/`.

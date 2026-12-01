@@ -1,0 +1,81 @@
+---
+id: marginal-likelihood
+---
+# Marginal Likelihood and Model Comparison
+
+## What it is
+
+The **marginal likelihood** $p(D)$ — also called the **evidence** — is the probability that a model assigns to the observed dataset $D = \{(x_i, y_i)\}_{i=1}^n$ after averaging over *every* parameter value it allows: $p(D \mid \mathcal M) = \int p(D \mid \theta)\, p(\theta)\, d\theta$ for model $\mathcal M$ with parameters $\theta$. In Bayesian updating it appears only as the normalizing constant of the posterior, which is why the updating node can ignore it. But as a *model-level* quantity it is the centerpiece of Bayesian model comparison: the prior probability that model $\mathcal M_1$ would produce exactly this data divided by the same for $\mathcal M_2$ — the **Bayes factor** — is the standard by which Bayesian statistics compares, and often selects, entire models. This node covers the evidence, its built-in preference for parsimony, the famous pathologies that come with it, and the information criteria — BIC, WAIC, and the expected-log-predictive-density view — that turn it into something a practitioner can compute.
+
+## The idea
+
+Suppose two rival theories could both explain your data: a simple model and a flexible one. The flexible one can always fit better *at its best setting* — with enough knobs you can fit anything. But the marginal likelihood does not ask about the best setting; it asks about the **average fit over all settings, weighted by the prior**. A flexible model spreads its prior probability across a huge space of behaviors, so it commits only a thin slice of belief to any one pattern of data. A simple model concentrates its belief on a few patterns and can afford to stake large probability on them. When the data matches one of those patterns, the simple model wins — not because it fits better at its optimum, but because it *bet more* on what actually happened. This is **Ockham's razor as arithmetic**: the evidence automatically penalizes models whose extra complexity is not paid for by better fit. No tuning knob enforces parsimony; the integration does it by itself.
+
+That elegance has a sharp edge. Because the average is weighted by the prior, the evidence depends on the *entire* prior — including regions the likelihood never visits, where no data can ever check it. Make a vague prior vaguer and the flexible model's penalty grows without bound: with diffuse priors, the marginal likelihood can be driven to prefer an absurdly simple model even against overwhelming data — the **Lindley–Bartlett paradox**, the classic warning that "objective" priors are not harmless in model comparison.
+
+The practical response is a family of compromises. If full integration is out of reach, approximate it (the Laplace approximation yields **BIC**); if the prior dependence is unacceptable, evaluate *predictive* fit instead — how well the model predicts data it has not seen, estimated by cross-validation or summarized by criteria like **WAIC**. The unifying modern currency is the **expected log pointwise predictive density (elpd)**, which is what cross-validation estimates and information criteria approximate — and which connects this node directly to how the practice branch of machine learning evaluates all models.
+
+## Formally
+
+**Evidence and Bayes factors.** For models $\mathcal M_1, \mathcal M_2$ with priors $p(\mathcal M_k)$ over models themselves, Bayes' theorem at the model level gives
+
+$$
+\frac{p(\mathcal M_1 \mid D)}{p(\mathcal M_2 \mid D)}
+= \underbrace{\frac{p(\mathcal M_1)}{p(\mathcal M_2)}}_{\text{prior odds}}
+\cdot \underbrace{\frac{p(D \mid \mathcal M_1)}{p(D \mid \mathcal M_2)}}_{\text{Bayes factor } \mathrm{BF}_{12}},
+\qquad
+p(D \mid \mathcal M) = \int p(D \mid \theta, \mathcal M)\, p(\theta \mid \mathcal M)\, d\theta .
+$$
+
+Jeffreys's conventional scale for interpreting $\log_{10} \mathrm{BF}_{12}$ (from his *Theory of Probability*, the founding reference): $0$ to $1/2$ barely worth mentioning, $1/2$ to $1$ substantial, $1$ to $2$ strong, $> 2$ decisive. The scale is a convention, not a theorem; Kass and Raftery's modern restatement (based on twice natural-log $\mathrm{BF}$: 2–6, 6–10, $>$10) is the version most often quoted in applications.
+
+**The Ockham factor.** Assume a regular model with $d$-dimensional $\hat\theta$ the maximum likelihood estimate and observed information $\hat I$. The Laplace approximation of the integral around the posterior mode gives
+
+$$
+p(D \mid \mathcal M)
+\;\approx\;
+\underbrace{p(D \mid \hat\theta)\, p(\hat\theta)}_{\text{best-fit likelihood, prior-weighted}}
+\cdot
+\underbrace{(2\pi)^{d/2}\, |\hat I|^{-1/2}}_{\text{Occam factor}}
+$$
+
+The Occam factor is the *volume ratio*: the width of the region the posterior occupies, divided by the width the prior assigned it. A complex model lives in a wide prior space; unless its best fit is better enough to compensate, the ratio sinks and the evidence falls.
+
+**Lindley–Bartlett paradox.** Test a point null $\theta = \theta_0$ against a composite alternative whose prior spreads mass over width $w$ around $\theta_0$. Data arrive with standard error $s = \sigma/\sqrt{n}$: a classical test screams rejection ($|z| \approx 3$) while the Bayes factor *favors the null*. As $n \to \infty$ with $z$ held fixed, $\log \mathrm{BF} \approx z^2/2 - \log(w \sqrt{n}/s)$ grows in the null's favor — the prior width $w$ enters through $\log w$, unbounded and uncheckable by data. The paradox is not a contradiction between statistics; it is a disclosure: the classical test and the Bayes factor answer different questions, and the Bayes factor's answer is only as objective as the prior it averages over.
+
+**BIC.** Dropping the $O(1)$ terms from the Laplace approximation yields the **Bayesian information criterion** (Schwarz):
+
+$$
+\mathrm{BIC}(\mathcal M) = -2 \log p(D \mid \hat\theta) + d \log n,
+\qquad
+\log p(D \mid \mathcal M) \approx \log p(D \mid \hat\theta) - \tfrac{d}{2} \log n + O(1),
+$$
+
+so among models one minimizes BIC — a likelihood score with a fixed complexity penalty $d \log n$ that needs neither the prior nor the Hessian. That robustness is also its crudeness: every model with the same $d$ and same likelihood is judged equal. AIC, its frequentist cousin, penalizes by $2d$ instead — favoring complexity as $n$ grows — because it targets predictive error of the *fitted* model rather than the prior-averaged evidence.
+
+**elpd, WAIC, and cross-validation.** The predictive route scores a model by the **expected log pointwise predictive density**
+
+$$
+\mathrm{elpd}(\mathcal M) = \sum_{i=1}^n \mathbb E_{\tilde y_i}\big[\log p(\tilde y_i \mid x_i, D)\big],
+$$
+
+estimated out of sample. Leave-one-out cross-validation (PSIS-LOO in practice) estimates it directly; **WAIC** (Watanabe's widely applicable information criterion) estimates it from posterior draws without refitting:
+
+$$
+\widehat{\mathrm{elpd}}_{\mathrm{WAIC}}
+= \underbrace{\sum_i \log \Big( \tfrac{1}{S} \textstyle\sum_{s=1}^S p(y_i \mid x_i, \theta^{(s)}) \Big)}_{\mathrm{lppd}}
+\;-\;
+\underbrace{\sum_i \operatorname{Var}_{s}\!\big( \log p(y_i \mid x_i, \theta^{(s)}) \big)}_{p_{\mathrm{waic}}\ \text{(effective number of parameters)}},
+$$
+
+with $\theta^{(s)} \sim p(\theta \mid D)$; the penalty term counts how flexibly the model fits each point, generalizing linear-model parameter counts to singular models (neural networks included, via Watanabe's singular learning theory). DIC, the earlier posterior-mean deviance plus penalty, is the same idea in cruder form. Unlike the evidence, the elpd family is insensitive to prior regions the data never visits — which is why Vehtari, Gelman and Gabry recommend LOO/WAIC for predictive model evaluation while reserving Bayes factors for questions that are genuinely about prior-averaged model probability.
+
+**Computing the evidence.** When it is wanted in closed form, the integral itself must be computed: Chib's method reads it off Gibbs output via $p(D) = p(D \mid \theta^*) p(\theta^*) / p(\theta^* \mid D)$ evaluated at a high-density point $\theta^*$; bridge sampling, thermodynamic integration and stepping-stone methods generalize. All of these are marginal-likelihood specializations of the machinery in the approximate-inference branch.
+
+## In context
+
+This node is the comparison half of the Bayesian-inference family: Bayesian updating defined the posterior within a fixed model, and this node asks the question one level up — which model. Its dependence on the prior is the reason the prior-choice node refuses to treat "uninformative" as a free lunch, and the two nodes' quantities meet in every serious applied workflow (the `Stan` ecosystem computes LOO/WAIC as standard diagnostics). The Ockham story connects it to the compression view of learning: the minimum-description-length branch arrives at essentially the same trade-off — fit plus a complexity log-factor — from the coding-theoretic side, and BIC is the point where the two traditions literally coincide. The elpd view makes it the Bayesian face of what the practice branch calls model evaluation: held-out log-likelihood, cross-validation, and every scoring rule the evaluation-metrics family measures are estimators of quantities this node defines. The declared relations record these connections.
+
+## Further reading
+
+The defining works live in `_literature/`: Kass and Raftery's JASA review of Bayes factors, the Lindley and Bartlett paradox papers, Schwarz's BIC paper, Spiegelhalter's DIC, Watanabe's WAIC, the Gelman–Hwang–Vehtari survey of predictive information criteria, the Vehtari–Gelman–Gabry LOO/WAIC paper, and Chib's computation method. Jeffreys's *Theory of Probability* — the founding text of Bayes factors and their interpretation scale — is filed with the MAP-estimation node of the probability-foundations family, and MacKay's *Information Theory, Inference, and Learning Algorithms* (foundations branch) has the classic book-length development of the Ockham-factor interpretation.

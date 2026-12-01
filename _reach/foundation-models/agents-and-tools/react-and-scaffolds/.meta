@@ -1,0 +1,83 @@
+---
+id: react-and-scaffolds
+---
+# ReAct and Reasoning Scaffolds
+
+## What it is
+
+A reasoning scaffold is a control program wrapped around a frozen language model that makes it solve problems *deliberately* rather than in one forward pass: decompose the task, pursue one step at a time, search or act when evidence is missing, evaluate candidate steps, backtrack when they fail, and learn from failed attempts. ReAct is the founding pattern of the agentic ones: interleave explicit written *thoughts* with *actions* in the world, so every act is justified in text and every observation is reasoned about before the next act. Together they are the missing control discipline between "model answers once" and "agent completes a task."
+
+## The idea
+
+Chain-of-thought prompting (filed with this branch's shared literature) proved that letting a model write out intermediate steps improves answers — but a plain chain of thought runs blind: it cannot query a database, run the code it just wrote, or notice that its plan failed. ReAct (Yao and colleagues, yao-2023-react, filed with this branch's shared literature) closes the loop by interleaving:
+
+```
+Thought:  I need the founding year of the company to compute its age.
+Action:   search("company founding year")
+Observation: founded in 1998 ...
+Thought:  Now I can subtract from the current year.
+Action:   finish("27 years")
+```
+
+Three things happen in that trace. The *thought* makes reasoning inspectable (an auditor can find the flawed step — impossible inside one forward pass). The *action* brings the world in (search results, code output, an API response), so facts come from observations, not from weights. The *observation* grounds the next thought, so errors get caught mid-trajectory instead of compounding silently into a confident wrong answer. Yao and colleagues showed the synergy empirically: reasoning alone hallucinates facts, acting alone (a reflex agent without thoughts) thrashes — alternating them reduces both failure modes.
+
+Around this loop, the family of scaffolds differs in the *shape of the search over thoughts*:
+
+- **Linear decomposition.** Least-to-most prompting (zhou-2023-least2most): first ask the model to decompose the problem into a chain of subproblems, then solve them in order, each conditioned on the answers so far. The point is *easy-to-hard generalization*: the model solves problems harder than any example it was shown, because no single step exceeds the difficulty of a prompt example — the scaffolding carries the complexity.
+- **Modular decomposition.** Decomposed prompting (Khot and colleagues, filed with the prompting family's prompt-decomposition node): decompose into a *tree* of subtasks delegated to dedicated prompt-based handlers — each a specialist prompt with its own few-shot examples, recursing on hard subtasks, or even handing a subtask to a symbolic program (a retrieval engine, a calendar). The scaffold becomes a program of prompts.
+- **Search over thoughts.** Tree of Thoughts (Yao and colleagues, filed with the reasoning-models family's long-chain-of-thought node): stop committing to one chain. Generate multiple candidate next-steps, *self-evaluate* each ("is this step promising? 1–10"), keep the best few, expand, backtrack when branches die — deliberate search (BFS or DFS with lookahead) over a tree of coherent text states. Problems that defeat linear chains (Game of 24: 4% with chain-of-thought, 74% with search) fall to exploration plus lookahead.
+- **Reflection.** Reflexion (shinn-2023-reflexion): when a trajectory fails, a verbal critique of *why* is generated and stored in an episodic memory buffer; the next attempt conditions on it. Across attempts, the agent improves *without a single weight update* — "verbal reinforcement learning" — hitting 91% on HumanEval coding at the time by learning from its own unit-test failures.
+
+The through-line to the rest of the encyclopedia: these scaffolds *externalized* what reasoning models later *internalized*. Everything a scaffold does — spend more tokens deliberating, explore branches, self-check, retry — is test-time compute bought with inference budget. The reasoning-model line (see the **reasoning-models** family) trained that behavior into the weights with reinforcement learning; the scaffolds got there first with prompt programs, and deep-research systems still use scaffold patterns around reasoning models (see **agentic-search** across the hall).
+
+## Formally
+
+**The ReAct trajectory.** Let the environment expose actions $\mathcal{A}$ (e.g., $\{\text{search}(q), \text{lookup}(term), \text{finish}(a)\}$). The ReAct policy generates a strictly alternating sequence
+
+$$
+\tau_1, a_1, o_1, \tau_2, a_2, o_2, \dots, \tau_T, a_T = \text{finish}(\hat{y}),
+$$
+
+where each element is sampled from
+
+$$
+\tau_t \sim P_{f_\theta}\!\left(\text{Thought} \mid x, \tau_1, a_1, o_1, \dots, \tau_{t-1}, a_{t-1}, o_{t-1}\right), \quad
+a_t \sim P_{f_\theta}\!\left(\text{Action} \mid \cdot, \tau_t\right), \quad
+o_t = \mathcal{E}(a_t),
+$$
+
+with $\mathcal{E}$ the environment. Note the asymmetry: *only* actions touch the environment; thoughts are emitted but never executed — they exist to steer $a_t$ and to leave an audit trail. Structurally this is the RL agent-environment loop (the **reinforcement-learning** family's oldest abstraction) with the policy implemented by next-token prediction; nothing is trained by reward here.
+
+**Least-to-most.** Two prompts implement the scaffold:
+
+$$
+(q_1, \dots, q_m) \sim P_{f_\theta}\!\left(\text{subproblems} \mid x\right), \qquad
+a_i \sim P_{f_\theta}\!\left(\cdot \mid x, q_1, a_1, \dots, q_{i-1}, a_{i-1}, q_i\right),
+$$
+
+each answer appended to the context of the next. Decomposed prompting generalizes the same factorization to a tree with a specialist handler $H_j$ per subtask type — $a_j = H_j(q_j, \text{context})$, with $H_j$ itself able to call sub-handlers recursively.
+
+**Tree of Thoughts.** Define a thought-space $\Sigma$ (coherent text chunks: partial solutions, plans), a transition operator $G: \Sigma \to 2^{\Sigma}$ (generate $b$ candidate successors by sampling), and a value function $V: \Sigma \to \mathbb{R}$ (the model itself scoring a state's promise, by prompted self-evaluation). Search runs breadth-first with frontier size $b$ (or DFS with backtracking):
+
+$$
+\text{frontier} \leftarrow \operatorname{top\text{-}b}_{\sigma' \in G(\sigma)} V(\sigma'), \qquad
+\text{expand } \arg\max V \text{ or backtrack when } \max V(\sigma') < \tau.
+$$
+
+The accuracy gain is bought in *evaluations of $f_\theta$*: ToT spends one generation per candidate step plus one scoring pass each — a $b$-fold to $b^2$-fold increase in test-time compute over a single chain, spent where the problem is hard.
+
+**Reflexion.** After attempt $i$ fails (score $r_i$, e.g., unit tests), generate a linguistic critique $z_i \sim P_{f_\theta}(\text{reflection} \mid x, \xi_i, r_i)$ from the failed trajectory $\xi_i$, append to episodic memory $e_i = (z_1, \dots, z_i)$, and retry with
+
+$$
+\xi_{i+1} \sim P_{f_\theta}\!\left(\cdot \mid x, e_i\right).
+$$
+
+No parameters change; the improvement is *carried entirely in context*. The memory is bounded (old reflections are dropped), the feedback can be scalar or free-form, external or self-simulated — and the mechanism is exactly what an RL practitioner would recognize as a critic, realized as text.
+
+## In context
+
+This node supplies the control discipline to the whole branch: the ReAct trace is the default trajectory format inside every agent framework and every computer-use agent (the sibling nodes), and the tool-calling of the previous node is the $\mathcal{A}$ that ReAct acts through. The prompting family two doors down supplies the primitive: a scaffold is a *program written in prompts* over the frozen model, so its reach is bounded by what in-context learning can steer — the magic and the brittleness have the same source (see **prompting** and **in-context-learning-fm** in this family). The deepest relation is forward: every scaffold here is an externalized, hand-built version of what **reasoning models** now do internally — deliberate multi-step computation at inference time, learned rather than prompted — and the historical arc (scaffold first, internalization second) is why this node *informs* that one. Reflexion's verbal self-improvement is also the in-context cousin of the RL family's policy improvement: same loop shape (act, evaluate, improve), but the update lands in a text buffer instead of weights — the contrast is worth holding precisely because it is the same abstraction at two different substrates. What all scaffolds share, honestly stated: they raise the ceiling of what a frozen model can do while lowering the floor of predictability — a prompt program is a program, with the debugging surface of one.
+
+## Further reading
+
+The defining works live in `_literature/`: Reflexion (shinn-2023-reflexion) for verbal self-improvement across attempts and least-to-most prompting (zhou-2023-least2most) for easy-to-hard generalization. Three anchors of the lineage are filed elsewhere in the project and cited in prose above: ReAct (yao-2023-react) and chain-of-thought prompting (wei-2022-cot) with this branch's shared literature; Decomposed prompting (Khot and colleagues) with the prompting family's prompt-decomposition node; and Tree of Thoughts (Yao and colleagues) with the reasoning-models family's long-chain-of-thought node.

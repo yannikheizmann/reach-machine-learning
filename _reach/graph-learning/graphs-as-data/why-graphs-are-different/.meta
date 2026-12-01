@@ -1,0 +1,48 @@
+---
+id: why-graphs-are-different
+---
+# Why Graphs Are Different
+
+## What it is
+
+Every standard machine-learning input — a tabular row, an image, a sentence — quietly enjoys four conveniences: fixed size, a canonical order, a regular grid of neighbors, and item-wise predictions. Graphs enjoy none of them. This node states precisely, in the four axes of the title, what breaks: **variable-size inputs** (no two graphs have the same shape), **no natural order** (renaming vertices must not change the answer — the formal statements are permutation invariance and equivariance), **irregular topology** (a vertex may have two neighbors or two million, so there is no sliding stencil like the one behind image convolution), and **relational compositionality** (the interesting questions are often about pairs and neighborhoods, so the model must compute over relations). Together these four axes explain why graph learning needed its own architectures at all.
+
+## The idea
+
+Think of what a model physically receives. For an image, it receives a fixed-shape tensor of intensities at coordinates that *mean something*: row 3, column 7 is the top-left corner, always. Convolution exploits this — one fixed stencil slides everywhere because every pixel has the same neighborhood shape, and "one step right" is a well-defined operation.
+
+Hand the same machinery a graph and each assumption collapses in turn. The graph's tensor (its adjacency matrix and features, from the *Representing Graphs* sibling) grows with the graph — a molecule has tens of atoms, a social network a billion users, and the model must accept both. The rows of the tensor have no meaning until we *choose* a vertex ordering — and any choice is as valid as any other, so a sane model's output must survive any reordering. Neighborhoods come in every shape and size, so no stencil fits all, and "the vertices near $i$" is itself graph-dependent. And the questions we ask are about *relations* — is there an edge here, what does this whole molecule do — so the prediction must be assembled from how vertices interact, not from any one vertex alone.
+
+The deepest of the four is order. It is not merely awkward that vertices are unordered; it is a *symmetry* the data enjoys, and the modern view treats it exactly like translation symmetry in images: the model should be built from operations that respect the symmetry rather than trained to accidentally approximately respect it. That demand — same graph, relabeled, same answer — has exact names: **invariance** for whole-graph outputs, **equivariance** for per-vertex outputs. Get them by construction and the model stops memorizing labelings; the cheapest operations with these properties turn out to be sums over neighborhoods, which is precisely the shape of the message-passing architectures this family builds later.
+
+## Formally
+
+A graph datum is the pair $(A, X)$: adjacency $A \in \mathbb{R}^{n \times n}$ and node features $X \in \mathbb{R}^{n \times d_x}$, with $n = |v|$ (the representation node's notation). The four axes, made exact:
+
+**1. Variable size.** The input space is $\bigcup_{n \geq 1} \left( \mathbb{R}^{n \times n} \times \mathbb{R}^{n \times d_x} \right)$ — a *union* over sizes, not a fixed $\mathbb{R}^{d}$ as for vectorial data $D = \{(x_i, y_i)\}_{i=1}^n$. A model $f_\theta$ must therefore be defined for every $n$ with one parameter set $\theta$; weight sharing cannot be by position (there are $n$ positions, varying), only by *role* — the same parameters process every vertex. Pooling across vertices is what finally collapses any intermediate size to a fixed-size graph-level output.
+
+**2. No natural order: permutation invariance and equivariance.** Renumbering vertices by a permutation $\pi$ acts via its permutation matrix $P_\pi$:
+$$
+(A, X) \;\mapsto\; (P_\pi A P_\pi^{\top},\; P_\pi X).
+$$
+This relabeled pair is *the same graph*. A model producing one output per graph must therefore satisfy **permutation invariance**
+$$
+f_\theta(P_\pi A P_\pi^{\top},\, P_\pi X) \;=\; f_\theta(A, X) \qquad \text{for all } \pi,
+$$
+and a model producing one output per vertex must satisfy **permutation equivariance**
+$$
+f_\theta(P_\pi A P_\pi^{\top},\, P_\pi X) \;=\; P_\pi\, f_\theta(A, X) \qquad \text{for all } \pi:
+$$
+the outputs relabel *with* the inputs rather than staying fixed. Both are exact structural constraints, and any architecture violating them can return different predictions for the same molecule under two atom-numbering conventions. The canonical positive results: Deep Sets (Zaheer et al. 2017) shows *all* continuous permutation-invariant functions of a set have the form $\rho\!\left(\sum_i \phi(x_i)\right)$ — a sum over elements; Maron and colleagues (2019) characterize the full finite-dimensional spaces of permutation-invariant and equivariant *linear* layers on graph tensors (dimensions given by Bell numbers), showing such layers exist as explicit bases and that networks built from them can approximate message-passing models. Equivariance is thus not one trick among many but the classification of the admissible linear operators on graph data.
+
+**3. Irregular topology.** On a grid, every site has the same neighbor count and the same displacement set; convolution is a fixed linear stencil applied at every translate, exploiting the translation group (the contrast is drawn against the *Convolution Operation* node, to which this node declares a `limits` edge). On a graph, neighbor count is $d_i$ — varying by orders of magnitude — and there is no translation, so the stencil's two ingredients both vanish. What survives is the weaker, graph-native substitute: linear operations that average over *whatever* neighborhood a vertex happens to have (equariance-preserving, size-adaptive sums), plus the graph itself as the only carrier of locality. The grid is simply the special case where the graph happens to be a lattice — a CNN is a graph network on a very regular graph — so graph methods subsume the grid case rather than competing with it.
+
+**4. Relational compositionality.** Predictions about a graph concern configurations — an edge between two specific vertices, a ring of bonds, the whole structure — so the computation must *compose* information across relations, not merely map each vertex's features to an output. The symmetry analysis forces the shape this composition takes: the permutation-equivariant way to combine a vertex with its (unordered, variably sized) neighborhood is an aggregate — a sum, mean, or normalized sum — of per-relation transformations. Iterate "transform each pair, aggregate over neighbors, combine with self" and one obtains exactly message passing, the architecture developed in its own branch of this family; Deep Sets' characterization is the one-hop special case. Equivariance thus does not merely constrain graph models — it *derives* their central mechanism.
+
+## In context
+
+This node is the hinge between the data chapters and the model chapters of the graph-learning family: it converts an observation ("graphs are awkward") into design specifications (size-agnostic weight sharing, invariance/equivariance, neighborhood aggregation), and every subsequent architecture in the family is an answer to these four axes. The symmetry perspective is the *geometric deep learning* program — unifying CNNs, transformers, and GNNs as equivariant nets over different symmetry groups — whose manifesto (Bronstein et al. 2021) this node's library holds; the conceptual framing of graphs as the relational inductive bias is Battaglia and colleagues' (2018), filed in the *Inductive Bias* node of the foundations family. The message-passing branch of this family is the constructive resolution of the fourth axis; the graph-transformer branch is what happens when locality is abandoned and global attention must re-import structure; and the expressive-power branch measures what equivariant, local computation can and cannot distinguish.
+
+## Further reading
+
+The defining works live in `_literature/`: Deep Sets for the invariance characterization, Maron et al. for the equivariant-layer classification, and the geometric deep learning program for the symmetry unification. The relational-bias framing (Battaglia et al. 2018) is filed in the *Inductive Bias* library, and the founding graph neural network papers in the family-level library.

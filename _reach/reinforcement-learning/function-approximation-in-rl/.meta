@@ -1,0 +1,153 @@
+---
+id: function-approximation-in-rl
+---
+# Function Approximation in RL
+
+## What it is
+
+Every tabular reinforcement-learning algorithm carries a lookup table:
+one stored number per state (for value functions) or per state–action
+pair (for action-value functions). Function approximation deletes the
+table. A parameterized function $f_\theta$ — today almost always a
+neural network — takes a state in and returns a value out, and
+learning adjusts $\theta$ so the outputs approximate the value
+function being learned. This one substitution is what moves RL from
+gridworlds to pixels and robots: no real problem can be tabulated
+(there are more Atari frames than atoms in the universe), but every
+real problem has structure that a function with shared parameters can
+exploit. The nodes of this group are what the substitution involves:
+what the network is *given* (the state representation), what it is
+asked to *predict* (the return's full distribution, not just its
+expectation), and — the part that took the field decades to digest —
+what the substitution does to the *learning theory* (the deadly
+triad).
+
+## The idea
+
+**Why tables die.** A table does not generalize: until a state has
+been visited, its entry is arbitrary, and each state's number must be
+learned from that state's own experience. A function with shared
+parameters generalizes by construction — every update, applied at one
+state, moves the prediction at every state that shares its features.
+This is the same trade that supervised learning makes, and it is
+where the trouble starts, because the rest of RL's theory was built
+assuming updates stay put.
+
+**What the theory becomes.** Tabular TD is a contraction: each backup
+moves one entry toward a target built from other entries, and the
+Bellman operator shrinks every distance by the factor $\gamma$, so
+iterating it must converge. With approximation there is no table to
+move entries in; the natural object is instead a mean-squared error
+between the true values and the approximated ones, over the states the
+agent actually visits. Minimizing it directly is impossible — it
+contains the unknown true value function — so practice minimizes a
+surrogate built from the same quantities TD always had: the sampled
+Bellman error. And here the subtlety that defines the field enters:
+the target of that error depends on the parameters being updated
+themselves, so the "gradient" computed as if the target were a
+constant is not a gradient of anything — the literature calls it a
+**semigradient**. Semigradients are cheap and mostly work; being no
+one's true gradient, they carry no descent guarantee.
+
+**The honest convergence story, in prose.** For linear approximation
+the theory has one clean island — the conditions of Tsitsiklis and
+Van Roy (1997): on-policy sampling (states distributed by the very
+policy being evaluated), a well-behaved feature map, and diminishing
+step sizes, under which the semigradient TD update provably converges —
+not to the best approximation, but to the fixed point of a projected
+Bellman operator (backup, then least-squares fit into the function
+class): the best self-consistent compromise. The moment any one
+condition is relaxed — off-policy data being the fatal relaxation —
+the projection can destroy the contraction, and the very same update
+diverges: the deadly-triad node below is that story told with an
+actual counterexample. The theorems, not the tricks, are the
+exception here: deep RL runs the semigradient in a nonlinear
+approximator with no theorem at all, stabilized by engineering.
+
+**What belongs in this group, and why.** The children split along the
+three faces of replacing a table with a network. The **input face** is
+the state-representation node: something must turn raw observations
+into the input the value function consumes, and RL has learned to
+learn that mapping itself — successor features, auxiliary losses,
+predictive constraints. The **output face** is the distributional-RL
+node: once the network predicts, nothing forces it to predict only
+the expected return — the full random variable is available, richer
+to learn from and empirically more stable. The **dynamics face** is
+the deadly-triad node: whether iterating toward your own predictions
+through a moving function converges at all, what provably goes
+wrong, and what the field's countermeasures buy. Each child is one
+question the table never had to ask.
+
+## Formally
+
+(Notation follows the RL literature: $w$ is the value approximator's
+parameter vector — the subfield's letter in this context, in place of
+the generic $\theta$; states $s$, rewards $r$ and discount $\gamma$ as
+fixed by the MDP group.) With a parameterized value estimate $\hat
+v(\cdot\,; w)$, the accuracy target is the **mean-squared value
+error** over the state distribution $d$ the agent actually visits,
+
+$$\mathrm{MSVE}(w) \;=\; \sum_{s} d(s)\, \bigl( v_\pi(s) - \hat
+v(s; w) \bigr)^{2},$$
+
+which cannot be minimized directly — it contains the unknown true
+value $v_\pi$. Practice minimizes a surrogate built from the sampled
+Bellman error
+
+$$\delta \;=\; r + \gamma\, \hat v(s'; w) - \hat v(s; w),$$
+
+via the **semigradient** TD update — the gradient of $\hat v(s; w)$
+only, the bootstrapping target treated as a constant:
+
+$$w \;\leftarrow\; w + \alpha\, \delta\, \nabla_w \hat v(s; w).$$
+
+Because the target moves with $w$, this is no one's true gradient and
+carries no descent guarantee. For linear approximation, $\hat v(s; w)
+= x(s)^\top w$ with a fixed feature map $x$, the Tsitsiklis–Van Roy
+conditions make the update converge to the fixed point of the
+**projected Bellman operator** $\Pi \mathcal{T}$ — Bellman backup
+followed by least-squares projection into the function class — a fixed
+point that is generally *not* the MSVE minimizer; relax the
+conditions and the same update diverges (the deadly-triad child's
+counterexample).
+
+## In context
+
+This node is where the dynamic-programming family's scaling question
+lands: the DP family's declared `asks` edge names this group as its
+answer (exact DP needs the full transition table and cost exponential
+in the state count), and the value-iteration node's `informs` edge
+marks the paradigm — approximate value iteration, backing up into a
+parametric function, with the greedy-extraction loss bound as the
+inherited yardstick. The generalized-policy-iteration node likewise
+declares `informs`: approximate GPI — evaluation by an approximator,
+improvement off approximate values — is exactly the loop this group
+studies, and its instabilities are questions about that loop under
+approximation. From the neural-networks side, the
+universal-approximation node declares `informs` with a caveat worth
+repeating: representability of the target function was never the
+obstacle to learning it — a network can express $v_\pi$; finding the
+parameters is the problem, and the triad is where that problem bites.
+The relation declared from here is a `reuses` edge to the Q-learning
+node: the whole group keeps Q-learning's off-policy TD update and
+swaps the table for $f_\theta$, which is precisely why the triad's
+diagnosis is run on that update. Downstream, the value-based-deep-RL
+family declares `reuses` of this group: DQN and its refinements are
+the engineering realization — every stabilizing trick there (replay,
+target networks, distributional losses) is an answer to a question
+posed here.
+
+## Further reading
+
+Filed in this node's `_literature/`: Gordon's 1995 stability analysis
+for approximate dynamic programming (the early map of which
+approximation schemes preserve convergence), Bertsekas's
+*Approximate Dynamic Programming* volume (the approximate-DP
+treatise, from the optimization tradition), and the survey of
+Busoniu, Babuška, De Schutter and Ernst (RL and DP with function
+approximators, from the control tradition). Three works that anchor
+other threads of this group live with their natural homes: Tsitsiklis
+and Van Roy's 1997 convergence theorem with the on-policy-vs-off-policy
+node, the Sutton and Barto textbook (2018) with the reinforcement-learning
+branch library, and Bertsekas and Tsitsiklis's *Neuro-Dynamic
+Programming* with the generalized-policy-iteration node's library.

@@ -1,0 +1,60 @@
+---
+id: rope-scaling
+---
+# RoPE Scaling and Context Extension
+
+## What it is
+
+A language model trained on 4,000 tokens does not simply "accept" 100,000 at inference: the machinery that tells attention *where* each token sits — its positional encoding — was calibrated for the training window, and positions beyond it are out of distribution. Since nearly every modern LLM encodes position with **rotary position embeddings (RoPE)**, the dominant way to extend a context window is to *rescale RoPE*: shrink or stretch the rotation angles so that a longer sequence occupies the angular range the model saw in training, then fine-tune briefly. This small family of techniques — position interpolation, NTK-aware scaling, YaRN, and their descendants — is the reason almost every model card in the 128K era offers "context extension" as a bolt-on: the same weights, a different ruler for position, and a modest continuation of training. The methods differ only in *how* they redistribute the angles, and the differences have real quality consequences at the far end of the window.
+
+## The idea
+
+RoPE (see the rotary-embeddings node for the representation side) encodes each position $m$ as a set of rotation angles: a token's query vector is rotated by $m\theta_i$ in each of its two-dimensional coordinate pairs, where $\theta_i$ is a per-pair base frequency. A token at position 2,000 has simply rotated 2,000 times as far as a token at position 1. Two properties matter here. First, attention scores depend only on *relative* distance — that is the design goal. Second, the rotation is periodic: a pair with base angle $\theta_i$ cannot distinguish positions separated by a full wavelength $2\pi/\theta_i$. The training window fixes the largest angles ever seen: $(L_{\text{train}}-1)\,\theta_i$. Beyond the window, low-frequency pairs (long wavelengths) reach angles never trained on, and the model's notion of order silently degrades.
+
+The repair idea is almost forced by the picture: if a target window $L_{\text{target}} = s \cdot L_{\text{train}}$ makes positions too large, *shrink the positions* (or equivalently the angles) by the factor $s$ so everything fits back inside the trained angular range. That is **position interpolation** (PI): map each position $m \mapsto m/s$, fine-tune briefly (~1000 steps), done. The cost: *every* pair loses angular resolution — even the high-frequency pairs that had plenty of room get compressed, so fine-grained local order is paid for window size.
+
+**NTK-aware scaling** fixes that asymmetry with an insight from the community (bloc97): don't compress the frequency spectrum *uniformly* — stretch it, changing RoPE's base so that the high-frequency pairs (whose wavelengths are much shorter than the window, so they never were out of range) are left almost untouched while the low-frequency pairs are interpolated. Local distinctions survive; global reach is bought.
+
+**YaRN** completes the program: interpolate *per frequency band* — high frequencies not at all, low frequencies fully, with a smooth transition in between on a log scale — and add an **attention temperature**: longer contexts make softmax attention sharper (more terms compete), so YaRN additionally scales the attention logits by a factor growing logarithmically in $s$, recovering quality with only ~0.1% of the original pretraining tokens in continued training.
+
+**LongRoPE** then generalizes the per-dimension search: the optimal rescaling factors are *non-uniform* across dimensions and even across the two components of each rotation, found by evolutionary search rather than formula, and stacked progressively (extend to 256K, re-interpolate, extend again) to push windows past two million tokens — with a final rescaling pass that recovers short-context quality on the same weights.
+
+## Formally
+
+**RoPE recap.** For head dimension $d$ (even), pair coordinates $(2i, 2i+1)$ for $i = 0, \dots, d/2 - 1$, with base frequencies
+
+$$\theta_i = 10000^{-2i/d}, \qquad \lambda_i = \frac{2\pi}{\theta_i} \ \text{(wavelength)}.$$
+
+Position $m$ rotates pair $i$ of the query (resp. key) by angle $m\,\theta_i$:
+
+$$\big(R(m, \theta_i)\, q\big)^{\!\top} \big(R(n, \theta_i)\, k\big) = \big(R(m-n, \theta_i)\, q\big)^{\!\top} k,$$
+
+the *relative-position property*: attention logits depend on $m - n$ only. Trained on window $L_{\text{train}}$, all observed angles satisfy $m\theta_i \leq (L_{\text{train}}-1)\theta_i$.
+
+**Position interpolation (Chen et al. 2023).** For extension factor $s = L_{\text{target}}/L_{\text{train}}$, replace every position by a rescaled position before rotation:
+
+$$f_\theta(x, m) \;\longrightarrow\; f_\theta\!\left(x, \frac{m}{s}\right), \qquad m = 0, \dots, L_{\text{target}}-1,$$
+
+equivalently $\theta_i \mapsto \theta_i / s$ for all $i$. All rescaled angles fall inside the trained range $[0, (L_{\text{train}}-1)\theta_i]$, which is why interpolation is stable where naive extension is not — Chen et al. bound the out-of-distribution exposure of interpolated positions to be at least ~600× smaller than for extrapolation. The price is angular resolution: adjacent-token rotations shrink by the factor $1/s$ for every pair.
+
+**NTK-aware scaling.** Instead of dividing all $\theta_i$, change the base: with $\alpha = d/(d-2)$,
+
+$$10000 \;\longrightarrow\; 10000 \cdot s^{\alpha},$$
+
+which stretches wavelengths geometrically — high-frequency pairs ($\lambda_i \ll L_{\text{train}}$) move little, low-frequency pairs ($\lambda_i \gg L_{\text{train}}$) are effectively interpolated — allowing usable extension with little or no fine-tuning.
+
+**YaRN (Peng et al. 2024).** Per-pair interpolation ratios $\gamma_i \in [0, 1]$: $\gamma_i = 0$ (no change) for $\lambda_i < L_{\text{train}}$ smoothly ramping to $\gamma_i = 1$ (full interpolation) for $\lambda_i$ beyond a multiple of the window, with the ramp linear in $\log \theta_i$ (the "NTK-by-parts" interpolation), applied as $\theta_i \mapsto (1-\gamma_i)\theta_i + \gamma_i\,\theta_i/s$. Because attention now spans $s$ times more competing keys, YaRN adds the temperature
+
+$$\text{logits} \;\longmapsto\; \frac{1}{t}\,\text{logits}, \qquad t = 0.1 \ln s + 1,$$
+
+and fine-tunes on roughly 0.1% of the original pretraining tokens with a ramp-up schedule over lengths — recovering (at 128K, on Llama-2) perplexity and long-context benchmarks at a small fraction of full-window pretraining cost.
+
+**LongRoPE (Ding et al. 2024).** Replace the analytic rescaling with a per-dimension factor set $\{r_{i, c}\} < 1$ (one per dimension and per component of each pair), searched by evolutionary optimization against the long-window loss, exploiting two non-uniformities (position-pair structure and per-component asymmetry); then extend *progressively* — fine-tune to $256$K, apply a second interpolation to reach $2048$K — and re-shorten: apply the original RoPE at 8K lengths to recover short-context performance on the same weights.
+
+## In context
+
+This node is the positional-method child of the Long Context group, and its declared `follows` edge records the descent: everything here is defined *on* RoPE — the rotation frequencies and their wavelengths are the object being rescaled — and the rotary-embeddings node (in the neural-networks family's positional-encodings group) owns the representation itself, including the sibling contrast (ALiBi's linear distance bias, press-2022-alibi, filed there, extrapolates natively without any of this machinery, at a recency-bias price). Within this branch's group, the KV-cache sibling prices what a stretched window costs to serve (the rescaling is what makes a large $n$ legal; the cache is what makes it expensive), and the evaluation sibling audits what the stretch is worth (interpolation-era models still show the middle sag). The quadratic-attention cost of the *training* runs that extended windows are a special case of the efficient-attention family's domain (flash-attention for the kernels; sliding-window and hybrid masks for extreme lengths — modern extended-context models typically train with a mix of full-attention and windowed layers), and the streaming/attention-sink approach (xiao-2024-streaming, filed with the parent group) is the alternative philosophy: rather than extending the window, keep a fixed-size cache that never OOMs and accept unbounded *streaming* instead of true long-range attention.
+
+## Further reading
+
+The rescaling family's defining papers live in `_literature/`: position interpolation with the stability analysis (chen-2023-extending), the band-wise interpolation plus temperature recipe (peng-2024-yarn), and the searched-factor progressive extension to two million tokens (ding-2024-longrope). The NTK-aware insight originates in a widely-cited community post (bloc97, 2023) and is cited here in prose rather than filed; RoPE itself (su-2024-roformer) and ALiBi (press-2022-alibi) are filed at the rotary-embeddings and positional-encodings nodes in the neural-networks family.

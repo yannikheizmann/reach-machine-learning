@@ -1,0 +1,152 @@
+---
+id: early-stopping
+---
+# Early Stopping
+
+## What it is
+
+Early stopping is the oldest and cheapest regularizer in machine
+learning: watch the model's error on a set of data that training
+never updates weights from — a **validation set** — and simply
+stop training when that error starts to rise. Training longer
+almost always keeps improving the fit to the training data; the
+validation error, however, bottoms out and then climbs, and the
+moment it climbs is the moment the model has begun memorizing
+rather than learning. Freezing the model at the validation
+minimum turns *training time itself* into a capacity control: run
+longer, get a more complex effective model; stop early, get a
+simpler one. No term is added to the loss, no architecture
+changes — the training schedule is the regularizer.
+
+## The idea
+
+Gradient descent does not teleport to its final answer; it walks
+a path from the initialization through a sequence of
+increasingly complex fits. The empirical finding behind early
+stopping is that along this path the solutions arrive roughly in
+order of complexity: the broad, smooth patterns of the data are
+captured in the first epochs, and the fine-grained, sample-specific
+detail — the noise, the memorized outliers — is fitted only
+later, at large-norm distances from the initialization. The
+validation curve is the visible trace of that process: its minimum
+marks the point where the newly fitted structure stops being
+signal and starts being accident. The same idea reappears as the
+classic practitioner folklore that "training longer generalizes
+worse" and, in the modern theory, as the observation that the
+iterates of gradient descent form a *regularization path* — a
+one-parameter family of solutions indexed by time that is nearly
+interchangeable with the family ridge regression spans with its
+penalty weight. Training time, in other words, is the knob of an
+implicit complexity penalty.
+
+## Formally
+
+**The procedure.** Split the dataset $D = \{(x_i, y_i)\}_{i=1}^n$
+into a training set $D_{\mathrm{tr}}$ and a validation set
+$D_{\mathrm{val}}$ (the *Train, Validation, and Test Splits* node
+in the practice branch). Training runs for epochs
+$t = 1, 2, \ldots$; after each epoch evaluate the validation risk
+$$R_{\mathrm{val}}(\theta_t) \;=\;
+\frac{1}{|D_{\mathrm{val}}|} \sum_{(x_i, y_i) \in D_{\mathrm{val}}}
+\ell\bigl(f_{\theta_t}(x_i),\, y_i\bigr),$$
+where $\theta_t$ are the weights after epoch $t$ and $\ell$ is the
+per-example loss. Stop at
+$$t^{\star} \;=\; \arg\min_t \; R_{\mathrm{val}}(\theta_t),$$
+in practice with a **patience** $P$: terminate if no epoch in the
+last $P$ has improved on the best validation risk so far, and
+return the best (not the last) iterate. Two guardrails make the
+procedure sound: the validation data must never influence the
+gradient (only the stopping decision), and the final evaluation
+must use a third, untouched test set — otherwise the stopping
+rule has quietly become part of the fitting.
+
+**Why stopping time is a capacity control: the regularization
+path.** Consider gradient descent on a quadratic objective, the
+local picture of any training loss near its minima. With loss
+$\mathcal{L}(\theta) = \tfrac{1}{2}(\theta -
+\theta^{\star})^{\top} H (\theta - \theta^{\star})$ and step size
+$\eta$, the iterates satisfy
+$$\theta_t - \theta^{\star} \;=\; (I - \eta H)^{t}\,
+(\theta_0 - \theta^{\star}),$$
+and diagonalizing the (positive semidefinite) Hessian $H =
+\sum_i \lambda_i u_i u_i^{\top}$ shows each error component $i$
+decaying independently at rate $(1 - \eta \lambda_i)^t$. For
+least-squares regression, the large-$\lambda$ eigendirections are
+those the data constrains most — and in overparameterized
+problems these are precisely the directions that fit
+sample-specific detail; the small-$\lambda$ directions carry the
+smooth signal. Training for $t$ steps therefore acts as a
+**spectral filter**: in gradient flow ($\eta \to 0$, $t$ scaled
+accordingly) each eigendirection of the least-squares solution is
+attenuated by $1 - e^{-\lambda_i t}$, so early iterates are the
+smooth fits and late iterates approach the full interpolator.
+Compare ridge regression with penalty weight $\lambda$, whose
+filter is $\lambda_i/(\lambda_i + \lambda)$: for each stopping
+time there is a penalty strength that produces nearly the same
+solution. This is the **regularization path argument**: stopping
+time and $\ell_2$ strength sweep out the *same* family of
+solutions (cf. the *Regularization as Capacity Control* node,
+where time appears as the fourth view of the same maneuver).
+Stopping early keeps $\theta_t$ near $\theta_0$, restricting the
+effective hypothesis space to a ball around initialization; the
+radius — and with it bias shrinking and variance growing —
+increases monotonically with $t$.
+
+**Optimality theory.** This is not just a heuristic. For gradient
+descent on linear regression and kernel least squares, Yao, Rosasco, and Caponnetto (2007) proved
+that early stopping achieves the statistically minimax rate for a
+range of stopping times — the path passes near-optimal solutions
+without any penalty term; Bühlmann and Yu (2003, filed under
+*Gradient Boosting*) proved the analogous result for $L_2$-boosting,
+whose stagewise re-fitting is a discrete regularization path; and
+Raskutti, Wainwright, and Yu (2011) gave data-dependent stopping
+rules that adapt to unknown smoothness. The statistical lesson: the *stopping rule* is where
+the modeling choice lives, exactly as $\lambda$ is for ridge —
+which is why the validation set, not a fixed epoch count, is
+load-bearing.
+
+**Interaction with double descent.** In overparameterized
+networks the epoch-wise test error does not always behave like a
+simple U: Nakkiran et al.'s *Deep Double Descent* study (2019,
+filed in the learning-theory family library) shows
+**epoch-wise double descent** — test error descends, spikes
+around the moment training error reaches zero (the epoch-wise
+interpolation threshold), then descends again. Early stopping
+cuts the path before the spike: it is the knob that decides
+*which part of the epoch-wise curve is ever visited*, and with
+it, whether one needs the modern overparameterized theory at all.
+Conversely, the classical bias-variance story ("validation error
+rises, stop") is precisely the story of the first descent — early
+stopping limits itself to the regime where that story holds.
+
+## In context
+
+Early stopping is the discipline that every other regularizer is
+checked against, because it is free and always available. It
+sits on top of the train/validation/test splitting machinery of
+the practice branch (its declared `reuses` edge) and bounds the
+epoch-wise double-descent regime (its `limits` edge to the
+*Double Descent* node). Prechelt (1998) catalogued the stopping
+criteria — fast/slow first-improvement rules, the patience
+tricks — that were standard practice long before theory caught
+up, and Caruana, Lawrence, and Giles (2000) verified empirically
+that early stopping is a genuine regularizer, competitive with
+weight decay on the neural nets of the day. Its caveats come
+from the modern training stack: learning-rate warmup and schedules
+make the validation curve non-monotonic in ways patience must
+tolerate, restarting schedules deliberately oscillate through
+what looks like "overfitting", and a validation curve over many
+days of training turns stopping into a noisy optimization problem
+of its own. What never changes is the structural fact underneath:
+the training trajectory is a complexity dial, and someone has to
+decide where to stop turning it.
+
+## Further reading
+
+The defining works live in `_literature/`: the stopping-criteria
+canon (Prechelt, 1998), the empirical verification (Caruana et
+al., 2000), and the optimality theory (Yao et al., 2007;
+Raskutti et al., 2011). Bühlmann and Yu's $L_2$-boosting path
+analysis is filed under *Gradient Boosting* (classical-models
+branch), and Nakkiran et al.'s epoch-wise double-descent
+analysis in the learning-theory family library.

@@ -1,0 +1,58 @@
+---
+id: mcdiarmid-inequality
+---
+# McDiarmid's Inequality
+
+## What it is
+
+McDiarmid's inequality — the **bounded differences inequality**, from Colin McDiarmid's 1989 survey *On the Method of Bounded Differences* — is Hoeffding's inequality freed from averages. It applies to *any* function of independent random variables, however complicated, provided the function is **robust to single inputs**: changing the value of any one input, with the others fixed, cannot move the function's value by more than a known amount $c_i$. Its conclusion is exactly Hoeffding's shape: the probability that $f$ deviates from its expectation by more than $\epsilon$ is at most $\exp(-2\epsilon^2 / \sum_i c_i^2)$. In machine learning this is the tool of choice whenever the quantity of interest is not a plain sample average but something the *whole sample* shapes at once — the minimum of many empirical risks, the test loss of a model produced by a training algorithm, a complexity measure of the observed data.
+
+## The idea
+
+Hoeffding's inequality needs the quantity under study to be a *sum of independent terms*, so each term can be controlled by its own range. But learning produces statistics with no such decomposable form. The empirical Rademacher complexity of a hypothesis class is a maximum over infinitely many functions. The generalization gap of a trained network depends on all $n$ training points jointly, through a training algorithm nobody wants to analyze symbolically. What saves the day is a much weaker, much more robust property: ask only *how much damage one example can do*. If swapping out a single input — one training email, one patient record — never moves the output by more than $c_i$, then the output concentrates as if it were a sum of $n$ bounded, independent nudges of sizes $c_1, \dots, c_n$, regardless of the function's internal structure.
+
+The proof makes that "as if" literal, with a reveal-the-data picture. Imagine the inputs arriving one at a time, and track your *running expectation* of the final output: before seeing anything it is $\mathbb{E}[f]$; after the first input it is the conditional expectation given that input; after all $n$ inputs it is the actual value $f$. Each reveal is a step of a **martingale** — a stochastic process whose increments are, given the past, fair on average (the **Doob martingale** of $f$). Reveal $k$ moves the running expectation by at most $c_k$, because the two conditional expectations differ only through input $k$, whose influence is capped. So
+
+$$f - \mathbb{E}[f] = \sum_{k=1}^n (\text{step}_k - \text{step}_{k-1})$$
+
+is a sum of $n$ bounded, mean-zero-given-the-past increments — and **Azuma's inequality** (Azuma, 1967) is precisely Hoeffding's argument transplanted to that setting, with the Hoeffding-lemma chord bound applied *conditionally* at each step. McDiarmid's inequality is Azuma plus the Doob construction; the bounded differences condition is just the price of bounding each martingale step.
+
+The subgaussian view unifies everything: the statement "bounded differences with constants $c_i$" is exactly the statement "the random variable $f - \mathbb{E}[f]$ is subgaussian with variance proxy $\frac{1}{4}\sum_i c_i^2$", and Hoeffding's inequality is the special case $f = \bar{Z}$, where each $c_i = (b_i - a_i)/n$ and the McDiarmid exponent $-2\epsilon^2/\sum_i c_i^2$ reproduces Hoeffding's $-2n^2\epsilon^2/\sum_i (b_i - a_i)^2$ exactly.
+
+## Formally
+
+**Bounded differences condition.** A function $f : \mathcal{X}_1 \times \cdots \times \mathcal{X}_n \to \mathbb{R}$ satisfies the *bounded differences condition* with constants $c_1, \dots, c_n \ge 0$ if for every $i$ and every two input vectors that differ only in the $i$-th coordinate,
+
+$$\sup_{x_1, \dots, x_n, \, x_i'} \big| f(x_1, \dots, x_i, \dots, x_n) - f(x_1, \dots, x_i', \dots, x_n) \big| \le c_i.$$
+
+In words: no single coordinate has influence more than $c_i$. For a learning application the coordinates are the $n$ examples of the dataset $D = \{(x_i, y_i)\}_{i=1}^n$, drawn i.i.d., and $f$ is some data-dependent quantity.
+
+**McDiarmid's inequality.** Let $X_1, \dots, X_n$ be independent random variables taking values in $\mathcal{X}_1, \dots, \mathcal{X}_n$, and let $f$ satisfy bounded differences with constants $c_1, \dots, c_n$. Then for every $\epsilon > 0$,
+
+$$P\big( f(X_1, \dots, X_n) - \mathbb{E}[f] \ge \epsilon \big) \le \exp\!\left( -\,\frac{2\epsilon^2}{\sum_{i=1}^n c_i^2} \right), \qquad P\big( \big| f - \mathbb{E}[f] \big| \ge \epsilon \big) \le 2\exp\!\left( -\,\frac{2\epsilon^2}{\sum_{i=1}^n c_i^2} \right),$$
+
+or in confidence form: with probability at least $1 - \delta$, $|f - \mathbb{E}[f]| \le \sqrt{\sum_i c_i^2 \, \ln(2/\delta) / 2}$.
+
+**Proof sketch (Doob + Azuma).** Define the Doob martingale $V_k = \mathbb{E}[f \mid X_1, \dots, X_k]$, so $V_0 = \mathbb{E}[f]$, $V_n = f$, and by the tower property $\mathbb{E}[V_k \mid X_1, \dots, X_{k-1}] = V_{k-1}$: the increments $D_k = V_k - V_{k-1}$ satisfy $\mathbb{E}[D_k \mid X_1, \dots, X_{k-1}] = 0$. The bounded differences condition caps each increment: $V_k$ and $V_{k-1}$ are conditional expectations of the same function over coordinate vectors that agree except possibly in position $k$, so $|D_k| \le c_k$ almost surely. **Azuma's inequality** then needs only the conditional version of the Chernoff trick: $P(\sum_k D_k \ge \epsilon) \le \inf_\lambda e^{-\lambda\epsilon} \mathbb{E}\prod_k \mathbb{E}[e^{\lambda D_k} \mid X_1, \dots, X_{k-1}]$, and each conditional MGF is chord-bounded by $e^{\lambda^2 c_k^2/8}$ exactly as in Hoeffding's lemma. Minimizing over $\lambda$ gives the bound. Independence is used only through the Doob construction; Azuma itself needs nothing but the bounded, conditionally mean-zero increments.
+
+**Worked learning examples.**
+
+1. **Concentration of the Rademacher complexity (data-dependent capacity).** Let $\hat{\mathfrak{R}}_n(\mathcal{H})$ be the empirical Rademacher average of a $[0,1]$-valued function class $\mathcal{H}$ on the sample (the formal object lives at Rademacher Complexity). Changing one sample point while the others are fixed moves the supremum over the class by at most $2/n$ — the supremum of functions whose averages each shift by at most $1/n$, times the rescaling symmetry — so bounded differences hold with $c_i = 2/n$ and $\sum_i c_i^2 = 4/n$. McDiarmid gives, with probability $\ge 1-\delta$,
+
+$$\big| \hat{\mathfrak{R}}_n(\mathcal{H}) - \mathbb{E}\big[\hat{\mathfrak{R}}_n(\mathcal{H})\big] \big| \le \sqrt{ \frac{2 \ln(2/\delta)}{n} },$$
+
+   the step that converts Rademacher-based generalization bounds from expectations into statements about the data actually at hand. The same argument with $c_i = 1/n$ shows the *minimum* empirical risk over any class concentrates (each coordinate shifts every candidate average by $\le 1/n$, hence the min by $\le 1/n$), which is how uniform-convergence results control the optimizer's lucky pick, not just pre-selected hypotheses.
+
+2. **Stability → generalization (Bousquet–Elisseef).** Take $f(D) = \mathcal{R}(\theta_D) - \hat{\mathcal{R}}(\theta_D)$, the generalization gap of the *output* of a training algorithm, $\theta_D$ being the parameters it returns on dataset $D$. If the algorithm is (leave-one-out) **stable** — replacing one training example changes its predictions on any fixed point by at most $\beta$ — then both terms of the gap move by at most $c_i \approx 2\beta + 1/n$ under a single-example swap. McDiarmid then yields, with probability $\ge 1-\delta$, $f(D) \lesssim 2\beta + \sqrt{\ln(2/\delta)/2n}$-type bounds: *a stability assumption on the algorithm, with no analysis of its internals, certifies generalization*. This is the engine of the stability chapter of learning theory and the reason McDiarmid's inequality is the theorist's favorite escape hatch for algorithms too messy to analyze directly.
+
+3. **Black-box training pipelines.** The same schema covers any measured output of a pipeline (fine-tuning, hyperparameter search) whose dependence on each single example is bounded: the test loss of the tuned model concentrates around its expectation at the rate the example-level influence budget $\sum_i c_i^2$ permits. The union bound then extends the guarantee from one pipeline to a search over $m$ configurations at a mere $\ln m$ surcharge — the multiplicity accounting is identical to Hoeffding's, which is why the uniform-convergence node carries the full story.
+
+**Extensions, positioned honestly.** Three directions genuinely matter. (1) *Variance-aware martingales.* The constants $c_i$ charge for the *worst-case* influence of each input; **Freedman's inequality** (Freedman, 1975) replaces $\sum_i c_i^2$ by the *predictable quadratic variation* the martingale actually accumulates — the observed variance of the increments — giving Bennett/Bernstein-type sub-exponential tails for martingales, dramatically tighter when influences are usually small and only occasionally large. (2) *Beyond bounded differences.* When no uniform $c_i$ exists (unbounded losses, heavy-tailed noise), the **entropy method** (Boucheron, Lugosi & Massart, 2003; building on Ledoux's log-Sobolev program) proves McDiarmid-type inequalities from *self-bounding* conditions, covering suprema of unbounded empirical processes and functions whose influence profile is only implicitly controlled; Talagrand's convex-distance inequality, the sharpest of the pre-entropy era, is surveyed in McDiarmid's 1998 chapter. (3) *Dependent inputs.* Azuma itself requires no independence — it needs only bounded, conditionally centered increments — so it directly covers adaptive processes (online learning's regret supermartingales, bandit filtrations), and matrix/Wasserstein-matrix extensions recover concentration for weakly dependent data such as Markov chains and mixing sequences. The common thread is the subgaussian view: whatever the dependence structure, a process whose conditional increments are bounded is dominated by a Gaussian of the accumulated variance proxy.
+
+## In context
+
+McDiarmid's inequality *follows* its sibling **Hoeffding's Inequality** — it is the same exponential-tail statement with the averaging structure replaced by the bounded-differences condition, and Hoeffding is literally its special case. Beneath it sits Azuma's martingale inequality, its proof engine and the bridge to adaptive, online settings (the declared relation to **Regret Minimization** records that use). Its declared consumers in learning theory are **Rademacher Complexity** (concentration of data-dependent capacity measures) and **Algorithmic Stability** (the Bousquet–Elisseef route from stability of an algorithm to a generalization bound). The refinements and extensions (Freedman, entropy method, Talagrand) are cited in the local bundle; the encyclopedic treatment of the whole concentration landscape is Boucheron, Lugosi & Massart (2013), filed at Probability Essentials.
+
+## Further reading
+
+One line: McDiarmid's two surveys (1989, 1998) define and develop the method, Azuma (1967) supplies the martingale step, Freedman (1975) the variance-aware version, and Boucheron, Lugosi & Massart (2003) the entropy-method extension beyond bounded differences — all in `_literature/`.

@@ -1,0 +1,38 @@
+---
+id: music-and-audio-generation
+---
+# Music and Audio Generation
+
+## What it is
+
+Making machines compose and perform: generating music — melodies, piano performances, full songs with singing — and general audio (jingles, sound effects, instrument notes) that never existed. The field splits along a fundamental axis: **symbolic** generation writes music as note events (MIDI-like scores), **waveform** generation synthesizes the actual sound. The symbolic path inherits sequence modeling from language and is judged by musical structure; the waveform path inherits generative modeling from raw-audio speech synthesis and is judged by fidelity — and the two paths keep converging on the same answer: compress audio to tokens, then model the tokens.
+
+## The idea
+
+**Symbolic.** A piano performance becomes a sequence of discrete events — note-on, note-off, time-shift, velocity — and any high-capacity sequence model becomes a composer by next-event prediction. The Music Transformer's contribution was making the *long*-range structure work: musical coherence spans hundreds of bars, and its relative-attention mechanism gave a transformer memory over such spans at feasible cost, producing the first convincing minute-scale generations. The MAESTRO dataset (170 hours of aligned piano MIDI and audio) supplied the training data and, later, the bridge between the two paths.
+
+**Waveform.** Generating raw audio directly is brutal because the sequences are enormous (44,100 samples per second) and every sample matters. Three strategies made it tractable: *learn a smaller representation first* — NSynth trained a WaveNet-autoencoder whose 16-dimensional embedding space linearizes timbre, so new instrument notes are interpolations in it; *compress aggressively to discrete codes* — Jukebox's hierarchical VQ-VAE encodes audio at three levels of downsampling, with an autoregressive transformer prior on the coarsest level (where a minute of music is only a few thousand tokens) that conditions upsampling priors for finer levels, making multi-minute songs with coherent singing possible; and *route through classical DSP* — DDSP keeps a neural network in charge only of interpretable synthesizer controls (frequencies, amplitudes, filter coefficients) while a differentiable oscillator-and-filter bank renders the sound, so realism comes from physics plus a little learning. Diffusion models (DiffWave) added a fourth: denoising at the sample level, the diffusion-models family's recipe verbatim.
+
+## Formally
+
+**Symbolic autoregression.** An event sequence $s = (s_1, \dots, s_T)$ over a discrete event vocabulary $\mathcal{V}$ (note numbers, durations, velocities) is modeled by chain-rule factorization with a transformer:
+$$p(s) = \prod_{t=1}^{T} p(s_t \mid s_{<t}),$$
+and Music Transformer's **relative attention** makes attention depend on positional *offsets*: the logit for positions $(i, j)$ adds a learned embedding of the relative distance $i - j$ (with the shift-and-skew trick to compute the full relative matrix from relative embeddings in $O(T \log T)$ extra memory rather than $O(T^2)$), so the model can attend "the same beat 8 bars back" without ever seeing an absolute clock.
+
+**Hierarchical discrete codes (Jukebox).** A VQ-VAE with levels $\ell = 1, 2, 3$ encodes the waveform $x$ into codes $c^\ell \in \{1, \dots, K\}^{T_\ell}$ with strides $s_1 \mid s_2 \mid s_3$ (each level downsamples further, roughly $8 \times$, $32 \times$, $128 \times$, so the top level has $\sim 2^{15}$ fewer positions than samples — a whole song becomes a few thousand top-level tokens). Generation runs top-down with conditioning:
+$$p(c^1) \, p(c^2 \mid c^1) \, p(c^3 \mid c^2),$$
+each factor an autoregressive transformer prior, and the decoder reconstructs audio from all codes; lyrics and artist/genre tokens condition the top prior, making singing follow the words.
+
+**WaveNet-autoencoder (NSynth).** An encoder computes frame embeddings, they are mean-pooled to a single timbre vector $z \in \mathbb{R}^{16}$ per note; a WaveNet decoder conditioned on $z$ (and the fundamental frequency) synthesizes 4-second notes. Timbre arithmetic is literal: the encoder-decoder pair renders $z_{\mathrm{flute}} + z_{\mathrm{bass}}$ as a flute-bass hybrid — an existence proof that compact embeddings can capture instrument identity.
+
+**DDSP.** A network predicts, per frame, harmonic amplitudes and instantaneous frequencies for an additive synthesizer plus a filtered-noise component:
+$$\hat{x}(t) = \sum_{k=1}^{K} a_k(t)\, \sin\!\Big( 2\pi \textstyle\int^t f_k(\tau)\, d\tau \Big) \; + \ \big(\text{filtered noise}\big),$$
+trained with a multi-scale spectral reconstruction loss; because the oscillators are classical signal processing, phase and harmonics come out *right by construction* rather than learned by gradient descent.
+
+## In context
+
+The node is the speech-and-audio family's general-audio branch of the generative story, and its declared edges map the machinery onto the families it borrows: autoregressive-generative-models for the chain-rule (symbolic events and Jukebox's priors alike), vq-vae for the discrete-code compression that makes long audio modelable, and the diffusion-models family for the denoising recipe on raw audio. It looks both ways across the modal gap: to the multimodal-learning family's text-to-image tasks it is the audible sibling — conditioning a strong generator on language, with the same convergence pattern of adversarial→autoregressive→diffusion — and the codec-token path meets the zero-shot-voice-cloning node's machinery head on (AudioLM-style token language models generate music and speech with one architecture). Evaluation remains the field's open sore: fidelity metrics exist, but "is it musically coherent for two minutes" has no agreed number.
+
+## Further reading
+
+The defining works live in `_literature/`: Huang and colleagues' Music Transformer (huang-2019-music-transformer) and the MAESTRO dataset of Hawthorne and colleagues (hawthorne-2019-maestro) for the symbolic path; Engel and colleagues' NSynth (engel-2017-nsynth), Engel and colleagues' DDSP (engel-2020-ddsp), Dhariwal and colleagues' Jukebox (dhariwal-2020-jukebox), and Kong and colleagues' DiffWave (kong-2021-diffwave) for the waveform path. Müller's *Fundamentals of Music Processing* (filed with the family root) is the classical analysis-side companion.

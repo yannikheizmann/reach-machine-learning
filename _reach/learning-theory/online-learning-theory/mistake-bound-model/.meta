@@ -1,0 +1,162 @@
+---
+id: mistake-bound-model
+---
+# The Mistake-Bound Model
+
+## What it is
+
+The mistake-bound model is the simplest fully adversarial model of learning:
+a learner sees labeled examples one at a time, must predict each label before
+seeing it, is told the truth afterwards, and — crucially — is *guaranteed that
+some hypothesis in a known class gets every example right*. The quality of a
+learner is the worst-case number of mistakes it makes over *all* adversarial
+example sequences consistent with some hypothesis. A class is learnable in this
+model if some algorithm makes at most a bounded number of mistakes, no matter
+how long the game runs. Introduced by Littlestone in 1988, it is the oldest
+pillar of online learning theory and the ancestor of regret minimization for
+binary losses.
+
+## The idea
+
+Contrast with PAC learning (Valiant, 1984): there, data is sampled from a
+distribution and the guarantee is probabilistic — good predictions *most of
+the time, on average*. The mistake-bound model asks for something stronger in
+one direction and weaker in another: the sequence may be *any* order of
+examples an adversary chooses (stronger — no distributional luck), but only
+sequences that some hypothesis of the class labels perfectly count (weaker —
+realizability). The game ends in the learner's favor if the number of
+mistakes is bounded: after finitely many errors, the adversary has exhausted
+its power to fool you, and every future prediction is correct *for free*.
+
+Two algorithmic ideas make the model live. **Halving**: keep only the
+hypotheses consistent with everything seen so far, and predict with their
+majority vote — every mistake eliminates at least half of the survivors, so
+mistakes shrink the version space geometrically, and $\log_2$ of the class
+size bounds them. **Winnow**: for classes over many variables where few
+matter, adjust weights multiplicatively — quickly promote variables seen in
+positive examples, slowly demote the noise — and learn a disjunction of $k$
+relevant variables among $n$ with only $O(k \log n)$ mistakes, exponentially
+better than the naive count of hypotheses would suggest and robust in a way
+the classical perceptron is not.
+
+## Formally
+
+**The protocol.** A concept class $\mathcal{C}$ is a set of binary functions
+$c : \mathcal{X} \to \{-1, +1\}$ (the established departure: the target is
+$c$, not a parametrized $f_\theta$). The game runs in rounds: an adversary
+presents $x_t \in \mathcal{X}$; the learner predicts
+$\hat{y}_t \in \{-1,+1\}$; the adversary reveals $y_t = c(x_t)$ for some
+fixed target $c \in \mathcal{C}$ of its choice. The adversary is
+*realizability-constrained but otherwise unconstrained*: it may pick $c$
+knowing the learner, and each $x_t$ knowing all past plays.
+
+**Mistake bound.** For a deterministic algorithm $A$,
+
+$$
+M(A, \mathcal{C}) \;=\; \max_{c \in \mathcal{C}} \;
+\max_{x_1, x_2, \dots} \;
+\Bigl|\{\, t : \hat{y}_t \neq c(x_t) \,\}\Bigr|
+\;\in\; \mathbb{N} \cup \{\infty\}.
+$$
+
+The class is *online learnable in the mistake-bound model* if
+$M^\star(\mathcal{C}) = \inf_A M(A, \mathcal{C})$ is finite. The bound is
+worst-case over sequences, so it implies the learner eventually errs no more,
+on *any* continuation — mistakes are a one-time budget.
+
+**The halving algorithm.** Maintain the version space
+$V_t = \{h \in \mathcal{C} : h(x_s) = y_s \ \forall s < t\}$ and predict by
+majority: $\hat{y}_t = \operatorname{majority}\{h(x_t) : h \in V_t\}$. A
+mistake means the majority was wrong, hence
+$|V_{t+1}| \le \tfrac{1}{2} |V_t|$. Since $V_0 = \mathcal{C}$ and $V_t$ never
+empties (the target is always consistent):
+
+$$
+M(\text{halving}, \mathcal{C}) \;\le\; \log_2 |\mathcal{C}|.
+$$
+
+**The optimal bound: the Littlestone dimension.** For a class
+$\mathcal{C}$, build a binary *mistake tree*: each internal node is labeled
+with an $x \in \mathcal{X}$, its two edges with the labels $+1$/$-1$, and a
+tree is *shattered* if every root-to-leaf path is realized by some
+$c \in \mathcal{C}$. The Littlestone dimension
+$\operatorname{LD}(\mathcal{C})$ is the depth of the deepest shattered tree.
+$\operatorname{LD}$ plays exactly the role the VC dimension plays for PAC
+learning:
+
+$$
+M^\star(\mathcal{C}) \;=\; \operatorname{LD}(\mathcal{C}),
+$$
+
+with $\operatorname{LD}(\mathcal{C}) \le \log_2 |\mathcal{C}|$ for finite
+classes. The proof that $\operatorname{LD}$ is a lower bound is the
+adversary strategy "walk the shattered tree": answer so that the learner steps
+onto the subtree that is itself shattered. The *standard optimal algorithm*
+(SOA) achieves the bound: it tracks a weighted version space using the LD of
+the surviving hypotheses and predicts to split it evenly, giving
+$\operatorname{LD}(\mathcal{C})$ mistakes efficiently even when halving over
+all of $\mathcal{C}$ is computationally infeasible. Online learnability of a
+class, in this realizable adversarial sense, is *exactly* characterized by
+finite Littlestone dimension — whereas removing realizability makes
+nontrivial mistake bounds impossible (any single mistake can be forced
+forever by an adversary repeating the example).
+
+**Winnow: $O(\log n)$ mistakes for disjunctions.** Let
+$\mathcal{X} = \{0,1\}^n$ and let the target be a disjunction of at most $k$
+variables. Winnow keeps nonnegative weights $w \in \mathbb{R}^n_{\ge 0}$,
+initialized to $1$, predicts $\hat{y}_t = +1$ iff
+$w \cdot x_t \ge n$ (a moving-threshold linear rule). On a mistake: if
+$\hat{y}_t = +1$ but $y_t = -1$, *demote* every active variable
+$w_j \leftarrow \beta w_j$ (with $\beta < 1$); if $\hat{y}_t = -1$ but
+$y_t = +1$, *promote* every active variable $w_j \leftarrow \alpha w_j$
+(with $\alpha > 1$). With suitable $\alpha, \beta$ (e.g. $\alpha = 2$,
+$\beta = 1/2$) the classic analysis of Winnow2 gives a mistake bound of
+
+$$
+M(\text{Winnow}, \text{$k$-disjunctions}) \;\le\; O\bigl(k \log n\bigr)
+\quad \text{(precisely } 2k \log_2 n \text{ up to a small additive constant)},
+$$
+
+against $\log_2 |\mathcal{C}| \approx k \log_2(n/k)$ for exhaustive halving —
+the same asymptotics, but achieved with $O(n)$ work per round instead of an
+exponential-time vote, and exponentially fewer mistakes than the perceptron
+can be forced to make on this class. The mechanism behind the bound: relevant
+variables are promoted at least $k$ times total across all promotion events
+and can be promoted at most $O(\log n)$ times each before their weight
+saturates, while irrelevant variables demote monotonically and can cause at
+most $O(k \log n)$ mistakes between promotions.
+
+**Relation to PAC.** Every mistake-bound learner PAC-learns the same class:
+running it on $m \ge (M \ln 2 + \ln(1/\delta)) / \epsilon$ examples (for
+prediction on a fresh example, one extra mistake suffices beyond those on the
+sample) converts the worst-case bound into a distributional one. Conversely
+the classes learnable in both models coincide up to the dimension change —
+$\operatorname{VC}$ governs PAC, $\operatorname{LD}$ governs online, and
+$\operatorname{LD} \ge \operatorname{VC}$: online learning is strictly harder
+in general (there are VC-finite classes of infinite Littlestone dimension,
+first separated by Littlestone's analysis).
+
+## In context
+
+The model sits at the head of this online-learning-theory group: it predates
+regret minimization and is recovered from it as the special case of 0–1 loss
+under realizability, where a finite mistake budget is exactly sublinear
+cumulative excess loss that terminates. The halving majority and the
+multiplicative weight updates of Winnow are the direct ancestors of
+weighted-majority and Hedge in learning with expert advice — the
+`informs` edge declared there — and through Hedge, of AdaBoost in the
+ensembles family. In the wider family tree, the declared edge to the PAC
+node records the model-for-model comparison (mistake bounds vs. sample
+bounds, Littlestone dimension vs. VC dimension), and the standard-optimal
+algorithm's analysis seeds the modern characterization of online learnability
+by finite Littlestone dimension in the realizable case. Winnow's
+multiplicative updates reappear, scaled to continuous losses, as exponentiated
+gradient in online convex optimization.
+
+## Further reading
+
+The defining works live in `_literature/` — Littlestone's Winnow paper and the
+Littlestone–Warmuth weighted-majority paper are filed at the family and
+paradigm levels of the project; this node's bundle adds Blum's survey of
+on-line algorithms in machine learning, which covers the protocol, the SOA,
+and the Winnow analysis in textbook form.

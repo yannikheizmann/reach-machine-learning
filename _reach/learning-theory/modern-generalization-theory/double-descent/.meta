@@ -1,0 +1,53 @@
+---
+id: double-descent
+---
+# Double Descent
+
+## What it is
+
+Double descent is the empirical and mathematical fact that the test error of a learning system, plotted against model size, follows the classical U-shaped curve only up to the **interpolation threshold** — the capacity at which the model just barely achieves zero training error — and then, where classical statistics says it should keep getting worse, descends *again* as the model grows further, often reaching its best performance deep in the overparameterized regime. The same doubled shape appears along other axes: as training time grows (epoch-wise double descent) and as dataset size grows (where, remarkably, *more data can hurt*). The phenomenon reconciles the bias–variance tradeoff with overparameterized practice: the tradeoff is real, but it is the first half of a longer curve.
+
+## The idea
+
+The classical story is right about one thing: there is a genuinely terrible place on the model-size axis, and it is exactly at the threshold where the model first becomes able to fit the training data perfectly. At the threshold, fitting is *forced* — with almost no slack, the model must contort to pass through every training point, so it wraps itself around the noise, and tiny changes in the training sample produce wildly different functions. This is the failure mode of the bias–variance picture: variance exploding to infinity right at the moment of interpolation.
+
+What the classical story missed is what lies on either side. Below the threshold, underfitting (bias) dominates. Beyond it, the model has *slack*: infinitely many parameter settings now interpolate, and the ones that least-squares or gradient descent actually select use the extra room to fit the data with much smaller weights and much less sensitivity to the noise. Variance falls as capacity keeps growing. The U-curve is a slice of a curve that descends, peaks, and descends again.
+
+Two elaborations make the picture operational. First, *where* the peak sits is a property of the whole training pipeline — architecture, optimizer, epochs, data augmentation, label noise — not of parameter count alone: the "effective model complexity" of Nakkiran and colleagues. Second, the same logic replays in training time: a fixed network's effective capacity grows as training proceeds, so a model can cross its own interpolation threshold mid-training, producing a second descent in the test error over epochs, most visibly when the labels carry noise the network must eventually memorize.
+
+## Formally
+
+**Setup.** Fix a data distribution and a family of models indexed by a capacity parameter $p$ (parameters, features, or basis size). The prediction risk of the trained model $\hat\theta = \hat\theta(D)$ is $\mathcal{R}(\hat\theta) = \mathbb{E}[(f_{\hat\theta}(x) - y)^2]$, the expectation over a fresh pair $(x,y)$ and (implicitly) over the random training draw $D = \{(x_i, y_i)\}_{i=1}^n$ and algorithmic randomness. The **interpolation threshold** is the smallest capacity at which $\hat{\mathcal{R}}(\hat\theta) = 0$ can be achieved with high probability.
+
+**The canonical solvable model: ridgeless least squares.** Let $x \in \mathbb{R}^p$ be isotropic Gaussian, $y = x^\top \theta^* + \varepsilon$ with $\varepsilon \sim \mathcal{N}(0, \sigma^2)$ independent of $x$, and collect the data in $X \in \mathbb{R}^{n \times p}$ (rows $x_i^\top$), $y \in \mathbb{R}^n$. The learner is:
+
+- for $p < n$: the ordinary least-squares solution $\hat\theta = (X^\top X)^{-1} X^\top y$ (unique when $X$ has full column rank);
+- for $p > n$: the **minimum-norm interpolator**
+$$\hat\theta \;=\; \arg\min_{\theta}\; \|\theta\| \quad \text{s.t. } X\theta = y \;=\; X^+ y \;=\; X^\top (X X^\top)^{-1} y,$$
+which is exactly the solution gradient descent converges to from initialization near zero (see *Implicit Bias of Gradient Descent*).
+
+Exact Wishart computations give the expected risk in both regimes (Hastie, Montanari, Rosset & Tibshirani 2022 carry this to general covariance; the isotropic case is the textbook computation):
+
+$$\mathbb{E}\big[\mathcal{R}(\hat\theta)\big] \;=\;
+\begin{cases}
+\sigma^2 \, \dfrac{p}{n - p - 1} & p \le n - 2,\\[2mm]
+\|\theta^*\|^2\!\left(1 - \dfrac{n}{p}\right) + \sigma^2 \, \dfrac{n}{p - n - 1} & p \ge n + 2 .
+\end{cases}$$
+
+Writing $\gamma = p/n$: on the left the risk is $\sigma^2\gamma/(1-\gamma)$, diverging as $\gamma \to 1^-$; on the right it is $\|\theta^*\|^2(1 - 1/\gamma) + \sigma^2/(\gamma-1)$, diverging as $\gamma \to 1^+$ and *decreasing* in $\gamma$ thereafter. The classical U-curve and the modern descent are two halves of one risk curve with a pole at the interpolation threshold $\gamma = 1$. Note honestly what the isotropic model also shows: the variance term $\sigma^2/(\gamma-1)$ vanishes as $\gamma \to \infty$, but the bias floor $\|\theta^*\|^2$ remains — a random $n$-dimensional subspace of $\mathbb{R}^p$ misses most of $\theta^*$. Pure isotropic overparameterization tames the *noise fitting* but not the *approximation*; closing that gap requires signal concentrated in a few high-variance directions — exactly the covariance structure that *Benign Overfitting* characterizes. Any ridge penalty $\delta > 0$ in $\hat\theta_\delta = (X^\top X + \delta I)^{-1} X^\top y$ removes the pole and restores monotone classical behavior; the double descent curve is the $\delta \to 0$ limit of a family of smooth curves.
+
+**Effective model complexity.** Nakkiran and colleagues (2020; entry in the family library) defined, for a training pipeline $\mathcal{A}$ (architecture + optimizer + epochs + augmentation) and data distribution, its **Effective Model Complexity** $\mathrm{EMC}(\mathcal{A})$: the largest training-set size for which $\mathcal{A}$ reaches (near-)zero training error with high probability over dataset draws. Their empirical law, verified across transformers, residual networks and tree ensembles: test error as a function of model size peaks where the model's EMC matches $n$; and the same law transfers to the other axes:
+
+- *Sample-wise (more data hurts).* Fix a large model. As $n$ grows, test error first improves, peaks when $n$ reaches the model's EMC — the region where the model transitions from interpolating to not fitting — and improves again beyond. Around the threshold, adding data strictly increases test error.
+- *Epoch-wise.* Run training longer. The early-time model is capacity-limited (effective capacity grows with optimization time), so a model whose *final* capacity exceeds $n$ crosses its interpolation threshold during training: test error descends, peaks, and descends again as a function of training steps. Label noise is the trigger: clean data shows a single descent, while with noisy labels the network must eventually *memorize* the noise to keep driving training loss down, and the test-error peak coincides with the onset of that late memorization. Early stopping before the peak avoids it — but so, Nakkiran et al. show, does simply training well past it.
+- *Regularization shifts the peak.* Data augmentation and other capacity-limiting interventions move EMC down; regularization that shrinks effective capacity moves the peak's location, predicting when "regularize more" and "train longer" are the same advice.
+
+**What the curve does not say.** Double descent is a statement about the *selected* interpolator (least squares, or what descent actually returns), not about all interpolators — the good right-hand side exists because of the selection rule. It is also a mean-risk statement: individual hard samples near the threshold can still be fitted pathologically, and the benign far side is governed by the covariance conditions of the sibling node.
+
+## In context
+
+Double descent **answers** *The Overparameterization Puzzle* on its statistical half: the U-curve's apparent prohibition of overparameterization was an artifact of stopping the analysis at the threshold. It **amends** *The Bias-Variance Tradeoff*, of which it is the continuation — the classical decomposition is recovered below the threshold and corrected beyond it. It **reuses** *Ridge Regression*, whose zero-regularization limit is the canonical model and whose positive-regularization family smooths the pole. And it **informs** *Model Selection and Capacity Control*: the worst test error is found at the threshold capacity that classical model selection would steer toward ("the largest model that still underfits"), so cross-validation folklore must be read against the doubled curve. The descending right side is given its mechanistic explanation by *Benign Overfitting*; the same curves for wide networks are recovered as kernel-regression phenomena by *The Neural Tangent Kernel*; the epoch-wise peak is one instance of the general principle that optimization time and model size are interchangeable capacity knobs. The scale of the phenomenon beyond least squares — random-feature models, boosted trees, and real architectures — was established by Belkin, Hsu, Ma & Mandal (2019, family library), with the precise asymptotics for random-features regression supplied by Mei & Montanari (2022, filed at *Benign Overfitting*), the high-dimensional linear dynamics by Advani & Saxe (2020), and the width-scaling law by Geiger et al. (2020).
+
+## Further reading
+
+The defining works live in `_literature/`: the precise high-dimensional analysis of Hastie, Montanari, Rosset & Tibshirani (2022), the long-time-scale linear-network dynamics of Advani & Saxe (2020), and the scaling description of Geiger et al. (2020). The two founding empirical papers — Belkin et al. (2019) and Nakkiran et al. (2020) — are filed in the family library above this node.

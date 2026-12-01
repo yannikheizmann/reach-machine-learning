@@ -1,0 +1,46 @@
+---
+id: multi-head-attention
+---
+# Multi-Head Attention
+
+## What it is
+
+Multi-head attention is the form in which the attention mechanism is actually installed in transformers: instead of one attention over full-width vectors, $h$ independent attentions — the *heads* — run in parallel, each over its own learned, low-dimensional projection of the representations; their outputs are concatenated and merged by one output projection. Introduced in the original transformer, it lets a single layer track several relations at once.
+
+## The idea
+
+One attention operation produces one weighted average — one way of looking. Averaging is lossy: if a word needs to attend to its syntactic head for agreement, to a nearby modifier for sense, and to a distant coreferent for context, a single head must blend all three into one distribution over positions. Multiple heads sidestep the averaging: each head receives its own slice of the representation space — its own notion of query, key, and value — so one head can track syntax while another tracks position or topic, and the output projection recombines their findings. Because different relations live in different subspaces, the parallel heads give each relation its own room to be expressed in. The trick is nearly free: each of the $h$ heads works at reduced width $d_k = d_{\text{model}}/h$, so the total parameter count and compute match those of one full-width attention.
+
+## Formally
+
+*The notation continues that of the attention mechanism: $Q, K, V \in \mathbb{R}^{n \times d_{\text{model}}}$, head width $d_k$, and $\mathrm{Attention}(\cdot)$ the scaled dot-product of the parent entry.*
+
+Given $h$ heads, multi-head attention is
+
+$$\mathrm{MultiHead}(Q, K, V) \;=\; \mathrm{Concat}(\mathrm{head}_1, \dots, \mathrm{head}_h)\, W^O,$$
+
+$$\mathrm{head}_i \;=\; \mathrm{Attention}\big(Q W_i^Q,\; K W_i^K,\; V W_i^V\big),$$
+
+with learned per-head projections $W_i^Q, W_i^K \in \mathbb{R}^{d_{\text{model}} \times d_k}$, $W_i^V \in \mathbb{R}^{d_{\text{model}} \times d_v}$, and a learned output projection $W^O \in \mathbb{R}^{h d_v \times d_{\text{model}}}$. The original transformer used $h = 8$ heads of width $d_k = d_v = d_{\text{model}}/8 = 64$: eight attentions over disjoint learned subspaces, concatenated back to full width and re-mixed by $W^O$.
+
+Parameter and compute accounting shows the design is free relative to a single full-width attention: the projections $W_i^Q, W_i^K, W_i^V$ together span $3 \times d_{\text{model}} \times h\,d_k \approx 3\,d_{\text{model}}^2$ parameters, and each head's $n \times n$ score matrix is computed over vectors of width $d_k = d_{\text{model}}/h$ — so the $O(n^2 d_k)$ cost summed over heads equals one $O(n^2 d_{\text{model}})$ attention. Only $W^O$ is added on top.
+
+**What heads actually learn.** Empirical analysis of trained models found specialization:
+
+- Voita et al. (2019) identified three functional classes in an English–Russian translation model — heads specialized to *positional* patterns (nearby-token attention), *syntactic* relations, and *rare words* — and found that most heads outside these classes can be pruned with little quality loss.
+- Clark et al. (2019) found BERT's self-attention dominated by attention to the special separator tokens and by positional patterns rather than rich linguistic structure.
+- Michel et al. (2019) showed that a large fraction of heads in trained translation models can be removed *at inference* with no quality loss, and — the finding behind their title — that training translation models from scratch with far fewer heads can match or exceed sixteen.
+
+Together these results mean the concatenated heads are heavily over-provisioned: redundant, not equally useful, and partly compressible.
+
+**Collaboration instead of concatenation.** Cordonnier et al. (2020) observed that trained heads learn largely redundant key/query projections, and proposed sharing $W^Q$ and $W^K$ across heads — a *collaborative* multi-head attention that reduces key and query parameters fourfold at equal accuracy — evidence that the idealized picture of $h$ independent subspaces overstates the diversity the training actually finds.
+
+**Heads as the atomic computational units.** The transformer-circuits line (Elhage et al., 2021) decomposes transformer computation into per-head circuits; its best-studied example is the *induction head* (Olsson et al., 2022) — a head that implements "what happened before this pattern, do it again" — whose emergence early in training appears to carry the model's in-context-learning ability. Under this view, heads are not just parallel feature extractors but the building blocks of learned algorithms.
+
+## In context
+
+Each head is a complete scaled dot-product attention — the multi-head design reuses the attention mechanism rather than extending it mathematically. It is the installed form inside every transformer block: the original encoder–decoder, BERT, T5, and the Vision Transformer all use it, which makes heads the natural unit of the pruning, sharing, and interpretability findings above — and the practical lever for efficient inference (most heads can go) and for understanding what a trained model computes. The head-pruning results connect this entry to model compression; the induction-head analysis connects it to the mechanistic-interpretability literature; the collaborative-attention result connects it to parameter-efficient design.
+
+## Further reading
+
+The defining works live in `_literature/`.

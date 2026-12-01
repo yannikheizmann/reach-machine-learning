@@ -1,0 +1,133 @@
+---
+id: k-nearest-neighbors
+---
+# k-Nearest Neighbors
+
+The classifier and regressor that learns nothing at training time: store the data, and predict for a new input by letting its $k$ closest stored examples vote — with a classical guarantee that even a single neighbor carries at most twice the optimal error.
+
+## What it is
+
+To predict the label of a new input, look up the $k$ training examples whose inputs are closest to it and take a majority vote; to predict a numeric value, average their values instead. That is the whole algorithm. **k-nearest neighbors** (kNN) does not estimate parameters, choose an architecture, or even run a training loop — "training" means storing the dataset, and the dataset itself plays the role that a fitted model plays in every other family. It is the purest instance of the instance-based idea (the parent node): the memory *is* the model.
+
+The method is old enough to predate machine learning as a field — Fix & Hodges proposed the nearest-neighbor rule in 1951 as the first *nonparametric* classifier, one that assumes no shape for the decision boundary at all — and it has never left practice, because the assumptions it does make (nearby inputs tend to share labels) are exactly the ones that make learning possible in the first place. Its theory is unusually complete for so simple a method: one can say precisely how its error compares to the best achievable (Cover & Hart's twice-the-Bayes-error bound), why one should vote among several neighbors rather than trust one, how the vote count $k$ trades bias against variance, and what goes wrong in high dimension.
+
+## The idea
+
+Every learner must somehow turn stored experience into predictions for unseen inputs. The parametric families do it by *compression*: fit a small model to the data, discard the data, answer from the model. kNN refuses the compression. Its bets are placed directly on **local interpolation**: if a new input lands near stored inputs whose labels were mostly "spam", it is spam. No functional form is imposed, no distribution is assumed — the decision boundary is assembled from the data points themselves. With a single neighbor ($k=1$) the resulting partition of space is the Voronoi diagram of the training set: each stored point owns the region of space closer to it than to any other, and every query is answered by the owner of its region.
+
+Why vote among $k$ neighbors? Because a single example can be mislabeled or unlucky, while a local majority is harder to fool. The vote count $k$ is the method's one tuning knob, and it is a *smoothing* knob: $k=1$ trusts each training example maximally (and chases every mistake in the data), while large $k$ averages over a wide neighborhood (and blurs away real structure). Between those extremes lies the bias–variance tradeoff in its most visible form; choosing $k$ well is essentially all the "learning" kNN ever does, and it is done not by fitting but by estimating held-out error, typically by cross-validation.
+
+A second, deeper way to see the method: the vote is a **poll**. Among the $k$ neighbors, the fraction wearing each label is a direct, assumption-free estimate of the probability of that label at the query location — and predicting the majority is predicting the most probable class. kNN is thus the Bayes-optimal plug-in rule with the true class probabilities replaced by local relative frequencies. This one sentence contains its entire theory: when enough data accumulates that the neighborhood shrinks onto the query point while still containing enough votes to be reliable, the poll converges to the truth, and the rule converges to optimal — for any problem whatsoever.
+
+The method's virtues and vices are two sides of the same design. Training is trivial; prediction costs a search over the whole memory (the sibling node's subject: exact and approximate nearest-neighbor search). There is nothing to overfit with a wrong model class; but there is also nothing to defend against the curse of dimensionality, which the Formally section quantifies. It is naturally multi-class, online (append new data), and interpretable (the neighbors *are* the explanation); but it demands scaled, comparable features, since a distance treats every coordinate with equal seriousness.
+
+## Formally
+
+Throughout, $D = \{(x_i, y_i)\}_{i=1}^n$ is the training data with $x_i \in \mathbb{R}^d$ and — for classification — $y_i \in \{1, \dots, C\}$; distances are Euclidean $\lVert x - x' \rVert$ unless stated. Write $x_{(1)}, x_{(2)}, \dots, x_{(n)}$ for the training inputs re-ordered by distance to a query $x$ (ties broken at random), $d_i = \lVert x - x_{(i)} \rVert$, and $\mathcal{N}_k(x) = \{x_{(1)}, \dots, x_{(k)}\}$ for the neighbor set.
+
+**The rule.** For classification,
+
+$$
+\hat{C}_k(x) \;=\; \arg\max_{c \in \{1,\dots,C\}} \; \sum_{i=1}^{k} \mathbb{1}\{y_{(i)} = c\},
+$$
+
+the majority label among the $k$ nearest neighbors (odd $k$ avoids ties for $C=2$). For regression with $y_i \in \mathbb{R}$,
+
+$$
+\hat{f}_k(x) \;=\; \frac{1}{k} \sum_{i=1}^{k} y_{(i)} ,
+$$
+
+a local average. Both are defined for any metric space, not just $\mathbb{R}^d$ — the rule needs distances, nothing more, which is why learned and exotic metrics graft onto it so easily.
+
+**The plug-in view.** In the binary case $y \in \{0, 1\}$, let
+
+$$
+\eta(x) \;=\; \mathbb{P}(Y = 1 \mid X = x), \qquad
+\hat{\eta}_k(x) \;=\; \frac{1}{k} \sum_{i=1}^{k} y_{(i)} .
+$$
+
+Then $\hat{C}_k(x) = \mathbb{1}\{\hat{\eta}_k(x) \geq 1/2\}$: kNN is the Bayes classifier with the true regression function $\eta$ replaced by a local poll. The poll is also a ratio of density estimates: with $r_k(x) = d_k$ the radius of the smallest ball around $x$ containing $k$ training points and $c_d = \pi^{d/2}/\Gamma(d/2 + 1)$ the volume of the unit ball in $\mathbb{R}^d$, the Loftsgaarden–Quesenberry estimate $\hat{p}(x) = k / (n\, c_d\, r_k(x)^d)$ (see the density-estimation node) makes $\hat\eta_k(x)$ the ratio of per-class estimates of this form. Equivalently: kNN regression is kernel smoothing with a uniform kernel and an *adaptive* bandwidth — the ball is just big enough to hold $k$ points, small in dense regions, large in sparse ones.
+
+**The one-neighbor guarantee (Cover & Hart 1967; filed at the family level).** Let $R^* = \mathbb{E}[\min(\eta(X), 1-\eta(X))]$ be the Bayes risk. As $n \to \infty$ the nearest neighbor $x_{(1)}$ converges to $x$ almost surely (on a separable metric space, under mild continuity), and the risk of the 1-NN rule converges to
+
+$$
+R_{1\mathrm{NN}} \;=\; \mathbb{E}\big[2\,\eta(X)\,(1 - \eta(X))\big] \;=\; 2R^*(1 - R^*) - 2\,\operatorname{Var}\!\big(r^*(X)\big),
+$$
+
+where $r^*(x) = \min(\eta(x), 1-\eta(x))$ and $X \sim$ the data distribution. The pointwise inequality $2\eta(1-\eta) \le 2\min(\eta, 1-\eta)$ integrates to
+
+$$
+R^* \;\le\; R_{1\mathrm{NN}} \;\le\; 2R^*,
+$$
+
+with the sharpest form for $C$ classes being $R_{1\mathrm{NN}} \le R^*\big(2 - \tfrac{C}{C-1} R^*\big)$; both bounds are tight, attained by specific problems. Two readings matter. Quantitatively: *never worse than twice optimal, however pathological the problem* — "half the classification information in an infinite sample is contained in the nearest neighbor", in the authors' words. Structurally: the bound is loose exactly where the local poll is least informative, namely where $\eta$ hovers near $1/2$ (irreducibly ambiguous regions); it is tight ($R_{1\mathrm{NN}} = R^*$) where $\eta$ is pinned to $0$ or $1$ almost everywhere, i.e. where classes are cleanly separated — and there even one neighbor suffices.
+
+**Consistency: letting $k$ and $n$ grow (Stone 1977).** The 1-NN rule is not consistent: its $n \to \infty$ limit $R_{1\mathrm{NN}}$ sits strictly above $R^*$ whenever $R^* \in (0, 1/2)$, because one vote is always at risk of drawing an atypical label. Voting over more neighbors repairs this, if both demands below are met. For each fixed $k$ the risk $R_k$ converges as $n \to \infty$ to a limit, and those limits decrease to $R^*$ as $k \to \infty$; Stone's theorem makes this simultaneous and universal:
+
+$$
+k \to \infty \quad\text{and}\quad \frac{k}{n} \to 0 \qquad\Longrightarrow\qquad R(\hat{C}_k) \to R^*,
+$$
+
+for *every* data distribution: kNN with growing $k$ is universally consistent. The two conditions are the two failure modes in pure form. If $k$ stays bounded the vote never averages out label noise (variance persists). If $k/n$ does not vanish the voting ball has non-shrinking radius, so the poll aggregates points whose $\eta$ genuinely differs from $\eta(x)$ (bias persists) — the extreme being $k = n$, the constant prediction of the global majority.
+
+**The bias–variance anatomy of $k$.** The regression view makes the two error sources explicit. For $\hat f_k$ with a twice-differentiable regression function and noise $\sigma^2$,
+
+$$
+\mathbb{E}\big[(\hat{f}_k(x) - \mathbb{E}[Y \mid X = x])^2\big] \;\approx\; \underbrace{a(x)\,\Big(\tfrac{k}{n}\Big)^{4/d}}_{\text{squared bias}} \;+\; \underbrace{\frac{\sigma^2}{k}}_{\text{variance}},
+$$
+
+where $a(x)$ collects local curvature and density terms. Bias *grows* with $k$ — more neighbors means a wider ball ($r_k \approx \big(k / (n\,c_d\,p(x))\big)^{1/d}$ for data density $p$) and points ever less representative of $x$. Variance *shrinks* with $k$ — more votes, less noise. Balancing the two gives
+
+$$
+k^{*} \;\asymp\; n^{4/(d+4)}, \qquad \text{pointwise MSE} \;\asymp\; n^{-8/(d+4)}.
+$$
+
+For classification the same anatomy holds at the boundary. Samworth (2012) derives the exact asymptotic expansion: for weighted votes with weights $w_{ni} \geq 0$, $\sum_i w_{ni} = 1$ over the ranked neighbors,
+
+$$
+R(\hat{C}^{\mathrm{wnn}}_n) - R^* \;=\; \big(1 + o(1)\big)\left[ B_1 \sum_{i=1}^{n} w_{ni}^2 \;+\; B_2 \Big(\sum_{i=1}^{n} \frac{\alpha_i\, w_{ni}}{n^{2/d}}\Big)^2 \right], \qquad \alpha_i = i^{1+2/d} - (i-1)^{1+2/d},
+$$
+
+with $B_1 > 0$ a boundary integral (the variance term: $\sum w_{ni}^2$ is the effective vote size, $1/k$ for the plain rule) and $B_2 \geq 0$ the squared-bias term (for the plain rule $\sum_{i \le k} \alpha_i = k^{1+2/d}$, giving the $(k/n)^{4/d}$ above). Optimizing $k$ yields the excess-risk rate $n^{-4/(d+4)}$ at
+
+$$
+k^{\mathrm{opt}} \;\asymp\; n^{4/(d+4)} ,
+$$
+
+the same exponent as in regression, and the smoothness-limited rate for nonparametric classification with twice-differentiable boundaries. The expansion is the Cover–Hart and Stone pictures made quantitative: the variance term is the finite-poll noise that the growing-$k$ condition exists to kill, and the $B_2$ term measures how much the vote is biased by aggregating points from a neighborhood whose local geometry differs from the query's own.
+
+**Distance-weighted kNN.** Since neighbors are ranked, why give them equal weight? Dudani (1976) proposed the first weighting,
+
+$$
+w_i \;\propto\; \frac{d_k - d_i}{d_k - d_1} \qquad (i = 1, \dots, k),
+$$
+
+nearest neighbor weight $1$, $k$-th neighbor weight $0$; Shepard-style kernel weights $w_i \propto d_i^{-\alpha}$ or $\exp(-d_i^2/h)$ are common cousins. The optimal answer is known. Samworth's minimization of the expansion above gives, with $k^{*} = \lfloor B^{*} n^{4/(d+4)}\rfloor$ for an explicit constant $B^{*}$,
+
+$$
+w^{*}_{ni} \;=\; \frac{1}{k^{*}}\Big[1 + \frac{d}{2} - \frac{d}{2 (k^{*})^{2/d}}\big(i^{1+2/d} - (i-1)^{1+2/d}\big)\Big], \quad i \le k^{*}; \qquad w^{*}_{ni} = 0 \ \text{after},
+$$
+
+a deterministic profile decaying with rank (the raw distances never enter): the nearest neighbor gets weight about $1 + d/2$ times the average, and the positive weights run out at $k^{*}$ — since $k^* = n^{4/(d+4)}$ of $n$ neighbors, only a vanishing fraction of the sample votes. The gain over an optimally-tuned unweighted rule is a dimension-dependent constant,
+
+$$
+\frac{\text{weighted regret}}{\text{unweighted regret}} \;\to\; \frac{1}{4^{d/(d+4)}} \Big(\frac{2d+4}{d+4}\Big)^{(2d+4)/(d+4)} ,
+$$
+
+independent of the problem: at most about $8\%$ improvement (at $d = 4$), at least $5\%$ for $d \le 15$, and vanishing as $d \to \infty$ — which, as Samworth observes, goes some way toward explaining why the unweighted rule has never been displaced. A different weighted kNN hides inside a familiar ensemble: **bagged** nearest-neighbor classifiers (Hall & Samworth 2005) are exactly weighted kNN — the $i$-th neighbor's vote weight is the probability that it is the nearest neighbor of the query in a random subsample; their implied profile is suboptimal for small $d$ but close to optimal for large $d$.
+
+**The curse of dimensionality, in three faces.** kNN's consistency holds in every dimension — but the price explodes, and it is worth seeing exactly where.
+
+1. *Radius.* The voting ball must shrink to stay unbiased, and $r_k(x) \approx \big(k / (n\, c_d\, p(x))\big)^{1/d}$. At fixed $k$, halving the radius requires $2^d$ times the data: the sample demand is exponential in the dimension. Worse, the constant $c_d$ collapses super-exponentially ($c_d \to 0$), so even the *nearest* neighbor sits progressively farther away as $d$ grows.
+2. *Distance concentration.* For broad data distributions the ratio $\big(d_{\max} - d_{\min}\big) / d_{\min}$ of farthest to nearest neighbor distances converges to $0$ in probability as $d \to \infty$ (Beyer et al. 1999, filed with the foundations' Euclidean-distance node): in high dimension *nothing* is meaningfully nearer than anything else, and "nearest" stops selecting. The effect worsens with the norm's exponent — Aggarwal et al. (2001, filed with the Minkowski-distance node) argue for fractional norms $p < 1$ in very high dimensions — and it is one face of the curse that limits every distance-based method (the foundations' distances branch treats it generally).
+3. *Rates.* The achievable excess-risk exponent $4/(d+4)$ collapses: $n^{-0.8}$ in one dimension, already $n^{-0.29}$ at $d = 10$, hopeless at $d = 100$. In practice kNN therefore lives either in intrinsically low dimension or over *learned representations* — the practical remedy is not more data but a better space: dimensionality reduction (PCA, manifold methods — the classical-models family's sibling branch), feature weighting (Wettschereck, Aha & Mohri), or a metric learned for the task. Discriminant adaptive nearest neighbors (Hastie & Tibshirani 1996) is the classical version of the latter: in each neighborhood, estimate the local within-class spread and the local direction separating the classes, stretch the metric along the discriminant direction and shrink it along noisy directions, and run nearest-neighbor under this locally adapted metric — a precursor of the metric-learning branch's learned Mahalanobis spaces.
+
+**Practice.** Because the metric is the entire hypothesis space, feature scaling is not optional (a coordinate measured in larger units would dominate the vote); the votes $k$ (typically odd, of order $5$–$50$) and any weighting parameters are chosen by cross-validation, kNN being the canonical case where model selection is *all* the fitting there is; and the memory can be pruned without re-training by the family's reduction techniques (Hart's condensed rule, Wilson's editing, the DROP algorithms of Wilson & Martinez — see the parent node), which store a fraction of the examples and often *improve* accuracy by discarding noise. The 1-NN rule also supplies the textbook demonstration of overfitting: its training error is exactly zero by construction, on any data, no matter how mislabeled — while its test error need not be good at all.
+
+## In context
+
+kNN is the statistical core of instance-based learning, and its two design dependencies are structural: the **distance** (what "near" means — hence the edges to the foundations' metric nodes and to metric learning, whose classical era, LMNN, trains its metric explicitly so that kNN's neighborhoods stay pure) and the **search** (how "near" is found at scale — the sibling node on exact and approximate nearest-neighbor search, without which the rule is a brute-force scan). Within the classical families its position is distinctive: compared with linear models it imposes no shape at all; compared with trees and ensembles it pays nothing at fit time and everything at query time; and it shares its nonparametric locality with support vector machines, with an instructive difference — an SVM's optimization *condenses* memory to a support-vector set, where kNN keeps everything and leaves condensation to explicit instance-reduction. Its empirical standing is quietly strong: on tabular problems, nearest-neighbor variants remain among the honest baselines that more complex machinery must beat (the tree-ensembles-vs-deep tabular comparison filed at the family level includes them), and the pattern "1-NN over a learned embedding" reappears throughout the modern literature — few-shot learning's prototypical networks are 1-NN to class centroids, and neighborhood-components analysis trains a representation whose leave-one-out kNN accuracy is the objective. Historically its theory is among the oldest in the field: Fix & Hodges (1951) for the rule, Cover & Hart (1967) for the one-neighbor bound, Stone (1977) for consistency — three results this node develops, which is rare good fortune for so simple an algorithm.
+
+## Further reading
+
+The defining works live in `_literature/`: the founding Fix & Hodges report (with its 1989 reprint), Stone's consistency theorem, Dudani's distance-weighting rule, Hall & Samworth's analysis of bagged nearest neighbors, Samworth's optimal-weight theorem, and Hastie & Tibshirani's discriminant adaptive metric. Cover & Hart's founding analysis and the standard textbook treatment (Hastie, Tibshirani & Friedman) are filed at the classical-models family level; Devroye, Györfi & Lugosi's monograph on the probabilistic theory of pattern recognition, which develops the nearest-neighbor theory in full depth, is filed with learning theory; Beyer et al. (1999) and Aggarwal et al. (2001) on high-dimensional distance behavior are filed with the foundations' distance nodes.

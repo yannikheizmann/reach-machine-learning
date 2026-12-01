@@ -1,0 +1,134 @@
+---
+id: patchtst
+---
+# PatchTST
+
+## What it is
+
+The 2023 transformer that reset the state of the art in long-horizon
+forecasting by importing one trick from vision: cut the lookback
+window into short overlapping **patches** and treat each patch as
+a token, the way vision transformers treat image crops. PatchTST
+also made two quieter choices — process each channel of a
+multivariate series *independently* with the same weights, and
+pretrain by masking patches and reconstructing them — and the
+combination carried transformer forecasting past the
+linear-model embarrassment that had preceded it.
+
+## The idea
+
+By 2022 the transformers-forecast-everything story had a scandal
+at its center: Zeng and colleagues showed that a *single linear
+layer* — the aptly named DLinear — beat a whole zoo of
+attention-based forecasters on the standard long-horizon
+benchmarks. The diagnosis was that pointwise attention tokens
+(one per time step) chop a series into fragments too small to
+carry any temporal shape, forcing the network to learn structure
+from scratch that a linear map already captures.
+
+PatchTST's answer is the patch. Instead of one token per time
+step, the lookback is divided into contiguous runs of 16 steps or
+so, strided a few steps apart — each token now summarizes a short
+*sub-window*, a local shape rather than an instant. The
+consequences cascade: attention operates over a dozen
+meaning-bearing tokens instead of hundreds of near-identical
+ones, memory shrinks quadratically for free, and the encoder sees
+input in units that match the scale of the patterns being
+forecast. On top of this, PatchTST processes each variable of a
+multivariate series with its own univariate pass (weights shared
+across channels), which regularizes hard and proved better than
+letting attention mix channels; and it added masked-patch
+self-supervised pretraining — hide random spans of the lookback,
+reconstruct them — which transfers to forecasting heads the way
+masked pretraining serves language models.
+
+The same entry also carries the two fixed stars of its
+neighborhood: DLinear itself (trend smoothed out by a moving
+average, plus a linear map per component; the baseline that
+forced the field to be honest), and TimesNet (the other
+post-linear response: fold the series into 2D tensors along its
+dominant periods and convolve there).
+
+## Formally
+
+A notation departure, standard in this subfield: the data is an
+ordered series $y_1, \dots, y_T$ rather than the encyclopedia's
+table $D = \{(x_i, y_i)\}_{i=1}^n$, and the forecaster maps a
+lookback window to a horizon directly.
+
+**Patching.** Given a lookback window of length $L$, choose patch
+length $P$ and stride $S \le P$; the window becomes $N = \lfloor
+(L - P)/S \rfloor + 1$ patches
+
+$$
+\{x^{(k)} \in \mathbb{R}^{P}\}_{k=1}^{N},
+\qquad
+x^{(k)}_j = y_{t - L + (k-1)S + j},
+$$
+
+each linearly projected and positionally embedded into tokens
+$e^{(k)} = W_p\, x^{(k)} + p^{(k)} \in \mathbb{R}^{d}$ (reusing the
+encyclopedia's $W$ for weights). Overlapping strides mean the
+patches cover the window with redundancy, like receptive fields.
+
+**Channel independence.** For a multivariate series with $C$
+channels, each channel is patched and encoded *separately*, and
+the same encoder weights are used across channels; only the final
+linear heads see the channels' representations (each channel gets
+its own head). The tokens of all channels never mix inside
+attention.
+
+**Encoder and head.** The tokens pass through a standard
+pre-norm transformer encoder — multi-head self-attention where
+token $k$ attends over all $N$ patches with scores
+$\mathrm{softmax}(QK^\top/\sqrt{d})$ — and the flattened output
+feeds a linear head mapping directly to the $H$ horizon values:
+$\hat{y}^{(c)}_{t+1..t+H} = W_h\, \mathrm{flatten}(\dots)$. This
+is the **direct** multi-horizon strategy: one forward pass
+predicts the entire horizon; nothing is fed back.
+
+**Masked pretraining.** Following the masked-modeling paradigm, a
+random subset of patches is replaced by a mask token and the
+encoder is trained to reconstruct them, minimizing
+$\mathcal{L}(\theta) = \frac{1}{|\mathcal{M}|}\sum_{k \in
+\mathcal{M}} \| x^{(k)} - \hat{x}^{(k)} \|^2$ over the masked set
+$\mathcal{M}$. After pretraining, a linear forecasting head is
+fit on the frozen (or fine-tuned) encoder; the same objective
+works as a self-supervised finetuning step even for pure
+supervised forecasting, where PatchTST reported the strongest
+gains.
+
+**The baseline that made this necessary (DLinear).** Decompose
+$y_t = $ trend + seasonal by a moving-average smoother
+$\tfrac{1}{2q+1}\sum_{j=-q}^{q} y_{t+j}$; the residual is the
+seasonal part; each part is mapped to the horizon by its *own
+single linear layer*,
+$\hat{y} = W_{\mathrm{seas}}\, s + W_{\mathrm{trend}}\, u$,
+with no nonlinearity at all — and for years this beat published
+transformers. **TimesNet**, the third star filed below, instead
+detects dominant periods by FFT, reshapes the 1D series into 2D
+tensors (rows = period repetitions, columns = within-period
+phase), and applies 2D inception convolutions to model
+within-period and cross-period variation jointly — the same
+multi-scale instinct as N-HiTS, expressed in convolution.
+
+## In context
+
+PatchTST is the vision-transformer lineage arriving in
+forecasting — patch tokens, shared-across-channels encoders, and
+masked pretraining are all imports, which the declared edges
+record — and its arrival is what made the foundation-model entry
+in this family possible: every current time-series foundation
+model is, structurally, a patch-token backbone with a generative
+head. Within the branch, its nearest kin are N-HiTS (the other
+multi-resolution answer to the same long-horizon problem) and the
+linear-baseline tradition that keeps the whole field's feet on
+the ground. The pretraining objective ties it to the
+self-supervised family, whose masked-modeling entry carries the
+general theory; the patching idea and the honest-baseline
+discipline it enforced are now standard equipment in every
+long-horizon paper that followed.
+
+## Further reading
+
+The defining works live in `_literature/`.

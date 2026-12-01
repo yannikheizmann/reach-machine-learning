@@ -1,0 +1,105 @@
+---
+id: ctr-and-ranking-models
+---
+# Click-Through Rate Models
+
+## What it is
+
+Click-through rate (CTR) prediction is the supervised-learning
+core of industrial recommendation and online advertising: given
+one specific *impression* — this user, this item (or ad), this
+context, this very moment — output a well-calibrated probability
+that it will be clicked. It is the score that decides which ad
+wins an auction, which product tops the page, and how much the
+advertiser pays. The models are essentially logistic-regression
+family models fed with enormous, mostly categorical feature
+vectors, and the two canonical architectures that industrialized
+them — the factorization-machine lineage and the
+wide-and-deep lineage — are this node's two children.
+
+## The idea
+
+What makes CTR prediction its own discipline rather than a
+chapter of binary classification? Four converging pressures.
+
+**Calibration is the product.** In ad auctions, the predicted
+probability *is the money*: bids are priced by it. A model can
+rank perfectly and still be worthless — or lose millions — if
+its 0.05 really means 0.08. So CTR practice cares about
+probability calibration (the practice family's calibration
+metrics apply directly) in a way ranking-only problems do not.
+
+**Extreme sparsity and cardinality.** The features are almost all
+categorical with astronomical cardinality — user IDs in the
+billions, item IDs, query strings, ad slots, device types,
+hour-of-day. The signal lives overwhelmingly in
+*interactions between features* (this demographic × this
+category × this time), which is why the field's history is a
+search for cheap, scalable interaction modeling.
+
+**Skew and scale.** CTR data is heavily imbalanced (clicks are
+rare — often below 1%), streams at billions of examples per day,
+and every label arrives *after* the impression — so the model
+trains on data that is seconds old or stale, with delayed
+feedback as a recurring nuisance.
+
+**Non-stationarity.** An ad campaign starts, a trend peaks and
+dies in a day, the auction's other bidders change. The model must
+track a moving distribution.
+
+The architectural response evolved in three stages. First,
+*logistic regression with hand-crafted features*: for a decade
+the production answer — Google's FTRL-follow-the-regularized-
+leader logistic regression (McMahan and colleagues, below) and
+Facebook's gradient-boosted-decision-tree-plus-LR pipeline (He and
+colleagues, below), where the trees' leaf indices serve as
+learned cross-feature identities. Second, *explicit interaction
+machines*: factorization machines (Rendle, 2010) replaced
+hand-crafted crosses with learned, factorized pairwise
+interactions — the direct ancestor of the DeepFM child. Third,
+*joint wide-and-deep models*: keep a memorizing linear component
+and add a generalizing deep component sharing the same
+embeddings — the Wide & Deep child, from Google's app-store
+recommender. Both children are, at heart, arguments about the
+cheapest way to make sparse categorical features interact.
+
+What belongs under this node, and the sibling logic of its
+children: both children are *neural-era CTR architectures from
+2016–17*, comparable in epoch and purpose — one grows the
+interaction model out of factorization machines, the other out of
+a linear-plus-MLP split. Later variants (xDeepFM's compressed
+interaction network, Deep & Cross networks) extend both and are
+filed with whichever parent they extend. The click-prediction
+forebears — FTRL, GBDT+LR, and the rare-ads calibration study —
+stay at this level. Two-tower *retrieval* models are
+deliberately not here: they optimize a retrieval objective over
+the whole corpus, and live one node over in the two-stage
+architecture.
+
+## In context
+
+Within the family, CTR models are the *scoring stage* made
+precise: the two-stage architecture's ranker is a CTR model, the
+learning-to-rank node's pointwise losses are exactly the
+logistic-style losses used here, and the sequential node
+supplies the user-history features that feed these models. In
+the wider encyclopedia, the field is applied logistic regression
+and applied gradient boosting — the declared edges — with the
+one genuinely native contribution being the feature-interaction
+machinery its two children carry. Economically it is the largest
+application of supervised learning in the world by revenue: the
+auctions that price search and display advertising settle on
+these predictions trillions of times a day.
+
+## Further reading
+
+The defining works live in `_literature/`: McMahan and
+colleagues' *Ad Click Prediction: A View from the Trenches*
+(mcmahan-2013-adclick), Google's FTRL production system and the
+canonical statement of the setting's scale problems; He and
+colleagues' *Practical Lessons from Predicting Clicks on Ads at
+Facebook* (he-2014-practical), the GBDT+LR pipeline; and
+Richardson, Dominowska and Ragno's *Predicting Clicks*
+(richardson-2007-predictingclicks), the early calibration
+analysis for rare, cold ads. The neural-era architectures are
+under the children.

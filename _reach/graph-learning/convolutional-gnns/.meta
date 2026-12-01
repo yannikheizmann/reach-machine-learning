@@ -1,0 +1,28 @@
+---
+id: convolutional-gnns
+---
+# Convolutional GNNs
+
+## What it is
+
+A convolution is the operation at the heart of computer vision's neural networks: slide a small filter across an image, at every position multiplying the filter with the patch of pixels underneath, and let the network learn what each filter should detect. It works because images are grids — every pixel has a fixed set of neighbors at fixed offsets, so one filter template can be reused at every position. **Convolutional graph neural networks** are the family of models that answers the question: *what does this operation become when the data is not a grid but a graph* — a social network, a molecule, a citation network — where vertices have no fixed ordering, no two neighborhoods look alike, and "sliding a filter" has no literal meaning? The answer turned out to be the single most productive idea in graph learning: aggregate each vertex's neighbors' features, transform the result with learned weights, and repeat. Almost every graph neural network in use today descends from the papers grouped here.
+
+## The idea
+
+The story of this family is a single arc: **the spectral line defined convolution by physics, and the spatial line simplified it into a recipe everyone could use.**
+
+On an image, convolution has two properties that quietly do all the work: the same filter is reused at every position (the network learns *one* edge detector, not one per pixel), and each output looks only at a local neighborhood. The founding papers tried to keep both on graphs. The **spectral route** (Bruna and colleagues, 2014) said: graphs have their own version of the Fourier transform — built from the eigenvectors of the graph Laplacian, treated in depth in the *Spectral Graph Primer* — so define filtering as *multiply the graph's frequency representation by some learned weights, transform back*. This is mathematically the real thing, but it had two fatal costs: computing the eigenvectors is prohibitively expensive for large graphs, and the learned weights were tied to *one specific graph's* frequency basis — transfer the model to a slightly different graph and the basis no longer matches.
+
+The escape was polynomial approximation. ChebNet (Defferrard and colleagues, 2016) showed the spectral filter can be constrained to a polynomial in the Laplacian, which needs no eigendecomposition and automatically stays local — a $K$-th order polynomial reaches exactly $K$ hops. GCN (Kipf and Welling, 2017) then truncated to the first-order case, added a renormalization trick for numerical stability, and obtained something startlingly simple: each layer just averages each vertex's own and its neighbors' features, then applies a learned linear map. At that moment the spectral interpretation became optional — GCN's layer reads as a pure *spatial* operation, gather and combine — and the field changed sides.
+
+The **spatial line** then treated neighborhood aggregation as the definition, not the derivation, and asked one question three ways: *how should a vertex combine its neighbors?* GraphSAGE (Hamilton, Ying and Leskovec, 2017) samples a fixed number of neighbors and concatenates a transformed self-embedding with their aggregate — buying scalability and inductive prediction on unseen vertices. GAT (Veličković and colleagues, 2018) replaces fixed averaging weights with learned attention coefficients, so the model decides per edge how much a neighbor matters. GIN (Xu and colleagues, 2019) proves that a specific choice — sum aggregation followed by a multilayer perceptron — is *exactly* as expressive as the classical Weisfeiler–Leman graph isomorphism test, making it the strongest possible message passer of its class. All three are instances of the message-passing framework, which is why this family and *Message Passing Neural Networks* are so entangled: the convolutional GNNs are the historical source of the models the MPNN framework later unified.
+
+Two supporting nodes complete the family. **GNN Design Dimensions** extracts the design space revealed by these papers — layer type, aggregator, normalization, depth — into an explicit checklist. **Scaling GCN Beyond Full Graphs** handles the awkward discovery that vanilla GCN needs the *entire* graph in memory for every training step, and surveys the sampling and partitioning schemes (Cluster-GCN, GraphSAINT) that fixed it.
+
+## In context
+
+This family sits at the center of the graph-learning branch: it inherits its mathematics from the *Spectral Graph Primer* (the Laplacian and its spectrum), and hands its models to the *Message Passing Neural Networks* framework that describes them all in one vocabulary — the structural edges declare both debts. What it competes with and hands off to: the shallow-embedding era (DeepWalk, node2vec) it displaced for feature-rich graphs; the expressive-power theory (Weisfeiler–Leman limits, reached by GIN) that explains what these models can never distinguish; the pathologies (over-smoothing) that cap their depth; and the graph-transformer line that abandons their locality entirely. Its defining papers — Bruna's spectral networks, Defferrard's ChebNet, Kipf and Welling's GCN, Hamilton's GraphSAGE, Veličković's GAT, Xu's GIN — are all filed in the parent family's `_literature/`, the one library shared by every child here; the children add their own specialized follow-up literature.
+
+## Further reading
+
+The defining works live in the family `_literature/` (one level up); the surveys of Wu and colleagues (2021), Zhou and colleagues (2020), and the geometric-deep-learning synthesis of Bronstein and colleagues (2021) live in this node's `_literature/`.

@@ -1,0 +1,64 @@
+---
+id: kaplan-meier-estimator
+---
+# The Kaplan-Meier Estimator
+
+## What it is
+
+The Kaplan–Meier estimator is the way to draw a survival curve from censored data. Given a sample in which some subjects had their event and others merely vanished from observation still event-free, it produces $\hat S(t)$ — an estimate of the probability of surviving past any time $t$ — without assuming any distribution for the event times. It is the time-to-event analogue of the empirical distribution function: the honest, assumption-free summary of what the data says, which is why the survival curve in the first figure of virtually every clinical paper is a Kaplan–Meier curve. Its companion piece is the **log-rank test**, which decides whether two such curves differ more than chance allows. Together they are the descriptive half of survival analysis: before any model with covariates is fit, these two tools show the data.
+
+## The idea
+
+The estimator's logic is a chain of simple conditional statements. At any moment $t$, some subjects are still under observation — the **risk set**; among them, some have the event exactly at $t$. The natural estimate of the probability of surviving *through* $t$, given survival up to it, is the fraction of the risk set that does not have the event then: $1 - d/n$. To survive a long horizon, you must survive through every intermediate moment, and probabilities of independent-looking "passages" multiply. So the survival curve is a product of survival fractions, one step at each observed event time — hence the name **product-limit estimator**. Censored observations need no special treatment in this picture: a censored subject simply leaves the risk set afterwards, shrinking the denominator $n$ of later steps without ever contributing an event. Their information — "still event-free at the moment of departure" — is thereby used exactly, with nothing guessed.
+
+Kaplan and Meier's 1958 paper derived the estimator as the nonparametric maximum likelihood of the censored-data likelihood and gave the connection to the older actuarial life-table calculations; the field's running joke that it is the most-cited paper in statistics reflects how completely it became the default. Its sibling, the **Nelson–Aalen estimator**, estimates the cumulative hazard directly as a sum of $d/n$ increments and converts to a survival curve by exponentiation — asymptotically the same object, with small differences in how they behave at the tail of heavy censoring.
+
+## Formally
+
+**Setup.** Data as in the censoring node: observed times $\tilde T_1, \dots, \tilde T_n$ with event indicators $\delta_1, \dots, \delta_n$. Let $t_1 < t_2 < \dots < t_m$ be the *distinct observed event times* (censoring times are not in this list). At time $t_j$ define
+
+$$d_j = \#\{i : \tilde T_i = t_j,\; \delta_i = 1\} \qquad \text{(events at } t_j\text{)}, \qquad n_j = \#\{i : \tilde T_i \ge t_j\} \qquad \text{(at risk just before } t_j\text{)}.$$
+
+**The product-limit estimator.**
+
+$$\hat S(t) \;=\; \prod_{j \,:\, t_j \le t} \left(1 - \frac{d_j}{n_j}\right),$$
+
+with the convention $\hat S(t) = 1$ before the first event time. The curve is a step function that drops only at event times; censoring times leave no mark except through smaller later $n_j$. Between the last observed time and the last *event*, the estimator is undefined past the largest observation if the largest observation is censored (commonly plotted only up to that point). The intuition of redistributing a censored subject's remaining probability "to the right" over everyone still at risk is Efron's; it is exactly the self-consistency property of the nonparametric MLE — the estimator agrees with the average of the survival distributions that are consistent with the censored data at the current estimate.
+
+**The Nelson–Aalen estimator and the link.** The cumulative hazard has its own direct estimator,
+
+$$\hat\Lambda(t) \;=\; \sum_{j \,:\, t_j \le t} \frac{d_j}{n_j},$$
+
+proposed by Nelson for engineering hazard plotting and given its rigorous theory by Aalen's counting-process work. The two estimators are tied by the identities of the censoring node:
+
+$$\hat S_{\mathrm{KM}}(t) = \prod_j \Bigl(1 - \tfrac{d_j}{n_j}\Bigr), \qquad \hat S_{\mathrm{NA}}(t) = \exp\bigl(-\hat\Lambda(t)\bigr) = \prod_j \exp\Bigl(-\tfrac{d_j}{n_j}\Bigr),$$
+
+and $\prod(1 - u) \approx e^{-u}$ makes the difference a small-sample matter (they agree asymptotically); Nelson–Aalen is preferred as a *cumulative hazard* estimate, Kaplan–Meier as a *survival* estimate, each being the cleaner plug-in on its own scale.
+
+**Greenwood's variance formula.** Treating each factor's $d_j/n_j$ as a binomial hazard and applying the delta method to $\log \hat S(t) = \sum \log(1 - d_j/n_j)$ gives the classical variance estimate, first derived by Greenwood in 1926 for life tables:
+
+$$\widehat{\mathrm{Var}}\bigl(\hat S(t)\bigr) \;=\; \hat S(t)^2 \sum_{j \,:\, t_j \le t} \frac{d_j}{n_j\,(n_j - d_j)}.$$
+
+Pointwise confidence intervals from $\hat S \pm z\,\sqrt{\widehat{\mathrm{Var}}}$ can leave $[0,1]$ near the tail, so practice transforms first — the log–log (complementary log–log) interval on $\log(-\log \hat S(t))$ is the standard fix, and Aalen's counting-process theory supplies simultaneous bands over a whole interval $[0, \tau]$ rather than one time at a time.
+
+**Quantiles.** The median survival time is the smallest $t$ with $\hat S(t) \le \tfrac12$, read off the curve; its confidence interval comes from inverting the confidence band — the points where the band crosses $0.5$. Medians, not means, are the field's headline summary, because the mean is not even identifiable when the largest observation is censored.
+
+**Comparing groups: the log-rank test.** Two groups, $g \in \{1,2\}$. At each event time $t_j$ let $d_{gj}$ and $n_{gj}$ be group $g$'s events and at-risk counts, with $d_j = d_{1j} + d_{2j}$ and $n_j = n_{1j} + n_{2j}$. Under the null hypothesis of identical survival, the events at $t_j$ are a random $d_j$-subset of the risk set, so group 1's expected event count is hypergeometric:
+
+$$E_{1j} = d_j\,\frac{n_{1j}}{n_j}, \qquad V_j = d_j\,\frac{n_{1j}}{n_j}\Bigl(1 - \frac{n_{1j}}{n_j}\Bigr)\,\frac{n_j - d_j}{n_j - 1}.$$
+
+The **log-rank statistic** accumulates observed-minus-expected events over all times,
+
+$$\chi^2 \;=\; \frac{\bigl(\sum_j (d_{1j} - E_{1j})\bigr)^2}{\sum_j V_j},$$
+
+referred to $\chi^2_1$ (the multi-group version is a vector score statistic with $\sum_j$ inside a quadratic form). The name comes from Mantel's observation that the statistic is a rank test: only the *ordering* of events and censorings matters, not the clock times. The test weights every event time equally, which is what makes it optimal against proportional-hazards-type alternatives (Peto and Peto derived it as the asymptotically efficient rank-invariant test); Gehan's earlier generalized Wilcoxon test and the Peto–Peto variant weight earlier times more heavily (weights proportional to $n_j$ or to $\hat S(t_j)$), and the choice matters exactly when curves cross or the difference concentrates early. The connection forward: the log-rank statistic is the score test of a two-group indicator in the Cox model of the next node — Cox regression is the log-rank test graduated to continuous covariates.
+
+**Assumptions and limits.** The estimator is valid under the censoring node's independence assumptions; its tail is fragile, since after heavy censoring the risk sets $n_j$ are small and each factor is estimated on little data; and it is a *description*, unadjusted for covariates — the adjustment is the job of the regression models that follow.
+
+## In context
+
+This node is the descriptive foundation the rest of the branch builds on and measures itself against. Its estimator is the nonparametric maximum of the censored likelihood of the censoring node — the plug-in counterpart of the empirical distribution function that density estimation generalizes in the complete-data world. Its log-rank test is the special case that the Cox model contains as its score test at $\beta = 0$, and its cumulative-hazard companion is exactly what Cox's Breslow baseline estimator reuses once $\hat\beta$ is fitted. Efron's work on bootstrapping censored data showed the Kaplan–Meier curve is the correct resampling reference — the analogue of the empirical distribution in the bootstrap-resampling machinery of the practice branch. In evaluation, the estimator of the *censoring* distribution $\hat G$ (Kaplan–Meier with events and censorings swapped) becomes the weight system of the inverse-probability-of-censoring metrics in the survival-evaluation node. The declared relations record these ties.
+
+## Further reading
+
+The defining works live in `_literature/`: Kaplan and Meier's 1958 paper (the product-limit estimator and its MLE derivation), Greenwood's 1926 Ministry of Health report (the variance formula, derived for life tables a generation earlier), Nelson's hazard-plotting paper and Aalen's counting-process treatment (the cumulative-hazard sibling), Mantel's 1966 paper (the log-rank statistic), Gehan's generalized Wilcoxon test and Peto and Peto's efficiency analysis of rank-invariant tests (the weighted family the log-rank belongs to), and Efron's censored-data bootstrap (the self-consistency view and the resampling connection).

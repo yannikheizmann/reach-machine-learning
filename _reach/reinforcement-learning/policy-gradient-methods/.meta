@@ -1,0 +1,101 @@
+---
+id: policy-gradient-methods
+---
+# Policy Gradient Methods
+
+## What it is
+
+Policy gradient methods are the branch of reinforcement learning that
+improves behavior the *direct* way. Instead of learning what every
+action is worth and then picking greedily — the value-based route of
+Q-learning and its kin — they parameterize the behavior itself: the
+policy becomes a probability distribution over actions,
+$\pi_\theta(a \mid s)$, whose knobs are ordinary trainable numbers
+$\theta$ (today, the weights of a neural network), and learning means
+adjusting $\theta$ to make the expected return
+$J(\theta) = \mathbb{E}[G_t]$ larger. It is the
+differentiable-programming route through RL: the agent's own decision
+program is differentiable end to end, the objective is an expectation
+over whole episodes, and the algorithm is gradient ascent — with one
+twist that defines the family, namely that the world the program acts
+in is *not* differentiable, and the policy gradient theorem shows that
+this does not matter.
+
+## The idea
+
+The field has two grand strategies for navigating the space of
+policies, and the policies node names them: the indirect route learns
+values and derives behavior from them (act greedily with respect to
+what things are worth); the direct route searches the policy space
+itself. This family is the direct route made computational.
+
+Why go direct? Four reasons carry the family. First, *continuous and
+high-dimensional actions*: a Gaussian policy over joint torques is
+natural where an argmax over a Q-function over torques is not.
+Second, *learned stochasticity*: the policy's own randomness — how
+spread out its action distribution is — is part of what $\theta$
+controls, so exploration becomes a tunable property of the solution
+rather than a bolt-on rule. Third, *the greedy-over-approximate-value
+pathology*: with an imperfect value function, always taking the
+apparently-best action can lock in early mistakes; a soft policy
+parameterization moves more gracefully. Fourth, *smoothness*: searching
+the discrete space of all policies is combinatorial, but searching a
+$\theta$-space of fixed dimension is ordinary optimization — the same
+trick that makes neural networks trainable at all.
+
+How the family is organized is the answer to one estimator problem.
+The policy gradient theorem supplies an exact expression for
+$\nabla_\theta J(\theta)$ that contains a quantity the agent cannot
+compute — the true action value $Q^\pi(s,a)$ of every action it takes.
+Everything in this branch is a choice of what to put in that slot.
+The complete sampled return $G_t$ gives **REINFORCE**, the minimal,
+honest, noisy algorithm. A learned value function — a *critic* —
+gives the **actor-critic methods**, which bootstrap and slash the
+variance. The children of this node are exactly these stages: the
+theorem (the mathematical warrant), REINFORCE (the raw estimator),
+and actor-critic (the value-assisted estimator, which in turn holds
+the family's modern deep-RL algorithms — the synchronous batched A2C,
+the trust-region methods TRPO and PPO that constrain the update, and
+the off-policy variants DDPG, TD3 and Soft Actor-Critic that reuse old
+data).
+
+## In context
+
+This group stands in deliberate contrast to the temporal-difference
+and value-based branches: those methods learn "which action is best"
+implicitly, through a value estimate and an argmax; these methods
+learn the behavior distribution explicitly, through a gradient. The
+division of labor is old — Williams's REINFORCE (1992) established
+that stochastic policies could be improved by following sampled
+gradients of return, and Sutton, McAllester, Singh and Mansour's 1999
+paper (both filed in the branch libraries) gave the result that
+legitimizes the whole enterprise, including with function
+approximation. The modern era belongs almost entirely to this family:
+Mnih and colleagues' asynchronous actor-critic made deep RL work
+without replay buffers, and the trust-region line (TRPO, then PPO)
+became the default optimizer of applied RL — including the
+reinforcement-learning fine-tuning of language models treated in the
+applications branch. The declared edge to the policies node records
+the family's premise: the parameterized policy as the object being
+searched. What the family imports from the rest of the project is the
+ordinary machinery of optimization — these methods *are* stochastic
+gradient ascent, executed on a gradient that itself must be estimated
+from returns, and their estimator theory is shared, name for name
+(REINFORCE, score function, control variate), with the
+variational-inference family in probabilistic ML.
+
+## Further reading
+
+The defining papers are filed across the branch libraries: Williams's
+REINFORCE, the TRPO/PPO/DDPG/SAC line, and Sutton and Barto's
+textbook treatment (Chapter 13) live in the reinforcement-learning
+branch library; the 1999 policy-gradient paper with the policies node;
+Konda and Tsitsiklis's actor-critic paper with the actor-critic child.
+This node's own `_literature/` holds two works that frame the family
+from above: Schulman, Heess, Weber and Abbeel's stochastic
+computation graphs — the formalism in which the whole family becomes
+"backpropagation plus a gradient estimator through random nodes" —
+and Deisenroth, Neumann and Peters's survey of policy search, which
+situates policy gradients within the broader family of direct
+policy-search methods (evolutionary strategies, Bayesian approaches)
+treated in the training-and-optimization family.

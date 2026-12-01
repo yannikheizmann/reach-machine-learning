@@ -1,0 +1,51 @@
+---
+id: feature-scaling
+---
+# Feature Scaling
+
+## What it is
+
+Numeric columns arrive in arbitrary units — years of age, dollars of income, counts of purchases — and those units silently dictate how much attention each column receives. Feature scaling is the set of transformations that strip the units away: standardization, min-max normalization, and robust (interquartile) variants that put every column on a comparable footing before a model ever sees it. For some algorithms it is a convenience; for others it changes what is actually being computed: without scaling, a $k$-nearest-neighbor classifier quietly becomes "rank by whichever column has the biggest numbers," and gradient descent spends its steps zig-zagging through canyons instead of descending. The one non-negotiable rule is that scaling statistics are computed on the training split only — the scaling step is itself a little model, and fitting it on test data is leakage.
+
+## The idea
+
+A feature's variance is an accident of its unit of measurement: the same salaries are 50,000 or 5 in units of ten-thousand dollars. But algorithms treat variance as importance. Distance-based methods add squared differences across columns, so a column with a wide range simply drowns the others — the Euclidean distance between two customers *is* their income difference, with everything else as rounding error. Gradient-based optimizers compound the problem: a single learning rate governs steps in all directions, and if the loss is steep in one feature's direction and flat in another's, every step must compromise, producing slow, oscillating convergence.
+
+The fixes are three small formulas. **Standardization** subtracts the mean and divides by the standard deviation: every column becomes zero-mean, unit-variance, and the algorithm judges columns by their *correlations with the target* rather than by their units. **Min-max** squashes each column linearly into $[0, 1]$, which is what bounded activations and certain algorithms prefer — but the map depends on the two extreme values, so a single outlier stretches everyone else into a sliver of the range. The **robust variant** answers that: center by the *median* and scale by the *interquartile range*, statistics that ignore tails almost entirely — the right choice for skewed data, at the cost of not producing a unit-variance column.
+
+Two boundaries complete the picture. Trees rank rather than measure, so they are scale-invariant and need none of this. And deep networks partially normalize themselves: batch and layer normalization restandardize activations *inside* the network, absorbing much of the burden — but not all of it, since a wildly scaled first layer still starts optimization from a bad conditioning, and losses on unscaled regression *targets* are never fixed by the network.
+
+## Formally
+
+For column $j$ write $\mu_j$, $\sigma_j$ for its mean and standard deviation, $\min_j$, $\max_j$ for its extremes, $\mathrm{med}_j$ for its median, and $Q_{1,j}, Q_{3,j}$ for its 25% and 75% quantiles, with $\mathrm{IQR}_j = Q_{3,j} - Q_{1,j}$. Each transform maps a raw value $x_{ij}$ to a rescaled $x'_{ij}$.
+
+**Standardization** ($z$-scoring):
+$$x'_{ij} = \frac{x_{ij} - \mu_j}{\sigma_j}, \qquad \mu_j = \tfrac{1}{n}\textstyle\sum_i x_{ij}, \quad \sigma_j^2 = \tfrac{1}{n}\textstyle\sum_i (x_{ij} - \mu_j)^2 .$$
+
+**Min-max normalization** to $[0,1]$:
+$$x'_{ij} = \frac{x_{ij} - \min_j}{\max_j - \min_j},$$
+with the affine extension to any target range $[a, b]$. One outlier inflates $\max_j - \min_j$ and crushes all other values toward $a$ — the map has a 0% breakdown point.
+
+**Robust scaling** — the IQR variant for skewed data:
+$$x'_{ij} = \frac{x_{ij} - \mathrm{med}_j}{\mathrm{IQR}_j} .$$
+The median and IQR tolerate up to 50% and 25% contamination respectively, so heavy tails no longer warp the transform; on symmetric data the result is standardization up to the constant $1.349\sigma \approx \mathrm{IQR}$.
+
+**Why scale matters for distance-based methods.** In $k$-NN, the governing object is the Euclidean distance $d(x_a, x_b) = \big(\sum_j (x_{aj} - x_{bj})^2\big)^{1/2}$. For two independent rows drawn from the data distribution with column variances $\sigma_j^2$ (after centering),
+$$\mathbb{E}\big[(x_{aj} - x_{bj})^2\big] = \operatorname{Var}(x_{aj}) + \operatorname{Var}(x_{bj}) = 2\sigma_j^2,$$
+so the expected squared distance decomposes as $\mathbb{E}[d^2] = 2\sum_j \sigma_j^2$: each column contributes *in proportion to its variance*. An unscaled income column with $\sigma = 50{,}000$ contributes ten orders of magnitude more than an unscaled age column with $\sigma = 15$ — the neighbor set is, with near-certainty, the rows with the closest incomes, and the other columns are decoration. Only after standardization does the metric weigh columns equally and let the labels decide which differences matter. (The declared edge to *k-Nearest Neighbors* records this: the node borrows that model as the canonical demonstration.)
+
+**Gradient-descent consequences.** Near an optimum, a quadratic model of the loss $\mathcal{L}(\theta)$ has curvature matrix $A$ with condition number $\kappa(A) = \lambda_{\max}/\lambda_{\min}$. For a linear model on unscaled features, the curvature in direction $e_j$ scales as $\sigma_j^2$ (the Hessian entry $A_{jj} = n\sigma_j^2$ for squared loss), so poorly scaled inputs produce $\kappa \approx (\sigma_{\max}/\sigma_{\min})^2$. Gradient descent's convergence rate degrades linearly with $\kappa$: a single step size cannot be simultaneously safe along the steep (high-$\sigma$) direction and productive along the flat (low-$\sigma$) one, so the iterates zig-zag — the elongated level sets are literally the unscaled columns' fault, and standardization equalizes the eigenvalues, restoring $\kappa \approx 1$ up to correlation effects. In neural networks the same arithmetic enters through the first layer's pre-activations $z = Wx + b$: the variance of $z$ scales with the input variances, so standardization keeps the initialization-time assumptions (roughly unit-scale inputs) valid and avoids saturating sigmoid or tanh activation regions from the first step (LeCun, Bottou, Orr & Müller, 1998).
+
+**The fit-on-train-only discipline.** The statistics $\mu_j, \sigma_j, \min_j, \max_j$ are *estimated from data* — which data is therefore a modeling decision with leakage consequences. If they are computed over the full dataset, the test rows have influenced the training features: the leak is small in magnitude but real, and in competitions it is a classic disqualifier; more insidiously, min/max statistics can let a single extreme test value disclose its own presence in every transformed row. The rule: estimate all scaling statistics on the *training split*, apply the frozen transform to validation and test data — the same fit/predict contract any model obeys, enforced mechanically by pipeline objects (scikit-learn's `Pipeline`, Pedregosa et al., 2011). The declared edge to *Data Leakage* records the borrowing of that discipline.
+
+**Sparse-data caution.** Standardization subtracts a mean from every entry and destroys sparsity (a zero entry becomes $-\mu_j/\sigma_j$); for sparse matrices, either scale by max-abs (which maps explicit zeros to zero) or leave the column alone.
+
+**The deep-learning note.** Batch normalization — standardize each activation vector over the minibatch, then rescale by learned parameters — and its layer-wise relatives re-perform this entire node *inside* the network at every layer, which is why modern deep pipelines are far more forgiving of imperfect input scaling than their classical counterparts (the declared edge to *Batch Normalization*; Ioffe & Szegedy's original paper is filed at the training-and-optimization family). The absorption is partial: batch norm acts on *activations*, not on the input layer's conditioning before the first update or on the regression target's scale in the loss, so input standardization remains cheap insurance.
+
+## In context
+
+This node is the numeric twin of *Categorical Encoding* within *Preprocessing*: encoding makes columns numeric, scaling makes numeric columns comparable. Its consumers are precisely the model families that measure rather than rank: distance-based models (the *k-Nearest Neighbors* node, whose metric it repairs), kernel methods and SVMs, regularized linear models whose penalty treats all coefficients symmetrically (a ridge penalty on an unscaled income coefficient is effectively no penalty at all), and neural networks (via optimization conditioning). The declared edges record these dependencies, together with the leakage discipline. Tree ensembles — the other pillar of classical practice — need none of it, which is why "did you scale?" is the first diagnostic question separating a random-forest pipeline from a linear one.
+
+## Further reading
+
+The canon of this topic is textbook-level: the scaling chapter of Hastie, Tibshirani and Friedman's *Elements of Statistical Learning* (hastie-2009-elements, filed at the classical-models family) and the practical preprocessing chapters of the scikit-learn literature (pedregosa-2011-scikit, filed at this family's parent). The two works filed in `_literature/` here carry the two mathematical halves of the "why": Sola and Sevilla (sola-1997-importance) on what unscaled inputs do to industrial neural-network training, and LeCun, Bottou, Orr and Müller's *Efficient BackProp* (lecun-1998-backprop), whose standardization-and-conditioning analysis remains the deepest short treatment of input scaling for gradient methods.

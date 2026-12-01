@@ -1,0 +1,128 @@
+---
+id: deepwalk
+---
+# DeepWalk
+
+## What it is
+
+The 2014 method that imported word2vec into graph learning. DeepWalk samples
+many short random walks on a graph, treats each walk as a sentence in which
+nodes are words, and trains the skip-gram model on the resulting corpus.
+Out comes one learned vector per node — the shallow embedding that made
+"just run word2vec on the graph" a decade-long standard technique.
+
+## The idea
+
+Word2vec learns word vectors from sentences because sentences define
+co-occurrence: words that appear in the same sliding window tend to be
+related, and skip-gram turns that into geometry. A graph has no sentences —
+but it can *manufacture* them. A truncated random walk $u_0, u_1, \ldots,
+u_\ell$ visits a locally coherent sequence of nodes, exactly like a sentence
+visits a locally coherent sequence of words. Nodes that co-occur in these
+windows are close in the graph, so their vectors are pulled together —
+after enough walks, community structure and multi-hop neighborhoods are
+baked into the embedding table.
+
+The pipeline is deliberately boring: (1) for every node, start $s$ random
+walks of length $\ell$ (typical settings: $\ell \in [40, 80]$, $s \in
+[10, 80]$, window $T = 10$, dimension $d = 128$); (2) feed all walks to
+skip-gram with a context window of $T$; (3) read off the embedding matrix
+$Z$. Sampling is embarrassingly parallel and streaming — new walks can be
+generated as the optimizer needs them, without ever materializing a
+$|v| \times |v|$ matrix. That last point mattered enormously for scale, and
+it is also what hid the true nature of the method for four years.
+
+## Formally
+
+Let $g = (v, e)$ be a graph with adjacency matrix $A \in
+\{0,1\}^{|v| \times |v|}$, degree matrix $D = \operatorname{diag}(\deg(u_1),
+\ldots)$ where $\deg(u) = \sum_x A_{ux}$, and volume $\operatorname{vol}(g)
+= \sum_{u} \deg(u)$. A random walk is the Markov chain with transition
+matrix $P = D^{-1} A$: from node $u$, the next node is a uniform neighbor.
+
+**The skip-gram objective.** DeepWalk maintains two vector tables: the node
+embeddings $z_u \in \mathbb{R}^d$ (what the walk's center node contributes)
+and context vectors $c_x \in \mathbb{R}^d$. The original paper used
+hierarchical softmax to normalize $\Pr(x \mid u)$ over all nodes; the
+negative-sampling variant, which admits the clean theory below, trains on
+each center–context pair $(u, x)$ drawn from the window:
+
+$$
+\mathcal{L}(Z, C) \;=\; -\sum_{\text{walks}} \sum_{i=1}^{\ell}
+\sum_{\substack{-T \le j \le T \\ j \neq 0}} \Big[
+\log \sigma\!\big(c_{u_{i+j}}^{\top} z_{u_i}\big)
+\;+\; \sum_{n=1}^{b} \operatorname*{\mathbb{E}}_{\tilde{x} \sim P_n}
+\log \sigma\!\big({-c_{\tilde{x}}^{\top} z_{u_i}}\big)
+\Big],
+$$
+
+where $\sigma(t) = 1/(1 + e^{-t})$ is the logistic function, $b$ is the
+number of negative samples, and the noise distribution is
+$P_n(x) \propto \deg(x)^{3/4}$ — node degree plays exactly the role word
+frequency plays in word2vec.
+
+**DeepWalk is implicit matrix factorization.** Levy and Goldberg (2014)
+showed that skip-gram with negative sampling on any corpus factorizes the
+shifted pointwise mutual information (PMI) matrix: for each pair $(u, x)$,
+the optimal embedding satisfies an inner product matched to
+$\operatorname{PMI}(u, x) - \log b$, where PMI compares the pair's
+co-occurrence probability against independence. Qiu, Dong, Ma, Li, Wang and
+Tang (2018) — the NetMF paper — computed what that matrix *is* for DeepWalk:
+in expectation over infinitely long walks, the co-occurrence statistics of
+DeepWalk are those of a window-averaged sum of transition-matrix powers, and
+DeepWalk converges to factorizing
+
+$$
+M^{\mathrm{DW}} \;=\; \log\!\Big( \operatorname{vol}(g)
+\Big( \tfrac{1}{T} \sum_{r=1}^{T} P^{r} \Big) D^{-1} \Big) \;-\; \log b .
+$$
+
+Entry $(u, x)$ reads as: the log of (volume-scaled) probability that a
+walker from $u$ sits at $x$ after $r$ steps, averaged over $r = 1, \ldots,
+T$ — multi-hop proximity — minus the negative-sampling shift $\log b$; $Z
+C^{\top} \approx M^{\mathrm{DW}}$ is the rank-$d$ factorization being
+learned. Two consequences:
+
+- **LINE is DeepWalk at $T = 1$:** $M^{\mathrm{LINE}} = \log(\operatorname{vol}(g)\,
+  D^{-1} A D^{-1}) - \log b$. GraRep corresponds to factorizing each
+  $\log(P^{r} D^{-1})$ separately and concatenating the factors.
+- **The spectral connection:** since $P$ is related to the normalized
+  adjacency $D^{-1/2} A D^{-1/2}$, the polynomial
+  $\tfrac{1}{T}\sum_{r=1}^{T} P^{r}$ acts as a spectral filter that damps
+  high frequencies; NetMF shows DeepWalk's implicit matrix is a low-rank
+  transformation of the graph's normalized Laplacian, connecting walk-based
+  embeddings to spectral methods. Practically, one can skip sampling
+  entirely: compute $M$ (clipping entries at $\max(\cdot, 1)$ before the
+  logarithm, since $\log 0$ is undefined and the clip is exactly shifted
+  PPMI), and take a rank-$d$ SVD. This is the NetMF algorithm, and it
+  outperforms the sampled original.
+
+**Algorithm summary.** Inputs: $g$; window $T$, walk length $\ell$, walks
+per node $s$, negatives $b$, dimension $d$. Cost: $O(s \, |v| \, \ell)$
+sampling plus SGD over $O(s |v| \ell T)$ pairs — linear in graph size, fully
+parallel, no $|v| \times |v|$ matrix ever formed.
+
+## In context
+
+DeepWalk reuses word2vec directly — walks as sentences is the entire idea —
+and sits in the same family as Laplacian eigenmaps: both embed nodes by
+(smoothly, implicitly) factorizing a graph-affinity matrix, one
+stochastically, one by eigendecomposition. Its declared relations say
+exactly this. Downstream, the vectors were first used for multi-label node
+classification (BlogCatalog, Flickr, YouTube in the original paper), and
+the semi-supervised Planetoid line (Yang, Cohen and Salakhutdinov, 2016)
+showed how to couple them with labels. node2vec follows as the biased-walk
+refinement; HARP and WalkLets refine sampling and scale. For inductive
+tasks on feature-rich graphs it was superseded by message-passing networks,
+but as a transductive baseline on structure-only graphs it remained
+competitive long after.
+
+## Further reading
+
+The defining paper is Perozzi, Al-Rfou and Skiena's *DeepWalk: Online
+Learning of Social Representations* (KDD 2014), filed in the graph-learning
+family library. The NetMF paper (Qiu et al., WSDM 2018), Levy and
+Goldberg's implicit-matrix-factorization analysis (NeurIPS 2014), LINE
+(Tang et al., WWW 2015) and GraRep (Cao et al., CIKM 2015) live in
+`_literature/`; Planetoid (Yang, Cohen and Salakhutdinov, ICML 2016) is
+filed under Node Classification.

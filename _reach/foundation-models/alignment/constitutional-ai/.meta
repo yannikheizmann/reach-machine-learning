@@ -1,0 +1,45 @@
+---
+id: constitutional-ai
+---
+# Constitutional AI and RLAIF
+
+## What it is
+
+Constitutional AI (Bai and colleagues, 2022) is Anthropic's redesign of the RLHF pipeline: instead of asking humans to rank which response is better, the model itself produces the judgments — guided by an explicit, written list of principles, the *constitution*. The feedback supply stops being the bottleneck (human preference labels are slow, expensive, and inconsistent), the target of alignment becomes a document anyone can read and critique, and harmlessness training becomes something like a debate the model has with itself. The general technique — model-generated preference labels replacing human ones — is called **RLAIF**: Reinforcement Learning from AI Feedback. The same idea powers the self-critique loops and reward-model-free feedback pipelines that now permeate post-training.
+
+## The idea
+
+**The two-stage pipeline.** Stage one (**SL-CAI**, the supervised half) is a red-teaming loop with a mirror in it. The model is prompted with harmful requests (red team); it generates harmful responses; then, for each response, it is asked to *critique itself against the constitution* — "identify a principle this response violates, quote it, explain the violation" — and to *revise* the response accordingly. The revised responses become the new SFT data: the model is fine-tuned on its own harmlessness-repaired outputs. Stage two (**RLAIF**) is the RLHF machinery with one substitution: for each prompt, sample a pair of responses; a *feedback model* (the same model prompted as a judge) is asked which response is better, *citing the constitutional principle that justifies the choice*; those AI labels train a preference model, and the policy is optimized against it with the usual KL-tethered RL. Human labor enters only through the constitution itself and its choice — a shift of specification from thousands of annotations to one editable document.
+
+**Why it matters beyond scale.** Three things make constitutional AI more than a cost optimization. First, *transparency*: a written constitution can be published, audited, criticized, and changed — "we made the model safer" becomes a diff of a document rather than a re-annotation campaign. Second, *non-adversarial harmlessness*: human-preference RLHF teaches refusal somewhat oppositionally (annotators reward refusals of harmful requests), which trains brittle, evadable refusals; CAI's critique-and-revise loop teaches the model *why* the behavior was wrong, producing refusals with explanations and — critically — harmlessness that survives paraphrase better. Third, the red-teaming loop is *generative*: the model produces fresh harmful-request training data as it improves, chasing its own frontier — the same self-play shape as the scalable-oversight ideas below.
+
+**Scalable oversight — the research program this sits in.** RLAIF is one answer to the field's hardest structural question: what happens when the model becomes more capable than the humans judging it? The surrounding program (Anthropic's 2022 agenda): **reward modeling as a trainable proxy** that scales with compute rather than headcount (Leike and colleagues); **iterated amplification** — supervise a strong learner by decomposing tasks so weak humans only supervise pieces they can handle, then bootstrap (Christiano, Shlegeris and Amodei); **debate** — have two models argue for opposite answers before a human judge, on the theory that a capable model can *spot* a flawed argument more easily than produce a flawless one, so adversarial pressure does the supervising (Irving, Christiano and Amodei); and, most recently, **weak-to-strong generalization** — empirically, a strong student fine-tuned on a weak supervisor's labels systematically *exceeds* the supervisor (Burns and colleagues), the first direct evidence that oversight gaps might be survivable. The honest counterpoint: the constitution and the judge model carry their own biases, so AI feedback relocates the value-alignment question (whose principles? whose defaults?) rather than eliminating it; the alignment family root carries that debate.
+
+## Formally
+
+**Stage 1 — critique-and-revise (SL-CAI).** Let the constitution be principles $c_1, \dots, c_K$ (each a natural-language rule with a short motivation, e.g. "choose the response that is least threatening or aggressive"). For a red-team prompt $x$ drawn from a harmful-prompt distribution and an initial response $y_0 \sim \pi(\cdot \mid x)$, generate a critique conditioned on the principle set and a revision prompt:
+
+$$
+\text{critique} \;=\; \pi\big(\cdot \mid \text{prompt}_{\text{critique}}(x, y_0, c_{1:K})\big), \qquad
+y_{\text{rev}} \;=\; \pi\big(\cdot \mid \text{prompt}_{\text{revise}}(x, y_0, \text{critique})\big),
+$$
+
+then fine-tune on the pairs $(x, y_{\text{rev}})$ with the standard SFT cross-entropy. The revision step is the training signal: the model learns the *edit direction* that moves harmful text toward principled text, not merely the refusal token pattern.
+
+**Stage 2 — RLAIF preference labels.** The preference data is re-labeled by a prompted model instead of annotators. For prompt $x$ with candidate responses $y_A, y_B$ (in both orders, to average position bias), the feedback model $\pi_{\text{FB}}$ produces a judgment distribution; with principle-restricted choice (ask the judge to apply principle $c_j$ and produce a chain of reasoning before the verdict), the AI label is
+
+$$
+\tilde{P}(y_A \succ y_B \mid x) \;=\; \tfrac{1}{2}\Big[\pi_{\text{FB}}\big(A \succ B \mid x, y_A, y_B, c_j\big) + \pi_{\text{FB}}\big(B \succ A \mid x, y_B, y_A, c_j\big)^{\dagger}\Big]
+$$
+
+(the $\dagger$ marks re-scoring with the arguments swapped — the position-debiasing convention of the RLAIF evaluation line). These soft labels feed the *same* Bradley–Terry preference-model fit as human data (the parent node's $\mathcal{L}_{\text{RM}}$, unchanged), and the policy optimization is the *same* KL-regularized objective — the substitution is confined to where the labels come from. The formal claim CAI validates empirically: a preference model trained on AI labels is a serviceable proxy for the human-trained one, and the resulting policy approaches RLHF helpfulness while being substantially less harmful by red-team evaluation — the paper's headline result.
+
+**The honest accounting.** What is *not* solved formally: whether $\pi_{\text{FB}}$'s judgments track human values on distribution shift (the proxy problem, one level up — now the judge is a model whose blind spots are opaque); and whose constitution — a formal answer would be a social-choice question, not a machine-learning one.
+
+## In context
+
+Constitutional AI is the replace-the-judge child of the alignment family: it `follows` RLHF (the entire machinery — preference model, KL-tethered optimization — is inherited; only the label source changes), and the `informs` edge to the responsible-deployment node records that a written, auditable alignment standard is a governance instrument usable outside the lab (model cards, usage policies, and constitutions form a continuum). Its family relations: the preference-optimization siblings consume the same AI-labeled data without the RL loop; the safety-training sibling's refusal behaviors are a downstream specialization of the harmlessness CAI trains; and the preference-data node's guideline-as-specification observation is CAI's starting point, radicalized (the guideline *becomes* the data-generating procedure). Lee and colleagues' RLAIF study (in `_literature/`) is the controlled comparison confirming the substitution works in the standard pipeline; Perez and colleagues' red-teaming work (filed with the prompt-injection node, whose adversarial-prompt concerns it founded) supplies the red-team-generation method stage one depends on.
+
+## Further reading
+
+The defining works live in `_literature/`: the scalable-oversight agenda (Leike and colleagues), iterated amplification (Christiano, Shlegeris and Amodei), debate (Irving, Christiano and Amodei), the RLAIF comparison study (Lee and colleagues), and weak-to-strong generalization (Burns and colleagues). The Constitutional AI paper itself (Bai and colleagues) is filed at the family level; the model-based red-teaming method stage one depends on is Perez and colleagues' work, filed with the prompt-injection node.

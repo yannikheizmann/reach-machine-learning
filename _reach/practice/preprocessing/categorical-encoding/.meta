@@ -1,0 +1,47 @@
+---
+id: categorical-encoding
+---
+# Categorical Encoding
+
+## What it is
+
+Most raw data is not numeric. A customer's city, a product's brand, a blood type, a user ID — these are *categorical* values: symbols from a finite set with no meaningful arithmetic between them. Every learning algorithm, however, consumes numbers. Categorical encoding is the family of techniques that bridges the gap: it replaces each symbolic value with numbers chosen so that the model can exploit the information the value carries. The right choice is governed by one central quantity — the *cardinality* $K$, the number of distinct values a column can take — and by one central danger: the most powerful encodings derive those numbers from the labels $y_i$ themselves, which is exactly where information leaks.
+
+## The idea
+
+The naive answer — number the values $1, 2, 3, \dots$ — silently tells the model that `Berlin` is "between" `Amsterdam` and `Cairo`, and that three cities are "bigger" than two. For a linear model this invents an order that does not exist and must be unlearned; a tree, which only ever asks "is the value above or below a threshold?", can cope but is still forced to split the invented ordering rather than group values directly.
+
+So the real menu has four strategies, and each makes a different bet:
+
+- **One-hot encoding** refuses to invent any order: each value becomes its own coordinate, a $K$-dimensional binary vector. Honest, but the column's width explodes — the *dimensionality problem*.
+- **Target (mean) encoding** compresses each value to a single number computed from the labels: "how much do rows with this value look like positives?" Extremely informative at high cardinality — and the classic leakage trap, because the number is a summary of the very labels the model will be evaluated on.
+- **The hashing trick** gives up on mapping values back: hash them into a fixed-width vector, accepting collisions in exchange for constant memory and no vocabulary to maintain.
+- **Embedding layers** make the encoding *learnable*: a small dense vector per value, trained end-to-end with the network. This is the deep-learning contrast — the codebook stops being preprocessing and becomes part of the model.
+
+The cardinality spectrum organizes the choice. Blood type ($K = 8$): one-hot, no question. Day of week ($K = 7$): one-hot. Country ($K \approx 200$): one-hot plus regularization, or target encoding for tree models. City, user ID, product SKU ($K$ in the tens of thousands and beyond): one-hot is hopeless; target encoding, hashing, or embeddings take over.
+
+## Formally
+
+Let a categorical column take values in a set of $K$ levels $\{\ell_1, \dots, \ell_K\}$, and let $\sigma(v)$ denote the index of level $v$.
+
+**Label / ordinal encoding.** Replace $v$ by $\sigma(v) \in \{1, \dots, K\}$. If the levels genuinely have an order (sizes: S < M < L), this is correct and free. If not, a linear model $f_\theta(x) = w\,\sigma(v) + b$ is forced to give level $\ell_2$ an effect exactly halfway between $\ell_1$ and $\ell_3$ — a false linear constraint. Trees are indifferent to monotone renumbering but must emulate value groupings through multiple threshold splits.
+
+**One-hot encoding.** Map $v$ to the indicator vector $e_{\sigma(v)} \in \{0,1\}^K$ (a single 1 at the value's position). In a linear model each level receives its own coefficient: $f_\theta(x) = b + \sum_{k=1}^{K} w_k\, [x = \ell_k]$, so the encoding imposes *no* structure between levels — the one-hot columns act as $K$ free intercept shifts. The **dimensionality problem**: the design matrix grows by $K$ columns per categorical feature. A column with $K = 50{,}000$ user IDs makes even storing the matrix painful ($nK$ nonzeros), makes a neural network's first layer a wasteful dense $W \in \mathbb{R}^{K \times h}$ whose rows for rare levels barely train, and for linear models creates near-collinearity (the dummy-variable trap: the $K$ indicators sum to the constant column, so $W$ is rank-deficient — fixed by dropping one level or, equivalently, by weight decay). One-hot is the right tool only while $K$ stays small.
+
+**Target / mean encoding.** Replace level $k$ by the mean label among its rows, $\bar{x}_k = \frac{1}{n_k}\sum_{i:\, c_i = \ell_k} y_i$, where $c_i$ is the row's category and $n_k$ the count of rows at level $k$. **The leakage mechanics:** if $\bar{x}_k$ is computed over all rows, then row $i$'s own label $y_i$ appears inside its own feature value. For a level with $n_k = 1$, the feature *is* the label — the model can appear to predict perfectly by memorizing. The trap deepens with cross-validation: encoding before the split lets every fold's validation labels flow into the training features, so validation scores report leakage, not generalization. Two disciplines fix it. First, **out-of-fold encoding**: compute each row's target statistic only from the *other* folds. Second, **smoothing with shrinkage** — replace the raw level mean by a convex blend with a prior:
+
+$$\hat{\mu}_k \;=\; \frac{n_k\, \bar{x}_k + m\, \mu_{\text{prior}}}{n_k + m} \;=\; \lambda\, \bar{x}_k + (1 - \lambda)\,\mu_{\text{prior}}, \qquad \lambda = \frac{n_k}{n_k + m},$$
+
+where $\mu_{\text{prior}}$ is the global mean of $y$ and $m$ is the smoothing strength — the number of pseudo-observations lent to each level by the prior. This is a Bayesian posterior mean (for binary $y$, the Beta–Binomial conjugate update with $m$ = prior sample size): frequent levels ($n_k \gg m$) keep their empirical means, rare levels ($n_k \ll m$) shrink almost to the global mean, and no level can broadcast its handful of labels as a confident signal (Micci-Barreca, 2001).
+
+**The hashing trick.** Fix a hash function $h: \{\text{levels}\} \to \{1, \dots, 2^b\}$ and a sign function $\xi: \{\text{levels}\} \to \{-1, +1\}$. Map $v$ to a $2^b$-dimensional vector with $\xi(v)$ at position $h(v)$, and add the contributions of all columns into one shared hashed space (Weinberger et al., 2009). The signed construction preserves inner products in expectation: $\mathbb{E}\big[\langle \phi(v), \phi(v') \rangle\big] = [v = v']$, with collisions merely adding noise whose expected squared magnitude is $O(1/2^b)$ per pair of distinct levels. Memory is *fixed* at $2^b$ regardless of cardinality, no vocabulary needs to be collected in advance — levels unseen at training time hash as smoothly as seen ones — and the scheme is a natural fit for online learning. The price: the map is not invertible, so a model's coefficients cannot be traced back to interpretable levels, and some distinct values collide into shared coordinates.
+
+**Embedding layers — encoding as a learned parameter.** Give the model a matrix $E \in \mathbb{R}^{K \times d}$ (embedding dimension $d \ll K$) and replace $v$ by the row $E_{\sigma(v),\,:} \in \mathbb{R}^d$; during training, $E$ is updated by backpropagation together with all other weights $W, b$. Algebraically this is one-hot followed by a learned linear projection ($e_k^\top E$), but implemented as a table lookup it costs $O(d)$ per row instead of a $K$-wide sparse multiply. The bet: if some levels behave similarly, gradient descent will place their vectors close together, recovering a *similarity structure that one-hot cannot express* and that target encoding only expresses through label means. Entity embeddings trained on tabular data transfer to other models: the learned vectors used as features boost even classical regressors (Guo & Berkhahn, 2016). The catch: rare levels get poorly trained vectors, and $K \times d$ parameters must be regularized by data volume — the same trade the cardinality spectrum describes, now expressed as sample size per level.
+
+## In context
+
+This node is the categorical half of *Preprocessing*; the other children assume numeric columns, and this one manufactures them. The strategies interact with model families asymmetrically: gradient-boosted trees split label-encoded values natively and have their own anti-leakage solutions (CatBoost's ordered target encoding is exactly the out-of-fold smoothing discipline above), while linear and neural models need explicit vectors. The declared edge to *Logistic Regression* (`reuses`) records the canonical caution: target-encoded columns fed to a regularized linear model are the textbook leakage scenario — the encoding looks like a beautifully predictive feature and is, in truth, the label wearing a disguise (Hancock & Khoshgoftaar's 2020 survey catalogs the encoding menu for neural networks; Weinberger et al. and Guo & Berkhahn define the hashing and embedding endpoints). The general leakage discipline belongs to the *Data Splitting and Resampling* family's Data Leakage node.
+
+## Further reading
+
+The defining works live in `_literature/`: Micci-Barreca's SIGKDD Explorations paper (micci-barreca-2001-preprocessing), which introduced smoothed target encoding for high-cardinality attributes; the feature-hashing paper of Weinberger, Dasgupta, Langford, Smola and Attenberg (weinberger-2009-hashing); Guo and Berkhahn's entity-embedding paper (guo-berkhahn-2016-embeddings); and Hancock and Khoshgoftaar's survey of categorical data handling for neural networks (hancock-2020-survey).

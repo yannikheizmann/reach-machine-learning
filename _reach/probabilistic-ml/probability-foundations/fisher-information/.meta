@@ -1,0 +1,200 @@
+---
+id: fisher-information
+---
+# Fisher Information
+
+## What it is
+
+The Fisher information is the single number (or, for a model with several
+parameters, matrix) that measures **how much a dataset tells you about a
+parameter** — how sharply the evidence points. A model is a family of
+distributions $\{p(x \mid \theta)\}$; pick a parameter value $\theta$ and
+the data it generates is typically more probable under $\theta$ than under
+noticeably different values. Fisher's quantity, written $I(\theta)$,
+measures the *sharpness* of that discrimination: how fast the
+log-likelihood falls away from its peak as $\theta$ moves. A flat
+likelihood means the data hardly constrains the parameter (small
+information); a needle-like one means the data pins it down (large
+information). Almost every fundamental theorem about estimation runs
+through it: it bounds the accuracy of *every possible* estimator (the
+Cramér–Rao bound), it sets the error bars of maximum likelihood, and —
+outside statistics — it supplies the geometry under which natural
+gradient descent measures its steps.
+
+## The idea
+
+Suppose the true parameter is $\theta^\ast$ and you get one observation
+$x$. Which observed values discriminate well? The ones whose probability
+*changes fast* as $\theta$ moves near $\theta^\ast$: a data point whose
+likelihood is highly sensitive to $\theta$ is informative, exactly the
+way a scale with a stiff spring reveals small weight differences. The
+score, $s(\theta) = \nabla_\theta \log p(x \mid \theta)$, is that
+sensitivity. Two of its averages at the true parameter are fixed: the
+mean is always zero (a fundamental identity from differentiating
+$\int p\, dx = 1$) — the score points in no direction on average — so
+the only thing left to measure is its *spread*. The Fisher information
+is the score's variance:
+
+$$
+I(\theta) \;=\; \mathbb{E}_\theta\big[\nabla_\theta \log p(x \mid \theta)\,
+\nabla_\theta \log p(x \mid \theta)^\top\big].
+$$
+
+A model whose score whips around wildly carries a lot of information per
+observation; a model whose score barely twitches carries little.
+
+A second, equivalent reading is curvature. The observed
+log-likelihood's second derivative, $\nabla^2_\theta \log p(x \mid
+\theta)$, measures how fast the *sensitivity itself* changes — and its
+expectation equals $-I(\theta)$ exactly (same fundamental identity,
+differentiated twice). So information is also *minus the expected
+curvature of the log-likelihood*: sharp peaks, big information. This
+double identity — spread of slopes, depth of curvature — is why the
+same matrix does double duty across statistics and optimization.
+
+Why "information"? Because it adds up like one: for $n$ independent
+observations the total information is $n$ times the single-observation
+information, and — the Cramér–Rao theorem below — no unbiased estimator
+of $\theta$ from those $n$ observations can have variance below
+$1/(n I)$. Information has a conversion rate into accuracy: accuracy
+can never exceed the information budget. Doubling the data halves the
+best achievable error, and the constant of the exchange is exactly
+Fisher's matrix.
+
+## Formally
+
+**Definition and equivalence.** For a family $\{p(\cdot \mid \theta) :
+\theta \in \Theta \subseteq \mathbb{R}^d\}$ satisfying the regularity
+conditions (the support of $p$ does not depend on $\theta$;
+derivatives may be passed under the integral sign), the score of one
+observation is $s(\theta;x) = \nabla_\theta \log p(x \mid \theta)$ and
+the **Fisher information matrix** is
+
+$$
+I(\theta) \;=\; \mathbb{E}_\theta\!\big[s(\theta;X)\, s(\theta;X)^\top\big]
+\;=\; -\,\mathbb{E}_\theta\!\big[\nabla_\theta^2 \log p(X \mid \theta)\big],
+$$
+
+the two forms equal because $\mathbb{E}_\theta[s(\theta;X)] = \nabla_\theta
+\int p(x \mid \theta)\, dx = 0$. Both forms are positive
+semidefinite: the first as a covariance, the second as minus the
+expected curvature of a function that is maximized at truth (strictly
+positive under strong concavity). For $n$ i.i.d. observations, additivity:
+$I_n(\theta) = n\, I(\theta)$.
+
+**Invariance.** Under a smooth reparameterization $\phi = h(\theta)$
+with Jacobian $J$, the score transforms as a covector and
+$I_\phi = J^{-\top} I_\theta\, J^{-1}$ — the information is a *metric
+tensor* on the model family, chart-independent, in the way a raw
+Hessian is not. This is the property that later makes it the natural
+gradient's geometry: distances measured by $I$ are properties of the
+*distributions*, not of the coordinates.
+
+**The Cramér–Rao bound.** Let $\tilde\theta$ be any unbiased estimator
+of $\theta$ from $n$ i.i.d. observations. Then
+
+$$
+\operatorname{Cov}\bigl(\tilde\theta\bigr) \;\succeq\;
+\bigl[n\, I(\theta)\bigr]^{-1},
+$$
+
+with equality achieved exactly when the estimator's sensitivity to the
+data lines up with the model's own score. The proof is one line of
+Cauchy–Schwarz: $\operatorname{Cov}(\tilde\theta, s) = I$ by
+unbiasedness and the zero-mean identity, and covariances cannot exceed
+the product of their marginals. In words: the score is the *only*
+direction in which the data can inform about $\theta$, so an estimator
+can be no more precise than the score's own precision. Rao (1945, in
+`_literature/`) and Cramér (1946, in `_literature/`) proved it
+independently — the bound that put a floor under every estimator ever
+proposed.
+
+**Efficiency of maximum likelihood.** The bound's most famous customer:
+under the regularity conditions, the maximum likelihood estimator is
+asymptotically *efficient*,
+
+$$
+\sqrt{n}\,\bigl(\hat\theta_n - \theta^\ast\bigr)
+\;\xrightarrow{d}\; \mathcal{N}\!\bigl(0,\; I(\theta^\ast)^{-1}\bigr),
+$$
+
+i.e. MLE attains the Cramér–Rao floor in the large-sample limit — the
+sense in which it "wastes no information" (the full development is the
+maximum-likelihood-estimation sibling's subject, where $I$ appears as
+the asymptotic covariance). For exponential families the picture is
+exact and finite-dimensional: $I(\eta) = \nabla^2 A(\eta)$, the
+curvature of the log-partition function, which is also the covariance
+of the sufficient statistics (the
+distributions-and-exponential-family sibling's identity) — information,
+variability of evidence, and curvature of the normalizer are one
+object there.
+
+**The Bayesian register: the Jeffreys prior.** In the belief-reading of
+probability, $I(\theta)$ gives the *parameterization-invariant* prior
+$\pi(\theta) \propto \sqrt{\det I(\theta)}$ — the Jeffreys prior —
+constructed precisely so that reparameterizing the model does not
+change the inference. It is the poster-child application of the
+invariance property above, and the bridge to this branch's
+priors-and-MAP story.
+
+**Two computations that anchor the concept.** Bernoulli($\theta$):
+$\log p = x\log\theta + (1-x)\log(1-\theta)$, second derivative
+$-1/\theta - 1/(1-\theta)$, so $I(\theta) = 1/(\theta(1-\theta))$ —
+the bound $\operatorname{Var}(\hat\theta) \ge \theta(1-\theta)/n$, and
+the observed frequency *attains* it: rare events simply cannot be
+estimated faster than $1/\sqrt{n}$ from their rarity. Gaussian mean
+with known $\sigma$: $I = 1/\sigma^2$, and the bound is the classical
+$\sigma^2/n$. Gaussian with unknown $\sigma$ gives the full matrix
+$\operatorname{diag}(1/\sigma^2,\, 2/\sigma^2)$ — the variance
+parameter being twice as informative, in Fisher's currency, as the
+mean.
+
+**Misspecification.** When the model family does not contain the true
+distribution, the two definitions of $I$ split: the expected curvature
+$A = -\mathbb{E}[\nabla^2 \ell/n]$ and the score covariance
+$B = \mathbb{E}[s s^\top]$ no longer coincide, and the MLE's asymptotic
+covariance becomes the sandwich $A^{-1} B A^{-1}$ — the robust standard
+errors of econometrics (the maximum-likelihood-estimation node carries
+the story). The "information" in the equality regime is what makes the
+clean theory clean.
+
+## In context
+
+Within the probability-foundations branch, this node is the
+quantitative heart of the estimation theory that the
+maximum-likelihood-estimation sibling narrates: it is the object whose
+inverse gives MLE's error bars and whose floor the Cramér–Rao theorem
+sets, and its exponential-family specializations live with the
+distributions sibling. The declared `informs` edges record the two
+spillovers into the rest of the encyclopedia. Into statistics proper:
+MLE's asymptotic theory (this node defined the very criterion
+"asymptotic efficiency" the sibling invokes) and, through the Jeffreys
+prior, the Bayesian branch. Into optimization: the training-and-
+optimization family's natural gradient preconditioning re-employs
+$I(\theta)$ as a Riemannian metric — the matrix converts coordinate
+steps into distributional ones — and that node also imports the
+crucial modern caution (empirical Fisher $\ne$ Fisher, Kunstner, Balles
+and Hennig 2019, filed there). The geometry that invariance hints at
+is the subject of information geometry (Amari's program, filed with
+the natural-gradient and kfac entries); the classical treatment of
+$I$'s role in estimation, testing, and differential geometry of
+statistical models is Kass and Vos's monograph (in `_literature/`).
+The information-theoretic namesake — Shannon information — is a
+sibling concept in the neighboring-fields sense, not the same object:
+Shannon's measures the information in a *distribution about its own
+outcomes* (the information-theory node's subject), Fisher's measures
+information in *data about a parameter*; Cover and Thomas's text,
+filed with that branch, draws the connections and the contrasts.
+
+## Further reading
+
+The founding papers and the geometrical monograph live in
+`_literature/` here: Rao (1945), where the information and its bound
+first appeared (alongside what is now called the Cramér–Rao bound),
+Cramér (1946), whose systematic text carried the result to the
+statistical mainstream, and Kass and Vos (1997), the modern synthesis
+of information geometry and asymptotic inference. Fisher's own 1922
+founding paper of maximum likelihood (which introduced the concept)
+is filed with the maximum-likelihood-estimation sibling; the
+information-geometry books and the empirical-Fisher critique with the
+natural-gradient entry in the training-and-optimization family.

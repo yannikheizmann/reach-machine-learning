@@ -1,0 +1,68 @@
+---
+id: logistic-regression
+---
+# Logistic Regression
+
+## What it is
+
+Logistic regression is the family's classification workhorse: it predicts the *probability* of a yes/no outcome — click or no click, disease or healthy, default or repay — as a function that grows with a weighted sum of the features. The weighted sum is the same linear predictor as everywhere in this branch, but it is passed through the **logistic function** $\sigma(z) = 1/(1+e^{-z})$, an S-curve that maps any real score into $(0,1)$, so the output can honestly be a probability. Fitted by *maximum likelihood* — equivalently, by minimizing the **cross-entropy** between predicted probabilities and observed outcomes — the model has a strictly convex optimization problem with a unique optimum, no local minima, and a beautiful fitting algorithm (Newton's method, a.k.a. iteratively reweighted least squares) in which every step is itself a linear regression. Despite the name, it is used almost exclusively for classification; "regression" is historical, meaning that the model *regresses the log-odds* linearly against the features. It outputs a linear decision boundary, interpretable coefficients as log-odds shifts, and — unusual among classifiers — probabilities that are meaningful, which is why it remains the default model wherever decisions, not just labels, must be risk-priced: credit, medicine, insurance.
+
+## The idea
+
+Three intuitions carry it.
+
+**Squash a score into a probability.** A weighted sum $x^\top\beta + \beta_0$ can be any real number, but a probability lives in $(0,1)$. The logistic curve is the standard squash: steep in the middle (near score 0, small feature changes swing the probability fast) and flat in the tails (extreme scores are saturated, confidently near 0 or 1). Where the score crosses zero, the probability crosses one half — so the *decision boundary*, the set of feature values where the model is exactly undecided, is the hyperplane $x^\top\beta + \beta_0 = 0$. Geometrically, logistic regression is a linear classifier; probabilistically, it is a smooth, gradient-friendly stand-in for the harsh step function.
+
+**Odds and log-odds.** The inverse of the logistic function is the *logit*: $\operatorname{logit}(p) = \log\frac{p}{1-p}$. The model says the log-odds is linear in the features: $\log\frac{p}{1-p} = x^\top\beta + \beta_0$. This is what makes coefficients *interpretable*: $\beta_j$ is the additive change in log-odds per unit of feature $j$, and $e^{\beta_j}$ is the multiplicative change in the *odds* — "each additional cigarette per day multiplies the odds of disease by 1.02" is the kind of sentence this enables, and the reason logistic regression dominates fields that must justify their models.
+
+**Cross-entropy is the likelihood.** Given the model's probability $p_i$ for example $i$ with observed label $y_i \in \{0,1\}$, the Bernoulli likelihood is $p_i^{y_i}(1-p_i)^{1-y_i}$; its negative log is $-\bigl[y_i\log p_i + (1-y_i)\log(1-p_i)\bigr]$ — precisely the cross-entropy loss. So "fit by maximum likelihood" and "minimize cross-entropy" are the same sentence, a special case of the general likelihood–loss dictionary of the *losses as likelihoods* node, with the Bernoulli noise model taking the role Gaussian noise plays in OLS.
+
+## Formally
+
+Notation as in this branch: dataset $D = \{(x_i, y_i)\}_{i=1}^n$, $x_i \in \mathbb{R}^p$, and here $y_i \in \{0,1\}$; coefficient vector $\beta$ (the linear-models convention for the generic $\theta$).
+
+**The model.** The Bernoulli GLM with logit link:
+
+$$\mathbb{P}(y_i = 1 \mid x_i) \;=\; p_i \;=\; \sigma(\eta_i), \qquad \eta_i = \beta_0 + x_i^\top\beta, \qquad \sigma(z) = \frac{1}{1+e^{-z}} ,$$
+
+equivalently $\operatorname{logit}(p_i) = \log\frac{p_i}{1-p_i} = \eta_i$. Stacked: $p = \sigma(X\beta + \beta_0\mathbf{1}) \in (0,1)^n$.
+
+**The objective.** Negative log-likelihood, i.e. cross-entropy averaged over the data:
+
+$$\mathcal{L}(\beta) \;=\; -\frac{1}{n}\sum_{i=1}^n \Bigl[ y_i \log p_i + (1-y_i)\log(1-p_i) \Bigr] .$$
+
+In margin form, with $\tilde{y}_i \in \{-1,+1\}$ and $m_i = \tilde{y}_i\,\eta_i$ the (signed) margin by which the linear score is on the correct side,
+
+$$\mathcal{L}(\beta) \;=\; \frac{1}{n}\sum_{i=1}^n \log\!\bigl(1 + e^{-m_i}\bigr) :$$
+
+the **logistic loss**, a convex, smooth surrogate for the 0–1 loss (which is what one would truly like to minimize but cannot, being non-smooth with zero gradient wherever it is finite). Both forms make the identification with the cross-entropy-loss node exact.
+
+**Convexity.** The gradient and Hessian are
+
+$$\nabla\mathcal{L} = \frac{1}{n}X^\top(p - y), \qquad \nabla^2\mathcal{L} = \frac{1}{n}X^\top W X, \quad W = \operatorname{diag}\bigl(p_i(1-p_i)\bigr) \succ 0 ,$$
+
+so $\mathcal{L}$ is convex in $\beta$ — every stationary point is the global minimum. It is strictly convex (unique minimizer) precisely when $X$ has full column rank or an $\ell_2$ penalty is present.
+
+**Newton's method and IRLS.** Newton's step uses the Hessian:
+
+$$\beta^{(t+1)} \;=\; \beta^{(t)} + \bigl(X^\top W X\bigr)^{-1} X^\top (y - p) .$$
+
+The classical rewrite is **iteratively reweighted least squares** (IRLS): define the *working response* $z_i = \eta_i + \dfrac{y_i - p_i}{p_i(1-p_i)}$ and weights $w_i = p_i(1-p_i)$; then the Newton step equals the solution of the weighted least squares problem $\min_\beta \sum_i w_i (z_i - x_i^\top\beta - \beta_0)^2$, reweighted each iteration because $p$, $w$, $z$ all depend on $\beta^{(t)}$. Logistic regression thus *iterates linear regressions* — the concrete sense in which it is the binary GLM — and with the Fisher-information Hessian $X^\top W X$ this is exactly Fisher scoring, the fitting algorithm of the generalized-linear-models node. Practical details: step-halving to guarantee descent, and warm starts along a regularization path.
+
+**MLE pathologies and remedies.** Under *separation* — some hyperplane splits the classes perfectly — the likelihood has no finite maximizer: the coefficients march to infinity, with the logistic curve flattening into a step at the separating hyperplane. The standard remedies: an $\ell_2$ penalty (which, as in the ridge node, is a Gaussian prior and bounds the coefficients), or Firth's (1993) bias-reduction correction, which penalizes the score by $\tfrac{1}{2}\log\det\mathcal{I}(\beta)$ (Jeffreys prior) and simultaneously cures the small-sample bias of MLE. Firth's penalty *always* exists, separation notwithstanding.
+
+**Regularization.** Everything from the penalty-dial siblings transfers verbatim, now applied to the cross-entropy: $\ell_2$-penalized logistic regression is the Gaussian-prior MAP and the near-universal software default; $\ell_1$ gives feature-selecting logistic (the glmnet engine of the elastic-net node runs this); elastic net likewise. As in ridge, standardize features first and never penalize the intercept.
+
+**Multiclass.** For $K > 2$ classes, the multinomial (softmax) logistic model scores each class with its own linear predictor and normalizes: $\mathbb{P}(y = k \mid x) = \exp(\eta_k)\big/\sum_{k'} \exp(\eta_{k'})$ with $\eta_k = \beta_{0k} + x^\top\beta_k$ — the softmax node's subject; the binary case here is its $K=2$ reduction (the two class scores differ by one linear predictor, giving back the logistic curve). One-vs-rest logistic is the simpler, non-normalized alternative.
+
+**Decision use and calibration.** The classifier's rule is thresholding: predict 1 iff $p \geq \tau$, with $\tau = \tfrac12$ minimizing error under equal misclassification costs and other $\tau$ implementing cost-sensitive or recall-targeted policies. Because $p_i$ is a fitted probability, logistic regression is naturally *calibrated* when its model is correct — the score's 0.8 really means "80% of such cases are positive" — which is the property the calibration-metrics node measures and the basis of risk pricing; Platt's calibration trick of running logistic regression on another classifier's scores descends from exactly this.
+
+**Discriminative vs. generative.** Logistic regression models $\mathbb{P}(y \mid x)$ directly, so it is *discriminative*. Its generative twin is naive Bayes (and Gaussian discriminant analysis): for suitable choices both produce the same functional form for the posterior, but they fit different objectives — the joint likelihood versus the conditional likelihood. Ng and Jordan's classic comparison (2001) showed the two regimes: the generative model converges to its (worse) asymptote much faster, possibly with only $O(\log p)$ samples, while the discriminative logistic regression reaches its lower asymptotic error with more data — small-data versus large-data regimes that every practitioner meets.
+
+## In context
+
+Within the branch, logistic regression is the Bernoulli member of the generalized-linear-models family — the GLM node supplies its machinery (exponential family, links, IRLS) and it is the GLM most used in practice; its loss is the cross-entropy of the loss-function family, its fitting the same quadratic-flavored iteration as OLS. Against its neighbors: the perceptron uses the same linear boundary but a non-smooth, non-probabilistic algorithm; support vector machines use the hinge surrogate and margins rather than probabilities and cross-entropy. Its descendants are the neural-network family: a sigmoid unit *is* logistic regression on its inputs, the output layer of a binary classifier is logistic regression on learned features, and the cross-entropy loss of deep learning is this node's objective unchanged; the sigmoid-and-tanh activation node tells that story. Historically the logit arrived in bioassay with Berkson (1944) and as regression for binary data with Cox (1958); Walker and Duncan (1967) extended it to many covariates, and Firth (1993) and Ng–Jordan (2001) supply the modern corrections and comparisons cited above.
+
+## Further reading
+
+The defining and companion works live in `_literature/`: Berkson (1944), Cox (1958), Walker and Duncan (1967), Firth (1993), and Ng and Jordan (2001). Nelder and Wedderburn's GLM paper and Hastie–Tibshirani–Friedman's *Elements* live in the classical-models family library.

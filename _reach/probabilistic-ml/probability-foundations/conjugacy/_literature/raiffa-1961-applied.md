@@ -1,0 +1,5 @@
+# Applied Statistical Decision Theory
+
+The book that introduced the word "conjugate" — Raiffa and Schlaifer's 1961 treatise recast Bayesian statistics as business-decision mathematics and, in doing so, systematized the distributional pairings that make posterior computation easy.
+
+The book's organizing idea is that a prior should be evaluated by its *operational consequences*: what decisions it induces under sampling, and how tractable the resulting posterior is. From this the authors derive the conjugate families for the major sampling distributions (Beta for the Bernoulli/binomial, Gamma for the Poisson, the Gaussian family for itself, Dirichlet for the multinomial), give the posterior-update tables in closed form, and — crucially — interpret the hyperparameters as pseudo-counts: prior beliefs entering the analysis exactly as if they were pre-samples of data. The pseudo-data reading of prior strength, universal in modern textbooks and in this project's own Laplace smoothing treatment, descends directly from this book. It is also the source of the marginal-likelihood ideas that grew into the evidence framework of Bayesian model comparison.

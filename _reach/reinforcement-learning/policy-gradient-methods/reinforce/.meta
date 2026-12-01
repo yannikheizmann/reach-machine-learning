@@ -1,0 +1,181 @@
+---
+id: reinforce
+---
+# REINFORCE
+
+## What it is
+
+The minimal policy-gradient algorithm, named by Ronald Williams (1992)
+from the pieces of its update rule (REward Increment = nonnegative
+Factor × Offset Reinforcement × Characteristic Eligibility). Run
+whole episodes under the current policy $\pi_\theta$; then, for every
+step of every episode, increase the log-probability of the action that
+was taken, in proportion to the total reward that followed it:
+
+$$\theta \leftarrow \theta + \alpha\, G_t\,
+\nabla_\theta \log \pi_\theta(a_t \mid s_t).$$
+
+It is the policy gradient theorem instantiated with the most literal
+possible weight — the sampled return $G_t$ in place of the unknown
+$Q^\pi(s,a)$ — and it is the ancestor of every algorithm in this
+branch: everything downstream is REINFORCE plus a variance-reduction
+device.
+
+## The idea
+
+The recipe is almost embarrassingly simple: *try things, watch what
+happens, and make the outcomes you liked more likely.* Each action's
+consequence is measured by the complete return that followed it — an
+unbiased sample of how good that action was, since the expected return
+from a state–action pair is exactly its value. Actions followed by
+large returns get their log-probabilities pushed up hard; actions
+followed by poor returns get pushed down; actions followed by
+middling returns barely move. Averaged over many episodes, these noisy
+nudges average out to the true performance gradient, and the policy
+creeps uphill.
+
+The catch is the word *noisy*. The return $G_t$ contains not just the
+consequences of $a_t$ but the consequences of *everything* — every
+later action the policy happened to sample, every coin flip the
+environment happened to make. An action can be excellent and followed
+by disaster; the weight cannot tell. This is the temporal
+credit-assignment problem (the branch's foundations node describes
+REINFORCE as the "return-weighted" answer to it) reappearing inside
+the estimator itself: the score is an unbiased but wildly fluctuating
+one-sample estimate of a quantity averaged over whole distributions of
+futures.
+
+The classic mitigation is the **baseline**: subtract from the weight
+a quantity $b(s_t)$ that depends on the state but not on the action —
+intuitively, the agent's standing expectation of how well episodes
+from this state usually go, so that only the action's *relative* merit
+remains. "Was this outcome better or worse than I've come to expect
+here?" is a far less noisy question than "was this outcome good?",
+and the update stays exactly unbiased. The baseline is REINFORCE's
+most consequential idea: push it one step — let the expectation be
+*learned* rather than fixed, and let it be updated online rather than
+per episode — and the algorithm has become actor-critic.
+
+## Formally
+
+**The algorithm.** In an episodic MDP (notation as in the sibling
+theorem node: states $s$, actions $a$, returns $G_t$, step size
+$\alpha$), REINFORCE repeats: (i) sample an episode
+$s_0, a_0, r_1, s_1, \dots, s_T$ under the current $\pi_\theta$;
+(ii) for each $t = 0, \dots, T-1$, update
+$$\theta \leftarrow \theta + \alpha\, \bigl(G_t - b(s_t)\bigr)\,
+\nabla_\theta \log \pi_\theta(a_t \mid s_t),$$
+with the baseline included from the start (Williams's own version
+already carried it). With discounting, the theorem's subtlety applies:
+the exact discounted estimator carries the $\gamma^t$ prefactor,
+usually dropped in practice.
+
+**Unbiasedness.** The sampled return's conditional expectation is the
+action value, $\mathbb{E}[G_t \mid s_t = s, a_t = a] = q_\pi(s,a)$ —
+this is the *definition* of $q_\pi$, and it is precisely the
+Monte-Carlo branch's estimator (first-visit returns are i.i.d.-clean;
+within-episode repeats share the episode's future randomness, the
+every-visit caveat the MC node documents). Substituting into the
+theorem's expectation,
+$$\mathbb{E}_\pi\!\left[\sum_t G_t\, \nabla_\theta \log
+\pi_\theta(a_t \mid s_t)\right] = \nabla_\theta J,$$
+so each episode supplies an unbiased single-sample gradient estimate.
+Stochastic ascent with Robbins–Monro step sizes
+($\sum_t \alpha_t = \infty$, $\sum_t \alpha_t^2 < \infty$) then
+converges, under regularity, to a stationary point of $J$ — a locally
+optimal policy.
+
+**The baseline argument, completely.** For any function $b(s)$,
+$$\mathbb{E}_{a \sim \pi_\theta}\bigl[\nabla_\theta \log
+\pi_\theta(a \mid s)\, b(s)\bigr]
+= b(s) \sum_a \pi_\theta(a \mid s)\, \nabla_\theta \log \pi_\theta(a
+\mid s)
+= b(s) \sum_a \nabla_\theta \pi_\theta(a \mid s)
+= b(s)\, \nabla_\theta \sum_a \pi_\theta(a \mid s) = 0,$$
+since the action probabilities sum to one. The baseline term
+therefore contributes nothing to the *expected* update — unbiasedness
+survives for every $b$, including one chosen by any state-dependent
+rule (even learned, even time-varying), because the zero-sum identity
+holds pointwise in $s$ and $\theta$. What $b$ changes is the variance:
+the estimator's second moment is
+$\mathbb{E}\bigl[(G_t - b(s_t))^2 \|\nabla_\theta \log \pi_\theta(a_t
+\mid s_t)\|^2\bigr]$, whose $b$-dependent part is minimized by the
+**optimal baseline**
+$$b^*(s) \;=\; \frac{\mathbb{E}\bigl[G_t\, \|\nabla_\theta \log
+\pi_\theta(a_t \mid s_t)\|^2 \bigm| s_t = s\bigr]}
+{\mathbb{E}\bigl[\|\nabla_\theta \log \pi_\theta(a_t \mid s_t)\|^2
+\bigm| s_t = s\bigr]},$$
+a return average *reweighted by how parameter-sensitive each action
+is* — Greensmith, Bartlett and Baxter (2004, in this node's
+`_literature/`) derive it and show that the folklore choice (the
+average return) can be strictly suboptimal. In practice one takes
+$b(s) \approx v_\pi(s)$, a learned state value: the weight becomes
+$G_t - v_\pi(s_t)$, the **advantage**-shaped quantity — "how much
+better than usual was this outcome" — and the passage to actor-critic
+consists exactly of learning this $b$ by temporal difference and
+bootstrapping through it.
+
+**The control-variate reading.** Subtracting a correlated, known-mean
+quantity from a Monte-Carlo estimator is the classic *control variate*
+of simulation theory; the baseline is a control variate whose mean is
+zero *by the policy-gradient identity itself* rather than by
+construction of the sample. The general device — and the whole
+variance-reduction toolbox built on it — belongs to Monte-Carlo
+estimation theory, treated in this encyclopedia from the
+variational-inference side (the reparameterization-trick node's
+neighborhood documents the estimator-variance tools; Greensmith and
+colleagues give the RL-unified treatment).
+
+**The variance scale, honestly.** Even with an optimal baseline, the
+weight retains the return's compounding randomness: with
+per-step reward variance $\sigma_r^2$, the return's variance reaches
+$\sigma_r^2 / (1 - \gamma^2)$, scaling with the effective horizon
+$1/(1-\gamma)$ — the MC node's computation, now paid in gradient
+noise. Each episode yields $T$ correlated samples of a
+high-dimensional gradient whose signal-to-noise ratio degrades exactly
+as episodes get long — and long episodes are precisely where RL
+matters. The practical verdict follows: pure REINFORCE is a teaching
+algorithm and a building block; the baseline is not an optional
+refinement but the difference between converging and wandering; and
+the family's subsequent history (critics, trust regions, off-policy
+reuse) is a campaign against this variance. Its other role outlives
+the algorithm: the name REINFORCE has become the field's standard
+name for the score-function estimator itself, used verbatim in
+variational inference, where it fights the same variance battle
+against the same adversary.
+
+## In context
+
+The declared `reuses` edge to the Monte-Carlo prediction-and-control
+node records the import: REINFORCE's weight *is* that node's
+complete-return estimator, promoted from a value estimate to the
+coefficient of the policy's score function — the MC branch supplies
+the estimator, this branch supplies what it multiplies. Upstream, the
+sibling theorem node supplies the warrant (the identity that makes
+return-weighted nudges a true gradient). Downstream, the ladder of
+variance reduction is the rest of the family: the baseline's learned
+form becomes actor-critic (whose critic is, Greensmith and colleagues
+show, itself best read as a control variate); the trust-region
+children constrain the step taken with these noisy gradients; and
+the off-policy group reuses the estimator's samples rather than its
+weight. Historically the algorithm predates the theorem: Williams's
+1992 paper (filed in the RL branch library) proved convergence of
+the return-weighted update for connectionist networks on its own
+terms, with the "characteristic eligibility"
+$\nabla_\theta \log \pi_\theta$ — his term survives whenever
+eligibility language is used.
+
+## Further reading
+
+Williams's 1992 defining paper is filed in the reinforcement-learning
+branch library. The paper that first published a REINFORCE-style
+update — Williams and Peng's 1990 on-line training algorithm for
+recurrent networks — is filed with the backpropagation-through-time
+node of the neural-networks family, its natural home as a
+recurrent-network training method. This node's `_literature/` holds
+the variance-reduction analysis of Greensmith, Bartlett and Baxter
+(optimal baseline; baselines and critics as control variates;
+estimation-error bounds in terms of sample size and mixing). The
+estimator's general theory is surveyed by Mohamed, Rosca, Figurnov
+and Mnih — filed, as part of the estimator comparison, with the
+reparameterization-trick node of the probabilistic-ML family.

@@ -1,0 +1,71 @@
+---
+id: calibration-metrics
+---
+# Calibration Metrics
+
+## What it is
+
+A probabilistic classifier does not just pick a class — it states a probability, "92% cat". **Calibration** asks whether those probability statements are *honest*: when the model says 92%, is it right 92% of the time? A model can rank perfectly and still be a liar about its confidences (systematically overconfident), and it can be perfectly calibrated yet rank terribly (always saying the class base rate). This node is the measurement kit for the honesty axis: the **reliability diagram** (bin the predictions by stated confidence, measure actual accuracy per bin, compare), the **expected calibration error** (the weighted size of that gap), the **Brier score** (a proper scoring rule that grades the whole probability statement, with a decomposition separating calibration from discrimination), and the **post-hoc fixes** — Platt scaling, temperature scaling — that repair a model's probabilities without retraining it. Accuracy and calibration are genuinely different axes of quality, and they trade off against each other through where the decision threshold lands.
+
+## The idea
+
+Training pushes modern networks toward confident answers — cross-entropy keeps descending as the winning class's probability approaches 1 — so trained models routinely believe themselves more than their hit rates justify. Nothing in an accuracy number reveals this: overconfidence changes the *scale* of the probabilities, not the *order* of the scores, so the argmax and the ranking (accuracy, AUC) are untouched while every probability statement becomes inflated. Calibration metrics exist because the number "0.9" is used *as a probability* downstream — risk pricing, triage queues, deferral policies, human-in-the-loop thresholds — and a wrong number there is a wrong decision even when the class guess is right.
+
+The measurement philosophy is almost embarrassingly simple: group predictions by stated confidence, then check each group against reality. "Your 70% bucket was right 61% of the time" is the whole idea. The subtleties are all in the grouping (binning choices can create or hide miscalibration), in the summary (a gap average weighted by bin size), and in the deeper requirement that a probability forecast be judged by a *proper* scoring rule — a rule under which no lie pays. And the honest end of the story: if all you will ever do is take the argmax, calibration does not matter; the moment you attach meaning to the number, it is the only thing that does.
+
+## Formally
+
+Let $D = \{(x_i, y_i)\}_{i=1}^n$ be an evaluation set with binary labels $y_i \in \{0,1\}$, and let the model output a predicted probability $\hat{p}(x_i) = f_\theta(x_i) \in [0,1]$ (multi-class generalizations below).
+
+**Reliability diagrams.** Partition $[0,1]$ into $m$ bins $B_1, \ldots, B_m$ and assign each example to the bin containing its confidence $\hat{p}(x_i)$ (equal-width bins are the default; equal-mass bins with $N/m$ examples each stabilize the per-bin estimates). For bin $b$ with $N_b$ examples define the bin's **confidence** and **accuracy**:
+
+$$
+\mathrm{conf}(B_b) = \frac{1}{N_b}\sum_{i \in B_b} \hat{p}(x_i), \qquad
+\mathrm{acc}(B_b) = \frac{1}{N_b}\sum_{i \in B_b} y_i .
+$$
+
+The diagram plots $(\mathrm{conf}(B_b), \mathrm{acc}(B_b))$ per bin; a perfectly calibrated model sits on the diagonal, overconfident models sag below it (stated more, delivered less). The vertical distance from the diagonal is the per-bin lie; the diagram is the diagnostic that tells you *where* the miscalibration lives (usually: at high confidence).
+
+**Expected calibration error (ECE).** The diagram summarized by bin-size-weighted gaps:
+
+$$
+\mathrm{ECE} \;=\; \sum_{b=1}^{m} \frac{N_b}{n}\,\bigl|\mathrm{acc}(B_b) - \mathrm{conf}(B_b)\bigr| \;\in\; [0, 1).
+$$
+
+For multi-class models the same formula runs on the top prediction: $\hat{p}(x_i)$ is the probability of the argmax class and $\mathrm{acc}$ the frequency with which that argmax was correct. ECE's known weakness is inherited from the binning: it is discontinuous in the scores, it can average away opposite-signed within-bin miscalibration, and its value moves with $m$ and the binning scheme — Kumar, Liang and Ma's critique (filed below) demonstrates the failure modes and proposes the smoothed alternative that replaces hard bins with kernel-weighted ones. ECE is a *diagnostic statistic*, not a proper score: minimizing ECE does not reward telling the whole truth, only matching bin means.
+
+**Brier score.** The proper-scoring-rule grade of the full probability statement:
+
+$$
+\mathrm{BS} \;=\; \frac{1}{n}\sum_{i=1}^n \bigl(\hat{p}(x_i) - y_i\bigr)^2 ,
+$$
+
+(multi-class: $\mathrm{BS} = \frac{1}{n}\sum_i \sum_{k=1}^K (\hat{p}_k(x_i) - \mathbf{1}\{y_i = k\})^2$). Lower is better; a perfect confident predictor scores 0; the constant base-rate predictor scores $\bar{y}(1-\bar{y})$.
+
+**Murphy's decomposition.** Group examples by distinct forecast value (or the same bins as above), writing $\bar{y}_b = \mathrm{acc}(B_b)$, $\hat{p}_b = \mathrm{conf}(B_b)$, and $\bar{y} = \frac{1}{n}\sum_i y_i$. Then the Brier score splits *exactly*:
+
+$$
+\mathrm{BS} \;=\; \underbrace{\frac{1}{n}\sum_b N_b\,(\hat{p}_b - \bar{y}_b)^2}_{\text{reliability (calibration)}} \;-\; \underbrace{\frac{1}{n}\sum_b N_b\,(\bar{y}_b - \bar{y})^2}_{\text{resolution (discrimination)}} \;+\; \underbrace{\bar{y}\,(1 - \bar{y})}_{\text{uncertainty}} .
+$$
+
+Derivation sketch: within bin $b$, $\frac{1}{N_b}\sum_{i \in B_b}(\hat{p}_b - y_i)^2 = (\hat{p}_b - \bar{y}_b)^2 + \bar{y}_b(1-\bar{y}_b)$ (bias–variance inside the bin), and averaging the second term over bins gives $\frac{1}{n}\sum_b N_b\,\bar{y}_b(1-\bar{y}_b)$, which the identity $\bar{y}_b(1-\bar{y}_b) = \bar{y}(1-\bar{y}) - (\bar{y}_b - \bar{y})^2$ splits into the last two terms. The three summands say: **reliability** — how far each bin's stated confidence is from its delivered rate (want small); **resolution** — how much the forecasts *separate* easy cases from hard ones, i.e. how far bin accuracies deviate from the global rate (want large); **uncertainty** — the world's own entropy $\bar{y}(1-\bar{y})$, untouchable by any forecaster. The decomposition makes the calibration/discrimination separation quantitative, and it kills the obvious cheat: the forecaster who always announces the base rate $\bar{y}$ has *zero* reliability term — perfectly calibrated — and zero resolution, leaving $\mathrm{BS} = \bar{y}(1-\bar{y})$, the score of an ignorant but honest weatherman. Calibration without discrimination is honesty without usefulness, which is why this node grades with Brier/log scores (proper rules that price both) while using ECE and reliability diagrams only as diagnostics.
+
+**Proper scoring rules.** A scoring rule $S(p, y)$ charges a probability forecast $p$ for the realized outcome $y$. It is **proper** if the expected score is minimized by announcing the true probability — for every $q$, $\mathbb{E}_{y \sim q}[S(q, y)] \leq \mathbb{E}_{y \sim q}[S(p, y)]$ for all $p$ — and **strictly** proper if only $p = q$ achieves the minimum. Brier is strictly proper; so is the log score $S(p,y) = -\log p(y)$, which is exactly the negative log-likelihood — the training-side view of the same requirement, the translation dictionary of the **losses-as-likelihoods** node (its `reuses` edge from here). Properness is the decision-theoretic guarantee that makes these scores meaningful: under a proper rule, honesty is the *optimal strategy*, so a model minimizing a proper score is being pushed toward calibrated sharpness, not merely toward correct argmaxes. The characterization canon (Brier 1950, Savage, Gneiting–Raftery) is filed with that node.
+
+**Post-hoc recalibration: temperature scaling.** When a trained model's probabilities are dishonest, one need not retrain: learn a monotone map from the score to the probability on a held-out set and apply it forever after. Platt scaling fits a sigmoid $p = \sigma(a\,z + b)$ to the raw scores $z$ (binary case). Its single-parameter deep-learning descendant, **temperature scaling** (Guo et al.'s recipe, filed with the practice family library), keeps the logits $z$ of a multi-class model and divides them by a learned temperature $T > 0$ before the softmax:
+
+$$
+\hat{p}_k^{T}(x) \;=\; \frac{\exp(z_k(x)/T)}{\sum_{k'} \exp(z_{k'}(x)/T)} .
+$$
+
+$T > 1$ softens the distribution (confidence falls toward uniform), $T < 1$ sharpens it; $T$ is chosen to minimize NLL on a validation set. The honest note on what such scaling can and cannot do: because $z/T$ preserves the *order* of the logits, temperature scaling changes no argmax, no ranking, no accuracy, and no AUC — it repairs exactly the probability meaning and nothing else, which is why it is so cheap and so popular (and why it cannot fix a model whose *ranking* is bad: zero-resolution models stay useless at any temperature). The contrast with **label smoothing** (its `contrasts` edge from here) is the stage difference: smoothing is a *train-time* intervention — it changes the loss target, caps confidence at a finite optimum, and buys its calibration by altering what the network learns (at documented cost to inter-class geometry and distillation usefulness) — while temperature scaling is a *post-hoc* fix that touches nothing but the temperature, trading nothing away except the labor of one extra validation pass. Two routes, same ECE reduction, different bills. Extensions one notch up in flexibility: beta calibration (a two-parameter family that treats the score in log-odds space and covers cases Platt's sigmoid misses), Bayesian binning (bin probabilities themselves learned, with priors), and the smoothed/kernel estimators that repair ECE's own binning pathology.
+
+**The accuracy–calibration trade-off, honestly.** The two axes are related by threshold placement, and the relation is a trade-off in practice. Decisions read probabilities at a threshold: the 0–1-optimal decision rule is $\mathbf{1}\{\hat{p}(x) \geq \tau^\star\}$ with $\tau^\star$ the cost ratio — and a *perfectly calibrated* model can be *thresholded anywhere*, its probabilities carrying the true posterior, so calibration makes thresholds interpretable (cost-sensitive decisions become a matter of moving $\tau$ with the costs). A *miscalibrated* model forces the opposite: its numbers no longer mean what they say, so the threshold must be re-tuned by brute force — overconfidence past the tuned threshold is invisible to accuracy but visible to Brier, ECE, and any downstream consumer of the number. The trade-off bites when the two objectives are pursued by different mechanisms: training toward 0–1-style rewards pushes confidence to extremes (accuracy-friendly, calibration-hostile); smoothing and temperature scaling pull confidence back toward honesty (calibration-friendly, and at the extreme — infinite smoothing — they begin to blur the ranking the decision needs, accuracy-hostile). Between the extremes there is no free lunch: the practitioner picks a point on the confidence-scale and pays for it on the other axis, which is the operational content of the discrimination–calibration separation that Murphy's decomposition already made algebraic.
+
+## In context
+
+Calibration metrics are the honesty auditor of the evaluation-metrics family: the classification siblings judge *decisions* (which class, at which threshold), this node judges *beliefs*. Its declared edges record the three structural ties. It **reuses** the proper-scoring-rule canon of **losses-as-likelihoods** (training-and-optimization): the Brier and log scores by which calibration is graded are the likelihood-family losses of that node, run in reverse for evaluation — and the guarantee "properness = honesty optimal" is the same theorem on both sides of the train/eval line. It **informs** **uncertainty-quantification** (trustworthy-ml): calibrated confidence is the entry-level form of knowing what the model does not know, and reliability diagrams are the instrument that family's uncertainty measures presuppose. Its **contrasts** edge to **label-smoothing** records the train-time/post-hoc fork described above. The empirical anchors: Guo, Pleiss and Weinberger's finding that modern deep networks are markedly overconfident while older ones were not — and that temperature scaling is the surprise single-parameter remedy — is filed with the practice family library; Niculescu-Mizil and Caruana's classic map of which classical classifiers emit trustworthy probabilities (boosted trees and SVMs needing Platt scaling, naive Bayes overconfident by construction) is filed with the supervised-classification node; Brier's original paper and the proper-rule characterizations are filed with losses-as-likelihoods. What lives in `_literature/` below is the specifically *metrological* canon: the decomposition, the binning repairs, and the scaling methods.
+
+## Further reading
+
+The defining works live in `_literature/` below: Murphy's decomposition of the probability score (murphy-1973-vector), Platt's post-hoc scaling for margin classifiers (platt-2000-probabilistic), Bayesian binning for calibration estimates (naeini-2015-bayesian), beta calibration (kull-2017-beyond), and the audit of ECE's binning with the smoothed fix (kumar-2019-verified).

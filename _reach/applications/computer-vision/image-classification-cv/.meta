@@ -1,0 +1,38 @@
+---
+id: image-classification-cv
+---
+# Image Classification and the ImageNet Story
+
+## What it is
+
+Image classification is the task of answering, for an entire image, a single question: *which class does this belong to?* — cat or dog, tumor or healthy, one of a thousand object categories. It is the simplest question one can ask of pixels, and that is exactly why it became the central battleground of machine learning: it distilled "making machines see" into a form where progress could be measured on one number, on one giant dataset, by everyone at once. The ImageNet story — a 14-million-image dataset, a 2012 convolutional network that halved the error rate, and a decade of architectures trading the crown — is the closest thing deep learning has to a creation myth, and this node tells it from the applied side: the dataset, the metric, the recipe, and what "solved" actually means here.
+
+## The idea
+
+A classifier is just a function $f_\theta$ from image to a probability distribution over $K$ classes — the same supervised setup as any classification problem (see @cross-entropy-loss for the loss). What made vision different was never the loss; it was three practical discoveries:
+
+**Scale of labels beats cleverness of features.** Before 2012, vision systems were pipelines of hand-designed features (edges, keypoints, histograms of gradients) with a small learned classifier bolted on top. ImageNet (Deng et al., 2009 — 14M images, 21k classes, labeled via crowdsourcing on the WordNet hierarchy) supplied enough supervision for the features themselves to be *learned*. AlexNet (Krizhevsky et al., 2012) drove top-5 error from 26% to 17% and the feature-engineering era ended within two years.
+
+**The architecture ladder.** Each generation of @convolutional-networks answered a specific failure of the last: VGG showed depth through uniform small kernels; GoogLeNet stacked multi-scale branches in parallel; ResNet (@resnet) made hundred-layer networks trainable with residual connections and closed the human-level gap on the benchmark by 2015. This ladder lives in detail at @cnn-lineage; the application-side point is that each rung was validated on the same public leaderboard, which let the whole field converge on what actually works.
+
+**The recipe is part of the model.** Nobody reports a naked architecture anymore: results depend on aggressive @image-augmentation, normalization, schedules, and label smoothing — and, later, self-training with noisy labels (Xie et al.'s Noisy Student, filed with the **semi-supervised-learning** library) and purely self-supervised pretraining, which pushed ImageNet accuracy past anything the original labels support.
+
+## Formally
+
+An image is $x \in \mathbb{R}^{H \times W \times 3}$; the label space is $\{1, \dots, K\}$ with $K = 1000$ for the standard ImageNet benchmark. The model outputs class probabilities via a softmax over logits $z = f_\theta(x) \in \mathbb{R}^K$:
+
+$$\hat{y}_k \;=\; \frac{\exp(z_k)}{\sum_{j=1}^{K} \exp(z_j)}, \qquad \hat{y} = f_\theta(x),$$
+
+trained by the standard cross-entropy on $D = \{(x_i, y_i)\}_{i=1}^n$ — the pixel-level details of the loss live at @cross-entropy-loss; here the interesting quantities are the *metrics*. **Top-1 accuracy** is $\mathbb{1}\{\arg\max_k \hat{y}_k = y\}$ averaged over the test set. **Top-5 accuracy** — the official ImageNet metric — counts a prediction as correct if the true class is among the five highest-probability classes; it exists because 1000 classes contain near-duplicates (ten dog breeds that a human also could not tell apart), so a flat "wrong" would overstate failure.
+
+The transfer protocol that made ImageNet matter far beyond itself: pretrain $f_\theta$ on ImageNet, keep the convolutional feature extractor, discard the $1000$-way head, and fine-tune a small task-specific head on the target dataset $D'$ with far fewer labels (see @fine-tuning-strategies and @transfer-learning). Kornblith and colleagues' study of whether better ImageNet models transfer better (filed with the **representation-learning** library) and Sun and colleagues' *Revisiting Unreasonable Effectiveness of Data* (sun-2017-unreasonable, here) established the two governing laws of this protocol: transfer quality tracks pretraining accuracy, and label *scale* keeps paying off roughly logarithmically — the finding that pushed pretraining datasets to Instagram-scale weak labels in Mahajan et al. (mahajan-2018-weakly, filed with @vision-foundation-backbones' library).
+
+**The honest notes.** Three results complicate "ImageNet is solved": (1) label noise — several percent of ImageNet labels are wrong, so the remaining "error" partly measures the dataset, not the models (Beyer et al., *Are we done with ImageNet?*, filed with @benchmark-overfitting's library); (2) robustness — Hendrycks and colleagues' *Natural Adversarial Examples* (hendrycks-2021-nae, here) found real photographs that state-of-the-art models misclassify with high confidence, showing the fragility is not an adversarial-perturbation curiosity; (3) benchmark overfitting — a decade of leaderboard optimization on a fixed test set means reported gains partly reflect fitting the benchmark's quirks, the case study at @benchmark-overfitting.
+
+## In context
+
+This node is the applications-side home of the ImageNet story; the architecture lineage it rides on is @cnn-lineage (AlexNet through ResNet, each with its own node), the modern transformer challengers at @vision-transformer and @swin-transformer, and the self-supervised pretraining that now feeds the same pipeline at @vision-foundation-backbones. Its classifier head and metric made it the canonical instance of @cross-entropy-loss and the reference task for @image-augmentation; its transfer protocol is the economic engine behind every downstream vision node in this family — detection, segmentation, face recognition, and OCR models all start from weights pretrained here. The pretraining-to-transfer chain runs onward to @vision-language-pretraining, where the class vocabulary dissolved into free-form text.
+
+## Further reading
+
+The defining works live in `_literature/`: Sun et al.'s revisit of the "unreasonable effectiveness of data" (sun-2017-unreasonable) and the natural adversarial examples that puncture the victory lap (hendrycks-2021-nae); the dataset paper (deng-2009-imagenet), the challenge report (russakovsky-2015-ilsvrc), AlexNet, and the ResNet papers are filed with the **cnn-lineage** library, and the Noisy Student / benchmark-saturation studies with the **semi-supervised-learning** and **benchmark-overfitting** libraries — all referenced in prose above.

@@ -1,0 +1,54 @@
+---
+id: local-outlier-factor
+---
+# Local Outlier Factor
+
+## What it is
+
+The **Local Outlier Factor** (LOF, Breunig, Kriegel, Ng and Sander 2000) assigns every point a *degree* of being an outlier: not a yes/no verdict but a number $\approx 1$ meaning "as dense as your surroundings" and $\gg 1$ meaning "your neighborhood is much emptier than your neighbors' neighborhoods". The word **local** carries the whole idea. Earlier detectors measured a point against the entire dataset with one global scale; LOF instead compares a point only against the points around it, so the question becomes "is this point unusual *here*?" — the question that matters when a dataset contains regions of wildly different density. That single reframing fixed a real failure mode (missing anomalies inside dense regions, false alarms on the fringe of sparse ones) and launched the entire local-outlier branch of the literature.
+
+## The idea
+
+**The two-cluster trap.** Picture a big dense cluster and a small sparse one. A point sitting just outside the sparse cluster is a genuine anomaly, yet its distance to the *nearest* data (the sparse cluster) is smaller than some distances *within* the dense cluster — so any global threshold that accepts the dense cluster accepts the anomaly too. Conversely a point deep inside the sparse cluster looks globally remote but is perfectly normal *for where it lives*. One global density scale cannot serve both clusters; each neighborhood needs its own.
+
+**Normalize by the neighbors.** LOF's move is beautifully self-referential: estimate the density around a point, estimate the densities around its $k$ nearest neighbors, and take the ratio. A point in empty space flanked by dense neighborhoods gets a large ratio; a point whose surroundings match its neighbors' surroundings gets a ratio near 1. The score needs no global scale because it is dimensionless — a *relative* density, valid across heterogeneous regions. And being a continuous score, it supports ranking, thresholds at any contamination level, and honest "how anomalous?" comparisons.
+
+**Reachability: smoothing the statistic.** Raw $k$-nearest-neighbor distances jitter badly, especially with small $k$ and ties. LOF stabilizes them with the **reachability distance**: the distance between two points, but never smaller than the second point's own $k$-distance. Points well inside a neighbor's neighborhood all measure approximately the same reachability to it, so local density estimates stop fluctuating with microscopic position changes — the variance-reduction trick that makes the ratio meaningful.
+
+## Formally
+
+*Notation:* LOF's literature labels points $p, o$ rather than $x_i$ — the established convention of the subfield, used here. The dataset is unlabeled: $D \subset \mathbb{R}^d$ with $|D| = n$ objects (a departure from the project's labeled-dataset convention, as throughout this family). Distances $d(p, o)$ are Euclidean by default (the paper's convention), though any metric works.
+
+**$k$-distance and neighborhood.** For a positive integer $k$ (the paper's *MinPts*), the $k$-distance of $p$ is the distance $d(p, o)$ to an object $o \in D \setminus \{p\}$ such that (i) at least $k$ objects $o' \in D \setminus \{p\}$ satisfy $d(p, o') \le d(p, o)$, and (ii) at most $k - 1$ objects satisfy $d(p, o') < d(p, o)$. The $k$-distance neighborhood of $p$ is
+$$N_k(p) \;=\; \bigl\{\, o \in D \setminus \{p\} \;:\; d(p, o) \le k\text{-distance}(p) \,\bigr\},$$
+which may hold more than $k$ objects in the presence of exact ties.
+
+**Reachability distance.** For $o \in N_k(p)$,
+$$\mathrm{reach\text{-}dist}_k(p, o) \;=\; \max\bigl\{\, k\text{-distance}(o),\; d(p, o) \,\bigr\}.$$
+If $p$ lies far from $o$, this is just the actual distance; if $p$ lies inside $o$'s own neighborhood, the distance is replaced by $o$'s $k$-distance — the smoothing that removes the small-scale fluctuations.
+
+**Local reachability density.** The local density of $p$ is the inverse of the mean reachability distance from $p$ to its neighbors:
+$$\mathrm{lrd}_k(p) \;=\; \frac{1}{\;\displaystyle\sum_{o \in N_k(p)} \mathrm{reach\text{-}dist}_k(p, o) \,\big/\, |N_k(p)|\;}.$$
+Equivalently: the average number of neighbors per unit of (smoothed) distance. (With duplicate points sharing coordinates all reachability distances can vanish and $\mathrm{lrd}$ diverge to $\infty$; the paper assumes no duplicates.)
+
+**The LOF score.** The local outlier factor of $p$ is the average ratio of the neighbors' local reachability densities to $p$'s own:
+$$\mathrm{LOF}_k(p) \;=\; \frac{\displaystyle\sum_{o \in N_k(p)} \frac{\mathrm{lrd}_k(o)}{\mathrm{lrd}_k(p)}}{|N_k(p)|} \;=\; \frac{\text{average lrd of p's neighbors}}{\text{lrd of p}}.$$
+Reading it: a small $\mathrm{lrd}(p)$ (empty space around $p$) divided against large neighbor densities gives $\mathrm{LOF} \gg 1$; matching densities give $\mathrm{LOF} \approx 1$; and since $p$'s neighbors are also their own points' neighbors, a uniformly dense region self-normalizes to about 1 everywhere.
+
+**Properties.** The paper proves the score does what intuition demands. Deep inside a cluster $C$ where all MinPts-nearest neighbors (and their neighbors) stay within $C$, with $\varepsilon = \mathrm{reach\text{-}dist}_{\max}/\mathrm{reach\text{-}dist}_{\min} - 1$ taken over $C$,
+$$\frac{1}{1 + \varepsilon} \;\le\; \mathrm{LOF}(p) \;\le\; 1 + \varepsilon,$$
+so interior points are provably close to 1. For the remaining objects the paper gives a general lower and upper bound (with refinements for the non-tight cases), showing the score is bounded and controlled by the local reachability statistics. The construction is also monotone in the right way: the lower $p$'s own density relative to its neighbors, the higher the score — a *degree*, not a binary property.
+
+**Choosing $k$ (MinPts).** Both ends of the range have an operational meaning. The lower bound $k_{\min}$ should be at least 10 — below that, the score fluctuates statistically, and clusters smaller than $k_{\min}$ become indistinguishable from their outliers (their neighborhoods swallow everything nearby). The upper bound $k_{\max}$ is the largest number of "close-by" points that should still be able to register as local outliers *as a group*: beyond it, a clump of anomalies supplies each other's neighborhoods and the group self-normalizes to $\mathrm{LOF} \approx 1$ — the masking failure mode of a too-large $k$. The paper's guideline: $k$ in 10–20 works for typical data, and the recommended heuristic is to compute LOF over a range $[k_{\min}, k_{\max}]$ and rank points by their **maximum** score over the range — the value of $k$ under which a point is *most* anomalous is itself a diagnostic (small-$k$ maxima mean isolated anomalies, large-$k$ maxima mean a sparse clump).
+
+**Cost.** Everything above reduces to $k$-nearest-neighbor computations: $N_k(p)$ for all $p$ is the all-$k$NN problem — $O(n^2)$ pairwise distances in the naive case, $O(n \log n)$ expected with spatial index structures in low dimension, degrading under the curse of dimensionality. Scoring additionally requires the neighbors of each neighbor (densities of $N_k(p)$'s members), but all within the same all-$k$NN query budget. This is the same computational profile as any nearest-neighbor method — and the reason the linear-time Isolation Forest displaced LOF on very large data.
+
+**Descendants in one sentence each.** *LoOP* (Kriegel, Kröger, Schubert and Zimek 2009) replaces the raw $k$-distance with a robust probabilistic distance built from the mean and variance of the neighborhood's distances and normalizes the ratio into a $[0,1]$ **probability** of being a local outlier. *LOCI* (Papadimitriou et al. 2003) sweeps neighborhoods over a range of radii (a multi-granularity deviation factor) and derives an automatic, data-dictated cutoff instead of a user-chosen threshold. The generalized-view paper (Schubert, Zimek and Kriegel 2014) abstracts "locality" beyond spatial distance — spatial neighborhoods, video streams, and graph communities become special cases of one framework.
+
+## In context
+
+LOF is where three classical lineages meet: the $k$-nearest-neighbor machinery of *Instance-Based Learning* (every ingredient is a $k$NN query — $k$-distances, neighborhoods, reachability), the MinPts-style density language of *DBSCAN and Density-Based Clustering* (LOF lifts the notion of density from partitioning data to scoring it, without needing any notion of clusters — the paper says "loosely related"), and the Euclidean-distance geometry of the foundations family. Within this family it owns the *local* end of the global-versus-local spectrum: the One-Class SVM's boundary and the Isolation Forest's separability are global-scale statements, while LOF alone flags the anomaly that is unusual only for its street. That specialization cuts both ways — the comparative benchmark of Goldstein and Uchida (2016, filed with this family's parent) finds LOF-family detectors strong on genuinely local anomalies but prone to false alarms on global ones, recommending plain $k$NN scores for global problems and LOF when local contrast is known to matter. Its descendants (LoOP's probabilities, LOCI's automatic cutoffs, the generalized locality of Schubert et al.) and its presence in every practitioner's toolkit (`sklearn`'s `LocalOutlierFactor`) are the living branch of this node; the applied side runs it in the `applications/anomaly-detection-applications` pipelines.
+
+## Further reading
+
+The defining SIGMOD paper (Breunig, Kriegel, Ng and Sander 2000) — with the full property analysis and MinPts guidelines — lives in `_literature/`, together with the direct descendants LOCI (Papadimitriou et al. 2003), LoOP (Kriegel et al. 2009), and the generalized locality framework (Schubert, Zimek and Kriegel 2014). The field-wide surveys and the comparative benchmark evaluating LOF against the rest of the classical toolkit are filed with the parent node, *Classical Anomaly Detection*.

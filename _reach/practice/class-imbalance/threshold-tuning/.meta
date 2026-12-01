@@ -1,0 +1,54 @@
+---
+id: threshold-tuning
+---
+# Threshold Tuning
+
+## What it is
+
+A classifier's model does not actually output "fraud" or "not fraud" — it outputs a *score* $s(x) \in [0,1]$, and a separate, almost-thoughtless rule converts scores to labels: if $s(x) \ge 0.5$, say positive. **Threshold tuning** is the recognition that this cutoff is a free, post-hoc parameter — and that under class imbalance it is almost never $0.5$. Moving it costs nothing after training, requires no data changes and no retraining, and often improves the deployed metric more than any amount of resampling. It is the cheapest intervention in the whole imbalance family, and the one practitioners most often forget.
+
+## The idea
+
+Why is $0.5$ wrong? Two separate reasons, both sharpened by imbalance. First, **costs**: "predict the more probable class" is only optimal when both mistake types cost the same — and in the problems that motivate this family (a missed tumor, a missed fraud), they never do. Second, **priors**: the scores a model produces reflect the class frequencies it was trained on. If training was resampled or reweighted to be balanced but deployment is $1\%$ positives, the scores are systematically inflated — "0.5" no longer means "50–50" in the real world, and the operating point silently drifts.
+
+The deeper point: the threshold is not a bug to fix once — it is *the operating point* of the deployed system. Every threshold choice places the model at one point of its precision–recall curve; the sweep over all thresholds is what that curve *is*. So choosing the threshold is really choosing where on the curve to live, and the right answer is dictated by the deployment: how many alerts can the review team handle, what recall must the screening guarantee, which metric will the system be judged by. Threshold tuning is the practice of making that choice deliberately, on validation data, instead of inheriting $0.5$ from the sigmoid.
+
+## Formally
+
+**Setup.** Binary classification, minority class $+$. The model $f_\theta$ outputs a score $s(x) \in [0,1]$ — intended as the posterior $P(y=+\mid x)$, a claim we return to below. The hard rule is $\hat y_\tau(x) = \mathbb{1}[\,s(x) \ge \tau\,]$; the standard rule uses $\tau = 1/2$, which for binary problems is exactly the argmax of the class probabilities.
+
+**Why argmax is not Bayes-optimal under imbalance.** Let $c_{\text{FP}}$ be the cost of a false positive (predicting $+$ on a $-$ example) and $c_{\text{FN}}$ of a false negative. Decision theory (Elkan, filed in the probabilistic-ML family; see *Cost-Sensitive Learning*) says: predict $+$ iff $P(y=+\mid x)\,c_{\text{FN}} > P(y=-\mid x)\,c_{\text{FP}}$, i.e. iff the **posterior odds exceed the cost odds ratio**:
+$$
+\frac{P(y=+\mid x)}{P(y=-\mid x)} \;>\; \frac{c_{\text{FP}}}{c_{\text{FN}}}
+\qquad\Longleftrightarrow\qquad
+P(y=+\mid x) \;>\; \tau^{*} = \frac{c_{\text{FP}}}{c_{\text{FP}} + c_{\text{FN}}}.
+$$
+Uniform costs give $\tau^{*}=1/2$; anything asymmetric does not — a missed positive worth nine false alarms demands $\tau^{*} = 0.1$, flagging everything above a 10% chance. This is the formal answer to "why not $0.5$": the Bayes-optimal threshold is an odds ratio, and it equals $1/2$ only in the one situation imbalance guarantees not to hold.
+
+**The prior-mismatch correction.** The formula above presumes $s$ is the posterior under *deployment* conditions. Suppose instead $s(x)$ is calibrated to the training regime, whose positive prior is $\pi_{\text{tr}}$ — for instance $\pi_{\text{tr}} = 1/2$ after balancing resampling — while deployment prevalence is $\pi$. Bayesian correction converts odds between priors with the ratio $\frac{\pi}{1-\pi} \big/ \frac{\pi_{\text{tr}}}{1-\pi_{\text{tr}}}$, so the Bayes rule becomes: predict $+$ iff
+$$
+\frac{s(x)}{1 - s(x)} \;>\; \frac{c_{\text{FP}}}{c_{\text{FN}}}\;\cdot\;\frac{\pi_{\text{tr}}}{1-\pi_{\text{tr}}}\;\cdot\;\frac{1-\pi}{\pi},
+\qquad\text{i.e.}\qquad
+\tau^{*} \;=\; \left(1 + \frac{c_{\text{FN}}}{c_{\text{FP}}}\cdot\frac{1-\pi_{\text{tr}}}{\pi_{\text{tr}}}\cdot\frac{\pi}{1-\pi}\right)^{-1}.
+$$
+Sanity checks: with $\pi = \pi_{\text{tr}}$ and uniform costs this collapses to $1/2$; a model trained on *balanced* data ($\pi_{\text{tr}} = 1/2$) deployed where positives are $1\%$ with uniform costs needs $\tau^{*} = 0.99$ — its raw scores are inflated by a factor of fifty in odds, and the threshold must undo exactly that. This correction is also the formal bridge to prior shift in the dataset-shift family: when only the class ratio changes between training and the world, the entire fix is one threshold move.
+
+**Threshold selection from the precision–recall curve.** When costs are unknown or the scores are not trusted as probabilities, the threshold is chosen *empirically*, and the instrument is the PR curve (more informative than ROC under imbalance — Saito and Rehmsmeier, filed in the family library). On a validation set, sweep $\tau$ across the observed score range; each $\tau$ yields confusion counts $\text{TP}(\tau), \text{FP}(\tau), \text{FN}(\tau)$ and hence
+$$
+\text{precision}(\tau) = \frac{\text{TP}(\tau)}{\text{TP}(\tau)+\text{FP}(\tau)},
+\qquad
+\text{recall}(\tau) = \frac{\text{TP}(\tau)}{\text{TP}(\tau)+\text{FN}(\tau)},
+$$
+and one selects $\hat\tau = \arg\max_\tau \text{F1}(\tau)$, or optimizes recall subject to a precision floor (or precision at a required recall) — whichever matches the deployment's actual economics. Two facts discipline the procedure. Recall is invariant to the base rate, precision is not: tuning any precision-dependent metric requires a validation set with the *deployment* class ratio, never a rebalanced one. And the optimum has structure: Lipton, Elkan and Narayanaswamy derive that for a well-calibrated classifier the F1-optimal threshold is exactly *half the optimal F1* — the better the classifier, the lower the threshold that maximizes F1, a counterintuitive but exact statement. Koyejo, Natarajan, Ravikumar and Dhillon give the general theory: every metric that is a linear-fractional function of the confusion matrix (precision, recall, $\text{F}\beta$, Jaccard) is optimized, in the population limit, by *some* threshold on the posterior — so the consistent recipe is to train with a proper surrogate loss (log loss, which optimizes calibration and ranking) and then tune $\tau$ for the target metric, rather than distorting training toward a non-differentiable metric directly.
+
+**Deployment-metric alignment.** The selection rule is: **choose the threshold on the metric you will be judged by.** This is not vacuous advice — different stakeholders of the same model need different thresholds on the *same* scores: a fraud team with a fixed review capacity wants precision at $k$ alerts; a screening program wants recall at a tolerated false-positive rate; a leaderboard wants F1. The threshold is where the model meets its economics, so it belongs to the deployment spec, not the training script. Tune it on validation data, freeze it with the model, and re-tune it whenever the deployment prevalence or budget changes.
+
+**Interaction with calibration.** The analytic formulas above interpret $s$ as a posterior; modern neural networks are typically overconfident (Guo et al., filed in the family library), so before applying $\tau^{*}$ blindly one either recalibrates (temperature scaling and friends — the calibration-metrics family) and uses the odds-ratio formula, or abandons the formula and tunes empirically on the curve, which is robust to any monotone miscalibration: threshold tuning on a validation curve fixes the *decision* even when the *scores* are not honest probabilities. The two routes meet at the same operating point; the analytic one is auditable, the empirical one is safe.
+
+## In context
+
+This node is the decision-side child of the imbalance family, and the place where all its siblings land: resampling and loss reweighting shift a model's scores, but the deployed operating point is ultimately *chosen*, here, and often the choice matters more than the shift (Buda et al., filed under *Resampling*, found thresholding as impactful as any resampling for CNNs). With a calibrated model and an explicit cost matrix it coincides exactly with cost-sensitive decision-making — Elkan's threshold $c_{\text{FP}}/(c_{\text{FP}}+c_{\text{FN}})$ is this node's special case — so the edge between this node and *Cost-Sensitive Learning* is a shared formal core rather than a competition; where they differ is applicability: costs are often unknowable, but the deployment metric never is, and the empirical PR-sweep needs nothing but a validation set. Provost and Fawcett's robust-classification program (provost-2001-robust, filed at *ROC Curves and AUC*) is the lineage that first treated the ROC/PR sweep — the set of all thresholds — as the primary object, an attitude this node inherits wholesale.
+
+## Further reading
+
+Sheng and Ling's thresholding-with-wrapper study (sheng-2006-thresholding), Koyejo et al.'s consistent-classification theory (koyejo-2014-consistent), and Lipton, Elkan and Narayanaswamy's F1-threshold analysis (lipton-2014-thresholding) live in `_literature/`; Provost and Fawcett's *Robust Classification for Imprecise Environments* lives at *ROC Curves and AUC*.

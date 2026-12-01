@@ -1,0 +1,58 @@
+---
+id: multi-layer-perceptron
+---
+# The Multi-Layer Perceptron
+
+## What it is
+
+The multi-layer perceptron (MLP) is the standard feedforward neural network: units arranged in layers, each layer computing a matrix–vector product plus a bias, followed by a simple elementwise nonlinearity, so that information flows strictly forward from input to output. It is called a perceptron stack for historical reasons, but its units are not perceptrons — they are smooth, differentiable units trained by gradient descent, not by mistake rules. The MLP is the reference architecture of deep learning: it solves exactly the problem the single perceptron could not (one layer computes one hyperplane; a stack of layers computes compositions of feature maps, and the last layer separates in the features the earlier layers built), it is the object the universal approximation theorem is about, and every fancier architecture — convolutional, recurrent, attention-based — is an MLP with structure imposed on its weight matrices.
+
+## The idea
+
+A single layer of units is a bank of hyperplanes. Stack a second layer on top and something new happens: the second layer does not read the raw input, it reads *features* — the activations of the first layer. If the first layer transforms the input into a coordinate system where the classes are linearly separable, then even the same old single-layer machine can now classify perfectly. Learning, in this picture, is not just fitting a boundary; it is *building the representation in which the boundary is easy*. This one shift — from hand-designed features fed to a linear classifier, to features that are themselves learned — is the whole difference between classical pattern recognition and representation learning.
+
+Two mechanical facts make the stack work. First, if the layers were purely affine (just matrix times vector plus bias), the stack would collapse: an affine map composed with an affine map is affine, so a hundred layers would compute exactly what one does. The elementwise nonlinearity between layers is not decoration; it is the only thing preventing the collapse. Second, once every unit is a *differentiable* function of its inputs, the whole network is a differentiable function of all its weights — and a single error at the output can be traced backward to every weight that contributed. That backward trace is backpropagation, without which the MLP would be an expressive but untrainable object.
+
+## Formally
+
+**The forward pass.** Let layer $\ell$ have $n_\ell$ units. With $W^\ell \in \mathbb{R}^{n_\ell \times n_{\ell-1}}$ the weight matrix and $b^\ell \in \mathbb{R}^{n_\ell}$ the bias vector, and an elementwise activation $\phi$, the network computes, for $\ell = 1, \dots, L$:
+
+$$a^0 = x, \qquad z^\ell = W^\ell a^{\ell-1} + b^\ell, \qquad a^\ell = \phi\big(z^\ell\big),$$
+
+and the prediction $\hat{y} = f_\theta(x)$ is the top layer's output $a^L$ (possibly passed through an output activation such as softmax). Written as one expression, the model is the alternating composition
+
+$$f_\theta(x) \;=\; W^L \, \phi\Big( W^{L-1} \, \phi\big( \cdots \phi(W^1 x + b^1) \cdots \big) + b^{L-1} \Big) + b^L,$$
+
+with parameters $\theta = (W^1, b^1, \dots, W^L, b^L)$. In matrix notation this *is* the network: a stack of affine maps $z = W a + b$ interleaved with nonlinearities. For a batch of $n$ examples stacked as columns of $X$, the same formulas run with $Z^\ell = W^\ell A^{\ell-1} + b^\ell \mathbf{1}^\top$.
+
+**Why the nonlinearity is load-bearing.** Without $\phi$, the composition of two layers is
+
+$$W^2 (W^1 x + b^1) + b^2 \;=\; \underbrace{(W^2 W^1)}_{\text{one matrix}} x + \underbrace{(W^2 b^1 + b^2)}_{\text{one bias}},$$
+
+an affine map again — the entire stack collapses to a single hyperplane, the very model whose failure is XOR. Every unit of the hidden layers (the layers between input and output) applies $\phi$ precisely to keep $a^\ell$ a *nonlinear* function of $a^{\ell-1}$.
+
+**XOR, solved.** Two hidden units suffice. With step-function $\phi$ and inputs $x = (x_1, x_2) \in \{0,1\}^2$, take
+
+$$h_1 = \mathbb{1}\{x_1 + x_2 - 0.5 > 0\} \;\;(\text{OR}), \qquad h_2 = \mathbb{1}\{x_1 + x_2 - 1.5 > 0\} \;\;(\text{AND}),$$
+
+and output $\hat{y} = h_1 - h_2$. The hidden layer maps the four inputs to $(h_1, h_2) = (0,0), (1,0), (1,0), (1,1)$ — and in *these new coordinates* the classes $\{0,0\},\{1,1\}$ versus $\{1,0\}$ are linearly separable. The layer did not just move the boundary; it built the features that made one boundary possible. That is the entire trick, at the smallest scale at which it exists.
+
+**Hypothesis space and capacity.** The MLP defines a parametric family
+
+$$\mathcal{H} \;=\; \Big\{ x \mapsto \text{the composition above} \;:\; (W^\ell, b^\ell) \text{ arbitrary} \Big\},$$
+
+whose parameter count is $\sum_{\ell=1}^{L} n_\ell (n_{\ell-1} + 1)$ — the model-capacity entry point: how rich the class of functions reachable by *some* parameter setting is, and what that implies about over- and underfitting, is the learning-theory story. The approximation-theory story (whether $\mathcal{H}$ covers essentially all continuous functions, and at what width/depth cost) is the sibling node on universal approximation.
+
+**Training.** Given a dataset $D = \{(x_i, y_i)\}_{i=1}^n$ and a per-example loss $\ell$, training minimizes the empirical objective
+
+$$\mathcal{L}(\theta) \;=\; \frac{1}{n} \sum_{i=1}^n \ell\big(f_\theta(x_i),\, y_i\big)$$
+
+by gradient descent on $\theta$. The gradients $\nabla_\theta \mathcal{L}$ are not written by hand: they are produced by backpropagation (sibling node) in one forward and one backward pass, and the optimization itself — learning rates, initialization scales, minibatching — is owned by the training-and-optimization family, whose initialization entries (Xavier/He) are designed around the matrix products above.
+
+## In context
+
+The MLP directly extends the perceptron, and this node says so: the stacked layers are the answer to the single hyperplane's XOR limit. It borrows its two central ingredients from elsewhere in this branch — the activation functions between its layers, and backpropagation for its gradients — and it is the object the universal-approximation results are stated about. Outward, it is the base pattern of architecture design: a convolutional network is an MLP whose weight matrices are sparse, local and shared; a transformer block is attention feeding a small MLP; a recurrent network is an MLP applied recurrently across time — the architecture-design-patterns and representation-learning entries take this view. Historically, layered trainable networks trace back to Ivakhnenko's group-method-of-data-handling networks (1971), and the modern form — trained end-to-end — arrives with the 1986 backpropagation revival of Rumelhart, Hinton and Williams (both filed at the family and history levels).
+
+## Further reading
+
+One line: the defining papers live in the family library (Rosenblatt; Rumelhart, Hinton & Williams) and the training family (Glorot, He) — this node's own `_literature/` holds the deep lineage and the classic tutorial treatments.

@@ -1,0 +1,51 @@
+---
+id: transductive-svm
+---
+# Transductive SVM
+
+## What it is
+
+The **transductive support vector machine (TSVM)** is the SVM family's answer to a setting that arrives constantly in practice and is usually swept under the rug: *the test points are already known at training time*. The standard, *inductive* learner must fit a full classification rule over the whole input space; the transductive learner is asked only to label one specific, given set of points — and it may place its boundary using those points' geometry, even though their labels are unknown. The TSVM does exactly that: it extends the soft-margin SVM's objective over the labeled examples *and* the unlabeled test points, optimizing simultaneously over the boundary and over the unknown test labels, so that the maximal-margin hyperplane runs through a *low-density region* of the combined data. It is the founding margin-based method of semi-supervised learning — the technique that turned Vapnik's transduction argument into a workhorse text-classification tool — and its story is inseparable from its defining flaw: the label-assignment problem makes the objective combinatorial and non-convex, and every practical TSVM is a local search.
+
+## The idea
+
+**Induction versus transduction.** Most classifiers are *inductive*: from labeled examples, infer a rule $\hat{y} = f_\theta(x)$ valid everywhere, then apply it to whatever test points arrive. Vapnik's observation — one of the organizing ideas of his statistical learning theory — was that this is solving a harder problem than necessary: estimating a function on all of the input space requires more capacity than estimating its values on the finite test set you actually care about. *Transduction* is the weaker, easier request: given the training set *and the test inputs*, predict labels for exactly those inputs. When the test inputs are visible at training time, ignoring their geometry wastes information.
+
+**The low-density move.** How can unlabeled points help a margin method? The unlabeled test points reveal *where the data lives* — and the clustering (low-density separation) intuition says a good boundary should pass through sparse regions, not cut through dense ones. The TSVM encodes this as an optimization: the hyperplane must keep every point — labeled or not — on the correct side of the margin band. Since the unlabeled points' labels are unknown, the machine must *assign* them: find the hyperplane and the label assignment jointly such that the maximum-margin property holds for the best assignment. Dense clusters end up wholly on one side of the band, because a boundary slicing through a cluster would have points of both classes inside the margin band at a high price; the price schedule (the hinge) does the encouraging.
+
+**The non-convexity, honestly.** The discrete label variables make the TSVM objective a mixed-integer program — NP-hard in general, with many local optima. The scheme that made the method famous is Joachims' local search (implemented in SVMlight, and set out in his 1999 ICML paper and 2002 monograph, both cited below): train an SVM on the labeled data alone, label the unlabeled points by the resulting classifier, then alternately re-optimize the hyperplane for the current labels and *switch* the labels whose margin contribution hurts most, ramping up the unlabeled penalty gradually so early, confident assignments are not overruled. The result depends on the initialization and the class-balance prior — a TSVM run can converge to a boundary that splits a cluster in two — and much of the later literature (Chapelle and Zien's low-density variant; the systematic optimization study of Chapelle, Sindhwani and Keerthi) is about making that search saner: deterministic annealing, continuation on the label variables, concave-convex decompositions, and unbiased comparisons of all of them.
+
+## Formally
+
+Let $D_L = \{(x_i, y_i)\}_{i=1}^{l}$ be the labeled training set and $D_U = \{x_j\}_{j=l+1}^{l+u}$ the unlabeled test points, known at training time ($y_i \in \{\pm 1\}$; a stated refinement of the project's $D$ notation). The inductive soft-margin SVM (the program of the sibling node) is
+
+$$
+\min_{w, b, \xi} \;\; \tfrac{1}{2} \|w\|^2 + C \sum_{i=1}^{l} \xi_i
+\qquad \text{s.t.} \quad y_i \bigl(\langle w, x_i \rangle + b\bigr) \ge 1 - \xi_i, \quad \xi_i \ge 0.
+$$
+
+**The TSVM objective** adds, for each unlabeled point, a *candidate* label $z_j \in \{\pm 1\}$ and a slack, and optimizes jointly over the boundary and the assignment:
+
+$$
+\min_{w, b, \xi, \xi^{\ast}, z} \;\; \tfrac{1}{2} \|w\|^2 \;+\; C \sum_{i=1}^{l} \xi_i \;+\; C^{\ast} \sum_{j=l+1}^{l+u} \xi^{\ast}_j
+$$
+
+$$
+\text{s.t.} \quad y_i \bigl(\langle w, x_i \rangle + b\bigr) \ge 1 - \xi_i, \qquad
+z_j \bigl(\langle w, x_j \rangle + b\bigr) \ge 1 - \xi^{\ast}_j, \qquad
+\xi, \xi^{\ast} \ge 0, \quad z_j \in \{-1, +1\},
+$$
+
+usually with a **balance constraint** $\sum_j z_j = 0$ (or a fixed prior class ratio) — without it, the degenerate all-one-label solution is cheap. Two penalties now trade off: $C$ prices labeled violations as before; $C^{\ast}$ prices unlabeled ones, and practical schedules *ramp* $C^{\ast}$ from small toward $C$, a continuation that softens the local search's order dependence.
+
+**Why it is non-convex, precisely:** with $z$ fixed the problem is the (convex) soft-margin program on a relabeled data set; but as a function of $z$ the objective is a discrete optimization over $2^{u}$ assignments, and the joint problem has local minima wherever flipping a subset of labels does not improve the objective while a larger, coordinated flip would. The **local optimization** of SVMlight alternates two steps: (1) with $z$ fixed, solve the convex SVM to get the current hyperplane; (2) with the hyperplane fixed, flip the labels $z_j$ whose flip most decreases the objective (in practice, candidate flips are chosen among points inside or near the margin band), then repeat to a fixed point. Every TSVM descendant is a smarter search of the same combinatorial landscape: deterministic annealing over continuous relaxations of $z$, branch-and-bound for the exact optima of small problems, and concave-convex (CCCP) or fully unconstrained surrogates that trade the mixed-integer program for a non-convex but differentiable one — the empirical comparison of these schemes (chapelle-2008-optimization) remains the standard reference.
+
+**The kernel remark:** as with the whole SVM family, the data enter the program only through inner products $\langle x_i, x_j \rangle$, so any kernel plugs in unchanged — the transductive text classifiers of the founding era were linear or low-degree polynomial kernels over sparse text vectors.
+
+## In context
+
+This node extends the SVM family's *setting* rather than its machinery: it reuses the soft-margin program of the sibling (@soft-margin-svm) wholesale, adding only the label-assignment variables. Its deeper home is the learning-paradigms family's semi-supervised branch: the TSVM is the classic *margin-route* semi-supervised method — the fourth assumption (the margin/low-density view) of @semi-supervised-learning's taxonomy, whose margin-assumption paragraph cites Joachims (1999); the founding transductive-SVM paper (joachims-1999-tsvm) is filed in that node's library and cited here in prose. The historical lineage: Bennett and Demiriz (1998) introduced the semi-supervised SVM objective (bennett-demiriz-1998, this node's library), Joachims (1999) made it practical and famous at scale on text classification, and Chapelle and Zien (2005) reframed the low-density intuition as the objective's *purpose* (chapelle-zien-2005-lowdensity). The sibling alternative is *graph-based transduction*: where the TSVM assigns labels by global margin geometry, label propagation (@label-propagation) propagates them along a similarity graph's edges — solving a harmonic-extension problem rather than a margin program; the two are the classical era's complementary answers to the same transductive request, and the declared `same-family` edge records the kinship. Later history: the convexity-for-scalability trade (Collobert, Sinz, Weston and Bottou's unconstrained TSVM — the paper is filed with the loss-functions family's hinge-losses node, cited in prose) and the modern consensus that on vision-scale problems the deep semi-supervised methods displaced transductive SVMs entirely, while the *setting* — evaluate on a known unlabeled pool — lives on wherever test-time unlabeled data is legitimately available.
+
+## Further reading
+
+The defining works live in `_literature/`: the first semi-supervised SVM objective (bennett-demiriz-1998), Joachims' monograph-length treatment of transductive text classification (joachims-2002-textbook), the low-density-separation variant (chapelle-zien-2005-lowdensity), and the systematic study of optimization techniques for the non-convex program (chapelle-2008-optimization). Joachims' 1999 ICML paper is filed with the learning-paradigms family's semi-supervised branch (cited in prose), and the convexity-for-scalability TSVM with the hinge-losses node.

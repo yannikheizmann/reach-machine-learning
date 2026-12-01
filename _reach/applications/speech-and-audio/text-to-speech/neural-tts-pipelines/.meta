@@ -1,0 +1,36 @@
+---
+id: neural-tts-pipelines
+---
+# Neural TTS Pipelines
+
+## What it is
+
+The engineering anatomy of a modern text-to-speech system: a chain of learned (and a few unlearned) stages that turns a raw sentence into audible speech — text normalization and grapheme-to-phoneme conversion, an acoustic model that maps linguistic units to acoustic frames with explicit durations, and a vocoder that renders frames into a waveform fast enough to run live. This node is the stage-by-stage view of the parent's story: where the intermediate representation sits, what each stage may and may not fail at, and how each became neural.
+
+## The idea
+
+Take the sentence "Dr. Smith lives at 12 Elm St." Before any model speaks it, the **text frontend** must expand abbreviations and numbers, then convert the *written* words to *spoken* phones (grapheme-to-phoneme conversion, G2P) — by pronunciation lexicon, by learned sequence model, or both, with a language-dependent graph. The **acoustic model** then decides the acoustics: which mel-spectrogram frame comes when. The autoregressive attention of Tacotron-style models learns *when* implicitly, and its failure mode — attention collapse, repeating or skipping words — pushed the field to the current design: make **duration explicit**. A small model predicts how many acoustic frames each phone occupies; the decoder then predicts all frames in parallel. FastSpeech 2 is the canonical statement: extract per-phone duration (by forced alignment with a teacher system), and condition the parallel decoder additionally on pitch and energy, which buys back the prosody that parallel generation alone loses.
+
+The **vocoder** is where speed lives. The classical baseline was pure signal processing — the Griffin–Lim algorithm reconstructs a waveform from a magnitude spectrogram by alternating projections, no learning, real time, and audible phase garbage: every neural vocoder's A/B reference. Neural vocoders came in three waves: autoregressive (WaveNet, WaveRNN — sample by sample, natural but slow; WaveRNN is filed with the wavenet-architecture node); digital-signal-processing hybrids (LPCNet: keep a classical linear-prediction synthesis filter, learn only its controls — an order of magnitude fewer samples to predict); and adversarial (MelGAN, HiFi-GAN: a generator maps spectrogram frames straight to waveform blocks in a single forward pass, trained against waveform and feature-matching discriminators — real-time on a CPU, the current default). Each stage is trained separately, but the pipeline composes without end-to-end gradient flow; its quality rests on each stage being good at its own interface.
+
+## Formally
+
+**Griffin–Lim phase reconstruction.** Given the magnitude spectrogram $M = |X|$ of the short-time Fourier transform, find a waveform whose STFT has that magnitude:
+$$x^{(k+1)} = \mathrm{STFT}^{-1}\!\big( M \odot e^{\,i \angle \mathrm{STFT}(x^{(k)})} \big),$$
+i.e., alternating projection between "consistent STFT" (inverse transform of a complex spectrogram) and "the right magnitude" (replace magnitudes, keep phases). It converges to a local optimum with perceptibly smeared phase — the baseline every vocoder improves on.
+
+**Duration-explicit acoustic modeling (FastSpeech 2 style).** From a teacher alignment, each phone $u_k$ gets a duration $d_k$ (number of acoustic frames). Expand the phone sequence by its durations and predict all frames at once:
+$$\hat{m}_{t} = f_\theta\big( e(u_k),\, \Delta\phi,\, \Delta E \;\big|\; t \in \text{span}(k) \big),$$
+where $e(u_k)$ is the phone embedding and $\Delta\phi, \Delta E$ are frame-level pitch and energy embeddings interpolated over the phone's span; the loss is (as in the parent node) mel regression plus an explicit duration-prediction loss on the small duration model. The decoder attends over a *length regulator* (repeated phone embeddings), never autoregressively over its own output, hence one forward pass for the whole utterance.
+
+**Adversarial vocoding.** With generator $g_\phi$ mapping mel frames to waveform and discriminator $d_\psi$:
+$$\min_\phi \max_\psi \; \mathbb{E}_{x, m}\big[ \log d_\psi(m, x) \big] + \mathbb{E}_{m}\big[ \log\big(1 - d_\psi(m, g_\phi(m))\big) \big] \;+\; \lambda\, \mathbb{E}\big[ \ell_{\mathrm{FM}}(\phi) \big],$$
+where $\ell_{\mathrm{FM}}$ is a feature-matching term comparing discriminator activations on real versus generated pairs — the standard GAN recipe from the generative-adversarial-networks family, with the spectrogram as conditioning input rather than noise.
+
+## In context
+
+This node is where the speech-and-audio family consumes the generative-adversarial-networks family wholesale (the declared edge): HiFi-GAN-class vocoders made generation cheap enough for product deployment and, incidentally, for the diffusion and codec-token systems of the next generation. It also keeps one foot in classical signal processing: Griffin–Lim and linear prediction are the reminders that audio has a mathematical structure models can inherit rather than learn — the DDSP movement (in the music node) makes that inheritance its whole program. Against the sibling zero-shot-voice-cloning node, this is the *pipeline* view: fixed voice, staged modules, maximum control and speed; the codec-LM view trades the stages for one model that generalizes across speakers. Within the parent's factorization $p(x \mid u) \approx p(m \mid u) p(x \mid m)$, this node owns both factors' engineering.
+
+## Further reading
+
+The defining works live in `_literature/`: Griffin and Lim's phase-reconstruction algorithm (griffin-1984-lim), the pre-neural vocoder; Kumar and colleagues' MelGAN (kumar-2019-melgan) and Kong and colleagues' HiFi-GAN (kong-2020-hifigan), the adversarial vocoders; Valin and colleagues' LPCNet (valin-2019-lpcnet), the DSP-hybrid; and Ren and colleagues' FastSpeech 2 (ren-2021-fastspeech2), the duration-explicit acoustic model. WaveRNN is filed with the wavenet-architecture node.

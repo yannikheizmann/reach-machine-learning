@@ -1,0 +1,46 @@
+---
+id: node-classification
+---
+# Node Classification
+
+## What it is
+
+Node classification is the task of assigning a category to every vertex of a graph: is this account a bot, this paper about graph theory, this protein part of the cell membrane? It is the canonical task of graph learning — the setting in which message passing earned its reputation — and its defining feature is *scarcity*: one large graph, labels known for a sliver of the vertices, and a model that must fill in the rest by consulting the structure around them.
+
+## The idea
+
+A vertex is not described by its features alone; its *company* describes it. Papers are cited by papers of their field, fraudulent accounts transact with fraudulent accounts, mammals appear in bibliographies together. Node classification is the attempt to turn this observation into predictions: if labels correlate with connections, then the connections of the few labeled vertices reveal labels for everyone connected to them.
+
+The classical, non-neural way to exploit this is to make the correlation itself the algorithm — **label propagation**: fix the known labels and let them diffuse along edges until every vertex holds a blend of the labels it is connected to. The neural way is to make the connection-to-label map *learned*: a message-passing model turns each vertex's neighborhood into a representation and a classifier reads the representation. Both live or die by the same bet — that connected vertices are *alike*. The bet has a name, **homophily**, and it is empirically true on the classic benchmarks and dramatically false on many real networks, which is why the failure mode gets its own node (`heterophilic-graphs`).
+
+## Formally
+
+**Setup.** Let $g = (v, E)$ be a graph with $n = |v|$ vertices and adjacency matrix $A \in \{0,1\}^{n \times n}$, with vertex features $X \in \mathbb{R}^{n \times d}$ stacked row-wise. Labels come from $C$ classes; the labeled set $L \subset v$ has $\ell = |L|$ elements, typically $\ell \ll n$ (the *label rate* $\ell/n$ is a few percent or less — the Planetoid study of Yang, Cohen and Salakhutdinov, yang-2016-revisiting, standardized exactly these low-label-rate protocols). The model is a graph-aware $f_\theta$ with predictions $\hat{y} = f_\theta(X, A)$, and training minimizes cross-entropy **on labeled vertices only**:
+$$
+\mathcal{L}(\theta) \;=\; -\sum_{u \in L} \sum_{c=1}^{C} y_{u,c} \log \hat{y}_{u,c},
+$$
+where $y_u \in \{0,1\}^C$ is the one-hot label of vertex $u$. Nothing in $\mathcal{L}$ mentions the unlabeled vertices — they influence the solution only through the graph itself. This is the **semi-supervised, transductive** default: the same $g$ is used for training and prediction, and test vertices' features and edges are visible during training (their labels are not). Li, Han and Wu (li-2018-deeper) sharpen the point: training a GCN *without* using labels of held-out vertices for validation still improves it — the graph does the labeling, not the loss.
+
+**The label-propagation baseline.** Before any parameters are learned, the task admits a parameter-free solution. Build edge weights $A_{uw} \geq 0$ (raw edges, or a kernel over features), and seek soft labels $F \in \mathbb{R}^{n \times C}$ that vary smoothly across edges while agreeing with the seeds on $L$:
+$$
+\mathcal{E}(F) = \frac{1}{2}\sum_{u,w} A_{uw} \lVert F_u - F_w \rVert^2 \quad \text{subject to} \quad F_L = Y_L .
+$$
+The minimizer is a **harmonic function**: each unlabeled vertex's row is the weighted average of its neighbors' rows, $F_u = \frac{1}{d_u}\sum_{w \in \mathcal{N}(u)} A_{uw} F_w$ with $d_u = \sum_w A_{uw}$. Partitioning the combinatorial Laplacian $\mathcal{L} = \Delta - A$ (degree matrix $\Delta$) into labeled/unlabeled blocks, the solution is one sparse linear system,
+$$
+F_U^{\ast} = -\,\mathcal{L}_{UU}^{-1}\, \mathcal{L}_{UL}\, Y_L ,
+$$
+predicting $\hat{y}_u = \arg\max_c F^{\ast}_{uc}$ for the unlabeled block $U$. The derivation, its random-walk and Dirichlet-problem readings, and the class-mass-normalization fix are treated in full at the `label-propagation` node (whose `_literature/` holds Zhu et al.'s harmonic-function paper and Zhou et al.'s local-and-global-consistency variant). It remains the baseline every GNN must beat to justify its parameters — and Wu and colleagues' "Simplifying Graph Convolutional Networks" (wu-2019-sgc) showed that even the celebrated GCN collapses, on the standard benchmarks, into a fixed smoothing followed by logistic regression, losing almost nothing.
+
+**Homophily and its failure.** The working assumption can be measured: the *edge homophily* $h = \tfrac{1}{|E|}\sum_{(u,w) \in E} \mathbb{1}[y_u = y_w]$ is the fraction of edges joining same-label endpoints. On the classic citation benchmarks $h$ is high (roughly $0.6$–$0.8$), and message passing — which averages neighbors — profits. On networks where $h \approx 0.5$ or below (web-page networks linked by citation *disputes*, geographic graphs connected to *neighboring* regions, some transaction networks) averaging over neighbors is averaging over *the wrong class*, and plain GNNs fall behind even an MLP that ignores the graph entirely. What fails is not learning but the locality assumption; remedies — non-local propagation, signed/attention neighborhoods, higher-order mixing — are the subject of the `heterophilic-graphs` node, where Zhu and colleagues' analysis of these architectures is filed in the family `_literature/` (zhu-2021-heterophily).
+
+**The neural pipeline and its variants.** The canonical model is the graph convolutional network (kipf-2017-gcn, filed in the family `_literature/`; the node `gcn` treats it in depth): two propagation layers followed by a per-vertex softmax, trained by the loss above — label propagation with *learned, feature-aware* weights in everything but name. Because the fixed-point of iterating propagation is a personalized-PageRank-style diffusion, one can also **decouple**: learn per-vertex logits without the graph, then propagate them — the APPNP scheme of Gasteiger, Bojchevski and Günnemann (gasteiger-2019-appnp), which is both faster and more robust. Decoupling is also the modern answer to the transductive/inductive distinction: an inductive model must compute $\hat y$ for vertices of a *new, unseen* graph, which requires sampled neighborhoods rather than full-graph propagation.
+
+**Evaluation under class imbalance.** Vertex-labeled networks are heavily imbalanced — in a citation graph the largest class can outnumber the smallest by orders of magnitude — so *overall accuracy* is nearly meaningless: predicting the majority class everywhere already scores high. Standard practice therefore reports **per-class accuracy**, **balanced accuracy** — the mean of per-class recalls, under which the trivial always-predict-one-class strategy scores $1/C$ instead of the class prior — and **macro-averaged F1** (average the per-class F1s, so rare classes count as much as frequent ones); micro-averaged metrics, which pool errors over all vertices, re-introduce the majority dominance. On the training side the loss itself is reweighted — class-weighted cross-entropy, $y_{u,c} \log \hat{y}_{u,c}$ scaled by inverse class frequency — for the same reason. The metric definitions live at the `classification-metrics` node.
+
+## In context
+
+Node classification reuses the machinery of three declared neighbors: the `gcn` architecture that made the task famous, the `label-propagation` theory that predates and bounds it, and the `classification-metrics` it is scored by — with `heterophilic-graphs` as the standing warning that its core assumption is a property of the dataset, not a law of nature. Historically the task descends from collective classification (sen-2008-collective, filed at this branch's parent) and was the evaluation battleground of the shallow-embedding era — DeepWalk and node2vec (filed at the family `_literature/` and treated at `random-walk-embeddings`) were ranked by exactly this task before GNNs took it over. Upward, everything in this family is calibrated on it: Open Graph Benchmark's `ogbn-arxiv` (hu-2020-ogb, family `_literature/`) is the modern point of reference, self-supervised pretraining targets its labeled fine-tuning, and mini-batch sampling research exists to make it feasible at billion-edge scale.
+
+## Further reading
+
+The node's own defining and diagnostic works live in `_literature/`: the Planetoid study that fixed the low-label-rate protocols (yang-2016-revisiting), the deeper-insights analysis of what GCN training actually requires (li-2018-deeper), the linearization that exposed how simple the benchmarks are (wu-2019-sgc), the decoupled propagate-then-predict scheme (gasteiger-2019-appnp), and — for the assumption the whole task rests on — the sociological origin of homophily itself (mcpherson-2001-birds).

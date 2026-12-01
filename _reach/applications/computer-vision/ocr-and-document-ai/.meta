@@ -1,0 +1,40 @@
+---
+id: ocr-and-document-ai
+---
+# OCR and Document AI
+
+## What it is
+
+Optical character recognition — reading text out of images — is machine learning's oldest commercial success, shipped at scale decades before deep learning. Its modern descendant, document AI, goes further: not "what characters" but "what document" — invoices, forms, scientific PDFs — which means reading *in 2D layout*: text, position, structure, and relationships, jointly. The arc of this node runs from hand-engineered pipelines that still run in production to end-to-end networks, and it is the applied home of a distinctive insight: the transformer's sequence machinery, built for language, eats 2D documents *natively* once you tokenize position along with content.
+
+## The idea
+
+**The classical pipeline.** Tesseract (smith-2007-tesseract) is the era's monument and, as open source, the world's most-deployed OCR for a decade: connected-component text-line finding, character classification by engineered features, language modeling over the character lattice — every stage built by hand, and remarkably robust on scanned print. Its weaknesses (anything not clean print: handwriting, blur, skew, *layout*) defined the research agenda that followed.
+
+**CRNN: the end-to-end sequence reader.** Shi and colleagues' CRNN (shi-2017-crnn) defined deep OCR's canonical architecture by refusing to segment: don't find characters, don't find words — run a CNN over the whole text region, slice its feature maps into a sequence of column features, feed that sequence to a bidirectional RNN, and read out characters with **CTC** (connectionist temporal classification). CTC is the load-bearing idea: it trains a per-frame distribution over characters *plus a blank symbol* while marginalizing over every possible alignment between frames and output labels — sequence supervision without ever knowing which frame produced which character. Segmentation, the classical pipeline's hardest and most brittle stage, is not solved but *bypassed*.
+
+**LayoutLM: documents as multimodal sequences.** Document AI's founding move (xu-2020-layoutlm) was to notice that a document is text and geometry *simultaneously*: the words on an invoice mean what they mean partly because of where they sit. LayoutLM jointly embeds token identity, 2D position, and image-region features in a transformer-style pretraining — masked-token and position-prediction objectives over millions of unannotated documents — so that "total" followed by "$1,200" in the same visual neighborhood becomes one machine-readable fact. It is @multimodal-foundation-models' recipe a year early, with layout as the second modality.
+
+## Formally
+
+**CTC, precisely.** For input sequence $\mathbf{x} = (x_1, \dots, x_T)$ (CRNN's per-column features through the RNN), a classifier emits per-step distributions over alphabet $\mathcal{A} \cup \{\varnothing\}$ (blank $\varnothing$). A *path* $\pi \in (\mathcal{A} \cup \{\varnothing\})^T$ collapses to a label sequence $\ell$ by the CTC map $\mathcal{B}$: drop repeats, then drop blanks. The model assigns probability to a *label sequence* by marginalizing all paths that collapse to it,
+
+$$p(\ell \mid \mathbf{x}) = \sum_{\pi \,:\, \mathcal{B}(\pi) = \ell} \prod_{t=1}^{T} p(\pi_t \mid x_t),$$
+
+and training maximizes $\log p(\ell^\star \mid \mathbf{x})$ for ground-truth $\ell^\star$ — the sum over alignments computed exactly by a forward–backward dynamic program on the label-blank lattice, the same lattice trick speech recognition's HMM tradition used for decades, now inside a differentiable loss. The blank is what lets repeats exist: "$ll"$ in "hello" is only learnable if a blank can separate the two $l$ frames. **The CRNN pipeline** is then
+
+$$I \;\mapsto\; \text{CNN features} \;\mapsto\; \text{slice columns} \mapsto \big(f_{\theta}(x_t)\big)_{t=1}^T \;\mapsto\; \text{BiRNN context} \;\mapsto\; p(\pi_t \mid \cdot),$$
+
+with width as time: reading order becomes sequence order without any segmentation decision. **LayoutLM's input embedding** concatenates, per token $i$ of the document's text layer (from a base OCR pass),
+
+$$e_i = E_{\text{tok}}(w_i) + E_{\text{pos1d}}(i) + E_{\text{pos2d}}(\text{box}_i) + E_{\text{image}}(\text{region}_i),$$
+
+where $\text{box}_i$ is the token's bounding box (2D position embedding, quantized), pretraining masking both word identity and 2D coordinates so the model must reconstruct a token *from its neighbors and its location* — after which fine-tuning for form/entity extraction is a token-classification task (@fine-tuning-strategies' standard recipe, applied to geometry-aware tokens). **Metrics** are sequence- and document-level: edit distance (word accuracy) for raw OCR, and F1 over extracted *fields* — "the invoice total" — for document AI, the task's real production metric and a reminder that evaluation moves from characters to semantics as the task matured.
+
+## In context
+
+This node is the applied home of sequence modeling in vision: CTC's alignment-marginalization is the same "unknown correspondence between inputs and labels" problem @object-detection's assignment rules solve combinatorially, here solved by dynamic programming because the sequence structure is total order. Its architecture lineage runs from @convolutional-networks (CRNN is CNN features feeding @the-transformer's RNN ancestors) into the **transformers-beyond-text** family — document AI is one of the clearest cases of a "language" architecture succeeding in vision, and LayoutLM explicitly prefigures @multimodal-foundation-models (text plus another modality, jointly embedded) and inherits from @foundation-models the pretrain-then-finetune economics. The honest note, twofold: OCR's century of hand-engineering turned out to matter less than expected — end-to-end networks absorbed even this most-pipelined of tasks — but document AI's *evaluation* quietly depends on the OCR pass beneath it (tokenization errors become silently wrong extraction targets), and benchmarks of clean scanned forms still understate the chaos of crumpled receipts, seals, and handwriting where production systems actually live.
+
+## Further reading
+
+The defining works live in `_literature/`: Tesseract (smith-2007-tesseract), CRNN (shi-2017-crnn), and LayoutLM (xu-2020-layoutlm). The multimodal and pretraining machinery LayoutLM draws on is filed at @multimodal-foundation-models' and @foundation-models' homes; the sequence-modeling lineage at @the-transformer's — all referenced in prose above.

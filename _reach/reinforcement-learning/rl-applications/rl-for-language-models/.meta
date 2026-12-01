@@ -1,0 +1,257 @@
+---
+id: rl-for-language-models
+---
+# RL for Language Models
+
+## What it is
+
+Reinforcement learning is the third and decisive stage of modern language-
+model training. A large language model is built in stages: **pretraining**
+predicts the next token on internet-scale text — that stage is *not*
+reinforcement learning in any sense — and then **RL** is layered on top of
+the pretrained base, twice over. First as **RLHF**, reinforcement learning
+from human feedback: humans rank candidate responses, a reward model is
+fitted to the rankings, and the model's policy is optimized against the
+learned reward with PPO while a KL-divergence leash keeps it near its
+pretrained self — the pipeline (InstructGPT, 2022) that turned raw
+text-predictors into chat assistants. Second, from 2024–2025 onward, as
+**RL from verifiable rewards**: on tasks where correctness can be checked
+— mathematics, code — the learned reward model is replaced by an exact
+checker and RL optimizes the *chain of thought* itself; this is the
+technique behind the reasoning models (OpenAI's o1, DeepSeek's R1). It is
+the second life of the field's classic algorithms, running at the largest
+scale RL has ever run.
+
+## The idea
+
+**Why pretraining is not RL.** Pretraining maximizes the log-likelihood of
+the next token on a fixed corpus — supervised sequence prediction. There
+is no reward (only a target), no choice among behaviors (only the one
+continuation the corpus happened to contain), and no exploration of
+alternatives: the model never *does* anything, never experiences the
+consequences of its own outputs, and never learns from feedback about
+them. RL enters exactly when the model must generate its own behavior
+and be judged on it.
+
+**The alignment pipeline.** The canonical recipe (Ouyang and colleagues'
+InstructGPT, filed in the foundation-models library) has three stations:
+collect human preference comparisons between the model's own outputs;
+fit a **reward model** $r_\phi$ to them (a Bradley–Terry preference fit —
+the machinery is the learning-rewards-from-humans node's); then run
+**PPO** (the PPO node owns the optimizer) to maximize $r_\phi$, with the
+policy penalized for drifting from the reference model. That last piece —
+the KL leash — is the load-bearing wall: the reward model is an
+*estimator*, trustworthy only near the human-labeled data, and an RL
+optimizer that pushes hard against a proxy reward will exploit the
+proxy's cracks (Gao, Schulman and Hilton measured exactly how, in this
+node's library). Keep the policy where the reward model is reliable, and
+the proxy stays meaningful.
+
+**Reasoning models and verifiable rewards.** The second wave replaced
+the learned proxy with reality: on math and code, the reward
+*is* verifiable — the answer is right or wrong, the program passes the
+tests or does not. RL with such terminal rewards, run over long
+chain-of-thought generations, turned out to shape the reasoning process
+itself: models learned to check themselves, backtrack, and decompose
+problems because those behaviors raised the probability of a correct
+final answer. OpenAI's o1 (September 2024; the report "Learning to
+Reason with LLMs" is in this node's library) announced this at scale;
+DeepSeek's R1 (early 2025, filed in the foundation-models library)
+showed it reproducible at far lower cost with GRPO, a PPO variant built
+for exactly this regime. The details of that fast-moving story should be
+read as a snapshot: which capabilities come from RL versus from more
+pretraining remained actively debated as of this writing.
+
+**The alignment tax, in prose.** From the start there was a cost side to
+the ledger: InstructGPT's RLHF'd models scored *worse* than their
+base models on standard academic benchmarks even as humans vastly
+preferred them — the "alignment tax" — and follow-up work worried that
+RLHF trades capability, calibration and diversity for obedience. The
+counter-reading is that the tax depends on the reward: preference-based
+RLHF is taxed because helpfulness is a proxy, while verifiable-reward RL
+of the reasoning era *raised* measured capability — RL went from the
+cost of alignment to its engine. Where the debate stands is precisely
+the proxy-reliability question the KL penalty was invented for.
+
+## Formally
+
+The language-model setting is sequential decision making read onto text
+generation: the **state** is the prompt plus tokens generated so far,
+$s_t = (x, y_{<t})$; the **action** is the next token, $a_t = y_t$; the
+policy is the model itself, $\pi_\theta(a_t \mid s_t) =
+\pi_\theta(y_t \mid x, y_{<t})$; episodes are short enough that the
+discount is set to $\gamma = 1$. Departure from this encyclopedia's
+generic letters: $\phi$ denotes reward-model parameters, $\pi_{\text{ref}}$
+the frozen reference policy (the pretrained or supervised-fine-tuned
+model), and $\beta > 0$ the KL penalty coefficient.
+
+**1. The reward model.** Given preference pairs $(y^{w}, y^{l})$ (winner,
+loser) for a fixed prompt $x$, the reward model $r_\phi(x, y)$ is fitted
+by maximum likelihood under the Bradley–Terry model,
+
+$$
+\mathcal{L}(\phi) \;=\; -\sum_{i} \log \sigma\big(r_\phi(x_i, y_i^{w}) -
+r_\phi(x_i, y_i^{l})\big),
+$$
+
+with $\sigma$ the logistic function — logistic regression on score
+differences. The full estimation story (identifiability, the noisy-human
+model, active querying) belongs to the learning-rewards-from-humans
+node; this node needs only the fitted object $r_\phi$.
+
+**2. The KL-regularized objective.** The RL stage does not maximize raw
+reward. It maximizes
+
+$$
+J(\pi) \;=\; \mathbb{E}_{x \sim \mathcal{D}}\,
+\mathbb{E}_{y \sim \pi(\cdot \mid x)}\big[r_\phi(x, y)\big]
+\;-\; \beta\, \mathbb{E}_{x \sim \mathcal{D}}\big[
+\mathrm{KL}\big(\pi(\cdot \mid x)\,\big\|\,\pi_{\text{ref}}(\cdot \mid x)\big)\big],
+$$
+
+with $\mathcal{D}$ the prompt distribution. The penalty earns its place
+by making the optimal policy closed-form. Fix $x$ and optimize over
+distributions $\pi$; writing out
+$\mathrm{KL}(\pi \| \pi_{\text{ref}}) =
+\mathbb{E}_{y\sim\pi}[\log \pi(y|x) - \log \pi_{\text{ref}}(y|x)]$
+and taking the functional derivative of the Lagrangian (one multiplier
+$\lambda$ enforcing normalization) with respect to $\pi(y)$ gives
+
+$$
+r_\phi(x, y) - \beta\big(\log \pi(y|x) + 1 - \log \pi_{\text{ref}}(y|x)\big)
++ \lambda \;=\; 0,
+$$
+
+hence
+
+$$
+\pi^{*}(y \mid x) \;=\; \frac{1}{Z_\beta(x)}\,
+\pi_{\text{ref}}(y \mid x)\,
+e^{r_\phi(x,y)/\beta},
+\qquad
+Z_\beta(x) = \sum_{y} \pi_{\text{ref}}(y \mid x)\, e^{r_\phi(x,y)/\beta}:
+$$
+
+the optimum is the reference policy **Boltzmann-reweighted by the
+reward**, with the temperature set by $\beta$. Three consequences follow.
+(i) $\beta$ prices the exchange: large $\beta$ stays close to
+$\pi_{\text{ref}}$ (little reward captured), small $\beta$ chases
+$r_\phi$ into the proxy's unreliable tail. (ii) Rearranged, the optimal
+reward *induced by any policy* is
+$r^{*}(x,y) = \beta \log \frac{\pi^{*}(y|x)}{\pi_{\text{ref}}(y|x)} +
+\beta \log Z_\beta(x)$ — the identity that Direct Preference
+Optimization (Rafailov and colleagues, filed in the foundation-models
+library) turns into a classification loss that skips the RL loop
+entirely (the preference-optimization family there owns that route).
+(iii) The leash is not decoration but the known antidote to
+over-optimization: the reward model is an estimator, and Gao, Schulman
+and Hilton's scaling laws (this node's library) show the *true* reward
+saturating and declining while the *proxy* keeps climbing as
+optimization pressure grows — the KL budget caps that pressure.
+
+**3. PPO on the reward model.** The production recipe (Ziegler,
+Stiennon and colleagues' papers, and Bai and colleagues' helpful-harmless
+system, in this node's library; Ouyang's InstructGPT in the
+foundation-models library) runs PPO token-wise. The per-token reward is
+the KL penalty, with the reward-model score delivered at the last token
+$T$:
+
+$$
+R_t \;=\; -\beta \log\frac{\pi_\theta(y_t \mid s_t)}
+{\pi_{\text{ref}}(y_t \mid s_t)}
+\;\;(t < T),
+\qquad
+R_T \;=\; -\beta \log\frac{\pi_\theta(y_T \mid s_T)}
+{\pi_{\text{ref}}(y_T \mid s_T)} + r_\phi(x, y),
+$$
+
+so the episode return telescopes into $r_\phi(x,y)$ minus a KL between
+full responses — the objective above, exactly. Advantages come from
+generalized advantage estimation over the token stream using a learned
+value head $V_\psi$, and the update is the PPO clipped surrogate on
+token-level ratios $\pi_\theta(y_t|s_t)/\pi_{\text{old}}(y_t|s_t)$ —
+every piece of which is the PPO node's, which is what the declared
+`reuses` edge records. The practical cost of this recipe is the value
+network: it doubles the states held on each GPU, and its baleful
+influence is what the next step deletes.
+
+**4. GRPO: the group as the baseline.** Group relative policy
+optimization (introduced in the DeepSeekMath paper of Shao and
+colleagues, 2024 — filed in the mixture-of-experts branch's library
+next to DeepSeek's architecture papers, cited here in prose) removes
+the critic. For each prompt $x_i$, sample a *group* of $G$ responses
+$\{y_{i,1}, \dots, y_{i,G}\}$ from the old policy and score each with
+$r_{i,j}$ (a reward model, or a verifiable-reward checker). The
+advantage of a response is its group-relative standardized score:
+
+$$
+\hat{A}_{i,j} \;=\; \frac{r_{i,j} - \operatorname{mean}_j r_{i,j}}
+{\operatorname{std}_j r_{i,j}},
+$$
+
+— the group *mean is the baseline* and the group spread the scale,
+which is the classic advantage idea (return minus baseline) with the
+baseline estimated by Monte-Carlo over a group instead of a learned
+value function. The update is again the PPO clipped surrogate on
+token-level ratios, and the reference penalty enters the loss directly
+rather than through the reward, using the unbiased low-variance
+estimator
+
+$$
+\mathrm{KL}\big(\pi_\theta \,\|\, \pi_{\text{ref}}\big)
+\;\approx\; \mathbb{E}\Big[\frac{\pi_{\text{ref}}}{\pi_\theta}
+- \log\frac{\pi_{\text{ref}}}{\pi_\theta} - 1\Big] \;\ge\; 0.
+$$
+
+The recipe's economy — no value network, one prompt funding $G$
+advantage signals — is why it became the default for verifiable-reward
+training, R1's included.
+
+**5. Verifiable rewards, one formal line.** The reasoning regime keeps
+the objective family and swaps the terminal reward:
+$r_\phi(x, y) \mapsto \mathbb{1}\{\text{answer}(y) = \text{gold}(x)\}$,
+with format checks commonly mixed in. Nothing is learned between policy
+and truth — there is no proxy to over-optimize at the reward's core,
+which is the formal sense in which this regime escapes the Goodhart
+problem the KL leash was built for (the margins remain exploitable:
+sparse checkers reward pathological solution styles, a practical
+complaint rather than a solved problem).
+
+## In context
+
+Structurally, this node reuses three bodies of machinery and declares
+it: the **PPO** node (the inner optimizer of both waves — its
+clip-stabilized ratio updates, its GAE advantages), the **RLHF** node in
+the foundation-models alignment family (the alignment-side account of
+the same pipeline — preference data collection, red-teaming, the
+helpfulness program — where this node is the RL-algorithm-side account),
+and the **learning-rewards-from-humans** node (the preference-learning
+machinery that fits $r_\phi$, whose robotics origins predate language
+models by a decade). In prose the neighborhood widens: the alignment
+family's **preference-optimization-family** node carries the DPO lineage
+that the closed form above makes possible — RLHF's objective solved
+without sampling or a reward model; **constitutional-ai** is the
+RLAIF branch, where a language model in place of human labelers
+supplies the feedback; **safety-training-and-refusal** is the
+downstream application of the same PPO stage to refusal behavior. The
+empirical anchors are mostly filed elsewhere and cited in prose
+accordingly: InstructGPT, the DPO paper, the KTO paper and DeepSeek-R1
+in the foundation-models library; Christiano and colleagues' preference
+paper in the reinforcement-learning family library; the GRPO origin
+paper in the mixture-of-experts branch. What the showcase leaves open —
+the alignment tax, RLHF's effect on diversity and calibration, how
+much of reasoning-model capability is RL versus data — is the active
+research frontier that Casper and colleagues' open-problems audit (in
+the grouping node's library) catalogs.
+
+## Further reading
+
+The pipeline's defining works live in `_literature/`: Ziegler and
+colleagues' first fine-tuning of language models from human
+preferences, Stiennon and colleagues' summarization study (the cleanest
+small-scale demonstration that preference RL beats likelihood
+fine-tuning), Bai and colleagues' helpful-and-harmless assistant (the
+scale-up), Gao, Schulman and Hilton's scaling laws for reward-model
+overoptimization (why the KL leash exists), Ramamurthy and colleagues'
+survey and building blocks for natural-language policy optimization,
+and OpenAI's "Learning to Reason with LLMs" (the o1 report).

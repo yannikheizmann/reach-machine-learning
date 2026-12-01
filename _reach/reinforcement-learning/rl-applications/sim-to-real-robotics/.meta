@@ -1,0 +1,196 @@
+---
+id: sim-to-real-robotics
+---
+# Sim-to-Real Robotics
+
+## What it is
+
+Reinforcement learning in the physical world ships through simulation:
+train the policy in a simulator, where trial and error is free,
+parallel and safe; deploy it on hardware, where it is none of those
+things. The obstacle between the two is the **reality gap** — the
+accumulated mismatch between the simulated and the physical world in
+dynamics, actuation and perception — and this node is its diagnosis and
+its cures: **domain randomization** (make the simulator wrong in more
+ways than reality, so the real world is just another variant), and
+**learned-dynamics fine-tuning** (make the simulator less wrong by
+correcting it with real data), wrapped in a **safety layer** at
+deployment. The honest scorecard at the close: RL-based dexterity and
+legged locomotion demonstrably work — policies trained this way run on
+physical hands and on commercial quadrupeds — while general-purpose
+household robotics remains an open problem.
+
+## The idea
+
+**Why simulation at all.** RL is sample-hungry: learning a control policy
+by unguided trial and error takes millions of interactions, and a
+physical robot delivers experiences at hardware speed, breaks when
+pushed past its limits, and can damage whatever shares its workspace.
+Simulation reverses every one of those costs — experiences are
+instantaneous, infinitely parallel, freely resettable, and no one gets
+hurt. The price is that the simulated world is *wrong*: slightly
+different contact dynamics, idealized actuators, rendered perception
+that is too clean. And RL is the worst possible customer for a slightly
+wrong world, because it optimizes: a policy that achieves its reward in
+the simulator will, wherever simulator and reality disagree, have
+learned to exploit the disagreement — leaning on torque responses,
+friction tricks or contact behaviors that the physical world does not
+honor. The gap between winning in simulation and working on hardware is
+the central engineering problem of applied RL.
+
+**The gap, diagnosed in three parts.** The *dynamics gap*: masses,
+friction coefficients and — dominantly — contact physics are wrong or
+unknowable at useful precision. The *actuation gap*: simulated motors
+apply commanded torques instantly and exactly; real motors have delays,
+torque limits, backlash and temperature-dependent behavior. The
+*perception gap*: a rendered camera view is too regular — real images
+carry lighting variation, occlusion, motion blur and sensor noise that
+a policy trained on clean renders never saw.
+
+**Cure one — domain randomization.** Instead of making one best-guess
+simulator, train against a *distribution* of simulators: randomize
+visual properties (textures, lighting, camera poses — Tobin and
+colleagues, 2017) and physical ones (masses, friction, latencies — Peng
+and colleagues, 2018; both in this node's library) each episode. No
+single wrong world can be overfit, because no single world lasts longer
+than an episode; the policy that survives the mixture has learned
+strategies robust across it. The transfer bet is that the real world
+falls inside the randomized family's support — reality as one more
+variant. OpenAI's Rubik's-cube-solving Shadow Hand (Akkaya and
+colleagues, 2019) industrialized the idea as **automatic domain
+randomization**: start with narrow ranges, and widen each parameter's
+range as the policy masters the game — a curriculum that walks from
+simulator mastery to real-world robustness, and did carry over: the
+physical hand solved cube scrambles it had never been touched by.
+
+**Cure two — make the simulator less wrong.** The complementary route
+fits the simulation to reality rather than reality to simulation:
+classical system identification, or a learned residual model correcting
+the simulator's dynamics, trained on the modest amounts of real
+transitions a robot can spare. Tan and colleagues' quadruped work (2018,
+this node's library) is the template — identify the sim-to-real dynamics
+mismatch, correct it, then train — and the learned-dynamics-models node
+owns the machinery this route inherits: the compounding-error problem,
+probabilistic and ensemble models, and short-rollout tricks that keep a
+learned model honest long enough to plan against.
+
+**Cure three — fence it.** Whatever the transfer quality, a deployed
+learned controller is wrapped in runtime safety: constrained
+optimization, barrier functions, safety filters that veto commands
+outside a certified envelope — the safe-exploration node's fence, which
+declares the pipeline direction into this node: move exploration's cost
+into the simulator, then wrap the transferred controller for the
+residual risk.
+
+## Formally
+
+Reinforcement-learning notation is used throughout, per the field's
+convention (a departure from this encyclopedia's generic letters):
+states $s$, actions $a$, policies $\pi$, rewards $r$, returns $R$. One
+further symbol: $\xi$ collects the simulator's *parameters*.
+
+**1. Setup.** The physical robot is an MDP $(\mathcal{S}, \mathcal{A},
+T, r)$ with unknown transition kernel $T$; the policy $\pi_\theta(a
+\mid o)$ maps *observations* $o$ (camera images, proprioception) to
+actions — partial observability is a hardware fact, not a modeling
+choice. The simulator is a family of models $M_\xi$ indexed by
+parameters $\xi \in \Xi$: link masses and inertias, friction and contact
+stiffness, motor gains and delays, sensor noise, and the rendering
+properties that generate observations.
+
+**2. The gap as distributional mismatch.** Training optimizes
+$\mathbb{E}_{\tau \sim \pi_\theta, M_{\xi_0}}[R(\tau)]$ for the
+calibrated point estimate $\xi_0$; deployment evaluates the same policy
+under $M_{\text{real}} \neq M_{\xi_0}$. There is no transfer guarantee
+in this generality — for adversarial mismatches the performance gap is
+unbounded — and the practical failure is worse than uniform: RL's
+optimization pressure concentrates the gap precisely where it is most
+exploitable, because exploitation *is* what the training loop rewards.
+Every cure below is therefore an assumption purchase.
+
+**3. Domain randomization.** Replace the point estimate with a
+distribution over parameters and optimize the mixture:
+
+$$
+\max_{\theta}\;\;
+\mathbb{E}_{\xi \sim p(\xi)}\;
+\mathbb{E}_{\tau \sim \pi_\theta,\, M_\xi}\big[R(\tau)\big],
+$$
+
+so robustness is trained for directly. The transfer bet is explicit:
+that $M_{\text{real}}$ lies — after the pipeline's approximations —
+within the effective support of the family $\{M_\xi\}_{\xi \sim
+p(\xi)}$, making the physical world an in-distribution member of the
+training set. The mixture objective is an average-case guarantee; a
+distributionally robust reading replaces the expectation with a worst
+case over the support, trading performance for a harder safety margin.
+Automatic domain randomization (ADR) schedules $p_t(\xi)$ as a
+curriculum: each parameter's range widens only as fast as the policy's
+success permits, growing the randomized family alongside the policy's
+competence rather than drowning it at the start.
+
+**4. Learned-dynamics fine-tuning.** The second cure fits a correction
+to reality: collect real transitions
+$D_{\text{real}} = \{(s_i, a_i, s_i{'})\}_{i=1}^{n}$ and fit either the
+residual form $\hat{s}' \approx f_{\text{sim}, \xi_0}(s, a) +
+\Delta_\theta(s, a)$ or a full probabilistic replacement, then continue
+policy optimization against the corrected model. Everything hard about
+this lives in the learned-dynamics-models node — the one-step-versus-
+many-steps error gap, the compounding of rollout error, the ensembles
+and short-rollout mitigations — and the declared `reuses` edge records
+that this node imports that machinery wholesale. The trade between the
+cures is data: domain randomization spends *simulator* budget to cover
+the gap; dynamics correction spends scarce *real* data to shrink it.
+
+**5. Deployment safety.** On hardware, the objective gains constraints:
+maximize expected return subject to constraint costs
+$\mathbb{E}\big[C_k(s_t, a_t)\big] \le d_k$ per hazard $k$ — the
+constrained-MDP form that the safe-exploration node develops, with
+barrier functions and runtime safety filters as its enforcement layer.
+The transferred policy is executed *inside* that envelope: learning
+supplies the behavior, the fence supplies the guarantee, and the
+residual mismatch is what the fence is sized for.
+
+## In context
+
+Structurally, the node reuses two branches and declares it:
+**learned-dynamics-models** (the model-based branch's account of
+learning the world from data — the machinery of cure two) and
+**safe-exploration** (the safety branch's fence around trial and
+error — the runtime layer of cure three; that node's `informs` edge into
+this one states the pipeline from its side: simulation moves
+exploration's cost off the hardware, and safety filters wrap what
+transfers). In prose: the applications tree's robotics family carries
+the same subject from the deployment side — its sim-to-real-transfer
+node (the declared `same-family` edge) and the locomotion-control and
+manipulation nodes that own the per-task technologies. The scorecard,
+told honestly: on the credit side, in-hand dexterity — OpenAI's Dactyl
+(Andrychowicz and colleagues) reoriented objects in a physical Shadow
+Hand and, with ADR (Akkaya and colleagues), turned cube faces and
+solved scrambles one-handed; legged locomotion — Hwangbo and
+colleagues' learned agile skills on ANYmal (Science Robotics 2019) and
+Lee and colleagues' quadrupeds over unstructured terrain (Science
+Robotics 2020), a lineage whose descendants run on commercial quadruped
+platforms. These are exactly the tasks where RL's requirements are met:
+the physics is simulable (rigid bodies, contact), the reward is crisp
+(move without falling, reach the goal pose), and failure is cheap in
+simulation. On the debit side: general household robotics — the
+open-ended, contact-rich, deformable, cluttered world — does not yet
+meet those requirements; no one can write "make breakfast" as a reward,
+no simulator covers the world's mess, and perception in the wild
+defies clean rendering. The frontier there moved toward imitation
+learning and vision-language-action models (the applications tree's
+robotics family again), which is itself the diagnosis: reward
+specification, not control, is the binding constraint. RL holds the
+ground it can simulate and reward — and that ground is growing, not
+shrinking.
+
+## Further reading
+
+The defining works live in `_literature/`: the three transfer
+strategies — Tobin and colleagues' visual domain randomization, Peng and
+colleagues' dynamics randomization, and Tan and colleagues'
+sim-to-real locomotion with system identification — and the physical
+milestones: OpenAI's dexterous in-hand manipulation and its Rubik's-cube
+follow-up, plus the two quadruped Science Robotics papers (Hwangbo and
+colleagues; Lee and colleagues).

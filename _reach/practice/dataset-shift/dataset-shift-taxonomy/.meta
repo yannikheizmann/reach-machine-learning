@@ -1,0 +1,192 @@
+---
+id: dataset-shift-taxonomy
+---
+# A Taxonomy of Dataset Shift
+
+## What it is
+
+"Dataset shift" is the blanket statement that the data a model meets after
+training is not drawn from the same distribution as the data it was trained
+on. The taxonomy is the dissection of that blanket statement: the joint
+distribution of inputs and labels can come apart in several *mathematically
+distinct* ways, and the distinctions decide everything downstream — whether
+the shift can be corrected from unlabeled data, whether retraining is
+needed, and which detection statistic will even notice the change. This node
+is the vocabulary that the rest of the dataset-shift family speaks.
+
+## The idea
+
+Write the training data as $D = \{(x_i, y_i)\}_{i=1}^n$, drawn from a
+*source* distribution $P_S(x, y)$. At deployment the model instead meets a
+*target* distribution $P_T(x, y)$. A joint distribution can be factorized
+in two ways:
+
+$$P(x, y) = P(y \mid x)\, P(x) = P(x \mid y)\, P(y).$$
+
+Shift is named by *which factor moved*:
+
+- **Covariate shift** — only the input distribution moved: $P(x)$ changed,
+  $P(y \mid x)$ did not. New kinds of inputs arrive, but the meaning of an
+  input is stable. This is the friendliest shift: the optimal predictor
+  $f^*(x)$ is unchanged, so the model is merely being *asked new questions*,
+  not *given wrong answers*.
+- **Label shift** (also *prior probability shift*, or in its
+  antecedent form, *sample selection bias* acting on the label) — only the
+  label distribution moved: $P(y)$ changed, $P(x \mid y)$ did not. The same
+  kinds of things appear, but in different proportions: a disease outbreak
+  changes how many patients are sick, not what a sick patient looks like.
+- **Concept shift** — the conditional itself moved: $P(y \mid x)$ changed.
+  The *meaning* of the inputs changed: the same feature vector now maps to
+  a different label. Spam that fooled a filter yesterday is spam that fools
+  it differently today because the adversary adapted.
+- **Sample selection bias** — a special, ubiquitous mechanism: the training
+  set is not a random sample of the target population but was *filtered* by
+  some selection process (patients who came to the clinic, applicants who
+  were granted the loan). Econometrics identified this bias long before
+  machine learning — Heckman's work on sample selection runs through the
+  whole field.
+
+The recurring folk synonym "concept drift" mixes these categories when the
+distribution moves *over time*; the drift-focused child of this family
+keeps that framing. This node's job is the time-free anatomy: *what* is
+different, not *when* it became different.
+
+## Formally
+
+Let $P_S$ and $P_T$ denote the source and target joint distributions over
+$(x, y)$, and let the model $f_\theta$ minimize the source risk
+
+$$R_S(f) = \mathbb{E}_{(x,y) \sim P_S}\left[\ell(f_\theta(x), y)\right]$$
+
+for a loss $\ell$; the deployment quantity of interest is the target risk
+$R_T(f)$ under $P_T$.
+
+**Covariate shift.** $P_T(x) \neq P_S(x)$ while $P_T(y \mid x) = P_S(y \mid x)$.
+Because the Bayes-optimal predictor depends only on $P(y \mid x)$, it is
+*invariant* under covariate shift; what changes is *where* the integrand is
+evaluated:
+
+$$R_T(f) - R_S(f) = \int \big(\ell(f_\theta(x), y)\big) \, dP_T(x, y) - \int \big(\ell(f_\theta(x), y)\big) \, dP_S(x, y).$$
+
+The error grows only where $P_T$ places mass and $P_S$ placed little — new
+regions of input space. If additionally the *support condition*
+$P_T(x) > 0 \Rightarrow P_S(x) > 0$ holds, the target risk can be rewritten
+with the *importance weight*
+
+$$w(x) = \frac{p_T(x)}{p_S(x)}, \qquad R_T(f) = \mathbb{E}_{P_S}\left[ w(x)\, \ell(f_\theta(x), y) \right],$$
+
+so the repair is *weighted* empirical risk minimization on the training
+data, $\min_\theta \frac{1}{n}\sum_{i=1}^n w(x_i)\, \ell(f_\theta(x_i), y_i)$.
+The hard part is estimating $w$ — a density ratio, estimated either by
+fitting both densities or by direct density-ratio estimation (the subject
+of the Sugiyama et al. book filed in this family's bundle). Whether the
+weighted estimator helps is itself a model-selection question — the naive
+weights have high variance where $p_S(x)$ is small.
+
+**Label shift.** $P_T(y) \neq P_S(y)$ while $P_T(x \mid y) = P_S(x \mid y)$.
+The optimal *posterior* changes everywhere, but in a fully structured way:
+
+$$P_T(y \mid x) \propto P_S(y \mid x)\, \frac{P_T(y)}{P_S(y)},$$
+
+so if the new label proportions $P_T(y)$ were known, one could simply
+re-balance the model's posteriors — the classical EM correction of Saerens
+and colleagues (filed under domain adaptation). Remarkably, label shift is
+*identifiable from unlabeled target data alone*, which is what makes it the
+poster child of shift correction. The black-box shift estimation (BBSE) of
+Lipton, Wang and Smola (also filed under domain adaptation) works as
+follows, in prose: hold out labeled source data and run the deployed
+classifier $f_\theta$ on it, recording its *confusion matrix*
+$C_{ij} = P_S(\hat{y} = i \mid y = j)$, the distribution of predictions
+per true class. Now run the same classifier on unlabeled target inputs and
+record the marginal distribution of its predictions, $P_T(\hat{y})$. Since
+each target prediction column is a mixture of the same class-conditional
+prediction profiles — $P_T(\hat{y}) \approx C\, w$ with the unknown vector
+$w_j = P_T(y = j)$ of target label proportions — the unknown $w$ is
+recovered by solving the linear system $w = C^{-1} P_T(\hat{y})$
+(in practice by least squares or a soft variant). With $w$ in hand, the
+posteriors are re-balanced as above. The estimate is honest only to the
+extent that the label-shift assumption actually holds, and it degrades
+with the classifier's quality — a *detectability* question that can itself
+be tested (a two-sample test on the inputs, such as the kernel two-sample
+test of Gretton and colleagues, asks whether *any* shift is present).
+
+**Concept shift.** $P_T(y \mid x) \neq P_S(y \mid x)$. Nothing about the
+inputs' distribution is privileged here: the conditional itself moved, so
+no reweighting of the training data can help — the training pairs simply
+*assert wrong answers* on the target population. Concept shift is the one
+shift that fundamentally requires new labels (or strong side information)
+to repair; its detection is the business of the drift-detection branch.
+
+**The causal reading: anti-causal versus causal-projection.** The three
+shift types are not equally available to every problem — which ones can
+occur is dictated by the *causal direction* between $x$ and $y$:
+
+- **Causal problems** ($x \to y$): the label is generated from the
+  features — say, a physical law mapping sensor readings to temperature.
+  The generative invariant is $P(y \mid x)$, so the *generic* disturbance
+  is covariate shift; label shift requires an exotic intervention that
+  changes the input composition *within* fixed $y$-conditionals, and
+  concept shift means the law of nature itself changed.
+- **Anti-causal problems** ($y \to x$): the label causes the features —
+  a disease produces symptoms, a topic produces words, a spam campaign
+  produces the email. The generative invariant is $P(x \mid y)$, so the
+  *generic* disturbance is label shift: class proportions move (an
+  outbreak, a spam wave) while each class's appearance stays fixed, and
+  covariate shift now requires a distributional change *inside* classes.
+
+Schölkopf and colleagues made this reading systematic in *On Causal and
+Anticausal Learning* (filed below): knowing the causal direction tells you
+which shifts to expect, which invariance to trust, and even which learning
+tricks (semi-supervised learning, for instance) can help — they tend to
+help in anti-causal problems and to fail in causal ones. Storkey's chapter
+in the *Dataset Shift in Machine Learning* volume carries the same causal
+bookkeeping further, deriving each shift type (simple covariate shift,
+prior probability shift, sample selection bias, domain shift, source
+component shift) from an explicit generative model. Under that light,
+sample selection bias is a *mechanism*: with a selection indicator $s$,
+training data is drawn from $P(x, y \mid s = 1)$, deployment happens under
+$P(x, y)$, and the two differ whenever $s$ depends on $(x, y)$ — the
+statistics that Heckman formalized in econometrics (his paper is filed
+under the sampling-and-selection-bias node of dataset construction).
+
+**One taxonomy caveat.** The literature's vocabulary predates the cleanup:
+the same concepts have been called population drift, changing environments,
+data fracture, and differing training and test populations, while
+"concept drift" in the data-streams community splits into *real* drift
+($P(y \mid x)$ moved) and *virtual* drift ($P(x)$ moved alone — a
+covariate shift indexed by time). Moreno-Torres and colleagues' unifying
+paper — the field's reference dictionary — maps the synonyms.
+
+## In context
+
+The taxonomy is the hinge of this whole family: the drift-detection branch
+asks *which factor to watch* (an input-distribution statistic watches
+covariate shift; an error-rate statistic is needed for concept shift), the
+benchmark branch *constructs* controlled instances of each shift type, and
+the shortcut-learning branch explains *why the harm concentrates where it
+does* — a shortcut is a dependence on $P_S$-only structure, so any shift
+that touches it converts a training-set asset into a deployment liability.
+Outside the family, the correction machinery for covariate and label shift
+lives in **domain adaptation** (importance weighting, kernel mean matching,
+BBSE and its relatives are all filed there), the causal reading builds on
+**causal-machine-learning**, and the selection-bias mechanism is shared
+with the **sampling-and-selection-bias** node of dataset construction.
+Competing framings exist — some authors prefer to name shifts by their
+*mechanism* (selection, intervention, feedback loop) rather than by the
+*moved factor* — but the factor-based taxonomy above is the one the
+modern literature standardized on.
+
+## Further reading
+
+The defining works live in `_literature/`: Storkey's *When Training and
+Test Sets Are Different: Characterizing Learning Transfer* (storkey-2009-when),
+the generative-model taxonomy; Schölkopf and colleagues' *On Causal and
+Anticausal Learning* (scholkopf-2012-anticausal), the causal reading of
+shift; and Gretton and colleagues' *A Kernel Two-Sample Test*
+(gretton-2012-mmd), the standard statistical instrument for asking whether
+two input samples differ at all. Moreno-Torres' unifying view is filed in
+this family's root bundle; the correction papers (Shimodaira's importance
+weighting, Saerens' EM re-balancing, Lipton's BBSE, Sugiyama's importance
+weighted cross-validation, and the Quiñonero-Candela book) are filed under
+domain adaptation; Heckman's selection-bias classic is filed under
+sampling-and-selection-bias.

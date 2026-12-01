@@ -1,0 +1,36 @@
+---
+id: oblique-trees
+---
+# Oblique Trees
+
+## What it is
+
+An oblique decision tree is a decision tree whose questions are allowed to be *tilted*: instead of comparing a single feature to a threshold ($x^{(j)} \le s$, a wall parallel to all axes), a node may test a linear combination of features, $w \cdot x \le s$ with a weight vector $w \in \mathbb{R}^d$. Each split is then a hyperplane at an arbitrary angle, and the tree partitions space by polytopes instead of axis-parallel boxes. The names differ by community — oblique trees, multivariate trees, linear-combination trees — the idea is one: trade some interpretability for a far more compact geometry.
+
+## The idea
+
+The classical tree's staircase problem is what motivates them. If the classes in a dataset are separated by a diagonal boundary, an axis-aligned tree must approximate that one tilted line with many axis-parallel steps, producing deep, replicated structure — the *replication problem* that pure greedy induction suffers. If the learner may tilt its walls, one split can do the work of ten. The catch is twofold. First, the *search space explodes*: an axis-aligned split is chosen from a handful of candidate thresholds per feature, while the space of weight vectors $w$ is a continuum — searching it naively is intractable, so oblique induction is necessarily heuristic. Second, the interpretability that made trees attractive erodes: "is $0.7 \cdot \text{blood pressure} - 0.3 \cdot \text{age} \le 11.2$?" is a question a physician will not sanity-check as easily as "is blood pressure above 140?".
+
+## Formally
+
+At a node $t$ with data $D_t$, an **oblique split** assigns each $x_i$ to child
+$$
+\text{left} \iff w \cdot x_i \le s,
+$$
+for parameters $(w, s)$. CART already allowed tests of this form but noted that optimizing $w$ by exhaustive search is hopeless; practical induction schemes are heuristics with three broad flavors.
+
+**Deterministic.** Iterate the classical recipe: fix $w$ to a coordinate direction, find the best $s$; then fix $s$ and do a one-dimensional optimization of one component of $w$ at a time — coordinate descent on the impurity reduction $\Delta(w, s)$, the same criterion the splitting-criteria node defines. Breiman's original linear-combination option in CART works this way.
+
+**Randomized.** OC1 ("oblique classifier") interleaves coordinate-descent improvement with *random perturbation*: once a local optimum is reached, pick a random direction, project the misclassified points' constraints onto it, and jump — repeatedly restarting from perturbed solutions to escape local optima, with the best split found over all restarts installed.
+
+**Model-based.** Brodley and Utgoff's multivariate trees simply *fit a classifier inside the node*: place a linear model (perceptron, logistic regression, linear discriminant) at each internal node and let its decision boundary be the split; the tree then nests linear models hierarchically. GUIDE, Loh's later system, chooses the split *feature(s)* by significance testing first and fits the tilt second, which also removes the selection bias that all-out greedy search introduces.
+
+For regression the same construction applies with variance reduction as $\Delta$. Because each node's split is itself a linear model, an oblique tree is the recursive composition of linear decisions — axis-aligned trees are the special case $w = e_j$.
+
+## In context
+
+This node is the deepest refinement of the induction branch: it keeps the parent's greedy recursion and swaps only the geometry of the question. Historically it is the direct answer to the replication problem identified in the CART-era literature, and statistically it sits halfway between trees and linear models — literally a tree of linear separators, just as kernel methods one branch over sit between linear models and full nonlinearity. In modern practice pure oblique trees are rare — the interpretability loss was rarely worth the compactness gain, and the same accuracy is usually obtained more cheaply by axis-aligned trees inside ensembles — but their machinery survives inside node-splitting heuristics and in hybrid systems, and their core insight (that axis-parallelism is a choice, not a necessity) underlies every tree variant that asks a richer question at a node.
+
+## Further reading
+
+The defining works live in `_literature/`: the OC1 system paper (JAIR), the multivariate-decision-tree study of Brodley and Utgoff, and the Fulton–Kasif–Salzberg analysis of the split-search problem.

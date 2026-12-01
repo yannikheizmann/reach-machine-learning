@@ -1,0 +1,44 @@
+---
+id: autoregressive-generative-models
+---
+# Autoregressive Models
+
+## What it is
+
+An autoregressive model generates data **one element at a time**, each new element predicted from all the elements generated so far — the way a person writes a sentence, choosing each word in the light of the words already on the page. This one trick turns the impossible task of assigning a probability to a whole image, sentence, or sound at once into millions of small, easy predictions, each over a single element. Autoregression is the oldest and most direct attack on generative modeling: it yields **exact likelihoods** (a rare luxury in this field — the model genuinely knows how probable its data is), trains fast and in parallel, and pays for these virtues with strictly **sequential sampling** — element $i+1$ cannot exist before element $i$ does. It is the mechanism behind text generation in large language models, and its two canonical deep instantiations, one per modality, are the children of this node: *PixelCNN* for images and *WaveNet* for raw audio.
+
+## The idea
+
+The mathematical license for the whole family is the **chain rule of probability**, which says that *any* joint distribution over ordered elements factors *exactly* — with no approximation whatsoever — as a product of per-element conditionals, each conditioned on everything ordered before it. The generative-model problem — assigning probability to high-dimensional $x$ — thus dissolves into many small problems: learn each **conditional distribution** $p(x_i \mid x_{<i})$ with a neural network, and the joint distribution comes for free. Three design choices then define every model in the family:
+
+1. **An ordering.** The factorization needs an order: left-to-right for text, the raster scan (top-to-bottom, each row left-to-right) for images, time itself for audio. The order is arbitrary but consequential — a good order puts informative context early.
+2. **A shared conditional.** One network, with shared parameters $\theta$, evaluates *all* the conditionals; the same convolutional filters or attention heads predict every element, which is what keeps the parameter count finite.
+3. **A per-element output distribution.** Each conditional is a small distribution over one element: a softmax over a vocabulary for text, over quantized intensities for pixels or audio samples, or a continuous density (a mixture).
+
+Training and sampling then have sharply different characters — the defining asymmetry of the family. **Training** uses *teacher forcing*: feed the model a real example $x$, ask it to predict each next element from the *true* prefix, and penalize the wrong predictions with cross-entropy. Because the prefixes are the known, fixed training data, all element-wise predictions across all positions can be computed in parallel in one or a few network passes. **Sampling** has no such shortcut: to generate, the model must draw element by element, feeding each of its own samples back in as context for the next. An image of 4096 pixels costs 4096 sequential evaluations. That is the family's trade, stated plainly: exact likelihood and parallel training are bought with $\mathcal{O}(\text{length})$ sequential generation.
+
+The idea long predates deep learning — language modeling over word sequences is its native habitat, and recurrent LSTM networks were the pre-2016 standard for it (that lineage is told in the *Recurrent Networks* branch). Small ancestors proved the neural version of the principle first: the multi-layer autoregressive network of Bengio and Bengio (2000), then NADE (Larochelle and Murray, 2011) and MADE (Germain et al., 2015) — tiny feed-forward systems that demonstrated exact, tractable likelihood learning on small binary vectors. The 2016 breakthroughs, PixelCNN and WaveNet, scaled the same chain rule to images and audio by making the shared conditional a convolutional network; and the decoder-only transformer later made the chain rule the engine of text generation at industrial scale — that continuation lives in the *Next-Token Prediction* and *Transformer* nodes of the foundation-models branch.
+
+## Formally
+
+For data $x = (x_1, \dots, x_d)$ with a chosen element order, the chain rule of probability gives the exact factorization
+
+$$
+p(x) \;=\; \prod_{i} \, p\!\left(x_i \mid x_{<i}\right),
+$$
+
+where $x_{<i}$ denotes all elements ordered before $x_i$. The model is a shared conditional $f_\theta$ — one network with parameters $\theta$ evaluating *all* the conditionals — whose output is a distribution over a single element (a softmax over a vocabulary, over quantized intensities, or a continuous density such as a mixture). **Training** by teacher forcing maximizes the exact log-likelihood of the data under the model,
+
+$$
+\log p_\theta(x) \;=\; \sum_{i} \log f_\theta\big(x_i \mid x_{<i}\big),
+$$
+
+with the per-element terms computed on *true* prefixes in parallel across all positions — the cross-entropy of every next-element prediction, summed over the sequence. **Sampling** is strictly sequential: draw $x_1$, feed it back as context, draw $x_2$, and so on, so generating a sequence of $d$ elements costs $d$ sequential network evaluations — $\mathcal{O}(\text{length})$ generation, the family's defining trade, stated as an asymptotic.
+
+## In context
+
+Among the six generative families, autoregression is the **exact-likelihood family that asks the least of its architecture** — any network that maps a prefix to a next-element distribution qualifies, no invertibility (flows), latent variables (VAEs), or normalization (energy-based models) required. Its siblings pay differently: *normalizing flows* also keep exact densities but constrain every layer to be invertible — and the two families are mathematically intertwined, since a masked autoregressive flow is literally an autoregressive conditional re-read as an invertible transform (which is how flows escape sequential sampling); *variational autoencoders* give up exactness for a bound and latent structure, though their decoders are frequently autoregressive themselves; *generative adversarial networks* give up the likelihood entirely, buying sharp samples with no density estimate — the mirror image of autoregression's exact-but-slow posture; *diffusion models* turned out to be the family that finally combined autoregression's stable likelihood-based training with parallelizable sampling. Beyond generative modeling, the same chain-rule objective doubles as a *representation-learning* loss — contrastive predictive coding predicts future elements autoregressively — and, most consequentially, as the objective of modern language modeling: next-token prediction is $p(x_i \mid x_{<i})$ over text tokens, which is why decoder-only transformers generate the way this family generates. The children of this node instantiate the family per modality — convolutions over raster-scanned pixels for *PixelCNN*, dilated causal convolutions over audio samples for *WaveNet*.
+
+## Further reading
+
+The pre-deep proofs of the principle live in `_literature/`: Bengio and Bengio (2000) for the first multi-layer autoregressive network, Larochelle and Murray (2011) for NADE, Uria et al. (2013) for the real-valued extension RNADE, and Germain et al. (2015) for MADE's masking trick. The defining papers of the two children — PixelRNN/PixelCNN and WaveNet — are filed in their own `_literature/` folders.

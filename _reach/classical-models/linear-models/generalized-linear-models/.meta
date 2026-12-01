@@ -1,0 +1,74 @@
+---
+id: generalized-linear-models
+---
+# Generalized Linear Models
+
+## What it is
+
+Generalized linear models (GLMs, Nelder and Wedderburn, 1972) are the umbrella that this branch's two output-side members — linear regression for Gaussian outcomes, logistic regression for yes/no outcomes — sit under, together with all their siblings for other kinds of outcomes: counts (Poisson regression), positive continuous quantities (gamma regression), rates and proportions, and more. The recipe has exactly three ingredients. **A random component:** the output of each example follows some distribution from the *exponential family* (Gaussian, Bernoulli, Poisson, gamma, …), with a mean the model will predict. **A systematic component:** as always in this branch, the mean is steered by a linear predictor, $\beta_0 + x^\top\beta$. **A link function:** a monotone transformation $g$ so that $g(\text{mean}) = \text{linear predictor}$ — bending the straight line to live in the outcome's legal range, e.g. the logit link keeps probabilities in $(0,1)$, the log link keeps Poisson means positive. One fitting algorithm — iteratively reweighted least squares, i.e. maximum likelihood by Newton/Fisher scoring — covers every choice, and one model-comparison calculus (the *deviance*) replaces the sum of squares. The 1972 paper that unified these did more than tidy up: it showed that apparently unrelated regression methods across half a century of statistics were one family, and its machinery (IRLS, deviance, canonical links) is reused today everywhere means are modeled, from actuarial pricing tables to the loss functions of gradient boosting.
+
+## The idea
+
+Least squares quietly assumes the outcome is a *quantity with a symmetric, bell-shaped noise around a mean that can be any real number*. Data refuse this constantly: outcomes are 0/1 flags, counts of events, durations, amounts that cannot be negative. Forcing the Gaussian machinery onto such outcomes produces nonsense — negative predicted counts, meaningless "residual variance" — so statistics grew a patchwork: probit analysis here, log-linear models there, each with its own fitting trick.
+
+Nelder and Wedderburn's insight was that the patchwork shares a single skeleton. Every proposed method modeled some function of the *mean* linearly; every distribution involved was a member of one family (the exponential family, whose members are exactly those whose likelihoods are tractable in a shared way); and every fitting scheme was, at bottom, Gauss–Newton on a well-chosen scale. So: choose the distribution for the *kind* of outcome, choose the link for *how* the mean relates to the features, keep the linear predictor — and a single algorithm and a single theory cover all of it. The mean is the pivot: the model never bends the *data*, it bends the *scale on which the mean acts*; monotonicity of the link keeps the fit invertible and interpretable, with coefficients readable on the link scale exactly as log-odds in logistic regression.
+
+## Formally
+
+Notation as in the sibling nodes: dataset $D = \{(x_i, y_i)\}_{i=1}^n$, linear predictor $\eta_i = \beta_0 + x_i^\top\beta$ (coefficient vector $\beta$ standing for the generic $\theta$).
+
+**The exponential family.** A distribution is in the (dispersion-parameterized) exponential family if its density/mass can be written
+
+$$p(y; \theta, \phi) \;=\; \exp\!\Bigl\{ \frac{y\,\theta - b(\theta)}{a(\phi)} + c(y, \phi) \Bigr\},$$
+
+with **natural (canonical) parameter** $\theta$, **cumulant function** $b$, dispersion $\phi$, and $a(\phi)$ typically $\phi$ or $\phi/w$. The name of $b$ is earned by cumulant-generating identities: differentiating the normalized log-density gives
+
+$$\mathbb{E}[y] = b'(\theta), \qquad \operatorname{Var}(y) = b''(\theta)\,a(\phi),$$
+
+so mean and variance are both encoded in $b$: the variance as a function of the mean, $V(\mu) = b''\bigl((b')^{-1}(\mu)\bigr)$, is the **variance function** that names each family member. Examples (writing $\mu = \mathbb{E}[y]$):
+
+- **Gaussian:** $\theta = \mu$, $b(\theta) = \theta^2/2$, $a(\phi) = \phi$ ($\phi = \sigma^2$); $V(\mu) = 1$.
+- **Bernoulli:** $\theta = \operatorname{logit}(\mu)$, $b(\theta) = \log(1+e^{\theta})$, $a(\phi) = 1$; $\mu = \sigma(\theta)$, $V(\mu) = \mu(1-\mu)$.
+- **Poisson:** $\theta = \log\mu$, $b(\theta) = e^{\theta}$, $a(\phi) = 1$; $\mu = e^{\theta}$, $V(\mu) = \mu$.
+- **Gamma:** $\theta = -1/\mu$, $b(\theta) = -\log(-\theta)$, $a(\phi) = \phi$; $V(\mu) = \mu^2$.
+- **Inverse Gaussian:** $\theta = -1/(2\mu^2)$, $b(\theta) = -(-2\theta)^{1/2}$; $V(\mu) = \mu^3$.
+
+This is the same exponential-family calculus recorded in the probabilistic-ML branch's *distributions and exponential family* node; here it is consumed rather than developed.
+
+**The model.** A GLM postulates: each $y_i$ independently follows a fixed exponential-family member; each mean $\mu_i = \mathbb{E}[y_i]$ is linked to the linear predictor through an invertible, differentiable **link** $g$:
+
+$$g(\mu_i) \;=\; \eta_i .$$
+
+The **canonical link** is the one that makes the natural parameter equal to the linear predictor, $g = (b')^{-1}$ — identity for the Gaussian, logit for the Bernoulli, log for the Poisson, negative inverse for the gamma. Canonical links are not obligatory (the probit link for binary data is a classic non-canonical choice), but they make the log-likelihood *concave* in $\beta$ and give the cleanest score equations.
+
+**Fitting: maximum likelihood by IRLS.** With independent outputs, the log-likelihood in $\beta$ (via $\theta_i = (b')^{-1}(\mu_i) = (b')^{-1}(g^{-1}(\eta_i))$) has score equations — the GLM normal equations:
+
+$$\sum_{i=1}^n \frac{(y_i - \mu_i)\, x_{ij}}{a(\phi)\, V(\mu_i)\, g'(\mu_i)} \;=\; 0 \quad \text{for each } j, \qquad \text{that is} \qquad X^\top W (z - \eta) \;=\; 0$$
+
+in the **working-response** form, with weights and working responses
+
+$$w_i = \frac{\bigl(d\mu_i/d\eta_i\bigr)^2}{V(\mu_i)}, \qquad z_i = \eta_i + \frac{y_i - \mu_i}{d\mu_i/d\eta_i} .$$
+
+(In the dispersion-parameterized form $a(\phi)$ cancels from the equations — a hint, made precise below, that only the *mean–variance relationship* matters for the point estimate.) **Fisher scoring** (Newton with the expected Hessian) is then
+
+$$\beta^{(t+1)}: \text{ solve } \min_\beta \sum_i w_i \bigl(z_i - x_i^\top\beta - \beta_0\bigr)^2 :$$
+
+**iterated reweighted least squares**, each round a weighted linear regression — the direct generalization of the OLS fit and of logistic regression's IRLS. For canonical links the observed and expected Hessians coincide, Newton equals Fisher scoring, and the concavity of the log-likelihood makes the optimum unique.
+
+**Deviance: the replacement for sums of squares.** For comparing nested GLMs, OLS's sums of squares are replaced by the **deviance**. Let $\ell$ denote the log-likelihood per datum as a function of the fitted mean. The deviance of a fitted model $\{\hat{\mu}_i\}$ is twice the log-likelihood gap to the **saturated model** (one free mean per observation, $\mu_i = y_i$, the best exponential-family fit conceivable):
+
+$$D \;=\; 2\sum_{i=1}^n \Bigl[\ell(y_i; y_i) - \ell(\hat{\mu}_i; y_i)\Bigr] .$$
+
+$D$ behaves like a residual sum of squares: nested models satisfy $D_{\text{small}} \geq D_{\text{big}}$, the difference $D_{\text{small}} - D_{\text{big}}$ (scaled by dispersion) is approximately $\chi^2_{\Delta\text{df}}$ under the smaller model, and analysis of variance becomes **analysis of deviance**. The Gaussian case reproduces the classical machinery exactly: the Gaussian deviance is the residual sum of squares, dispersion $= \sigma^2$; the Bernoulli/Poisson cases (dispersion $=1$) give logistic and log-linear regression their model-comparison tests. The analogous goodness-of-fit summary, $R^2$-like and one line each, is the AIC comparison $-2\ell + 2(\text{parameters})$.
+
+**Overdispersion and quasi-likelihood.** Real count data often vary more than the Poisson's $V(\mu) = \mu$ allows — *overdispersion*, invisible to a mean-only fit but glaring in $D/\text{df}$. Two remedies descend from the same principle. **Quasi-likelihood** (Wedderburn, 1974): keep only the mean–variance relationship $\operatorname{Var}(y) = \phi\,V(\mu)$, dispense with the full distribution, and define the estimating equations as if a likelihood existed — the score equations above are exactly these, so the IRLS point estimates are unchanged, and $\phi$ is estimated from the residual deviance. This is the first appearance in the encyclopedia of an estimating equation more general than a likelihood. **GEE** (Liang and Zeger, 1986): the same idea for *clustered* (e.g. longitudinal) data, where within-cluster correlation violates independence; a working correlation matrix replaces $W$, and the sandwich covariance of the estimating-equation framework keeps the point estimates consistent — the GLM's route into applied biostatistics at scale.
+
+**Regularized GLMs.** The entire penalty dial of this branch applies to GLMs unchanged — add $\lambda_1\lVert\beta\rVert_1$, $\tfrac{\lambda_2}{2}\lVert\beta\rVert_2^2$, or their elastic-net mix to the (scaled) negative log-likelihood — because the penalty sees only $\beta$. The glmnet algorithm of the elastic-net node is precisely the coordinate-descent engine for this family, cycling the one-dimensional soft-threshold updates through the GLM weight function $w_i$; lasso-penalized logistic regression and Poisson models are the daily-use instances.
+
+## In context
+
+The GLM is this branch's output dial in full generality: the linear-regression node is the Gaussian/identity member, the logistic-regression node the Bernoulli/logit member, and both of their fitting algorithms are instances of the one IRLS loop written here. Downstream, the GLM's descendents are everywhere: generalized additive models replace the linear predictor with additive smooth functions; log-linear GLMs are the classical model for contingency tables; parametric and discrete-time survival analyses on the *survival analysis* branch are GLMs or their close kin (the Poisson trick), and gradient boosting on the ensembles branch fits GLM-type losses by trees — Friedman's gradient boosting machine (filed in the family library) is formally population-gradient descent on GLM deviances. Within the encyclopedia, the exponential-family calculus is shared with the probabilistic-ML branch (distributions, conjugacy, maximum likelihood), and the working-response/weights form of IRLS is the finite-data shadow of natural-gradient and Fisher-metric methods in the optimization branch. The defining documents: Nelder and Wedderburn (1972), filed in the classical-models family library, and the McCullagh–Nelder monograph (1989) that became the family's standard reference, filed here, together with Wedderburn's quasi-likelihood and Liang–Zeger's GEE, and Dobson–Barnett's modern introductory treatment.
+
+## Further reading
+
+The defining works live in `_literature/`: McCullagh and Nelder (1989), Wedderburn (1974), Liang and Zeger (1986), and Dobson and Barnett (2008). Nelder and Wedderburn (1972) is filed in the classical-models family library, alongside Hastie–Tibshirani–Friedman's *Elements*.

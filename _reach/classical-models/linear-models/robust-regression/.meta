@@ -1,0 +1,75 @@
+---
+id: robust-regression
+---
+# Robust and Quantile Regression
+
+## What it is
+
+This node is the branch's loss dial turned all the way: keep the linear model, keep least-squares' spirit — fit by making some measure of the errors small — but replace the squared error, which lets a single bad observation dominate the fit, with losses designed to *resist* bad data. Two complementary programs live here. **Robust regression** (Huber's M-estimation, 1964, and its descendants) asks what happens to least squares when the Gaussian noise assumption is violated by even a small fraction of contaminated data — the answer: catastrophe, the fit follows the outliers — and designs losses that cap the influence of any single point, restoring decent behavior with only mildly corrupted data. **Quantile regression** (Koenker and Bassett, 1978) goes further: instead of modeling the *average* trend, it models any desired *quantile* of the outcome given the features — the median as the τ = ½ case — so a single fit yields the trend of typical cases, and a family of fits yields the whole conditional distribution: how spread, skewed, or heteroscedastic outcomes are across the feature space. Both programs turn linear regression from a fragile average-chaser into an honest data summary, and both are staples of economics, epidemiology, and anywhere dirty data meet consequential decisions.
+
+## The idea
+
+**Why squared loss is fragile.** The squared error of an observation grows as the *square* of its distance from the fit. One data point recorded with an extra zero — a residual ten times larger than everything else — carries *one hundred* times the penalty, so the OLS fit will happily bend away from ninety-nine good points to accommodate it. Worse, a malicious or systematic measurement failure can drag the fit arbitrarily far: OLS's **breakdown point** — the smallest fraction of contamination that can push estimates to infinity — is $1/n$, essentially zero. The median, by contrast, tolerates almost half the data being arbitrary garbage. The robust program asks: can we keep something like least-squares efficiency while acquiring the median's immunity?
+
+**Huber's compromise.** Squared loss is optimal for exactly-Gaussian noise; absolute loss (median regression) is immune but statistically inefficient at the center. Huber's loss — quadratic in a small window around zero, *linear* in the tails — interpolates: behave like OLS for ordinary errors, like the median for outliers. Its optimality is a stunning minimax statement: among all reasonable estimates, Huber's is the one with the *least worst-case* variance over all noise distributions within an ε-ball of the Gaussian (ε-contamination neighborhoods). Robustness is thereby not paranoia but an insurance premium priced exactly. Redescending losses (Tukey's biweight) go further and cut the influence of gross outliers to *zero*.
+
+**From the mean to the whole distribution.** Even with clean data, the conditional mean is one number — a summary that hides heteroscedasticity (does education raise the *floor* of wages or the *ceiling*?) and skew. Quantile regression replaces the objective "make squared errors small" with "make the *check loss* small": errors *above* the fit and *below* the fit are weighted asymmetrically, and the weight sets which quantile you get. Fit several τ values and the lines trace the conditional distribution's shape as a function of the features — a regression that is simultaneously a distributional model, with no noise-distribution assumption at all.
+
+## Formally
+
+Notation as in the branch: dataset $D = \{(x_i, y_i)\}_{i=1}^n$, linear predictor $x_i^\top\beta$ (with intercept absorbed; $\beta$ is the linear-models convention for the generic $\theta$), residuals $r_i(\beta) = y_i - x_i^\top\beta$.
+
+**M-estimation.** An **M-estimator** (a "maximum-likelihood-type" estimator) of the regression coefficients minimizes a sum of symmetric functions of *scaled* residuals,
+
+$$\hat{\beta} \;=\; \arg\min_\beta \sum_{i=1}^n \rho\!\Bigl(\frac{r_i(\beta)}{\hat{\sigma}}\Bigr),$$
+
+where $\rho$ grows more slowly than the square, and $\hat\sigma$ is a robust scale (classically the median absolute residual, $\hat\sigma = \operatorname{median}|r_i| / 0.6745$, chosen to be right at the Gaussian scale; scale and location must be estimated *simultaneously*, else either can be defeated). With $\psi = \rho'$, the first-order condition is the **estimating equation**
+
+$$\sum_{i=1}^n x_i\, \psi\!\Bigl(\frac{r_i(\beta)}{\hat\sigma}\Bigr) \;=\; 0 ,$$
+
+directly comparable with OLS's $\sum x_i r_i = 0$: in OLS the raw residual enters, so one big residual dominates; with bounded $\psi$ the influence of each observation is capped. The **influence function** of the estimate — the derivative of the estimator with respect to a point mass at $(x, y)$ — is proportional to $\psi(r)\,x$: *influence = robustified residual × leverage*, making precise that a point is dangerous when it is an outlier *and* has leverage in feature space; the diagnostics tradition of the linear-regression node (Cook's distance) measures the same danger without correcting it.
+
+**The classic loss functions.**
+
+- **Squared (OLS):** $\rho(u) = u^2$, $\psi(u) = 2u$ — unbounded: no robustness.
+- **Absolute (median / LAD):** $\rho(u) = |u|$, $\psi = \operatorname{sign}$ — bounded influence in $y$, the τ = ½ check loss below.
+- **Huber:** for window half-width $c$ (canonically $c = 1.345$, giving 95% Gaussian efficiency),
+
+$$\rho_c(u) = \begin{cases} \tfrac{1}{2}u^2 & |u| \leq c \\[2pt] c\,|u| - \tfrac{1}{2}c^2 & |u| > c, \end{cases} \qquad \psi_c(u) = \begin{cases} u & |u|\leq c \\ c\operatorname{sign}(u) & |u| > c.\end{cases}$$
+
+Monotone $\psi$: unique solution territory, but outliers still tug (with capped force). Huber's minimax theorem: over all symmetric noise $f = (1-\varepsilon)\,\varphi + \varepsilon\,h$ ($\varphi$ the Gaussian density, $h$ arbitrary), the asymptotic variance is maximized (over $h$) by the two-point mass at $\pm c$ — and the estimator minimizing that worst case solves the Huber loss. The loss *is* the negative log-likelihood of the least favorable contamination.
+- **Tukey's biweight (redescending):** $\psi_c(u) = u\bigl(1 - (u/c)^2\bigr)^2$ for $|u| \leq c$, $0$ beyond: gross outliers exert *no* influence at all, at the cost of non-convexity and possible multiple local minima — hence started from a robust pilot (the biweight was introduced in Tukey's *Exploratory Data Analysis*, 1977, as part of the data-first culture of looking before fitting).
+
+**Computation: IRLS.** Every M-estimator's estimating equation is a weighted normal equation: writing $w_i = \psi(r_i/\hat\sigma)/r_i$ (an even, non-negative weight function of the residual),
+
+$$\sum_{i=1}^n w_i\, x_i \bigl(y_i - x_i^\top\beta\bigr) = 0 ,$$
+
+a weighted least-squares normal equation — so the fit is **iteratively reweighted least squares**: regress with weights from the current residuals, recompute residuals, repeat. (The GLM machinery's IRLS is formally the same loop with likelihood-derived weights; this branch's fitting pattern is one pattern.)
+
+**Breakdown and high-resistance fits.** M-estimators cap influence but *not* leverage: a bad point far out in feature space still drags the fit (its $\psi(r)x$ is bounded in $r$ but not in $x$). The **breakdown point** formalizes global immunity: the smallest fraction of arbitrarily corrupted observations that can carry the estimate to infinity. OLS: $1/n \to 0$; any M-estimator: also $0$ (leverage!); the **least median of squares** (Rousseeuw, 1984): fit the hyperplane minimizing the *median* squared residual — up to $\lfloor n/2\rfloor$ arbitrary points cannot move it, breakdown $\approx 50\%$, the theoretical maximum. Practical descendants (least trimmed squares, LTS: minimize the sum of the $h$ smallest squared residuals; $S$- and MM-estimators) trade some efficiency for this global resistance and re-enter the M-estimation world for the final, efficient step — the standard two-stage recipe: resistant pilot, then Huber/biweight refinement. Combinatorial in principle, feasible via random subsampling (the fits of $p{+}1$ points span the space of candidate hyperplanes).
+
+**Quantile regression.** For quantile level $\tau \in (0,1)$, the **check loss** (pinball loss) is
+
+$$\rho_\tau(u) \;=\; u\,\bigl(\tau - \mathbb{1}[u < 0]\bigr) \;=\; \begin{cases} \tau\,u & u \geq 0 \\[2pt] (\tau - 1)\,u & u < 0,\end{cases}$$
+
+charging under-prediction at rate $\tau$ and over-prediction at rate $1-\tau$. The **τ-th quantile regression** is
+
+$$\hat{\beta}(\tau) \;=\; \arg\min_\beta \sum_{i=1}^n \rho_\tau\bigl(y_i - x_i^\top\beta\bigr) .$$
+
+Why this yields a quantile: the population minimizer of $\mathbb{E}\bigl[\rho_\tau(y - q)\bigr]$ over scalars $q$ is exactly the τ-th quantile of $y$ (the derivative $\mathbb{P}[y > q]\cdot\tau - \mathbb{P}[y<q]\cdot(1-\tau)$ vanishes at $q = Q_\tau$); conditioning on $x$ and constraining to linear $q = x^\top\beta$ gives the conditional quantile *function* $\mathbb{P}(y \leq x^\top\beta(\tau)\mid x) = \tau$ under correct specification — a *linear family of quantile hyperplanes* describing the whole conditional distribution, with no noise-density assumption anywhere (the τ=½ case is least absolute deviations, i.e. median regression, the Laplace-noise MLE just as squared loss is the Gaussian's — the losses-as-likelihoods dictionary again).
+
+**Optimality and computation of the check loss.** The subgradient condition for $\hat\beta(\tau)$ generalizes the normal equations: there exists a subset of the residuals driven to *exactly zero* with
+
+$$\sum_{i=1}^n x_i\,\bigl(\tau - \mathbb{1}[r_i < 0]\bigr) \;=\; 0 \quad (r_i = 0 \text{ allowed to carry weight } \in [\tau-1, \tau]) :$$
+
+the fit is pinned by a "τ-fraction of points" in exact analog of how OLS is pinned by the mean. The objective is convex and piecewise linear, so the solution path in τ is piecewise linear — and the problem is a **linear program** (minimize over epigraph variables), solvable exactly by interior-point methods at costs comparable to OLS. Estimator properties: asymptotic normality at rate $\sqrt{n}$ with a sandwich covariance involving the *sparsity function* $1/f\bigl(Q_\tau(y|x)\bigr)$ (density of the error at the quantile — efficiency varies with how densely data straddle the target quantile); equivariance to monotone transformations of $y$ (the quantile commutes with monotone maps — a property the *mean* lacks and a serious practical virtue); and natural invariance-based inference (e.g. rank-score tests, and the bootstrap for standard errors).
+
+**What the family buys, and costs.** Robust and quantile fits trade Gaussian efficiency for protection: at *exactly* Gaussian noise, Huber with $c = 1.345$ retains ~95% of OLS efficiency — the premium is tiny; under contamination, comparisons invert dramatically (the classic demonstrations of Anscombe's and Tukey's era). The costs: scale must be handled (M-estimation), computation is iterative or combinatorial (LTS), and redescending losses surrender convexity. The quantile family additionally gives distributional modeling for free and resists skew and heteroscedasticity by construction — the reason it dominates wage-distribution and growth-curve studies.
+
+## In context
+
+This node is the loss-dial sibling of the branch: it keeps the linear-regression node's predictor and geometry but amends its objective, exactly as ridge and the lasso amend its estimator and as the GLM node generalizes its output model; the squared-vs-absolute losses node of the loss-function family holds the primitive losses that Huber interpolates and the check loss generalizes, and the "losses as likelihoods" dictionary (Gaussian → square, Laplace → absolute/check) connects it to maximum likelihood. Its ideas echo across the encyclopedia: the Huber loss reappears as the smooth-L1 of deep RL and robust loss design in neural network training; robust residuals and high-breakdown fits feed the classical anomaly-detection branch (a robust regression is a background model against which outliers stand out); quantile regression's asymmetric loss powers distributional forecasting and conformal-adjacent methods; and Huber's minimax logic is an early instance of the distributionally-robust thinking the trustworthy-ML branch develops. The defining works — Huber's 1964 paper, Koenker and Bassett's 1978 *Regression Quantiles*, and Koenker's 2001 survey of quantile regression — are filed under the *regression* task node in the learning-paradigms branch; this node's library holds the rest of the tradition: the influence-function theory (Hampel et al.), the high-breakdown program (Rousseeuw's 1984 paper and the Rousseeuw–Leroy monograph), Koenker's 2005 book, and Tukey's *EDA*.
+
+## Further reading
+
+The tradition's works live in `_literature/`: Rousseeuw (1984), Hampel–Ronchetti–Rousseeuw–Stahel (1986), Rousseeuw–Leroy (1987), Koenker (2005), Tukey (1977). Huber (1964), Koenker–Bassett (1978) and Koenker–Hallock (2001) are filed under the regression task node in the learning-paradigms branch.

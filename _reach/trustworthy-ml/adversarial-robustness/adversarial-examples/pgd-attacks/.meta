@@ -1,0 +1,40 @@
+---
+id: pgd-attacks
+---
+# Strong Attacks: PGD and C&W
+
+## What it is
+
+Once the field accepted that adversarial examples exist, the practical question became: what is the *worst* perturbation an attacker can find inside the allowed ball? Single-step FGSM takes one greedy step; it finds weak examples. The strong attacks — most famously **PGD** (Projected Gradient Descent, from Madry and colleagues) and the **Carlini–Wagner** attacks — *iterate*: step uphill on the loss many times, each time projecting back into the allowed perturbation region, from many random starting points. PGD became the community's standard evaluation attack ("if a model survives PGD at radius $\epsilon$, it is robust for engineering purposes"), while Carlini–Wagner optimized a different question — the *smallest* perturbation that flips a given model — which made their attack the gold standard for breaking defenses. Together they turned robustness evaluation from anecdote into measurement, and their history doubles as the history of evaluation discipline: how to attack a defense *adaptively*, and why almost every defense that was not adversarial training eventually fell.
+
+## The idea
+
+The attacker's problem inside a threat model is a constrained optimization: maximize the training loss of model $f_\theta$ on input $x$ over all perturbations $\delta$ within the allowed ball. The loss surface over $x$ is non-concave, so there is no closed-form maximizer; the natural algorithm is the same one used for training itself — gradient ascent — with two twists. First, *projection*: after every step the iterate must be dragged back into the ball, because a raw gradient step overshoots the allowed region. Second, *restarts*: the ball contains many local maxima, so the attack is run from several random starting points and keeps the best. Carlini and Wagner asked the dual question — instead of fixing $\epsilon$ and maximizing damage, fix success on a chosen target class and *minimize* the perturbation — and found examples far smaller than the community believed possible, undetectable to humans at $\ell_2$ radii the field had been treating as safe. Their methodological lesson outlived their numbers: attack the *defense's* actual logic (its gradient-masking obfuscations, its denoising, its detector), not a strawman copy of the network — the *adaptive attack* — or your evaluation means nothing.
+
+## Formally
+
+Let $f_\theta$ be the model, $x \in \mathbb{R}^d$ the input, $y$ its true label, $\mathcal{L}(f_\theta(x), y)$ the training loss, and $\epsilon$ the perturbation budget in the $\ell_p$ norm (conventionally $p = \infty$).
+
+**The attacker's program.** The untargeted evasion attack is
+$$\max_{\|\delta\|_p \le \epsilon} \; \mathcal{L}\big(f_\theta(x + \delta),\, y\big),$$
+and the *targeted* variant (toward class $t \ne y$) minimizes instead the loss on the target:
+$$\min_{\|\delta\|_p \le \epsilon} \; \mathcal{L}\big(f_\theta(x + \delta),\, t\big).$$
+The defense that answers it must hold against the maximum over the whole ball — which is why robust training (the sibling node) optimizes exactly this inner maximum.
+
+**PGD.** Choose step size $\alpha$, number of steps $T$, and $R$ random restarts. Initialize $\delta^{(0)}$ uniformly in the ball (for $\ell_\infty$: each coordinate uniform in $[-\epsilon, \epsilon]$). For $t = 0, \dots, T-1$:
+$$\delta^{(t+1)} \;=\; \Pi_{B_p(x,\epsilon)}\Big(\delta^{(t)} + \alpha\, \mathrm{sign}\big(\nabla_\delta \mathcal{L}(f_\theta(x + \delta^{(t)}), y)\big)\Big),$$
+where $\Pi_{B_p(x,\epsilon)}$ projects onto the ball ($\ell_\infty$: clip each coordinate to $[x_j - \epsilon, x_j + \epsilon]$; $\ell_2$: rescale toward $x$ if outside). Output the perturbation with the highest loss found across all $T$ steps of all $R$ restarts; optionally keep only perturbations that actually change the prediction. A common schedule is $T \approx 10$–$50$ steps with $\alpha \approx 2.5\,\epsilon/T$. FGSM is the degenerate case $T = R = 1$; DeepFool (Moosavi-Dezfooli and colleagues) is the closely related greedy minimal-$\ell_2$ attack that linearizes the decision boundary at each step and jumps to its closest point.
+
+**Carlini–Wagner.** To find the *minimum-norm* successful perturbation toward target $t$, solve
+$$\min_{\delta} \; \|\delta\|_p \;+\; c \cdot f_{\mathrm{obj}}(x + \delta), \qquad f_{\mathrm{obj}}(z) = \max\big(Z_t(z) - Z_y(z),\, -\kappa\big),$$
+where $Z_c(z)$ is the logit (pre-activation) of class $c$ and $\kappa \ge 0$ is a confidence margin; $f_{\mathrm{obj}} < 0$ exactly when the target logit beats the true logit by at least $\kappa$. The constant $c$ is found by binary search, the smooth max replaces the non-differentiable hinge, and box constraints on $x+\delta$ are handled by a change of variables into tanh-space — making the whole program differentiable, solvable by standard gradient descent. Varying $p$ gives the C&W $\ell_2$ and $\ell_0$ attacks, which for years topped every leaderboard of attack strength.
+
+**The evaluation discipline.** Athalye, Carlini and Wagner showed that gradient *obfuscation* — any defense that makes gradients uninformative (shattered gradients, stochastic sampling, vanishing terms) — defeats naive gradient attacks while leaving the model wide open to an adversary who repairs the gradient; they broke 7 of 9 accepted ICLR-2018 defenses this way. Uesato and colleagues generalized the warning: evaluating against weak attacks *underestimates* adversarial risk and can invert rankings entirely. Tramèr and colleagues codified the adaptive-attack recipe (end-to-end differentiable surrogates for every defense component), and Croce and Hein's Auto-PGD plus an ensemble of parameter-free attacks (AutoAttack) made strong evaluation a push-button standard. The resulting community norm: a robustness claim is only as good as the strongest *adaptive* attack it survived.
+
+## In context
+
+This node is the second child of *Adversarial Examples*: it is what FGSM becomes once the attack is taken seriously as optimization. Its results define the objective that the sibling *Adversarial Training* minimizes (the inner PGD max) and the empirical bar that *Certified Robustness* must beat with guarantees; every "robust model" leaderboard in vision reports accuracy-under-PGD at stated $\epsilon$. The same machinery is the ancestor of the token-space attacks on language models — the gradient-guided suffix search GCG (Zou and colleagues, filed with *Safety Training and Refusal*) is Carlini–Wagner's program with a discrete token step replacing the continuous one — and of the physical-world attacks, which wrap PGD in an expectation over camera transformations (the sibling *Physical-World and Cross-Modal Attacks*). For the graph-native reworking of this entire toolkit — where the ball is a discrete edge-flip budget and gradients live only on a linearized surrogate — see the **graph-learning** family's *Adversarial Attacks on Graphs*. The founding papers (madry-2018-pgd, carlini-2017-cw) are filed with the family-level library; the evaluation-machinery works live here in `_literature/`.
+
+## Further reading
+
+The defining works live in `_literature/`: DeepFool (moosavi-2016-deepfool); the obfuscated-gradients critique (athalye-2018-obfuscated); the weak-attack warning (uesato-2018-advmetric); the AutoAttack standard (croce-2020-autopgd); and the adaptive-attack methodology of Tramèr, Carlini and colleagues (tramer-2020-adaptive).

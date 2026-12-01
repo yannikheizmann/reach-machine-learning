@@ -1,0 +1,98 @@
+---
+id: calculus-essentials
+---
+# Calculus Essentials
+
+## What it is
+
+Calculus is the mathematics of change: how one quantity responds when another moves. In machine learning it is the engine of learning itself. Training a model means repeatedly changing the parameters $\theta$ to make the loss $\mathcal{L}(\theta)$ smaller, and calculus is what tells you — for every single parameter, all at once — in which direction the loss moves and how strongly. Derivatives are the learning signal; the gradient is the compass that every optimization algorithm in this encyclopedia follows; convexity is the word for the favorable shape of a loss landscape, the property that decides whether following the compass is guaranteed to work.
+
+## The idea
+
+A model starts with bad parameters. The loss measures how wrong it is on the data. Now nudge one parameter a tiny amount: the loss changes a tiny amount. The derivative is the ratio of those two changes in the limit of an infinitely small nudge — the local sensitivity of "wrongness" to that parameter. Collect the sensitivity for every parameter and you get the **gradient**, an arrow in parameter space pointing in the direction the loss climbs fastest. Walk the opposite way, and the loss falls: that is **gradient descent**, the algorithm at the heart of essentially all modern ML.
+
+Two refinements make it practical. First, models are *composites*: input → layer → layer → prediction → loss. The **chain rule** says that sensitivities multiply through a composition — the loss's sensitivity to an early parameter is the product of the sensitivities of all the stages after it. Backpropagation is nothing but this rule, organized and computed from the output backward. Second, the gradient only knows the *local* slope. Whether the local slope leads somewhere good depends on the global shape of the loss function — and the name for "the loss has no deceptive valleys, every bowl is the bowl" is **convexity**. Convex problems are the ones where gradient following is a guaranteed global strategy; deep learning is not one of them, which is why training neural networks is as much craft as math.
+
+## Formally
+
+### Derivatives
+
+For $f: \mathbb{R} \to \mathbb{R}$, the derivative at $a$ is
+
+$$f'(a) = \lim_{h \to 0} \frac{f(a+h) - f(a)}{h},$$
+
+the slope of the tangent line — and equivalently the coefficient of the best local linear model,
+
+$$f(a+h) \approx f(a) + f'(a)\,h \quad \text{for small } h.$$
+
+That last form is the one ML actually uses: a differentiable loss can be *approximated* near any point, which is what makes local search principled.
+
+### Partial derivatives and the gradient
+
+A loss depends on many parameters at once, $\mathcal{L}: \mathbb{R}^p \to \mathbb{R}$ with $\theta \in \mathbb{R}^p$. The **partial derivative** $\partial \mathcal{L}/\partial \theta_j$ moves one coordinate $\theta_j$ and holds the rest fixed. Stacking all $p$ of them gives the **gradient**
+
+$$\nabla_\theta \mathcal{L} = \left( \frac{\partial \mathcal{L}}{\partial \theta_1}, \dots, \frac{\partial \mathcal{L}}{\partial \theta_p} \right)^{\!\top} \in \mathbb{R}^p.$$
+
+For any direction $u$ (a unit vector), the rate of change along $u$ is the **directional derivative** $\nabla_\theta \mathcal{L}^\top u$ — which is maximized when $u$ points along the gradient. The gradient is thus the direction of steepest *ascent*, and **gradient descent** steps against it:
+
+$$\theta \leftarrow \theta - \eta \, \nabla_\theta \mathcal{L}(\theta),$$
+
+with the **learning rate** (step size) $\eta > 0$. **Stochastic** gradient descent replaces the gradient over the whole dataset by the average over a random minibatch — an estimate whose quality is a question of probability (see Probability Essentials).
+
+A first concrete example: for a linear model $f_\theta(x) = w^\top x + b$ with prediction $\hat{y} = f_\theta(x)$ and squared loss $(\hat{y} - y)^2$ on one example, the derivatives are $\partial/\partial w\,(\hat{y}-y)^2 = 2(\hat{y}-y)\,x$ and $\partial/\partial b = 2(\hat{y}-y)$: the error tells each parameter exactly how much to move, in proportion to how much it contributed.
+
+### Jacobians: differentiating vector-valued functions
+
+When $f: \mathbb{R}^n \to \mathbb{R}^m$ returns a vector, its derivative is the **Jacobian** matrix $J \in \mathbb{R}^{m \times n}$ with
+
+$$J_{ij} = \frac{\partial f_i}{\partial x_j},$$
+
+the matrix of the best linear approximation $f(x + \delta) \approx f(x) + J\delta$. Composition becomes matrix multiplication: for $h = g \circ f$,
+
+$$J_h(x) = J_g(f(x)) \, J_f(x).$$
+
+This single identity is the backbone of everything below — the derivative of a composite machine is the product of the derivatives of its parts.
+
+### The chain rule and backpropagation
+
+For a scalar loss composed through a vector-valued stage, $h(x) = g(f(x))$ with $g: \mathbb{R}^m \to \mathbb{R}$, the rule reads
+
+$$\nabla_x h = J_f(x)^\top \, \nabla_g(f(x)),$$
+
+i.e. the upstream gradient is sent back *through* the local Jacobian. A neural network is exactly such a composite: on one training example, the loss is
+
+$$\mathcal{L}(\theta) = \ell\big(f_\theta(x), y\big),$$
+
+where $f_\theta$ is an alternating chain of affine maps $z = W a + b$ and elementwise nonlinearities. Applying the rule once per stage, from the loss backward to the inputs, computes the gradient with respect to *every* weight — that procedure is **backpropagation**. Reverse-mode **automatic differentiation** implements this in software for arbitrary differentiable programs and has the remarkable property that the full gradient (a $p$-vector, for $p$ parameters) costs about the same as one evaluation of the function itself — the computational fact that makes training million-parameter models feasible at all.
+
+### Hessians and curvature
+
+The gradient is first-order information; the **Hessian** is second-order. For $\mathcal{L}: \mathbb{R}^p \to \mathbb{R}$,
+
+$$H_{jk} = \frac{\partial^2 \mathcal{L}}{\partial \theta_j \, \partial \theta_k} \in \mathbb{R}^{p \times p} \quad (\text{symmetric}),$$
+
+collecting the local curvature. The second-order Taylor expansion makes the meaning exact:
+
+$$\mathcal{L}(\theta + \delta) \approx \mathcal{L}(\theta) + \nabla_\theta \mathcal{L}^\top \delta + \tfrac{1}{2}\, \delta^\top H \, \delta.$$
+
+At a critical point ($\nabla \mathcal{L} = 0$), the Hessian decides what it is: $H \succeq 0$ (positive semidefinite) suggests a local minimum, $H \preceq 0$ a maximum, indefinite a saddle. Curvature also tells how big a step is safe: a very curved loss with a fixed $\eta$ overshoots — the reason for learning-rate schedules and adaptive optimizers. **Newton's method** uses the curvature directly,
+
+$$\theta \leftarrow \theta - H^{-1} \nabla_\theta \mathcal{L},$$
+
+converging far faster than plain gradient descent near a minimum — but $H$ has $p^2$ entries and solving with it costs order $p^3$, hopeless for the millions of parameters of deep models; practical training is therefore first-order (gradients only), with curvature effects approximated cheaply by momentum and adaptive methods.
+
+### Convexity
+
+A set $C \subseteq \mathbb{R}^p$ is **convex** if it contains the whole segment between any two of its points. A function $f$ is **convex** on such a set if
+
+$$f\big(\lambda a + (1-\lambda) b\big) \le \lambda f(a) + (1-\lambda) f(b) \qquad \text{for all } \lambda \in [0, 1]$$
+
+— the graph lies below its chords ("bowl-shaped"). For differentiable $f$ this is equivalent to the tangent-plane statement $f(b) \ge f(a) + \nabla f(a)^\top (b - a)$, and for twice-differentiable $f$ to $H \succeq 0$ everywhere. The consequences are the luxury that makes convex problems pleasant: **any local minimum is a global minimum** — following the gradient can never get stuck in a valley that is not the valley. With **strong convexity** ($H \succeq \mu I$ for some $\mu > 0$, strictly curved everywhere) the minimum is unique and gradient descent converges to it at a geometric rate; how fast is governed by the condition number, the ratio of the largest to smallest curvature. In ML: linear regression with squared loss, logistic regression, and support vector machines are convex in their parameters — but any deep network, with its stacked nonlinearities, is not: its landscape has saddle points and many minima, so training relies on stochasticity, initialization, and architecture choices rather than on guarantees.
+
+## In context
+
+This node builds directly on **Linear Algebra Essentials** — gradients are vectors, Jacobians and Hessians are matrices, and positive definiteness is an eigenvalue statement. Its declared relations carry the load outward: it *informs* **gradient-based optimization**, the family of algorithms built on following $\nabla_\theta \mathcal{L}$; **backpropagation**, the chain rule organized backward through a network; and **automatic differentiation**, the software mechanization of the same rule. Convexity is the property that the theory of convex optimization exploits — and that deep learning conspicuously lacks, which is why generalization and training dynamics are separate nodes elsewhere in this encyclopedia. The "stochastic" in stochastic gradient descent only becomes meaningful together with **Probability Essentials**, which supplies the expectation the minibatch average estimates.
+
+## Further reading
+
+One line: Boyd & Vandenberghe (2004) and Nocedal & Wright (2006) are the standard references on optimization-shaped calculus; Deisenroth et al. (2020) and Goodfellow et al. (2016) ch. 4 teach exactly the ML-relevant slice; Baydin et al. (2018) survey the chain rule as implemented in software — the defining works live in `_literature/`.

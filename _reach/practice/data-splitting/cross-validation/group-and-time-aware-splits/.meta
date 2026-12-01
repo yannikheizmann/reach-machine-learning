@@ -1,0 +1,54 @@
+---
+id: group-and-time-aware-splits
+---
+# Group- and Time-Aware Splits
+
+## What it is
+
+Standard splitting schemes silently assume the rows of $D = \{(x_i, y_i)\}_{i=1}^n$ are independent and identically distributed draws, exchangeable like shuffled cards. Two common data shapes violate that assumption, and when they do, a random split stops measuring generalization. **Grouped data** — several rows per patient, user, customer, or experiment — has rows that travel in packs: a random split scatters one patient's rows across training and test, letting the model be graded on rows nearly identical to ones it memorized. **Time-ordered data** has a direction: the future is not exchangeable with the past, and a random split grades models on predicting yesterday with tomorrow's information. This node is the family of splitting schemes that respect those structures: group-aware partitions that keep every pack in exactly one side, and chronological, walk-forward partitions that only ever test the model on data *after* what it trained on — with purging and embargo rules to eliminate the residual overlap at the boundary.
+
+## The idea
+
+The failure mode is the same in both cases: the split lets information cross the evaluation boundary, so the score measures memory, not generalization. With grouped data, the rows of one group share almost everything — same person, same underlying state, often same label. Predicting a hospital readmission for a visit you already trained on, from the *same patient's* other visits, is closer to lookup than to learning; Kapoor and Narayanan's audit of ML-based science (filed at the practice family library) counts exactly this among the leakage patterns that inflate whole literatures. With temporal data the crossing is quieter: a churn model trained on a random mix of months sees June while predicting March; more subtly, any feature computed with knowledge of the full period — a scaler fitted on all months, an "average spend so far" that quietly includes the future, a feature engineered from the outcome window — smuggles the answer backwards. The remedies are structural: partition by *group identity* rather than by row, and partition by *time* rather than by row, then let the boundary rules handle what random shuffling used to.
+
+## Formally
+
+**Grouped data and GroupKFold.** Suppose each row $i$ carries a group identifier $g_i \in \mathcal{G}$ (patient, user, session), with $D = \bigcup_{g \in \mathcal{G}} D_g$ where $D_g = \{i : g_i = g\}$. A leakage-free partition is defined on groups, not rows: partition $\mathcal{G}$ into $k$ disjoint blocks $\mathcal{G}_1, \dots, \mathcal{G}_k$ and set
+
+$$
+F_j \;=\; \bigcup_{g \in \mathcal{G}_j} D_g,
+$$
+
+so each fold contains *all and only* the rows of its groups — every group appears in exactly one fold. Rotation then proceeds exactly as in *$k$-Fold Cross-Validation*, but the exchangeability unit is the group: model $j$ is trained on all rows of the other blocks' groups and scored on the held-out block's groups. Two practical wrinkles: folds should be balanced by *row count* (groups vary in size, so random group assignment produces lopsided folds — greedy assignment by descending group size fixes this), and by *label* (stratification must again operate at group level, since one group's rows usually share a label). The scikit-learn implementations `GroupKFold` and `GroupShuffleSplit` encode exactly these mechanics (Pedregosa et al., pedregosa-2011-scikit, filed at the family library). The same logic also governs any *stratification unit*: if several images come from one patient, several sentences from one document, several windows from one recording, the unit — not the row — is what must not straddle the boundary.
+
+**Time-ordered data: walk-forward evaluation.** Order the data by timestamp and fix prediction horizons: training window $\mathcal{T}_{\text{tr}} = [1, t]$, test window $\mathcal{T}_{\text{te}} = (t, t+h]$, moving $t$ forward as the test advances. The two standard shapes are the *expanding window* (train on all history up to $t$) and the *rolling window* (train on the most recent fixed span). The error estimate is the average over the evaluation timeline,
+
+$$
+\hat e_{\text{ts}} \;=\; \frac{1}{|\mathcal{T}_{\text{eval}}|} \sum_{t} \frac{1}{|F_t|} \sum_{i \in F_t} \ell\big(\hat f_{\le t}(x_i), y_i\big),
+$$
+
+with $\hat f_{\le t}$ fitted only on data with timestamp $\le t$. This is the forecasting community's *out-of-sample testing* discipline (Tashman, tashman-2000-outofsample) — the rule that a forecaster is graded only on periods it could not have seen, in chronological order. Bergmeir and Benítez (bergmeir-2012-use) analyze when ordinary $k$-fold is still defensible for time series (roughly: when the series is long, the model is not strongly autoregressive, and errors are uncorrelated — conditions rarely all met in practice). Roberts and colleagues (roberts-2017-crossvalidation) demonstrate that the same structural correction extends to *spatial* and *phylogenetic* structure: data that are near in space or related by descent are likewise not exchangeable, and spatial blocking is the geographic group split.
+
+**Purging and embargo.** Even a chronological split can leak at the boundary, because information windows straddle it. If a training example's *label* depends on outcomes in a window $[s_i, s_i + \delta]$ (a 30-day churn label measured from a purchase date), and a test example sits inside that window, then the training label encodes information about the test period. **Purging** (López de Prado, lopez-de-prado-2018-advances) removes from the training set every example whose label window overlaps the test window:
+
+$$
+\mathcal{T}_{\text{tr}}' \;=\; \{\, i : [s_i, s_i + \delta] \cap \mathcal{T}_{\text{te}} = \varnothing \,\},
+$$
+
+and an **embargo** of length $h_e$ additionally deletes the training examples in the short span *just before* each test window,
+
+$$
+\mathcal{T}_{\text{tr}}'' \;=\; \mathcal{T}_{\text{tr}}' \setminus \bigcup_{t} \big(t - h_e,\, t\big],
+$$
+
+a quiet period that absorbs serial dependence — features computed over trailing windows from just before the test period, or effects that linger across the boundary. The two rules together are the finance-grade version of the general principle: the boundary of a time-aware split must be *sterile*, not merely ordered.
+
+**The classic examples, named.** (1) *The random split on a time series*: AUC falls off a cliff the day the model is deployed, because the split let it train on the future. (2) *The feature from after the question*: "number of support tickets in the 30 days after signup" as a feature for predicting churn *at signup* — the feature window contains the label window. (3) *The full-period scaler*: normalization fitted on all months before splitting, so training data carry a summary of the future's distribution (a preprocessing-fit leak in the *Data Leakage* taxonomy). (4) *The patient straddling the boundary*: same patient, both sides of the split; trivially high scores, zero deployment value.
+
+## In context
+
+This node repairs the *Cross-Validation* group's exchangeability assumption: the parent's rotation and the *$k$-Fold* mechanics are unchanged — only the partition rule is, from "shuffle rows" to "shuffle groups" or "order time." Its declared `reuses` edge to *Dataset Shift* records the shared conceptual core: both fields are about the mismatch between the distribution the model saw and the distribution it will face — grouped splits because correlated rows make the effective test set smaller than it looks (the same lesson shift research quantifies with group-level benchmarks), time-aware splits because the world moves (the shift family's covariate and concept drift are *why* the future is harder than a shuffled holdout). The declared `informs` edge to the *Time Series* applications family records where these schemes live daily: backtesting, rolling-origin evaluation, and forecast benchmarking are the practice described here, in that branch's native notation. Within this group, the *Data Leakage* sibling owns the general failure theory — the grouped and temporal patterns above are two of its catalogued types, and Kapoor and Narayanan's audit (family library) found them to be the most common leakage culprits in applied ML science.
+
+## Further reading
+
+The defining works live in `_literature/`: Bergmeir and Benítez's *On the Use of Cross-Validation for Time Series Predictor Evaluation* (bergmeir-2012-use), the analysis of when ordinary cross-validation survives contact with temporal dependence; Roberts and colleagues' *Cross-Validation Strategies for Data with Temporal, Spatial, Hierarchical, or Phylogenetic Structure* (roberts-2017-crossvalidation), the generalization of the structural correction beyond time; and López de Prado's *Advances in Financial Machine Learning* (lopez-de-prado-2018-advances), where purging and embargo were systematized for financial backtests. Tashman's canonical statement of out-of-sample testing (tashman-2000-outofsample) is filed with the *Regression Metrics* node's library in the evaluation-metrics group, where it anchors forecasting-error measurement.

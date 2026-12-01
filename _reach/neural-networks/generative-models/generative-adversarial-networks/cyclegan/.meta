@@ -1,0 +1,61 @@
+---
+id: cyclegan
+---
+# CycleGAN
+
+## What it is
+
+CycleGAN (Zhu, Park, Isola and Efros, 2017) learns to translate images between two domains — photographs into Monet-style paintings, horses into zebras, summer scenes into winter — **without a single paired example**. Earlier translation models (pix2pix) learn from corresponding pairs: *this* aerial photo with *its* map. CycleGAN drops that requirement: it needs only a pile of photos and a pile of paintings, never a photo of the scene a given painting depicts. The trick is a round trip: translate an image to the other domain and back again, and demand that it survive the journey unchanged. That **cycle-consistency** constraint, plus an adversarial demand that translated images look at home in the target domain, pins down a translator from unorganized collections alone.
+
+## The idea
+
+Why is a round trip enough? Pure adversarial training on two unpaired collections is wildly underdetermined: a "photo-to-painting" map whose every output is the *same* convincing Monet canvas is perfectly real-looking, and so is a map that scrambles the content of the image while repainting it — the discriminator only checks domain membership, not correspondence. The cycle adds exactly the missing information: if photo → painting → photo returns the *original*, then the painting produced in between must have carried the original's content — where else would the return trip have found it? So the adversarial losses shape *appearance* (be a plausible painting) while the cycle loss preserves *content* (be *this scene's* painting). The image that fulfills both is a faithful translation.
+
+The construction is symmetric: a generator $F$ maps the first domain $X$ into the second $Y$, a second generator $G$ maps back, and each domain gets its own discriminator — $D_Y$ judging "is this a real $Y$?" against $F$'s outputs, $D_X$ judging "is this a real $X$?" against $G$'s. Every term of the objective is a *distributional* statement: nothing ever compares a single image to a single counterpart, because none exist. This is also the honest caveat about what CycleGAN is: it is not a density model of either domain and has no likelihood story at all — it learns a **transformation between two distributions**, a push-forward from one collection's statistics to the other's, and the cycle picks the content-preserving one among the many maps the adversarial terms would otherwise accept.
+
+## Formally
+
+*Notation departure:* as throughout this family, $z$ is the generator's seed (not a pre-activation) — though it plays no role here, since both generators are fed *images*, not noise — and $D$ is a discriminator (the dataset symbol of the project's table does not appear). The two domains have data distributions $p_X$ and $p_Y$ over images $x \in X$, $y \in Y$; the generators are $F: X \to Y$ and $G: Y \to X$; the discriminators $D_X$, $D_Y$ output realness scores.
+
+**Adversarial terms.** CycleGAN uses the least-squares (LSGAN) form of the adversarial loss, which — unlike the original logarithmic loss — does not saturate when the discriminator is already confident, a more stable choice for translation; for $F$ against $D_Y$:
+
+$$
+\mathcal{L}_{\mathrm{adv}}(F, D_Y) \;=\; \mathbb{E}_{y \sim p_Y}\bigl[(D_Y(y) - 1)^2\bigr] \;+\; \mathbb{E}_{x \sim p_X}\bigl[D_Y(F(x))^2\bigr],
+$$
+
+and symmetrically $\mathcal{L}_{\mathrm{adv}}(G, D_X)$ for the return direction. Real examples are regressed toward the score $1$, fakes toward $0$; each discriminator is trained to minimize its own loss, each generator to maximize its adversarial term.
+
+**Cycle consistency.** The content-preserving term sends each image around the loop and back:
+
+$$
+\mathcal{L}_{\mathrm{cyc}}(F, G) \;=\; \mathbb{E}_{x \sim p_X}\bigl[\lVert G(F(x)) - x \rVert_1\bigr] \;+\; \mathbb{E}_{y \sim p_Y}\bigl[\lVert F(G(y)) - y \rVert_1\bigr],
+$$
+
+an $L_1$ penalty in pixel space. The **identity term**, an optional refinement,
+
+$$
+\mathcal{L}_{\mathrm{id}}(F, G) \;=\; \mathbb{E}_{y \sim p_Y}\bigl[\lVert F(y) - y \rVert_1\bigr] \;+\; \mathbb{E}_{x \sim p_X}\bigl[\lVert G(x) - x \rVert_1\bigr],
+$$
+
+asks each generator to leave images of its *own output* domain unchanged ($F$ maps $X$ to $Y$, so $F(y)$ for $y \in Y$ should be $y$): it acts as a color-composition regularizer, matters mainly when the domains differ in pigmentation (painting $\leftrightarrow$ photo, where without it translations drift in hue), and is typically weighted at a small multiple of the cycle weight.
+
+**The full objective.** With trade-off weights $\lambda_{\mathrm{cyc}}$ (large, around $10$ in the original experiments) and $\lambda_{\mathrm{id}}$ (small, and ablated away where color is not the issue),
+
+$$
+\min_{F, G}\;\max_{D_X, D_Y}\;\;
+\mathcal{L}_{\mathrm{adv}}(F, D_Y) + \mathcal{L}_{\mathrm{adv}}(G, D_X)
++ \lambda_{\mathrm{cyc}}\, \mathcal{L}_{\mathrm{cyc}}(F, G)
++ \lambda_{\mathrm{id}}\, \mathcal{L}_{\mathrm{id}}(F, G).
+$$
+
+Optimization alternates the two discriminators against the generator pair, exactly the two-time-scale play of the parent family. Architecturally, $F$ and $G$ are convolutional encoders–decoders with residual blocks, and the discriminators are PatchGAN-style (the conditional-GAN branch's patch judge).
+
+**What is — and is not — guaranteed.** The adversarial terms drive the *push-forwards* of the domains toward the target distributions: $F_\# p_X \approx p_Y$ and $G_\# p_Y \approx p_X$ in distribution. The cycle does the rest, but not uniquely: the unpaired problem admits many near-bijective content-preserving maps (several zebras for one horse, in principle), and the theoretical analyses of unpaired translation all conclude that the objective rules out the degenerate solutions (constant maps, "hide the evidence" maps that smuggle information through imperceptible perturbations of the cycle) only *empirically*, not provably. Known failure modes follow: object *count* is not conserved (two horses may return as one composite animal), and large low-frequency content shifts (season, time of day) succeed while fine semantic edits can fail. There is no density, no likelihood, and no way to sample either domain unconditionally — the model is a map between fixed distributions, and its quality is judged by exactly that.
+
+## In context
+
+CycleGAN is the unpaired sibling of the paired conditional-GAN branch (declared same-family edge to @conditional-gans): pix2pix's content-plus-adversarial recipe survives intact, with the paired regression term replaced by the round trip. Two concurrent papers converged on the same idea from different inspirations — DualGAN (Yi, Zhang, Tan and Gong, 2017) from machine translation's dual learning (a translator is paired with its inverse, and the reconstruction error of the closed loop trains both, no parallel corpus needed), DiscoGAN (Kim et al., 2017) from cross-domain relation discovery; Liu, Breuel and Kautz's unified framework (2017) recast the same family as shared-latent-space constraint learning. The cycle-consistency mechanism then escaped image translation entirely: CyCADA (Hoffman, Darrell and Saenko, 2018) composes cycle-consistent translation with the domain-adaptation branch's alignment objectives, making the unpaired translator a standard tool when a model must move between a labeled source domain and an unlabeled target (declared edge to @domain-adaptation); and the same round-trip idea animates the style-transfer branch's unpaired adversarial methods — CycleGAN is today the canonical unpaired appearance-transfer engine, and is presented as such alongside the optimization-based methods of that branch (declared edge to @neural-style-transfer). Within its own family it occupies the "distribution transformation" corner: unlike WGAN (which fixes the *geometry* of the game) or StyleGAN (which fixes the *architecture*), CycleGAN changes what the game is *about* — not sampling from one distribution, but mapping one to another.
+
+## Further reading
+
+The defining works live in `_literature/`: Zhu et al.'s CycleGAN (2017), the concurrent DualGAN (Yi et al., 2017) and DiscoGAN (Kim et al., 2017), Liu et al.'s unified translation networks (2017), CyCADA (Hoffman et al., 2018), and the precursor SimGAN (Shrivastava et al., 2017), which refined simulated images toward realism with only a self-regularization term instead of a full cycle.

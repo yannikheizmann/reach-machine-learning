@@ -1,0 +1,183 @@
+---
+id: muon
+---
+# Muon
+
+## What it is
+
+Muon (MomentUm Orthogonalized by Newton-Schulz, Jordan et al., 2024) is the
+optimizer for the hidden, matrix-shaped weights of a neural network: it takes
+the ordinary SGD-momentum update for a weight matrix, then *orthogonalizes*
+that momentum matrix before applying it, using a handful of cheap
+Newton-Schulz iterations instead of an SVD. The effect is to spread the
+update's energy evenly across all singular directions of the matrix — every
+singular value of the applied update is pushed toward 1 — where the raw
+momentum update concentrates on a few dominant directions. The result, in the
+regimes where it has been tested, is a transformer that reaches a given
+validation loss in substantially fewer tokens and less wall-clock time than
+AdamW; it is the only post-Adam optimizer adopted at frontier scale (Moonshot
+AI trained its Moonlight models and Kimi K2 with Muon-based recipes), and it
+has been merged into PyTorch's main branch. It applies only to 2D parameters
+(and to convolution filters, flattened); embeddings, the classifier head, and
+gains and biases stay on AdamW — the standard deployment is a *hybrid* of the
+two.
+
+## The idea
+
+Two observations drive the design. First, empirical: the momentum updates of
+transformer hidden layers are almost always ill-conditioned — nearly
+low-rank, with the movement of all neurons dominated by a few directions.
+An orthogonalized update cancels that concentration: directions that are
+rare in the momentum (small singular value) but important for learning get
+scaled up to the same strength as the dominant ones. Second, theoretical
+(attribution runs through Bernstein and Newhouse's norm-based design space,
+filed with the parent group): Adam is well described as sign descent for
+vectors — direction per coordinate, magnitude flattened — and the natural
+matrix analogue of "flatten the magnitudes" is *orthogonalize*: for the
+spectrum of a matrix, what the sign function is for a coordinate. There is
+also a precise family relation: Shampoo's update, stripped of its
+accumulated statistics, *is* the orthogonalized gradient (the algebra is
+below), so Muon is a kind of accumulation-free, instant Shampoo — the
+whitening of the second-order sibling branch obtained for the price of five
+small matrix products, with no preconditioner statistics stored at all.
+
+That cheapness is the point. Orthogonalization normally means an SVD, which
+is far too slow for an inner loop; the Newton-Schulz iteration — a quintic
+polynomial map applied to the singular values via matrix products only —
+runs in bfloat16 on modern GPUs, costs well under 1% extra FLOPs in typical
+language-model training, and needs no more optimizer memory than
+SGD-momentum's single buffer.
+
+## Formally
+
+Let $W \in \mathbb{R}^{m \times n}$ be one hidden-layer weight matrix with
+stochastic gradient $G_t = \nabla_W \mathcal{L}(\theta_t)$ and momentum
+buffer $M_t$ (default $\beta = 0.95$, Nesterov-style: the interpolation
+$\beta M_{t-1} + G_t$ is what gets orthogonalized). Muon applies
+
+$$O_t = \operatorname{orth}(M_t), \qquad
+W_{t+1} = W_t - \eta\, s_{m,n}\, O_t,$$
+
+where the *orthogonalization* is the nearest semi-orthogonal matrix to the
+momentum under the Frobenius norm,
+
+$$\operatorname{orth}(G) \;=\; \arg\min_O \bigl\{ \|O - G\|_F : O^\top O = I
+\text{ or } O O^\top = I \bigr\} \;=\; U V^\top,$$
+
+with $USV^\top$ the singular value decomposition of $G$ — the *polar
+factor*. The scale factor $s_{m,n}$ (modern implementations:
+$0.2\sqrt{\max(m,n)}$, chosen so the update's RMS matches a typical AdamW
+step; the original release used a $\max(1, m/n)^{1/2}$ shape correction)
+and a decoupled weight decay complete the recipe; the learning rate is meant
+to carry $\mu$P-style width scaling, so it transfers across model sizes
+without retuning.
+
+**Why this is steepest descent under the orthogonal-group/Frobenius
+metric.** Among all candidate directions restricted to the orthogonal group,
+the one most aligned with the momentum is exactly the polar factor: by the
+von Neumann trace inequality,
+$$\max_{O \ \text{orthogonal}} \langle G, O \rangle_F \;=\; \operatorname{tr}(S),
+\qquad \text{attained at } O = U V^\top,$$
+so $\operatorname{orth}(M_t)$ is the steepest-descent step for the loss when
+the update is constrained to orthogonal matrices and geometry is measured
+with the Frobenius inner product. The same move closes the loop with the
+norm-design view of the parent group: sign descent (steepest descent under
+the entrywise $\ell_\infty$ norm) for vectors, polar factor for matrices —
+"every singular value of the step equals one" is the matrix statement of
+"every coordinate of the step has magnitude $\eta$".
+
+**Newton-Schulz.** Writing $G = USV^\top$, one iteration
+$$X' \;=\; aX + b(XX^\top)X + c(XX^\top)^2 X \;=\; U\,\varphi(S)\,V^\top,
+\qquad \varphi(x) = ax + bx^3 + cx^5,$$
+acts only on the singular values, leaving $U, V$ untouched. The input is
+normalized to unit Frobenius norm first (benign, since
+$\operatorname{orth}(cG) = \operatorname{orth}(G)$), and the coefficients are
+tuned so that $\varphi^N(x) \to 1$ fast even for small $x$, accepting a loose
+$[0.7, 1.3]$ plateau — precision that turns out not to matter for training.
+The shipped values $(a, b, c) = (3.4445, -4.7750, 2.0315)$ reach a usable
+approximation of $UV^\top$ in **5 steps**, each step a few matrix products
+($4nm^2 + 2m^3$ FLOPs for $m \le n$), stably in bfloat16 — against an SVD,
+which is both slower and float-precision-bound. Total FLOP overhead below
+1% both at NanoGPT scale ($0.7\%$) and at Llama-405B scale ($0.5\%$).
+
+**The Shampoo identity.** Removing statistic accumulation from Shampoo and
+taking the $-1/4$ powers through the SVD (Bernstein and Newhouse, 2024):
+$$(G G^\top)^{-1/4} G (G^\top G)^{-1/4} \;=\; U V^\top,$$
+so the Shampoo preconditioner, with fresh gradients, is exactly the
+orthogonalized gradient; Muon puts the momentum *before* the
+orthogonalization and swaps matrix fourth-roots for Newton-Schulz. This is
+the concrete answer to the question the Shampoo sibling raises — matrix
+whitening at a fraction of the cost — and it inherits that branch's
+empirical-Fisher reading of what the statistics measure.
+
+**Scope and hybrid recipes.** Muon is for 2D hidden weights only (filters
+enter by flattening the trailing dimensions), and it is applied to $Q$, $K$,
+$V$ as separate matrices. Everything else — embeddings, the final
+classifier head, gains and biases — is trained by AdamW in the same run
+(the reference implementation ships as `MuonWithAuxAdam`). The scaled-up
+variants adjust exactly two things, identified by Moonshot AI as the
+crucial techniques for making Muon work out-of-the-box at scale: decoupled
+weight decay, and careful per-parameter update-scale adjustment. The
+resulting distributed recipe trained Moonlight (a 3B/16B-parameter MoE on
+5.7T tokens) with roughly $2\times$ the compute efficiency of AdamW in
+scaling-law experiments; Kimi K2 went further with **MuonClip** — Muon plus
+weight decay, RMS-matched update scaling, and a *QK-Clip* correction that
+caps attention-logit growth — pretraining a trillion-parameter MoE on 15.5T
+tokens. An independent study at essential.ai ($\le$ 4B parameters) confirms
+the practical mechanism: Muon expands the Pareto frontier over AdamW on
+the compute–time tradeoff, retaining data efficiency at large batch sizes
+far beyond the critical batch size where AdamW's efficiency degrades, with
+$\mu$P-compatible hyperparameter transfer.
+
+**The evidence, honestly.** The original case for Muon was made in
+competitive speedruns rather than benchmark tables: it set a NanoGPT
+training-speed record (+35% over the AdamW record, in a comparison including
+Shampoo and SOAP), then persisted as the optimizer of choice through twelve
+subsequent records set by seven different researchers — and since Muon is
+slower per step than AdamW, any well-tuned AdamW configuration that matched
+its sample efficiency would have won the record back. At small scale it
+lowered the CIFAR-10 speedrun record from 3.3 to 2.6 A100-seconds; at 1.5B
+parameters it reached GPT-2-XL-level HellaSwag in 10 8×H100-hours against
+AdamW's 13.3. The evidence is concentrated in *pretraining*; the defining
+writeup is explicit about what was unproven at publication (20B+ parameter
+runs, distributed Newton-Schulz, fine-tuning and reinforcement-learning
+workloads), and the writeup itself opens with the graveyard of dead
+optimizers that claimed to beat AdamW — the reason the speedrun standard
+was invoked in the first place. What separates Muon from that graveyard so
+far: independent replication at 4B scale, and production adoption at
+trillion-parameter scale.
+
+## In context
+
+Muon reuses the momentum methods' velocity whole — before its one
+post-processing step it *is* SGD with Nesterov momentum — and reuses
+Shampoo's whitening idea in accumulation-free form, answering the lineage
+question that node raises; it follows Adam and AdamW as both the baseline it
+beats and the partner it is paired with in every production recipe (hidden
+matrices on Muon, everything else on AdamW); and its large-batch data
+efficiency feeds the large-batch-training story from the AdamW side of the
+evidence. Against its sibling Lion, the two are complementary cases of the
+parent group's thesis: Lion deleted the second moment and found its edge in
+the large-batch, memory-bound vision regime; Muon deleted it too, but won
+by seeing the *matrix* structure of language-model weights — per-tensor
+geometry rather than per-coordinate sign. The orthogonalized-update idea is
+older than both: Tuddenham, Prügel-Bennett and Hare (2022) orthogonalized
+gradients by SVD, but applied momentum afterwards and found their variant
+beaten by tuned SGD-momentum. The defining writeup (Jordan et al., 2024, a
+self-published record with no journal or conference venue) is filed here
+with the predecessor; the scale-up and production evidence (Moonlight, Kimi
+K2) and the independent large-batch study (essential.ai) live in
+`_literature/`; the norm-design theory (Bernstein and Newhouse, 2024) and
+the speedrun records are filed with the parent group, and the Shampoo and
+SOAP papers with the Shampoo sibling.
+
+## Further reading
+
+The defining writeup and its SVD-based predecessor (Jordan et al., 2024;
+Tuddenham et al., 2022), the scalability study that produced Moonlight and
+the weight-decay/update-scale recipe (Liu et al., 2025), the
+trillion-parameter MuonClip deployment (Kimi Team, 2025), and the
+large-batch efficiency study with $\mu$P transfer (Shah et al., 2025) live
+in `_literature/`. Shampoo's defining paper (Gupta, Koren and Singer, 2018)
+is filed with the Shampoo sibling node, and the norm-design anthology
+(Bernstein and Newhouse, 2024) with the parent group.

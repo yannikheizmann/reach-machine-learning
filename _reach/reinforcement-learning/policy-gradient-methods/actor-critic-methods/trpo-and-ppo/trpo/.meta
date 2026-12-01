@@ -1,0 +1,211 @@
+---
+id: trpo
+---
+# TRPO
+
+## What it is
+
+**Trust Region Policy Optimization** (Schulman et al., 2015) is a
+policy-gradient algorithm for reinforcement learning that answers the
+field's oldest practical question — *how large a step can an
+improvement step safely be?* — with a theorem-backed mechanism. At
+each update, TRPO maximizes a local surrogate of the new policy's
+expected performance **subject to a hard constraint**: the new policy
+may not diverge from the old one by more than a small budget,
+measured by the KL divergence between the two policies' action
+distributions. The constraint defines a *trust region* — a ball
+around the current policy inside which the surrogate is known to be
+trustworthy. Because of a lower-bound result (the *minorization
+argument*), staying inside this region guarantees, approximately,
+that performance never gets worse. TRPO was the first deep RL
+algorithm with this kind of per-update improvement guarantee, and
+the direct ancestor of PPO, which trades the guarantee for speed and
+simplicity and took over the field.
+
+## The idea
+
+A policy gradient is a direction in parameter space, and vanilla
+policy-gradient methods follow it with a step size picked by hand.
+Two things go wrong. First, the gradient is only a *local* slope:
+the expectation that defines it is evaluated at the current policy,
+so it says nothing about what happens after a large move. Second,
+parameter-space distances are the wrong ruler anyway: the same
+behavioral change can correspond to a tiny or a huge parameter step
+depending on how the network is parameterized. A "safe" step size
+does not exist in Euclidean terms.
+
+TRPO measures distance where it matters — **in behavior**, as the
+KL divergence between the old policy's action distributions and the
+new one's — and it has a reason to trust that measure: a lower bound
+proved first for a restricted class of policies by Kakade and
+Langford (2002) and extended by Schulman et al. to arbitrary ones.
+The bound says: if the new policy is close to the old one in KL
+divergence, then its true performance is at least its *surrogate*
+performance minus a penalty proportional to that divergence. So
+there is a quantity you can actually compute — surrogate minus
+penalty — that *provably* sits underneath the new policy's true
+value. Maximizing that pessimistic quantity instead of the raw
+gradient is the whole trick, and the algorithm inherits the shape of
+the machinery: linearize the objective, approximate the KL
+quadratically, and the constrained step turns out to be the
+*natural gradient* direction, rescaled to fit the trust region.
+
+Computing that step in a deep network looks forbidding — it involves
+the inverse of the Fisher information matrix, which is far too large
+to invert — but two classical tricks make it cheap: the linear
+system is solved *approximately* with conjugate gradient, using only
+matrix-vector products with the Fisher matrix (each computable with
+one extra backpropagation pass), and the resulting step is shrunk by
+a backtracking line search until it both satisfies the KL constraint
+and actually improves the surrogate. This combination — theory for
+the constraint, numerical pragmatism for the computation — is
+TRPO's signature.
+
+## Formally
+
+Reinforcement-learning notation is used throughout, per the field's
+convention (a departure from the encyclopedia's generic $D$, $x$,
+$y$ letters): states $s$, actions $a$, a policy
+$\pi_\theta(a \mid s)$, discount factor $\gamma$, reward $r$, and
+the expected discounted return
+
+$$\eta(\pi) = \mathbb{E}_{s_0 \sim \rho_0,\; \tau \sim \pi}\!\left[\sum_{t=0}^{\infty} \gamma^t r_t\right].$$
+
+**The performance difference and the surrogate.** Write
+$A_\pi(s,a) = Q_\pi(s,a) - V_\pi(s)$ for the advantage function of
+policy $\pi$, and $d^\pi(s) = \sum_t \gamma^t \Pr(s_t = s)$ for the
+(improper) discounted state-visitation measure. The *performance
+difference lemma* is exact:
+
+$$\eta(\tilde\pi) - \eta(\pi) = \mathbb{E}_{s \sim d^{\tilde\pi},\; a \sim \tilde\pi}\big[A_\pi(s,a)\big].$$
+
+It needs samples from the *new* policy $\tilde\pi$, which is what
+makes it unusable directly. Replacing $d^{\tilde\pi}$ by $d^\pi$
+and importance-weighting the actions gives the **surrogate**
+
+$$L_\pi(\tilde\pi) = \mathbb{E}_{s \sim d^{\pi},\; a \sim \pi}\!\left[\frac{\tilde\pi(a \mid s)}{\pi(a \mid s)}\, A_\pi(s,a)\right],$$
+
+which matches $\eta(\tilde\pi) - \eta(\pi)$ to first order at
+$\tilde\pi = \pi$ and is estimable from data collected under $\pi$.
+
+**The minorization argument.** Kakade and Langford first proved a
+guaranteed-improvement bound for *conservative policy iteration*,
+where the new policy is the mixture
+$\pi_{\text{new}} = (1-\alpha)\,\pi + \alpha\,\pi'$ with $\pi'$ an
+improved policy. Schulman et al. extended the conclusion to
+*arbitrary* new policies $\tilde\pi$. With
+$\varepsilon = \max_s \big|\mathbb{E}_{a \sim \pi}[A_\pi(s,a)]\big|$
+and $C = \frac{4 \varepsilon \gamma}{(1-\gamma)^2}$:
+
+$$\eta(\tilde\pi) \;\ge\; L_\pi(\tilde\pi) \;-\; C\, \mathbb{E}_{s \sim d^\pi}\!\Big[\mathrm{KL}\big(\pi(\cdot \mid s)\,\big\|\,\tilde\pi(\cdot \mid s)\big)\Big],$$
+
+and a sharper version of the theorem holds with the average KL
+replaced by the worst-case $\max_s \mathrm{KL}$. Read it as: *true
+improvement is at least surrogate improvement minus a divergence
+penalty.* The right-hand side is a computable **minorizer** of true
+performance — a lower bound that touches $\eta$ at $\tilde\pi = \pi$
+— so maximizing it is a minorization–maximization (MM) scheme: each
+update maximizes a pessimistic estimate, which is exactly what
+prevents the overshoot that plagues vanilla policy gradients. One
+honest caveat: the constant $C$ is enormous for realistic
+$\gamma$ (it blows up as $(1-\gamma)^{-2}$), so the *quantitative*
+bound is vacuous in practice; its role is motivational — it
+identifies KL divergence as the right leash, not a usable safety
+margin.
+
+**The KL-constrained update.** Dropping the constant penalty and
+enforcing closeness as a constraint gives TRPO's update, with
+$\theta_{\text{old}}$ the parameters that collected the batch:
+
+$$\max_\theta\; L_{\theta_{\text{old}}}(\theta)
+\qquad \text{subject to} \qquad
+\mathbb{E}_{s \sim \mathcal{B}}\Big[\mathrm{KL}\big(\pi_{\theta_{\text{old}}}(\cdot \mid s)\,\big\|\,\pi_\theta(\cdot \mid s)\big)\Big] \le \delta,$$
+
+with $\mathcal{B}$ the batch of sampled states and $\delta$ the
+trust-region radius (e.g. $\delta \approx 0.01$). Approximate the
+objective to first order in $x = \theta - \theta_{\text{old}}$ (so
+it becomes $g^\top x$ with $g$ the policy gradient of the
+surrogate) and the KL to second order (the Fisher information matrix
+$F$, its Hessian approximation):
+
+$$\max_x\; g^\top x \quad \text{subject to} \quad \tfrac{1}{2}\, x^\top F x \le \delta
+\qquad\Longrightarrow\qquad
+x = \sqrt{\frac{2\delta}{g^\top F^{-1} g}}\; F^{-1} g.$$
+
+The solution is exactly the **natural gradient** direction, scaled
+to the edge of the trust region — TRPO's constrained update is a
+natural-gradient method with a principled step size.
+
+**Implementation: conjugate gradient and line search.** Forming $F$
+is impossible; storing it is out of the question. Two facts make
+the step computable:
+
+- *Fisher-vector products without the matrix.* At a sampled state,
+  $F \approx \nabla_\theta \log \pi_\theta(a \mid s)\,
+  \nabla_\theta \log \pi_\theta(a \mid s)^\top$ in expectation, so a
+  product $Fv$ is an expectation of
+  $\nabla_\theta\big((\nabla_\theta \log \pi_\theta)^\top v\big)$ —
+  computable with one forward pass plus one extra backpropagation,
+  at roughly the cost of a gradient evaluation.
+- *Conjugate gradient (CG)* solves $Fx = g$ using only such
+  products, reaching a good approximate solution in a small fixed
+  number of iterations (~10–20), never forming the matrix.
+
+Because objective, constraint, and Fisher are all *sample-based
+estimates*, the CG solution is only approximate — so TRPO finishes
+every update with a **backtracking line search**: try step sizes
+$\alpha \in \{1, 0.9, 0.8, \dots\}$ applied to $x$ and accept the
+first that both improves the surrogate *and* satisfies the KL
+constraint on the batch. The line search is the practical safety net
+that the (vacuous) constant $C$ cannot provide.
+
+**The rest of the algorithm.** TRPO is an actor-critic method: the
+advantages $\hat A_t$ are estimated with **generalized advantage
+estimation** (GAE, Schulman et al. 2016), and a value-function
+*critic* $V_\phi$ is fitted alongside (by least squares or its own
+gradient steps). Each update consumes fresh on-policy data — one
+constrained step per batch — because the surrogate's importance
+weights are only valid near $\pi_{\text{old}}$.
+
+## In context
+
+TRPO sits at the confluence of three lines. From **policy gradient**
+theory (the likelihood-ratio estimator and its convergence
+guarantees) it takes the surrogate objective $L_\pi$. From the
+**natural gradient** literature — Amari's information geometry,
+Kakade's natural policy gradient, and the practical natural
+actor-critic algorithms of Peters & Schaal (2008) and Bhatnagar et
+al. (2009) — it takes the Fisher-metric step that respects the
+geometry of probability distributions. From **constrained
+optimization** it takes the shape of the per-step problem, though it
+solves the constrained program directly (CG plus line search)
+rather than through the Lagrangian dual. Kakade and Langford's
+conservative policy iteration is the direct theoretical ancestor:
+TRPO is best read as the algorithm that made CPI's mixture-policy
+bound usable for arbitrary deep policies.
+
+What builds on it: **PPO** (the next node) keeps the surrogate and
+the pessimism and drops the constraint machinery for a clipped
+first-order objective; **Constrained Policy Optimization** (Achiam
+et al., 2017) extends the divergence-bound machinery to settings
+with explicit safety constraints; the trust-region framing also
+seeded work on safe exploration more broadly. Its rivals are the
+off-policy actor-critic family (DDPG, TD3, SAC), which pursue sample
+efficiency through replay instead of stability guarantees, and
+which generally dominate on sample-hungry continuous-control
+benchmarks — while TRPO holds the edge in the "reliable, monotonic
+progress" regime it was designed for. The honest empirical note
+(Engstrom et al., 2020): stripped of implementation tricks, TRPO
+and PPO are much closer in measured performance than folklore
+suggests — the guarantee is real mathematics, but in practice the
+trust region's value lies in robustness, not in provable constants.
+
+## Further reading
+
+The defining paper — Schulman, Levine, Abbeel, Jordan, Moritz,
+*Trust Region Policy Optimization* (ICML 2015) — lives in the
+reinforcement-learning family library, alongside the shared GAE
+paper in this group's library. This node's `_literature/` collects
+the natural-actor-critic lineage that made Fisher-metric policy
+updates practical (Peters & Schaal; Bhatnagar, Sutton, Ghavamzadeh,
+Lee) and the constrained-RL generalization (Achiam et al.).

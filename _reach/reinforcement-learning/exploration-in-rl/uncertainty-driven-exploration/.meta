@@ -1,0 +1,72 @@
+---
+id: uncertainty-driven-exploration
+---
+# Uncertainty-Driven Exploration
+
+## What it is
+
+Uncertainty-driven exploration directs the agent by an explicit estimate of its own ignorance. Alongside its value estimates, the agent maintains a second object — a probability distribution (a posterior) over what the environment could be, or a cheaper proxy: visit counts, an ensemble of value networks, pseudo-counts from a density model. Actions are then chosen to shrink that uncertainty where it matters. The family has two great currencies. **Posterior-sampling RL** (Thompson sampling lifted from bandits to full sequential problems) repeatedly draws a *plausible world* from its beliefs and acts, for a while, as if that world were the truth. **Optimism** (upper-confidence bonuses attached to states) acts as if the most favorable world consistent with the data were true — either it is, or the agent learns. In both, the exploration rate is a function of what has been learned, not of the clock — the exact property the basic schemes lack.
+
+## The idea
+
+The agent's knowledge is itself something the agent can represent: a belief over environments rather than one point estimate. Once that belief exists, two famous decision rules turn it into behavior. The first says: *sample one world you consider plausible, and commit to it for a while.* A posterior sample is a statistically plausible guess at the environment — consistent with everything observed so far. Acting greedily in one such sample for a whole episode produces **deep exploration**: temporally extended, coherent deviations, the antidote to dithering — an episode that walks all the way down the unexplored corridor, not one random step followed by a return. The second rule says: *assume the best case consistent with your data.* If a poorly sampled action might be excellent, treat it as excellent until the data says otherwise — acting greedily on upper confidence bounds explores as a by-product, and pays nothing for it when the optimism was justified.
+
+The belief is also the natural place to inject what the agent already knows: **informed priors** can say "elevator buttons do something", "unexplored corridors in this kind of game hide reward" — knowledge the pure optimism rules cannot use because they must start from complete ignorance and let bonuses re-derive everything. In deep RL the exact posterior over a network's environment model is intractable, so the belief is approximated — by ensembles of value networks that persistently disagree where data is thin, and by random prior functions that give each ensemble member a private, data-independent guess. The empirical signal of the whole family on raw pixels is the humble visit count, resurrected by density models that can count states that never repeat exactly.
+
+## Formally
+
+The environment is an unknown MDP $\mathcal{M} = (\mathcal{S}, \mathcal{A}, P^{\mathcal{M}}, r^{\mathcal{M}}, \gamma)$; the agent's data is its own interaction history $D_t$ (the RL-branch convention — no fixed dataset exists), and its knowledge is a posterior $p(\mathcal{M} \mid D_t)$, computable exactly in conjugate families (tabular with Dirichlet priors, linear-Gaussian dynamics).
+
+**Posterior-sampling RL (PSRL).** First proposed as an explicit algorithm by Strens (2000); guarantees by Osband, Russo and Van Roy (2013). At the start of each episode $e$:
+
+$$
+\tilde{\mathcal{M}}_e \;\sim\; p(\mathcal{M} \mid D_t),
+\qquad
+\tilde\pi_e \;=\; \pi^{*}_{\tilde{\mathcal{M}}_e},
+$$
+
+the sample's optimal policy, which the agent follows for the whole episode before updating the posterior. The episode-level commitment is the mechanism: within an episode the agent explores *deeply* — the sampled world's optimal plan visits whatever that world finds valuable — and across episodes it explores *proportionally* — a region is explored exactly as often as it might, under current beliefs, be part of an optimal plan. Bayesian-regret bounds: $\tilde O(\tau S \sqrt{A T})$ for episodes of length $\tau$ (Osband, Russo, Van Roy 2013), improved to $\tilde O(H \sqrt{S A T})$ in finite-horizon episodic MDPs (Osband and Van Roy 2017) — beating the best optimism-based bound $\tilde O(H S \sqrt{A T})$ of UCRL-style algorithms. The "why" of that gap is the sibling paper's content: an optimism algorithm must, at every state, hedge against *every* plausible world — including worlds that are jointly inconsistent — and pays a factor $S$ for defending possibilities that posterior sampling would try in their correct proportions. This is Thompson sampling over MDPs: the bandit node carries the probability-matching logic, the conjugate-posterior machinery, and the information-ratio analysis that states the principle — *explore exactly as much as the information is worth* — and the declared `reuses` edge points there.
+
+**Deep exploration via randomized value functions.** The exact posterior over a deep Q-network is intractable; two approximations preserve the *functional* property that matters — persistently different value estimates where data is thin.
+
+*Bootstrapped DQN* (Osband, Blundell, Pritzel, Van Roy 2016): $K$ value heads $Q_1, \dots, Q_K$ share a representation; each update is masked by $m \sim \mathrm{Bernoulli}(p)^K$ so each head learns from a bootstrap resample of the replay. At each episode's start a head $k$ is drawn uniformly and the agent acts (near-greedily) on $Q_k$ for the whole episode. Where the heads disagree — under-visited regions — different episodes plan differently: randomized value functions emulate PSRL's plausible worlds without an explicit environment model.
+
+*Randomized prior functions* (Osband, Aslanides, Cassirer 2018): bootstrap has no source of uncertainty other than the data itself, so it understates uncertainty where data is correlated or absent. The repair adds to each head $k$ a fixed, *untrainable* random network $p_k$; the head is trained and *acted* on the sum $Q_k + p_k$, with $p_k$ never updated:
+
+$$
+\mathcal{L}(\theta_k) \;=\; \mathbb{E}\!\left[\Big( r + \gamma \max_{a'} \big(Q_{\theta_k^-} + p_k\big)(s', a') - \big(Q_{\theta_k} + p_k\big)(s, a) \Big)^2\right].
+$$
+
+This is the Bayesian-linear-regression identity turned into an architecture — a posterior sample equals a fit on noisy data plus a random regularizer — and it restores data-independent randomness to the belief; the method is provably efficient with linear representations and scales to Atari.
+
+**UCB-for-states: optimism over state visitation.** The optimism principle (its bandit and UCRL regret analysis lives at the rl-theory sibling; the declared `reuses` edge points there) attaches an upper confidence bound to every option and acts greedily on the bounds. In tabular RL the standard form adds an exploration bonus to the reward:
+
+$$
+r^{+}(s, a) \;=\; r(s, a) \;+\; \beta\, N(s, a)^{-1/2},
+$$
+
+with $N(s, a)$ the visit count — the same $1/\sqrt{N}$ rate UCB1 uses for arms, here decaying the bonus of every state-action pair toward its honest value as experience accumulates (the MBIE-EB analysis of Strehl and Littman, cited in prose, establishes when this makes exploration provably efficient). Acting greedily on $r^{+}$ visits under-counted states *because* the greed itself is drawn toward them.
+
+The deep-RL problem is that raw states never repeat exactly — pixel observations make all counts zero. Two published answers:
+
+*Pseudo-counts from density models* (Bellemare, Srinivasan, Ostrovski, Schaul, Saxton, Munos 2016): train an online density model $\rho_n$ on observed states. From its prediction probability $\rho_n(s)$ and its *recoding probability* $\rho'_n(s)$ — the probability the model assigns to $s$ after being shown one more occurrence of it — solve the pair for a fictitious count and total:
+
+$$
+\hat N_n(s) \;=\; \hat n\, \rho_n(s) \;=\; \frac{\rho_n(s)\,\big(1 - \rho'_n(s)\big)}{\rho'_n(s) - \rho_n(s)},
+\qquad
+r^{i}_t \;=\; \Big(\hat N_n(s_t) + c\Big)^{-1/2},
+$$
+
+a count that behaves like a count without requiring revisits (the density model must be *learning-positive*: $\rho'_n \geq \rho_n$). The original used simple CTS models over pixels; Ostrovski, Bellemare, van den Oord and Munos (2017) replaced them with PixelCNN densities, learning far richer state frequencies.
+
+*Counts after hashing* (Tang, Houthooft, Foote, Stooke, Chen, Duan, Schulman, De Turck, Abbeel 2017): map states to $k$-bit codes with locality-sensitive hashes (SimHash of learned or random features), count codes in a hash table, and pay the same $1/\sqrt{N}$ bonus — a surprisingly strong baseline that showed count-based exploration theory itself scales to deep RL, with the right feature granularity.
+
+**Informed priors versus learned novelty, in prose.** The two halves of this node differ in where the interestingness comes from. PSRL's prior is a slot for *injected* knowledge; optimism and counts must re-derive everything from data. The other large family — novelty detectors such as random network distillation — likewise builds its signal from the data itself, but reads it as reward rather than as a belief; that family is treated in the intrinsic-motivation sibling, where the two are compared on the same hard-exploration benchmarks.
+
+## In context
+
+The node reuses two pillars of the graph: Thompson sampling (bandit branch — the probability-matching rule, the closed-form posteriors, the information-ratio bounds) and optimism in the face of uncertainty (rl-theory — the principle and the regret analysis). Bayesian Q-learning (Dearden, Friedman, Andre and Russell, 1998) is the early value-level precursor of the posterior view, cited here in prose. Bootstrapped DQN and randomized priors connect the node to the ensemble-uncertainty literature of supervised deep learning, and the bootstrapped heads appeared again inside Rainbow's DQN refinements (filed there). The limitations motivate the sibling: counts and pseudo-counts measure novelty but not *consequence* — a novel but reward-irrelevant pixel pattern earns the same bonus as a novel corridor, and stochastic environments keep novelty high without anything being learned, which is the door through which the intrinsic-motivation branch's noisy-TV problem enters. Informed priors remain the least explored corner: they are powerful exactly where domain knowledge exists and easy to get wrong where it does not.
+
+## Further reading
+
+The defining works live in `_literature/`: Strens's Bayesian framework (2000), the PSRL line and its guarantees (Osband, Russo, Van Roy 2013; Osband and Van Roy 2017), the deep-exploration architectures (Osband et al. 2016; Osband, Aslanides, Cassirer 2018), and the count-based line under function approximation (Bellemare et al. 2016; Ostrovski et al. 2017; Tang et al. 2017).

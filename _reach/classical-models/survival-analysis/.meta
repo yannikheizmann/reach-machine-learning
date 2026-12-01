@@ -1,0 +1,34 @@
+---
+id: survival-analysis
+---
+# Survival Analysis
+
+Time-to-event data: models that handle censoring.
+
+## What it is
+
+Survival analysis is the branch of machine learning that answers the question *"how long until it happens?"* — where "it" is the end of some spell: death (the field's origin and name), relapse of a disease, failure of a machine, cancellation of a subscription, default of a loan. Classification asks *which category*, regression asks *how much*; survival analysis is a third task family beside both, asking *when*. It needs its own branch for one reason: its labels are systematically incomplete. At the moment a dataset is frozen for analysis, many subjects have simply not had their event yet — a patient alive at the last follow-up visit, a machine still running, a customer still subscribed. For each of them, all that is known is that the event time *exceeds* the current observation time. This phenomenon is **censoring**, and it breaks every naive approach: discarding the unfinished cases biases the analysis toward short-lived subjects, while counting them as "no event" biases it the other way. Neither the classification view nor the regression view of the label survives contact with data whose outcome is only partially observed.
+
+The field's answer is a change of target. Instead of modeling the event time directly, one models the **hazard function** $h(t)$ — the instantaneous event rate among those still at risk at time $t$ — together with the **survival function** $S(t)$, the probability of still being event-free at $t$, and the **cumulative hazard** $\Lambda(t)$. These three linked objects reorganize the whole problem: censored subjects remain informative about the hazard up to the moment they leave observation, and every model in the field is either an estimate of these functions, a regression on one of them, or an evaluation against them.
+
+## The idea
+
+The branch has a clean internal architecture, and the children of this node follow it.
+
+**First, the data machinery.** Before any model can be fit, one must know what the incompletely observed label actually contributes to a likelihood. The censoring node settles this: an observed death contributes a probability density, a censored subject contributes a survival probability, an interval-censored observation contributes the probability of the interval between visits, and truncated subjects change the conditioning of the sample. From this single construction — the censored-data likelihood — everything else in the branch is derived by maximum likelihood or a variant of it. This is why the branch, classical though it is, lives in the probabilistic corner of the encyclopedia: it is likelihood inference under incomplete observation.
+
+**Second, description without covariates.** The Kaplan–Meier estimator recovers an entire survival curve from censored data with no distributional assumption, as the empirical distribution function recovers a distribution from complete data. Beside it stands the log-rank test, which asks whether two curves differ. This pair — a curve and a test — is what every clinical paper's first figure shows.
+
+**Third, regression, on one of two scales.** Covariates can act on a lifetime in two mathematically distinct ways: they can multiply the *hazard* (Cox's proportional hazards model — being a smoker doubles your event *rate*, whatever the calendar), or they can multiply *time itself* (accelerated failure time models — being a smoker makes your internal clock run faster, so your body "ages" two years per calendar year). These two scales generate the two classical regression families, they interpret coefficients differently (hazard ratios versus time ratios), and models on the two scales do not imply each other — a fact that decides which to use when hazards cross.
+
+**Fourth, machine learning enters.** The classical models are linear in their covariates. The ML survival models keep the censoring-aware objectives and replace the linear score with a flexible learner: random survival forests (bagged trees whose splits maximize log-rank statistics, whose leaves hold cumulative hazards) and neural approaches like DeepSurv (a network trained inside Cox's partial likelihood). The lesson of this whole branch — that the objective, not the predictor, is what must adapt to censoring — is why these ML extensions are so direct.
+
+**Fifth, evaluation under censoring.** Concordance indices, time-dependent AUCs, and Brier scores must all be rebuilt so that they do not require the unobserved labels — the standard tricks are *comparable pairs* and *inverse probability of censoring weights*. Evaluating survival models with the wrong metric, or comparing models with different concordance definitions, quietly invalidates comparisons.
+
+## In context
+
+Within the classical-models family, survival analysis is the branch defined by its *label* rather than by its *model class* — it contains a nonparametric estimator, a semiparametric regression, a parametric regression, a tree ensemble, and a neural network, all unified by the censored likelihood they share. It is the applied twin of the probabilistic-ML family: hazard and survival functions are probability objects, and every fitting procedure here is a likelihood argument, so the reader arriving from maximum likelihood has already done most of the work. Its application heartlands are clinical prediction (where the hazard ratio is the lingua franca of prognosis studies), reliability engineering (where the same theory was re-derived for machine lifetimes), and credit scoring (where default is a time-to-event, not a yes/no). The declared relations record these connections.
+
+## Further reading
+
+The survey-grade entries for the whole group live in `_literature/`: Clark, Bradburn, Love and Altman's four-part clinical primer (Part I filed here), Cox and Oakes's compact monograph *Analysis of Survival Data*, and Aalen, Borgan and Gjessing's process-point-of-view synthesis. The defining works of each child — Kaplan–Meier, Cox's two 1970s papers, the survival forests, the evaluation metrics — are filed with their own nodes.

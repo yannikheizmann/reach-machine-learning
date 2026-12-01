@@ -1,0 +1,38 @@
+---
+id: semantic-segmentation
+---
+# Semantic Segmentation
+
+## What it is
+
+Semantic segmentation assigns a class label to *every pixel* of an image: this patch is road, this is sky, this is pedestrian — with no distinction between *which* pedestrian or *which* road. It is image classification shrunk to pixel granularity, and that single change of granularity transforms every practical question: the output is now a full-resolution map, the natural error is *overlap* rather than accuracy, the dominant obstacle is class imbalance (sky and road cover millions of pixels; a traffic sign covers two hundred), and the benchmark culture runs on mean intersection-over-union (mIoU) over datasets like Cityscapes and ADE20K. It is the task underneath autonomous-driving perception, satellite and medical image analysis, and the background-erasing tools in every photo editor.
+
+## The idea
+
+The founding move (Long et al.'s FCN, filed with the **dense-prediction-networks** library) was to reinterpret a classification network as a map producer: keep the convolutional stack, replace the final fully connected layers with $1\times1$ convolutions so the network outputs a *grid* of class scores instead of one vector, and upsample back to input size. Classification and segmentation became the same architecture with different output granularity — the "fully convolutional" insight that also powers @one-stage-detectors.
+
+The rest of the field is the story of resolving a tension FCN created: the encoder downsamples (pooling and striding) to build semantic features, and every downsampling step destroys the spatial detail that segmentation's output needs. The two classical answers define the field's two tribes. **U-Net** (Ronneberger et al., filed at its @u-net home): an encoder–decoder hourglass that carries the encoder's early high-resolution features across to the decoder via skip connections, so the decoder re-mixes semantic (deep) and spatial (shallow) information — invented for medical images, universal now. **DeepLab** (Chen et al., at @deeplab): keep the downsampling but widen the receptive field with *atrous* (dilated) convolutions, aggregate multi-scale context with the ASPP module, and clean up boundaries with conditional random fields — the line that dominated the early Cityscapes leaderboards. PSPNet's pyramid pooling (filed with @deeplab's library) added global context the same way from the other direction; SegFormer (also there) rebuilt the whole decoder as a lightweight transformer on top of hierarchical attention in the @swin-transformer mold.
+
+The applied notes: RefineNet (lin-2016-refinenet) attacked the resolution question head-on with multi-path refinement to avoid losing detail in the first place; BiSeNet (yu-2018-bisenet) is the deployment-driven counterpoint — a bilateral architecture whose fast spatial path exists because *real-time* semantic segmentation on embedded hardware is the actual product in driving, and accuracy per frame-budget is the real metric. The honest note: mIoU is dominated by easy stuff classes (sky, road, building), so reported numbers tell you little about performance on the rare small classes that matter (the 30-pixel motorcycle in the rain) — and boundary quality, the property users actually notice, is nearly invisible to mIoU, which is why boundary-focused metrics were later introduced at @dense-prediction-metrics' home.
+
+## Formally
+
+An image $x \in \mathbb{R}^{H \times W \times 3}$ receives a per-pixel label map $y \in \{1, \dots, K\}^{H \times W}$; the network $f_\theta$ outputs per-pixel class distributions $\hat{y}_{p} \in \Delta^{K-1}$ at every pixel $p$ (in practice at reduced resolution $H/s \times W/s$ with output stride $s$, then upsampled). The objective is **cross-entropy averaged over pixels, with per-class weights** to counteract the fact that a 150-class scene dataset is overwhelmingly building and sky:
+
+$$\mathcal{L}(\theta) \;=\; -\,\frac{1}{HW}\sum_{p} \, w_{y_p}\, \log \hat{y}_{p}\big(y_p\big), \qquad w_c \;\propto\; \Big(\tfrac{1}{f_c}\Big)^{\gamma},$$
+
+where $f_c$ is class $c$'s pixel frequency in $D = \{(x_i, y_i)\}_{i=1}^n$ (often with a cap and a median-frequency normalization), and $\gamma \in [0, 1]$ tunes how aggressively rare classes are boosted — the pixel-level instance of the class-weighting discussed at @cross-entropy-loss, with an additional twist segmentation adds out of necessity: *ignore labels* for pixels whose class is ambiguous (the boundary between two objects), usually a 255 sentinels class excluded from both loss and metric.
+
+**The metric.** For class $c$ with predicted set $P_c$ and ground-truth set $G_c$ (pixels assigned to $c$),
+
+$$\mathrm{IoU}_c \;=\; \frac{|P_c \cap G_c|}{|P_c \cup G_c|}, \qquad \mathrm{mIoU} \;=\; \frac{1}{K} \sum_{c=1}^{K} \mathrm{IoU}_c,$$
+
+averaged over classes — not pixels — so that a class covering 0.1% of the image counts as much as sky. **Dilated convolution**, DeepLab's core operator: a convolution with kernel $k$ dilated by rate $r$ samples only positions $r$ apart, giving a $k + (k-1)(r-1)$ receptive field at zero parameter cost; stacking rates ($r = 6, 12, 18$) in the ASPP module puts the same location in contexts of several scales at once, the direct ancestor of the attention-based global-context designs that replaced it.
+
+## In context
+
+This node is the semantic child of @segmentation-cv and the direct application of the **dense-prediction-networks** family: @fully-convolutional-networks (the reformulation), @u-net and @deeplab (the two resolution strategies), all of which it reuses. Its objective is pixel-level @cross-entropy-loss, its metrics are @dense-prediction-metrics' mean IoU (PQ, its panoptic extension, lives next door at @instance-and-panoptic-segmentation), and its modern backbones are @vision-transformer derivatives like SegFormer. It feeds @face-recognition nothing but feeds the **healthcare-machine-learning** family its whole imaging stack, and its fine-tuned models are what @promptable-segmentation's annotators distill into foundation models.
+
+## Further reading
+
+The defining works live in `_literature/`: RefineNet (lin-2016-refinenet) and BiSeNet (yu-2018-bisenet). FCN, U-Net, DeepLab (v2/v3), PSPNet, and SegFormer are filed with the **dense-prediction-networks** and **deeplab** libraries in the **neural-networks** family; Cityscapes and ADE20K with the @segmentation-cv family library — all referenced in prose above.

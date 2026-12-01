@@ -1,0 +1,54 @@
+---
+id: perplexity
+---
+# Perplexity
+
+## What it is
+
+Perplexity is the standard score of a language model: it measures how **surprised** the model is, on average, by each token of text it has never seen — lower is better. Formally it is the exponential of the model's average per-token cross-entropy on a held-out corpus, which gives it a concrete intuition: perplexity $P$ means the model considers each next token about as uncertain as a uniform guess among $P$ equally likely options. A trigram model with a perplexity near 100 over an open vocabulary is effectively rolling a 100-sided die at every word; a modern large language model on the same text can push that into the teens. Perplexity needs no labels and no humans — just the model and unseen text — which since the 1970s has made it the fast, cheap, intrinsic dial on every language-modeling effort, from smoothed n-grams to the scaling-law plots that justified $100M training runs.
+
+## The idea
+
+The idea descends from information theory: the entropy rate of English is the average number of bits needed to predict each symbol of it, and Shannon measured it by a human prediction game (shannon-1951-prediction, filed with the evaluation-metrics library in the practice family). A language model is a machine attempt at the same game, and its average surprise is the same quantity — the model's cross-entropy rate on text. Perplexity is that rate run through the exponential, purely for interpretability: humans reason better about "effective number of choices per token" than about bits.
+
+Two uses made it the field's currency. First, **model selection**: since training and evaluation are both fully automated, perplexity on a held-out set is the signal that picks smoothing techniques, architectures, and hyperparameters — the entire n-gram tuning literature (see *N-gram Language Models*) ran on it, and every scaling-law curve is loss, or its exponential, versus compute. Second, **progress tracking**: perplexity is the quantity that fell smoothly and predictably as models grew, decade over decade, making it the field's common axis — Chen and Goodman's smoothing bake-offs, Brown and colleagues' entropy-of-English estimate (brown-1992-entropy, this node's `_literature/`), the One Billion Word benchmark (chelba-2014-billionword), and the foundation-model era's laws all speak it.
+
+The famous caveat — and the reason the two numbers of the last paragraph are not directly comparable — is that perplexity is a **per-token** quantity, and different models speak different tokens: word, subword, and byte vocabularies chop the same text into different numbers of pieces. Fewer, larger tokens mean a model looks "less surprised" per unit simply by predicting less often. Perplexities are comparable only within the same tokenizer and corpus; across tokenizers, one normalizes to bits per byte before saying anything at all.
+
+## Formally
+
+Let $f_\theta$ be a language model with parameters $\theta$ and $x = (x_1, \ldots, x_T)$ a *held-out* corpus sequence (drawn from the corpus distribution, disjoint from training data). The model's average negative log-likelihood per token is its empirical per-token cross-entropy
+
+$$
+\mathrm{CE}(f_\theta; x) \;=\; -\frac{1}{T} \sum_{t=1}^{T} \log f_\theta(x_t \mid x_{<t}),
+$$
+
+and the **perplexity** is its exponential:
+
+$$
+\mathrm{PPL}(f_\theta) \;=\; \exp\!\left( -\frac{1}{T} \sum_{t=1}^{T} \log f_\theta(x_t \mid x_{<t}) \right) \;=\; \exp\big(\mathrm{CE}(f_\theta; x)\big).
+$$
+
+(With base-2 logs, $\mathrm{PPL} = 2^{H}$ where $H$ is the per-token cross-entropy in bits.) Three equivalent readings make the number concrete:
+
+- **Branching factor.** If the model put exactly uniform probability $1/\mathrm{PPL}$ on the correct token at every position (and zero elsewhere), its average surprise would be the same — perplexity is the effective number of equally likely next tokens.
+- **Per-token likelihood.** $\mathrm{PPL} = \big( \prod_{t=1}^{T} f_\theta(x_t \mid x_{<t}) \big)^{-1/T}$: the geometric mean of the probabilities assigned to what actually happened, inverted.
+- **Exponentiated loss.** $\mathrm{PPL} = \exp(\mathcal{L})$ where $\mathcal{L}$ is the corpus cross-entropy objective of *Next-Token Prediction* evaluated on held-out data — which is why training curves, scaling-law plots, and leaderboards can move between "loss" and "perplexity" freely.
+
+**The tokenization caveat, formally.** The average is over $T$ — the number of *tokens* — and the tokenizer, not the model, fixes $T$. Two models on the same text can differ in perplexity purely because one tokenizer emits more, shorter tokens than another, each individually easier to guess. Cross-tokenizer comparison therefore requires normalizing by a tokenizer-independent unit — bytes:
+
+$$
+\mathrm{BPB}(f_\theta) \;=\; -\frac{1}{B} \sum_{t=1}^{T} \log_2 f_\theta(x_t \mid x_{<t}), \qquad B = \text{total bytes of the decoded text},
+$$
+
+which is bits per byte, directly comparable across vocabularies. The same reasoning requires that corpora be identical — and truly held out: any overlap between evaluation text and the pretraining corpus (see the contamination discussions in the Evaluating-LLMs branch) silently flatters the score.
+
+**Relation to the entropy of English.** A corpus's true next-token distribution has an entropy rate no model can beat; perfect prediction would give the entropy of the source. Human prediction games and model estimates thus bound the same quantity from above: Brown and colleagues' trigram-era estimate put the entropy of English at roughly 1.75 bits per character (brown-1992-entropy), a ceiling that every subsequent generation of models has pressed downward.
+
+## In context
+
+Perplexity **reuses** the machinery of *Cross-Entropy Loss* — it is literally that loss, exponentiated and evaluated on held-out data — and the conceptual apparatus of *Information Theory* (Shannon's entropy rate, and his prediction game, are its direct ancestors; the practice of scoring generation by a fluency model learned from raw text runs back through the *N-gram Language Models* sibling, whose statistical-era infrastructure standardized this evaluation; that debt is declared as a relation). Within this family it is the intrinsic counterpart to everything extrinsic: it needs no task, no reference answers, and no judges, which makes it fast and objective but also blind to anything the loss does not capture — truthfulness, usefulness, and style, which is why the era's leaderboards moved to task benchmarks and human preference (the Evaluating-LLMs branch) even as perplexity remained the training-room dial. Its relatives in the practice family's metrics subtree treat it as one metric among many for text systems (the BLEU-to-judges arc of the *Language and Generation Metrics* node); this node is the concept's own home, defined at the language-modeling source.
+
+## Further reading
+
+Shannon's prediction game (shannon-1951-prediction) is filed with the evaluation-metrics library in the practice family; the smoothing bake-offs that made perplexity the n-gram era's scoreboard are filed with the *Laplace Smoothing* node; and the classical surveys of that practice are in the parent's `_literature/`. This node's own `_literature/` holds the two works that defined the modern measurement: the entropy-of-English estimate (brown-1992-entropy) and the One Billion Word benchmark (chelba-2014-billionword), the first standardized large-scale perplexity test set.

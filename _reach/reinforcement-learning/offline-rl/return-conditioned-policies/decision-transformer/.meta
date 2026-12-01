@@ -1,0 +1,173 @@
+---
+id: decision-transformer
+---
+# Decision Transformer
+
+## What it is
+
+The **Decision Transformer** (Chen, Lu, Rajeswaran, Lee, Grover,
+Laskin, Abbeel, Srinivas and Mordatch, NeurIPS 2021) is the
+sequence-modeling instantiation of return-conditioned policies: it
+casts offline reinforcement learning as **autoregressive prediction
+over trajectories** and solves it with a GPT-style causal
+transformer. The model consumes a stream of interleaved
+return-to-go, state, and action tokens — $(\hat R_1, s_1, a_1,
+\hat R_2, s_2, a_2, \ldots)$ — and predicts, at each position, the
+action that should follow. To act, you feed in your *desired*
+return-to-go and the model generates actions aimed at it. No
+Q-function, no bootstrapping, no pessimism machinery: the agent is a
+language model whose "words" are states, actions, and returns, and
+whose "prompt" is the performance you demand.
+
+## The idea
+
+**"RL as one big sequence modeling problem."** That slogan — the
+title of the companion paper by Janner, Li and Levine (2021), whose
+Trajectory Transformer models *entire* trajectories (states and
+rewards included) and plans with beam search over the model — names
+the program. Ordinary RL factorizes decision-making through the
+Markov property: estimate one-step models or one-step values, bootstrap,
+repeat. The sequence-modeling program refuses the factorization:
+treat a trajectory as a single sequence, exactly as a language model
+treats a sentence, and let attention discover whatever temporal
+structure matters — long-horizon credit assignment becomes ordinary
+long-range context. The Decision Transformer is the minimal version
+of the program: predict *only* the action, conditioned on the past
+window and on the demanded return-to-go.
+
+The design wins three arguments at once. First, *the offline problem
+dissolves structurally*: the training loss is supervised
+likelihood on dataset actions (conditioned on realized return-to-gos,
+the hindsight relabeling of the parent node) — no value is ever
+evaluated at an action the data never chose, so there is no
+extrapolation error to conservatively repair. Second, *the tooling
+transfers wholesale*: the transformer, its attention, its context
+windows, its sampling tricks are reused unchanged from language
+modeling — the declared edge — so RL inherits a decade of
+architecture engineering for free. Third, *credit assignment becomes
+attention*: with a context window of the last $K$ timesteps, the
+model can look back and condition on the temporal pattern of past
+states, actions, and returns — history-dependent behavior that
+one-step Markov methods must re-derive through recurrent state.
+
+**The framing and its critics.** The paper's framing — RL as "one big
+supervised learning problem" — was received as both liberation and
+provocation. The efficacy debates that followed are the honest heart
+of the node. The Decision Transformer matched or beat
+state-of-the-art offline baselines on Atari, OpenAI Gym, and
+Key-to-Door; but the MuJoCo-based D4RL results looked too good
+under the RCSL theory of the parent node (conditioning cannot
+stitch), and the resolution was instructive: on tasks requiring
+stitching, the transformer's advantage vanished or reversed under
+careful comparison with CQL and IQL, while on tasks with dense
+high-return demonstrations it shone — the family is a superb
+*conditional imitator* of the data's best behavior, not a discoverer
+of behavior absent from it. Q-learning Decision Transformer (Yamagata,
+Khalil and Santos-Rodriguez, 2023) quantified the cost — DT's
+conditioned policy provably cannot stitch — and repaired it by
+hybridization: use a Q-learning value function offline *only to
+relabel* the return-to-go tokens with dynamic-programming values,
+then train the sequence model on the improved labels; the transformer
+gains DP's compositionality while keeping the sequence-model form.
+Online Decision Transformer (Zheng, Zhang and Grover, ICML 2022)
+answered the other obvious objection — a return-conditioned model
+has no reason to explore online — by adding an entropy-regularized
+return conditioning and a phase that *learns which return-to-go to
+command*, unifying offline pretraining and online fine-tuning. The
+current consensus: sequence models are an extremely effective
+*architecture and scaling story* for offline RL, but conditioning is
+not a replacement for the machinery of values and bootstrapping —
+the two are complements, and the strongest modern systems combine
+them.
+
+## Formally
+
+Notation as in the parent node (stated departure: $a$ is an action).
+Trajectories $\tau = (\hat R_1, s_1, a_1, \hat R_2, s_2, a_2,
+\ldots, \hat R_T, s_T, a_T)$, where $\hat R_t = \sum_{h=t}^{T}
+r_h$ is the realized return-to-go from step $t$ (undiscounted, as in
+the DT paper); the dataset $\mathcal{D}$ holds trajectories from
+$\pi_\beta$.
+
+**The model.** Each of the three streams is embedded by its own
+linear map into a $d$-dimensional space, and the three embeddings at
+timestep $t$ are concatenated with a learned timestep embedding
+$\mathrm{emb}(t)$ into a single token:
+
+$$x_t \;=\; \big[\,W_R\,\hat R_t + b_R;\;\; W_s\,s_t + b_s;\;\; W_a\,a_{t-1} + b_a\,\big] \oplus\ \mathrm{emb}(t),$$
+
+where $W_R, W_s, W_a, b_R, b_s, b_a$ are learned embedding
+parameters ($f_\theta$ in the project's notation: a transformer with
+parameters $\theta$). The sequence $(x_{t-K+1}, \ldots, x_t)$ of the
+last $K$ timesteps (context window $K \approx 20$) passes through a
+causally masked transformer — exactly the language-model
+architecture: masked self-attention layers, each position attending
+only to positions at or before it — and a linear head on the
+position-$t$ output predicts the action token $a_t$.
+
+**The objective.** Supervised likelihood of dataset actions given
+their left context:
+
+$$\mathcal{L}(\theta) \;=\; \mathbb{E}_{\tau\sim\mathcal{D}}\left[\sum_{t=1}^{T} \ell\Big(f_\theta\big(x_{t-K+1:t}\big),\ a_t\Big)\right],$$
+
+with $\ell$ the squared error for continuous actions (a Gaussian
+log-likelihood up to constants) and the cross-entropy for discrete
+ones. Optionally the same network also predicts the state and the
+next return-to-go from the same positions (auxiliary heads that
+regularize but do not change the decoding). Every term of the loss
+involves only dataset actions under hindsight labels — the
+training procedure never queries, bootstraps, or maximizes over
+$\mathcal{A}$; this is the parent node's conditional objective with
+the conditioning *sequence-ified*.
+
+**Decoding at test time.** Initialize the command
+$\hat R^{\mathrm{cmd}}_1 = R_{\mathrm{target}}$ (typically the best
+return-to-go seen in the data, scaled up at your own risk). Then for
+$t = 1, 2, \ldots$:
+
+$$a_t \;\sim\; f_\theta\big(\hat R^{\mathrm{cmd}}_{t-K+1:t},\ s_{t-K+1:t},\ a_{t-K:t-1}\big), \qquad \hat R^{\mathrm{cmd}}_{t+1} \;=\; \hat R^{\mathrm{cmd}}_t - r_t,$$
+
+i.e. sample (or take the mode of) the predicted action, execute it,
+observe the state and reward, and *decrement the commanded
+return-to-go by the reward actually received*. Two empirical
+findings from the paper matter as much as the equations: sampling
+stochastically from the action head beats taking the argmax (the
+distribution's mass, not its mode, tracks the data's high-return
+behavior), and conditioning on a return-to-go *above* anything in
+the data does not extrapolate to better behavior — the model
+generates out-of-distribution actions, performing *worse*, a direct
+empirical confirmation of the conditioning-is-interpolation
+principle. The beam-search contrast with the Trajectory Transformer
+is the field's other fork: Janner et al. autoregressively model
+$(\ldots, s_t, a_t, r_t, s_{t+1}, \ldots)$ tokens — a full
+world model in sequence form — and *plan* with beam search biased
+toward high modeled returns; the Decision Transformer models only
+actions and *acts* by conditioning. The former can synthesize
+never-seen trajectories (model-based), the latter cannot (pure
+policy); they anchor the two ends of the sequence-modeling design
+space.
+
+## In context
+
+The Decision Transformer reuses two technologies outright, both
+recorded as declared edges: the transformer (its architecture is
+GPT's, applied to trajectory tokens instead of text) and
+return-conditioned policies (its objective *is* the parent's, with
+the conditioning target sequenced into tokens). It stands to the
+conservative branch — CQL, IQL — as the second answer to offline
+RL's central problem: the same benchmarks, opposite diagnoses; and
+the decade's empirical lesson is that neither answer dominates —
+conditioning wins where data is rich near good behavior, dynamic
+programming wins where stitching is required, and hybrids (QDT's
+relabeling, online fine-tuning à la ODT) collect both prizes. Its
+larger legacy is architectural: the demonstration that "RL agent =
+sequence model over experience" scales — the premise of the
+trajectory-transformer line, of later generalist action models, and
+of the return of transformers to control wherever large models meet
+large logged datasets. The defining works live in `_literature/`:
+the original paper, the Trajectory Transformer, and the online and
+Q-guided descendants.
+
+## Further reading
+
+The defining works live in `_literature/`.

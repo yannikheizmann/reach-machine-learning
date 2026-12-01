@@ -1,0 +1,66 @@
+---
+id: soft-prompting
+---
+# Soft Prompting and Prompt Tuning
+
+## What it is
+
+Every other node in this family writes prompts in *words*. **Soft prompting** stops writing words and instead optimizes a short sequence of continuous embedding vectors — a *soft prompt* — prepended to the input, tuned by gradient descent for a specific task while the language model itself stays frozen. Words are a bad interface in one specific way: they must pass through the model's embedding lookup, which quantizes intent onto the ~50,000 discrete tokens the vocabulary happens to contain, and no gradient can flow through that lookup to tell you which words to change. A soft prompt lives *after* the lookup: its "tokens" are arbitrary points in embedding space, chosen by backpropagation, unpronounceable and unreadable, but exactly optimal for steering the frozen model. The result is the smallest form of fine-tuning: prompt tuning (Lester, Al-Rfou and Constant, 2021) matched full fine-tuning accuracy on SuperGLUE with a few *thousands* of tunable parameters per task against a model's billions — but only for the largest models, an efficiency story with a sharp scale catch.
+
+## The idea
+
+Prefix-tuning (Li and Liang, 2021) made the observation concrete for generation tasks: to adapt GPT-2 to a table-to-text or translation task, prepend a handful of trainable "virtual tokens" whose key/value vectors are injected directly into the attention layers, and tune only those. The frozen model reads the prefix as if a superbly written instruction and a set of examples had preceded the input — except the prefix is not text at all.
+
+Prompt tuning (Lester et al.) simplified the scheme to its bare minimum: a single small matrix of soft tokens added at the *input* embedding layer only, trained with a classification head-free "prompt as instruction" formulation. The headline scale law: at small model sizes, prompt tuning badly trails full fine-tuning; as the pretrained model grows, the gap closes, and at the ~10B regime soft prompts match model tuning — because what a giant pretrained model already *knows* is so task-general that "adapting" it needs only to select and route, not to add capacity. Soft prompting is thus the cleanest demonstration that adaptation lives on a continuum: prompting (0 trained parameters) → soft prompting ($10^3$–$10^5$) → LoRA-style low-rank updates ($10^6$–$10^8$) → full fine-tuning (all).
+
+The discrete side of the same agenda: **AutoPrompt** (Shin, Razeghi, Logan, Wallace and Singh, 2020) searched for *actual tokens* whose embedding neighborhoods trigger a desired behavior (e.g. extracting a factual relation), finding bizarre trigger phrases that outperform natural ones — evidence that token space has effective directions ordinary language underuses. Soft prompting is AutoPrompt with the discretization removed.
+
+## Formally
+
+Let $f_\theta$ be a transformer language model with input embedding matrix lookup: token $v$ maps to $z = E[v] \in \mathbb{R}^{d}$ (here $z$ denotes the embedded input, consistent with this encyclopedia's use of $z$ for pre-activation values — the embedding is the input to the first layer's pre-activations), and let a task have a training set $D = \{(x_i, y_i)\}_{i=1}^{n}$.
+
+**Soft prompt.** Fix a prompt length $p$ and learn a matrix
+
+$$
+P \;=\; [z_1, \ldots, z_p] \;\in\; \mathbb{R}^{p \times d},
+$$
+
+a stack of $p$ continuous "virtual tokens," each a free vector in embedding space. For an input sequence $x = (v_1, \ldots, v_m)$ with embeddings $E[x]$, the model is conditioned on the concatenation:
+
+$$
+\hat{y}_i \;=\; f_\theta\big(\textstyle\mathrm{concat}(P, E[x_i])\big),
+$$
+
+and the *only* trainable parameters are the entries of $P$ — $\theta$ stays frozen. The objective is the ordinary task loss,
+
+$$
+\mathcal{L}(P) \;=\; \sum_{i=1}^{n} \ell\big(f_\theta(\mathrm{concat}(P, E[x_i])),\, y_i\big),
+$$
+
+optimized by backpropagation *through* the frozen network: gradients flow from the loss back to $P$ across all layers, so the soft prompt is chosen in the same geometry the model's own computation uses — the formal sense in which it can express things the discrete vocabulary cannot: for a natural-language prompt, $P$ is restricted to the finite set $\{E[v] : v \in \text{vocab}\}^p$ plus template glue; soft prompting relaxes to all of $\mathbb{R}^{p \times d}$.
+
+**Prefix-tuning** (Li and Liang) generalizes the injection point: instead of touching only the input, learn per-layer prefixes
+
+$$
+P^{(\ell)} = [z^{(\ell)}_1, \ldots, z^{(\ell)}_p] \in \mathbb{R}^{p \times d}, \qquad \ell = 1, \ldots, L,
+$$
+
+and, at layer $\ell$, *replace the key and value* computation for the $p$ prefix positions — the prefix positions attend and are attended to as if they were real tokens, but their key/value vectors are the learned $P^{(\ell)}$ (in practice reparameterized through a small MLP, $P^{(\ell)} = \mathrm{MLP}^{(\ell)}(P_\mathrm{in})$, for training stability). This writes directly into the attention machinery, giving the prefix control over *how* subsequent tokens attend — more expressive per parameter than input-only soft prompts, at the cost of touching every layer's forward pass.
+
+**Prompt tuning's scale law** (Lester et al.). Let $\mathrm{gap}(N) = \mathrm{acc}_\mathrm{full}(N) - \mathrm{acc}_\mathrm{prompt}(N)$ be the accuracy deficit of prompt tuning against full model tuning for a pretrained model of $N$ parameters, with prompt length $p \leq 100$ trained on the same data. Empirically $\mathrm{gap}(N)$ is large for $N \sim 10^8$, shrinks monotonically with $N$, and is near zero for $N \gtrsim 10^{10}$ across SuperGLUE tasks. The interpretation: a soft prompt of length $p$ can carry at most $O(p d)$ bits of task specification, and it works exactly when the frozen model's hypothesis space $\mathcal{H}_\theta$ already contains a near-optimal predictor for the task, so adaptation reduces to *selection* — a role a natural-language instruction plays for large instruction-tuned models, which is why discrete prompting catches up at scale by a different route.
+
+**Discrete search** (AutoPrompt). For a target behavior (e.g. relation extraction with a frozen masked LM), define trigger tokens $t = (t_1, \ldots, t_p)$ from the vocabulary and optimize the *discrete* objective
+
+$$
+\max_{t \in \mathrm{vocab}^p} \; \log f_\theta\big(\mathrm{concat}(E[t], E[x])\big)\big[\,\text{target label}\,\big],
+$$
+
+by coordinate ascent on token identity guided by gradient magnitudes in embedding space: for each position, score candidate replacements $v$ by $E[v]^\top \nabla_{z_j} \mathcal{L}$ and promote top candidates. The discovered triggers are fluent-adjacent nonsense ("clawed awry partings hazy"), outperforming hand-written prompts for the same behavior — the discrete proof that the prompt-relevant directions in embedding space are not the ones natural language occupies.
+
+## In context
+
+Soft prompting is the boundary stone of this family: it is prompting taken to the continuous limit, where it stops being prompting and becomes **parameter-efficient fine-tuning** — the *Efficient Adaptation* sibling owns that side of the boundary (a declared `reuses` edge), with LoRA as its higher-capacity cousin. Conceptually it closes the loop opened by the *In-Context Learning* group: the optimized single-token task encodings of the task-vector experiments are precisely soft prompts for encoding a demonstrated task, so the activation-space object ICL computes by itself and the object prompt tuning learns by gradient descent are the same kind of thing. Within the prompting family it sits at the far end of a spectrum the family's other children occupy: instruction → examples → reasoning exemplars → learned continuous prefix. Its practical niche is real but narrow — multi-tenant serving, where one frozen model serves thousands of tasks by swapping tiny prompt matrices — and its scientific value, the demonstration that "adapting" a large enough pretrained model can be made arbitrarily cheap, is the load-bearing fact of the entire efficient-adaptation program.
+
+## Further reading
+
+The defining works live in `_literature/` here: prompt tuning (Lester and colleagues), prefix-tuning (Li and Liang), AutoPrompt (Shin and colleagues), and mixture-of-soft-prompts (Qin and Eisner). LoRA (hu-2022-lora) and the parameter-efficient adaptation literature are filed at the family level under Efficient Adaptation.

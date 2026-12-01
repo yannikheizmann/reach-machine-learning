@@ -1,0 +1,146 @@
+---
+id: stochastic-depth
+---
+# Stochastic Depth
+
+## What it is
+
+Stochastic depth is dropout lifted from units to whole layers:
+during each training step, entire residual blocks are randomly
+deleted — bypassed so the input flows straight through the
+identity shortcut — and the network trains as if that shorter
+network were the whole story, with different blocks dropped at
+every step. At test time all blocks are active again. Introduced
+by Huang, Sun, Liu, Sedra, and Weinberger (2016, filed under
+*ResNet* — it is a ResNet-era paper) to fight the overfitting and
+slow training of 100+-layer networks, it became one of the most
+durable regularizers in deep learning: nearly every
+vision-transformer recipe trains with it today (the DeiT
+training of Touvron et al., 2021, filed under *Vision
+Transformer*, and the GPipe scaling of giant networks both rely
+on it), under names like "drop path" and "layer drop".
+
+## The idea
+
+Two facts about very deep residual networks motivate it. First,
+they overfit: hundreds of stacked blocks give the network far
+more pathway capacity than the task needs, and training uses it
+to memorize. Second, a residual network is better described not
+as one very deep function but as an **ensemble of many paths**:
+each block contributes an optional additive correction
+$z_{\ell+1} = z_\ell + f_\ell(z_\ell)$, so the network is really
+the sum over many routes from input to output — most of them
+surprisingly shallow (Veit, Wilber, and Belongie's analysis,
+filed under *ResNet*). Stochastic depth trains that ensemble explicitly: by
+dropping each block with some probability, every step trains a
+random subnetwork of expected depth about half the nominal one —
+and the identity shortcuts make this a *valid* network, not a
+broken one, which is exactly what dropout on a plain stack is
+not. The depth schedule is the crucial design choice: early
+blocks (low-level features everything depends on) are almost
+never dropped; deep blocks (redundant, task-specific refinements)
+are dropped often. The training is faster — typically by a
+quarter — because dropped blocks are simply not computed, and
+the final full-depth network generalizes better.
+
+## Formally
+
+Let the network consist of $L$ residual blocks indexed
+$\ell = 1, \ldots, L$, block $\ell$ computing a correction
+$f_\ell$ that is added to its input $z_\ell$ (the *Residual
+Connections* pattern):
+$$z_{\ell+1} \;=\; z_\ell + f_\ell(z_\ell; W_\ell).$$
+Stochastic depth draws, for each training step, independent
+Bernoulli variables $b_\ell \in \{0,1\}$ with
+$$\Pr[b_\ell = 0] \;=\; p_\ell,$$
+the **drop probability** of block $\ell$, and runs the forward
+pass with the branch masked and the identity path kept:
+$$z_{\ell+1} \;=\; z_\ell + b_\ell\, f_\ell(z_\ell; W_\ell).$$
+Only the residual branch is ever dropped — the identity
+shortcut is untouchable, so every forward pass is a functioning
+network, and when $b_\ell = 0$ the block's gradient contribution
+is the identity: gradients flow to earlier layers *unattenuated*
+through the dropped blocks, an extra cure for the vanishing-gradient
+problems of deep stacks.
+
+**The depth schedule.** The drop probability grows linearly with
+depth:
+$$p_\ell \;=\; \frac{\ell}{L}\, p_{\max},$$
+so the first block is essentially never dropped and the last
+block is dropped with probability $p_{\max}$ (the original paper
+parameterizes the *survival* probability $1 - p_\ell$ as decaying
+linearly, which is the same schedule). The rationale is
+structural: early blocks extract the low-level features every
+later block consumes — dropping them invalidates everything
+downstream — while late blocks refine a representation that is
+already good, and their contributions are individually
+redundant. Typical $p_{\max}$ is $0.5$ for very deep ResNets
+(the expected number of active blocks in a training-time network
+is
+$\sum_{\ell=1}^{L} (1-p_\ell) \;=\; L - \tfrac{L+1}{2}\,p_{\max}
+\;\approx\; L\,(1 - p_{\max}/2)$, i.e. about three quarters of
+the blocks active, hence the roughly 25% training speedup the
+original paper reports), and $0.1$–$0.4$ for transformer
+recipes, where the block-drop rate is usually uniform.
+
+**Ensemble and inference.** Each step trains one of the $2^L$
+sub-networks, sampled with depth-dependent probabilities that
+concentrate on the sub-networks whose *missing* parts are deep
+and redundant; over a long run, every path through the network —
+including the very shallow ones — is well trained. This is the
+effective-ensemble story: stochastic depth makes the ensemble
+interpretation of residual networks operational, training the
+shallow paths that Veit et al. showed dominate the average
+behavior. At test time all branches are active with no rescaling
+needed — unlike unit dropout, there is no mask-induced scale
+mismatch to invert, because the surviving computation
+(the identity plus all corrections) is exactly the architecture
+being evaluated; the original paper simply re-estimates the
+batch-normalization running statistics on the full-depth
+network before evaluation.
+
+**Beyond classification networks.** Fan, Grave, and Joulin's
+**LayerDrop** (2020) brings the idea to transformers: with a
+per-layer drop probability, *contiguous spans* of layers are
+dropped under a "sandwich rule" (the first and last layers are
+never dropped, since they interface with the inputs and
+outputs), and — because every sub-network was trained to work —
+the trained model can be pruned to any depth at inference time
+without finetuning, trading accuracy for speed on demand.
+GPipe's giant-network training (Huang et al., 2019, filed under
+*Pipeline Parallelism* in the distributed-training branch) uses
+stochastic depth as its default regularizer — the tool that
+made hundreds-of-millions-parameter pipelines trainable at all —
+and CaiT (Touvron et al., 2021) made an *increasing*
+drop-path-rate schedule the standard recipe for training very
+deep vision transformers, pairing it with layer scale.
+
+## In context
+
+Stochastic depth reuses dropout's masking idea — the Bernoulli
+noise-in-forward-pass principle — but at the level of whole
+residual branches (its declared `reuses` edge to *Dropout*),
+and it is only possible because of residual connections, whose
+identity path guarantees that a dropped block leaves a valid
+network (the `reuses` edge to *Residual Connections*). Compared
+with unit dropout it injects far coarser noise — path-level
+rather than feature-level — which is why it complements rather
+than replaces dropout in transformer recipes. Its ensemble
+reading connects it to *Ensemble Methods* and to the
+path-analysis of residual networks; its pruning reading makes it
+a structural relative of the compression branch (LayerDrop is
+regularization and pruning in one mechanism). In modern usage it
+has largely displaced unit dropout as the depth-side regularizer
+of choice, sitting alongside weight decay, label smoothing, and
+augmentation in the standard stack.
+
+## Further reading
+
+The defining paper — Huang, Sun, Liu, Sedra, and Weinberger
+(2016), *Deep Networks with Stochastic Depth* — is filed under
+*ResNet* (`huang-2016-stochasticdepth`), as is Veit et al.'s
+residual-networks-as-ensembles analysis (`veit-2016-ensembles`).
+The transformer-era extensions live in `_literature/`: LayerDrop
+(Fan et al., 2020) and the drop-path recipe of CaiT (Touvron et
+al., 2021). GPipe's scaling with stochastic depth is filed under
+*Pipeline Parallelism* (`huang-2019-gpipe`).

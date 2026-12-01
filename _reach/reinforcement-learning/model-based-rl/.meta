@@ -1,0 +1,103 @@
+---
+id: model-based-rl
+---
+# Model-Based Reinforcement Learning
+
+## What it is
+
+Model-based reinforcement learning is the branch of RL whose agents first
+**learn the environment** — a predictive model of what state comes next and
+what reward it pays, for every action — and then **plan inside that model**,
+searching over imagined futures to decide what to actually do. It is the
+opposite bet from the model-free branch: instead of learning only "what to
+do" by trial and error against the real world, learn "how the world works"
+and let the acting follow from reasoning about the learned world. The reward
+for that extra machinery is **sample efficiency**: real experience is
+expensive — a robot breaks, a game takes an hour — but simulated experience
+from a model is free and unlimited. Model-based methods are how an agent
+gets good with hundreds of trials instead of millions.
+
+## The idea
+
+Every reinforcement-learning problem is defined by a Markov decision
+process, and the model-free branch treats it as a black box: send in an
+action, observe what comes out, adjust behavior. Model-based RL keeps the
+same loop but adds a second, inner one — the agent maintains an estimate of
+the MDP itself, the transition function $p(s' \mid s, a)$ and reward
+function $r(s, a)$, and runs its computation against that estimate. This is
+exactly the setting classical dynamic programming assumed for free: DP
+*plans* with a known model, model-free RL *learns* without one, and
+model-based RL learns the model and then plans — the best of both
+inheritances, with the declared `reuses` edge to the generalized-policy-
+iteration node recording that the evaluate/improve loops are the same ones;
+only the transition source changed, from a known model or live experience to
+a *learned* model's simulations.
+
+Why bother, when model-free agents have produced most of the headline
+results? Because the real bottleneck in most deployments is not compute but
+data. A model amortizes experience: every real transition teaches the model
+something that can be *reused* for infinitely many hypothetical decisions,
+including ones the agent never took. The catch — and it is the central
+scientific problem of the branch — is that a wrong model plans for a world
+that does not exist: model errors **compound** over imagined rollouts, so a
+planner that trusts its model too long is led astray by its own
+hallucinations. The history of the branch is a sequence of answers to
+exactly this tension: trust the model's uncertainty (probabilistic models,
+ensembles), keep rollouts short (bootstrap imagined futures with learned
+values), or make the model good at predicting what the planner needs rather
+than everything (the value-equivalent latent models of the MuZero and
+world-model lines).
+
+What belongs in this group, and why these children form one comparable
+sibling set: each child is one pillar of the same architecture — a way of
+learning the world, or of using the learned world for action:
+
+- **Dyna and planning** — the integration loop itself: Sutton's observation
+  that planning is just *learning on simulated experience*, so one TD update
+  and one architecture can consume both real and imagined transitions. It is
+  the conceptual skeleton every descendant quietly reuses.
+- **Learned dynamics models** — the model-learning problem as such: fitting
+  $f_\theta(s, a) \approx s'$ as supervised regression, the one-step-versus-
+  compound-error problem that defines the branch's hard core, and the
+  uncertainty-aware repairs.
+- **Monte-Carlo tree search** — the planning engine for domains where
+  exhaustive search is hopeless: a selective, any-time search that treats
+  each node as a bandit problem and grows the tree where it matters.
+- **The AlphaGo family** — the landmark systems where learning and search
+  fused: AlphaGo, AlphaGo Zero, AlphaZero, MuZero, each generation replacing
+  a human crutch (human moves, human-tuned search, even the known rules)
+  with something learned.
+- **World models** — the latent-space descendants: compress the observations
+  into a learned representation, model dynamics there, and train the whole
+  agent inside its own imagination — Dreamer and its line.
+
+## In context
+
+The branch sits between its two parents. From **dynamic programming** it
+inherits the idea of planning — computing values and policies by pushing
+expectations through a model — but must *learn* the model DP took as given.
+From the **temporal-difference** branch it inherits learning from raw
+experience, and Dyna shows the two are one computation. Its standing rival is
+the **model-free** mainstream (DQN, PPO, SAC): model-free methods are
+simpler, asymptotically stronger in benchmarks, and never suffer model bias,
+but pay for every improvement in real samples; Atkeson and Santamaria's
+classic side-by-side comparison already framed this trade in 1997, and every
+deep-RL-era system (PILCO's robot controllers learning in a handful of
+trials, MuZero mastering Atari and chess) is an argument for the other side.
+The branch's current frontier is the convergence visible between its last
+two children: world models that model *representations*, and search-based
+agents whose model predicts only value and policy — both discovering that
+what a planning agent needs from its model is less than the truth, the whole
+truth, and nothing but the truth.
+
+## Further reading
+
+The group's surveys live in `_literature/`: Moerland, Broekens, Plaat and
+Jonker's Foundations and Trends survey — the branch's systematic map of
+model learning and of every way to integrate planning with learning;
+Polydoros and Nalpantidis' robotics-focused survey; and Atkeson and
+Santamaria's early direct-versus-model-based comparison. The defining papers
+of the flagship systems — AlphaGo (Silver et al. 2016), world models (Ha and
+Schmidhuber 2018), Dreamer (Hafner et al. 2020), MuZero (Schrittwieser et
+al. 2020) — are filed in the reinforcement-learning family library, one
+level up, and cited from the child nodes.

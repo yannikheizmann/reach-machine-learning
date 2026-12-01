@@ -1,0 +1,148 @@
+---
+id: arima-and-ets
+---
+# ARIMA and Exponential Smoothing
+
+## What it is
+
+The two workhorses of classical statistical forecasting. **ARIMA**
+(autoregressive integrated moving average) describes a series as
+the output of a linear filter driven by random shocks; **ETS**
+(exponential smoothing, in its modern error-trend-seasonality
+form) maintains running estimates of level, trend, and season that
+are updated by exponentially decaying weights. For half a century
+these two families were what "forecasting" meant in operations
+research, economics, and business planning — and after the
+state-space reformulation of the early 2000s they are understood as
+two parameterizations of one underlying model class.
+
+## The idea
+
+Exponential smoothing starts from a simple question: to forecast
+tomorrow, how much should today count versus yesterday and the day
+before? The naive answer — all of today, none of the past — is the
+random walk. Exponential smoothing instead gives recent
+observations geometrically decreasing weights, which is exactly
+what a running average with a fixed update rate computes in
+constant time: keep a *level* estimate $\ell_t$, nudge it toward
+each new observation, and forecast by holding the level flat.
+Holt's extension keeps a *trend* $b_t$ alongside the level so the
+forecast can slope; Winters' extension keeps a *seasonal index* per
+period so the forecast can oscillate. Nothing needs to be stored
+except the running estimates, which is why these methods ran the
+world's inventory systems on 1960s hardware.
+
+ARIMA comes at the same problem from the random-shock side. Write
+tomorrow's value as a linear combination of recent *values* (the
+autoregressive part) plus recent *forecast errors* (the moving
+average part), applied to the differenced series if the raw series
+wanders. The Box–Jenkins methodology is the disciplined loop around
+this model class: look at the autocorrelations of the data, guess
+the orders, fit by maximum likelihood, then run diagnostic checks
+on the residuals — if the residuals still contain structure, the
+model is wrong; change the orders and repeat. Its quiet genius was
+making model *selection* a formal, checkable procedure rather than
+a matter of taste.
+
+The punchline of the modern synthesis: every ETS model can be
+written as an ARIMA-style state-space model, so the two families
+are reparameterizations of each other, and model selection across
+both can be done automatically by comparing likelihoods penalized
+for complexity (AICc) rather than by a human staring at
+correlograms.
+
+## Formally
+
+A notation departure, standard in this subfield and used
+throughout the time-series family: the data is not the
+encyclopedia's exchangeable table $D = \{(x_i, y_i)\}_{i=1}^n$ but
+one ordered sequence $y_1, \dots, y_T$ indexed by time $t$, with
+$\varepsilon_t$ denoting the innovation (zero-mean noise) at time
+$t$ and $\hat{y}_{t+h|t}$ the $h$-step-ahead forecast made at
+origin $t$.
+
+**ARIMA$(p, d, q)$.** Let $w_t = \Delta^d y_t$ be the series
+differenced $d$ times (so a random walk, $y_t = y_{t-1} +
+\varepsilon_t$, becomes stationary at $d = 1$: $w_t =
+\varepsilon_t$). The ARMA core is
+
+$$
+w_t \;=\; \underbrace{\sum_{i=1}^{p} \phi_i\, w_{t-i}}_{\text{autoregression}}
+\;+\;
+\underbrace{\varepsilon_t + \sum_{j=1}^{q} \theta_j\, \varepsilon_{t-j}}_{\text{moving average}},
+$$
+
+with AR coefficients $\phi_i$ and MA coefficients $\theta_j$. A
+seasonal series of period $m$ takes a seasonal doubling of the same
+structure, SARIMA$(p,d,q)(P,D,Q)_m$, adding terms $\Phi_i w_{t-im}$
+and $\Theta_j \varepsilon_{t-jm}$ and seasonal differences
+$w_t = y_t - y_{t-m}$ on top of the ordinary ones. The one-ahead
+forecast is the model's conditional mean
+$\hat{y}_{t+1|t} = \mathbb{E}[y_{t+1} \mid y_{1:t}]$; $h$-step
+forecasts iterate it, and prediction intervals follow from the
+propagated error variance
+$\mathrm{Var}(\hat{y}_{t+h|t}) = \sigma^2_\varepsilon
+\sum_{j=0}^{h-1} \psi_j^2$, where $\psi_j$ are the coefficients of
+the model's moving-average representation. Estimation is by
+Gaussian maximum likelihood — computed efficiently through the
+Kalman filter, which is why the state-space node is this model's
+computational engine. Orders are chosen by the Box–Jenkins loop:
+identify candidate $(p, d, q)$ from the sample autocorrelation
+(ACF) and partial autocorrelation (PACF) — an AR$(p)$ process
+has a PACF that cuts off at lag $p$, an MA$(q)$ process an ACF
+that cuts off at lag $q$ — estimate, then check the residuals with
+portmanteau tests (Ljung–Box) and repeat until they are
+indistinguishable from white noise.
+
+**ETS.** Holt's trend method keeps two recursions,
+
+$$
+\ell_t = \alpha\, y_t + (1 - \alpha)(\ell_{t-1} + b_{t-1}),
+\qquad
+b_t = \beta\,(\ell_t - \ell_{t-1}) + (1-\beta)\, b_{t-1},
+$$
+
+with smoothing rates $\alpha, \beta \in (0,1)$, and forecasts
+$\hat{y}_{t+h|t} = \ell_t + h\, b_t$. Winters adds a seasonal
+component $s_t$ with its own update rate $\gamma$, so a seasonal
+model with additive seasonality forecasts
+$\hat{y}_{t+h|t} = \ell_t + h b_t + s_{t+h-m}$, and Holt–Winters
+is the triple-update version of this. The single most useful
+refinement in practice is the **damped trend**, which multiplies
+the trend contribution by $\phi + \phi^2 + \cdots + \phi^h$ with
+damping $\phi < 1$, so an estimated trend flattens out the
+further it is projected — taming the explosive quadratic-looking
+extrapolations that undamped trends produce. The modern
+error-trend-seasonality framework writes each smoothing scheme as
+an *innovations state-space model* with an additive or
+multiplicative error, trend, and season component chosen
+independently (thirty model forms in all), each specifying both
+the recursions and an exact likelihood, so all of them can be fit
+by maximum likelihood and compared by AICc automatically — the
+engine behind `ets` in the forecasting workbench of Hyndman's
+textbook, and the reason the M-competition folklore says "damped
+trend, fitted automatically" is a startlingly hard baseline.
+
+## In context
+
+The likelihood computations route through the state-space and
+Kalman-filter tradition, which also supplies the conceptual frame:
+both families are linear-Gaussian state-space models, and the
+probabilistic branch of this family is their descendant with
+learned, nonlinear dynamics. The autoregressive idea — express
+the next value through its own past — is the same idea the
+autoregressive generative models family carries into images and
+language, one lineage down. Against the deep branch, the honest
+record is: per series, a well-chosen ARIMA or ETS fit remains
+remarkably competitive, and on the rare, short, single series the
+classical approach usually wins; the deep branch earns its keep
+only when thousands of related series let it cross-learn. The M3
+and M4 accuracy studies (filed with the evaluation-measures
+entries) are the standing evidence, and the textbooks by Box and
+Jenkins (the founding monograph, filed with this family's root)
+and the exponential-smoothing state-space literature below define
+the branch end to end.
+
+## Further reading
+
+The defining works live in `_literature/`.

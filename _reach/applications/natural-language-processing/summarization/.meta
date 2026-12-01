@@ -1,0 +1,55 @@
+---
+id: summarization
+---
+# Summarization
+
+## What it is
+
+Automatic summarization compresses a long document into a short one that keeps what matters. Two forms define the task. **Extractive** summarization selects — whole sentences (or passages) of the source, verbatim, chosen so the selection carries the content; it is a combinatorial selection problem, and its outputs are guaranteed faithful because they *are* the source. **Abstractive** summarization *writes* a new, shorter text — a conditional generation problem, the machine-translation machinery pointed at compression instead of language change, and the form that dominates the modern era because real summaries paraphrase, merge, and generalize rather than quote. The field's uncomfortable third fact belongs to evaluation: ROUGE, the n-gram-overlap metric every paper reports, is a weak proxy for summary quality, and the critical evaluations that measured systems against human judgment found that the ROUGE race was partly a race against the metric.
+
+## The idea
+
+Why is compression hard, given that translation is solved-ish? Because summarization has no target-side corpus of "the correct summary": a document has many adequate summaries (a translation has few adequate translations), so the mapping is one-to-many, which breaks both likelihood training (the model averages over acceptable outputs) and overlap metrics (two excellent summaries can share almost no words). The extractive tradition dodged the problem by making the output a subset of the input — lead-3 (first three sentences) was a baseline that neural abstractive systems embarrassingly struggled to beat for years, because news articles front-load their content. The abstractive tradition inherited MT's encoder–decoder and hit MT's problems amplified: repetition loops (the decoder re-enters its own output's basin), ungrammatical mergers of source fragments, and the two signature failures that define the task to this day — **factual drift** (a fluent summary that misstates the source: names, numbers, negations) and **vagueness** (a summary so abstract it is unimpeachable and useless). The pointer-generator architecture (See and colleagues, 2017) was the field's canonical compromise: a seq2seq decoder that can *point* at source words as well as generate from its vocabulary, with a learned gate trading the two — copy machinery under one name, which cut both repetition and out-of-vocabulary name errors. The honesty line of work (Kryscinski and colleagues, 2019) then held the whole field's feet to the fire: neural abstractive summaries, judged blind by humans, frequently lost to extractive baselines despite better ROUGE — the metric's blindness to abstraction, factuality, and readability was quantified, and summarization joined the tasks whose automatic scores are development aids, not evidence.
+
+The modern resolution came from outside the task: pretrained encoder–decoders fine-tuned on summarization pairs (T5's "text-to-text" framing), then LLMs prompted to summarize — at which point the bottleneck moved decisively to *faithfulness* evaluation (factuality metrics, LLM-as-judge protocols — the practice family's metric ladder) because generation quality outran ROUGE's ability to see it.
+
+## Formally
+
+Let the document be $x$ (token sequence(s)) and a summary $y = y_{1:T}$ with a length budget $|y| \le L$.
+
+**Extractive as constrained selection.** Score each source sentence $s_i$ with a salience model $f_\theta(s_i \mid x)$, choose a subset under the budget:
+
+$$
+z^* \;=\; \arg\max_{z \in \{0,1\}^m} \sum_{i} z_i\, f_\theta(s_i \mid x)
+\quad \text{s.t.} \quad \sum_i z_i\, |s_i| \;\le\; L,
+$$
+
+a knapsack in general (NP-hard; greedily solved, or via the sentence-classification relaxation: train $f_\theta$ with cross-entropy on "was sentence $i$ in the human summary?", then take top-scoring sentences under the budget). Order constraints (chronology) are added at selection. The output is $\mathrm{concat}\{s_i : z_i^* = 1\}$.
+
+**Abstractive as conditional generation.** The machine-translation objective verbatim, source swapped for document:
+
+$$
+p_\theta(y \mid x) \;=\; \prod_{t=1}^{T} p_\theta\big(y_t \mid y_{<t}, x\big),
+\qquad
+\mathcal{L}(\theta) \;=\; -\sum_t \log p_\theta(y_t^{*} \mid y^{*}_{<t}, x)
+$$
+
+on human (document, summary) pairs — CNN/DailyMail being the canonical corpus. All of MT's decoding apparatus (beam search, length penalties — the sibling node's formulas) transfers; what changes is the one-to-many target, which likelihood training handles by averaging: the model learns the *distribution's mode-flattened* summary, the mathematical root of both blandness and (with exposure bias) repetition.
+
+**Pointer-generator: the copy gate.** With decoder state $d_t$, source-context attention weights $\alpha_{t,i}$ over source tokens $x_i$, vocabulary distribution $P_{\mathrm{vocab}}(w \mid \cdot)$, and a per-step generation probability $p_{\mathrm{gen}} = \sigma(w^{\!\top} d_t + \text{attn} \cdot u + b)$, the output distribution mixes generation with pointing:
+
+$$
+P(w) \;=\; p_{\mathrm{gen}}\, P_{\mathrm{vocab}}(w \mid \cdot) \;+\; (1 - p_{\mathrm{gen}}) \sum_{i :\, x_i = w} \alpha_{t,i},
+$$
+
+so named entities and numbers can be copied with exact attention (adding a coverage penalty $\sum_i \min(\alpha_{t,i}, c_{t,i})$ on repeated attention history suppresses repetition loops). This is the same copy mechanism that powers extraction-flavored generation across the family.
+
+**Evaluation: ROUGE and its blind spot.** ROUGE-N is n-gram *recall* against reference summaries — what fraction of the reference's content the candidate recovered — with ROUGE-L built on longest common subsequence; the definitions and the metric-validity critique live in the practice family's language-and-generation-metrics node (the declared edge), and the summarization-native fact is why recall dominates here: a summary's job is not to lose what matters. The honest numbers: ROUGE correlates moderately with human quality judgments for systems *of one era*, and collapses as a discriminator across eras — the 2019 blind evaluation found extractive baselines preferred by humans over ROUGE-superior neural systems, and the factuality-failure literature (hallucinated facts in otherwise high-ROUGE output) moved the field's evidence standard to human and LLM-judged fidelity checks, with ROUGE retained as a cheap development signal.
+
+## In context
+
+Summarization is the family's hardest evaluation problem in miniature: generation quality outran its metrics earlier here than anywhere else (the metrics node tells that story with this task as the case), and the remedies — human preference, factuality checkers, judge models — are the practice and foundation-models families' apparatus. Architecturally it reuses the full MT stack (declared edge) plus the copy machinery that QA's extractive form shares; its inputs are the long documents that the foundation-models branch's long-context research handles; and its downstream consumers — search snippets, news digests, meeting notes, and the "summarize these ten retrieved documents" step inside RAG pipelines — make it one of the most deployed generation tasks in practice. What it exported: the pointer-generator's copy gate is the standard cure for name/number hallucination in any conditional generation, and the faithfulness-evaluation problem it surfaced became the foundation-models branch's hallucination line of work.
+
+## Further reading
+
+The defining works live in `_literature/`: the neural attention summarizer that started abstractive summarization, the pointer-generator, the sequence-to-sequence RNN study with its hierarchy of ablations, the RL-trained decoder, and the critical blind evaluation. ROUGE itself is filed with the metrics family.

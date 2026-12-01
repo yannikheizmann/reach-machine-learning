@@ -1,0 +1,57 @@
+---
+id: activation-steering
+---
+# Activation Steering
+
+## What it is
+
+**Activation steering** (activation engineering, representation control) is the control-side twin of activation patching: instead of using interventions to *find out* how a network computes, one uses them to *change* what it computes — at inference time, without any training. The recipe: find a direction $v$ in activation space associated with a behavior (love/hate, honesty, refusal, sycophancy), then add a multiple of it to the model's activations during the forward pass and watch the behavior turn up or down as if by a dial.
+
+## The idea
+
+The method bets on the **linear representation hypothesis** of the branch: if high-level properties are directions in the residual stream, then vector arithmetic on the stream should manipulate those properties. The three classic ways to get the dial's direction:
+
+1. **Prompt-pair differencing (ActAdd; Turner et al., filed below):** run the model on a short prompt expressing the property ("Love") and its opposite ("Hate"), take the difference of their residual-stream activations — that difference vector is the steering direction. No data, no training, one subtraction.
+2. **Extracted latent steering vectors (Subramani et al., filed below):** optimize an input-space perturbation so the model generates a *target sentence* exactly — the optimized activations contain a full latent encoding of the sentence, revealing how much a frozen model can be steered through its residual stream.
+3. **Contrastive activation addition (CAA; Panickssery et al., filed below):** average the residual-stream differences over many positive/negative *example pairs* of a behavior (e.g. honest vs. sycophantic answers), giving a robust, dataset-level direction that can be added at many token positions to steer multiple-choice and open-ended behavior of an instruction-tuned model with minimal capability loss.
+
+The constructive cousin, **knowledge editing** (ROME and MEND — see the *Activation Patching* sibling, where the papers are filed), achieves similar edits in *weight* space permanently; steering is the activation-space, inference-time, reversible version.
+
+## Formally
+
+Let $f_\theta$ be an autoregressive transformer with residual stream $a_p^{(\ell)} \in \mathbb{R}^{d}$ at layer $\ell$, position $p$. Choose a steering direction $v \in \mathbb{R}^{d}$ and coefficient $\alpha > 0$. Steered inference replaces every forward pass's residual update
+
+$$
+a_p^{(\ell)} \;\longleftarrow\; a_p^{(\ell)} + \mathrm{(layer\ contributions)}
+$$
+
+with
+
+$$
+a_p^{(\ell)} \;\longleftarrow\; a_p^{(\ell)} + \mathrm{(layer\ contributions)} \;+\; \alpha\, v
+\qquad \text{(at chosen } \ell \text{, for chosen positions } p\text{)},
+$$
+
+leaving the parameters $\theta$ untouched. The **ActAdd** direction is the contrastive mean
+
+$$
+v \;=\; \bar{a}^{(\ell)}(\text{prompt}^{+}) - \bar{a}^{(\ell)}(\text{prompt}^{-}),
+$$
+
+for a single prompt pair, added at all positions of a generation; the **CAA** direction is the mean of per-position differences over a contrastive *dataset* $\{(x^{+}_j, x^{-}_j)\}_{j=1}^{N}$,
+
+$$
+v \;=\; \frac{1}{N} \sum_{j=1}^{N} \Big( a^{(\ell)}(x^{+}_j) - a^{(\ell)}(x^{-}_j) \Big),
+$$
+
+typically added to all token positions after the user's prompt, with $\alpha$ tuned by validation on held-out behavioral probes.
+
+What makes this a *scientific* instrument rather than a party trick: the same $v$ supports bidirectional, graded control ($+\alpha v$ and $-\alpha v$ push the behavior in opposite directions with effect sizes monotone in $\alpha$), generalizes across prompts, and composes with — rather than breaks — the model's task performance at moderate $\alpha$. The **extracted-latent** result of Subramani et al. is the extreme version of the claim: for a target sentence $s$, one can find an activation-space vector that makes a frozen LM generate $s$ near-perfectly (they measure $>99$ BLEU), i.e. the residual stream contains a sufficient statistic for steering entire generations.
+
+## In context
+
+Steering *follows* from the branch's localization tools (declared edge): one patches to find where a behavior lives, then steers to act on it. It is the natural experiment for the **Superposition**/**Sparse Autoencoders** program — the cleanest steering directions are often SAE-extracted feature directions — and its applications place it in the **alignment** conversation (declared *informs* edge): inference-time control of refusal, honesty and harmful-instruction-following is proposed as a lightweight safety layer, though the same honesty applies — steering vectors are model-specific, can degrade capabilities at high $\alpha$, transfer imperfectly, and "a direction that biases a behavior" is not "the concept's true encoding" (the honest note that keeps this branch from overclaiming: adding $\alpha v$ is an intervention, and the model's response to an intervention is evidence about its wiring, not a proof that $v$ is how the model itself encodes the property).
+
+## Further reading
+
+The bundle holds the three defining steering methods: activation addition (turner-2023-actadd), extracted latent steering vectors (subramani-2022-steering), and contrastive activation addition (panickssery-2023-caa). Knowledge editing (ROME, MEND) is filed at the activation-patching sibling.

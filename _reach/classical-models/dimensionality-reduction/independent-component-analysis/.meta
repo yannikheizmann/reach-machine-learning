@@ -1,0 +1,150 @@
+---
+id: independent-component-analysis
+---
+# Independent Component Analysis
+
+## What it is
+
+Independent Component Analysis (ICA) is a linear method whose goal is not to
+compress or summarize but to *unmix*: it assumes each observed signal is an
+unknown blend of statistically independent source signals — several
+microphones each recording overlapping voices, sensors each feeling several
+independent physical processes — and it recovers the sources from the
+mixtures, knowing neither the sources nor how they were mixed. This is the
+**blind source separation** problem, and ICA is its standard solution: the
+famous "cocktail party" recovery of one speaker's voice from noisy
+recordings of many overlapping speakers. Like PCA it produces linear
+coordinates of the data; unlike PCA, the coordinates are chosen so that the
+values along different axes are independent random quantities, not merely
+uncorrelated — a stronger condition that ICA can only meet by exploiting
+the *non-Gaussianity* of real signals.
+
+## The idea
+
+The central statistical fact: independence is much more than
+uncorrelatedness, but uncorrelatedness is the most independence can be
+detected in Gaussian data. If sources were Gaussian, every rotation of the
+mixtures would look identical — the mixing would be unrecoverable in
+principle. What saves ICA is that real sources (speech, images, biological
+signals) are decidedly *not* Gaussian: they are spiky, heavy-tailed,
+peaky — speech pauses, images have flat regions punctuated by edges. The
+central limit theorem says that a *sum* of many independent contributions is
+more Gaussian than any single contribution; therefore any mixture of the
+sources is more Gaussian than the sources themselves. So the unmixing
+directions to find are those along which the recovered signals look *least*
+Gaussian — recovering "interesting" structure and, precisely, undoing the
+Gaussianizing effect of mixing. ICA is thus a search over rotations of
+whitened data, scored by a measure of non-Gaussianity (kurtosis, or an
+entropy-based proxy), solved with fast fixed-point iterations.
+
+## Formally
+
+ICA carries its own established notation, which this node follows as a
+stated departure from the table: $s \in \mathbb{R}^d$ are the latent
+**sources**, $x \in \mathbb{R}^d$ the observed **mixtures**, with no labels
+anywhere.
+
+**The model.** Each observation is an instantaneous noise-free mixture
+$$
+x \;=\; A\, s ,
+$$
+with a full-rank **mixing matrix** $A \in \mathbb{R}^{d \times d}$ and
+components of $s = (s_1, \dots, s_d)$ mutually independent (and non-Gaussian,
+at most one Gaussian). The task is the **unmixing matrix**
+$W \approx A^{-1}$, so that $\hat{s} = W x$ recovers the sources. With $n$
+observations this is the matrix factorization $X = A S$ of the data matrix
+$X \in \mathbb{R}^{n \times d}$ into unknown factors — the same shape as PCA's
+decomposition, with independence replacing orthonormality.
+
+**Identifiability — the fundamental theorem of ICA** (Comon 1994): if the
+sources are mutually independent, at most one is Gaussian, and the mixing
+is full rank, then $W$ is determined up to the *harmless* ambiguities of
+component scaling (including sign) and component *order* — there is no
+"most important component" ranking as in PCA, since any order of
+independent variables is equally valid. Eriksson & Koivunen (2004, this
+node's library) give the precise modern identifiability and separability
+conditions; without non-Gaussianity the model collapses — for jointly
+Gaussian sources, only the decorrelating whitened rotations exist, and any
+orthogonal $W$ is as good as any other: ICA strictly generalizes PCA's
+decomposition by strictly restricting its data.
+
+**Preprocessing.** Center the data, then **whiten**: rotate and rescale so
+the covariance is the identity, $E[x x^\top] = I$. Whitening is itself a
+PCA operation (project onto the PCA components and normalize by standard
+deviations) and reduces the search: after it, $A$ must be orthogonal, so
+$W$ is a rotation — the mixing, whatever it was, has been reduced to its
+orientation.
+
+**Measuring non-Gaussianity.** Two standard scores:
+- **Kurtosis**, $\mathrm{kurt}(u) = E[u^4] - 3\,(E[u^2])^2$: zero for a
+  Gaussian, positive for heavy-tailed ("super-Gaussian", spiky) signals,
+  negative for light-tailed ("sub-Gaussian", e.g. uniform-like) ones — simple
+  but sensitive to outliers, since a single wild sample dominates $E[u^4]$.
+- **Negentropy**, the information-theoretic quantity
+  $$
+  J(u) \;=\; H\!\left(u_{\mathrm{gauss}}\right) - H(u),
+  $$
+  the entropy gap to a Gaussian with the same variance. It is zero only
+  for Gaussians (and nonnegative otherwise, since the Gaussian is the
+  maximum-entropy distribution of given variance), but needs the density;
+  practice uses maximal-non-Gaussianity approximations
+  $J(u) \approx c\,\bigl(E[G(u)] - E[G(\nu)]\bigr)^2$ with a fixed
+  non-quadratic $G$ (e.g. $G(u) = \log\cosh u$) and $\nu$ standard normal.
+  Negentropy is also the lingua franca of the other ICA formulations:
+  maximizing it per component is equivalent to minimizing the mutual
+  information between components and to the maximum-likelihood view — ICA's
+  several objective stories are one story told information-theoretically.
+
+**FastICA's fixed-point iteration.** Hyvärinen's algorithm (1997, this
+node's library) maximizes $E[G(w^\top x)]$ over unit $w$ in whitened space.
+Setting the derivative to zero gives the fixed-point update
+$$
+w \;\leftarrow\; E\bigl[x\, g(w^\top x)\bigr] - E\bigl[g'(w^\top x)\bigr]\,
+w , \qquad w \;\leftarrow\; \frac{w}{\|w\|},
+$$
+with $g = G'$, followed (in the symmetric variant) by symmetric
+orthogonalization of all $d$ directions so they remain decorrelated. The
+iteration converges — under regularity assumptions, quadratically — without
+a learning rate, one component after another ("deflation") or all together.
+Alternatives complete the family: **Infomax** (Bell & Sejnowski 1995 — the
+information-maximization neural approach, whose paper is filed in the
+Representation Learning branch) maximizes output entropy and is
+asymptotically equivalent to maximum likelihood; **JADE** (Cardoso &
+Souloumiac 1993, this node's library) finds the rotation from fourth-order
+cumulant tensors by joint diagonalization — eigen- rather than
+fixed-point-based; and **kernel ICA** (Bach & Jordan 2002, this node's
+library) measures independence via canonical correlations in the RKHS of a
+kernel, replacing the single-coordinate contrast functions.
+
+**Caveats.** The model is *instantaneous and linear*: no delays, no
+convolution, no nonlinear mixing (real acoustic mixing is all three —
+practical audio unmixing adds frequency-domain processing). The number of
+observed mixtures must be at least the number of sources ("square" here;
+underdetermined ICA is a different, harder problem). Sources must be
+independent *and* non-Gaussian; near-Gaussian sources are recovered
+unreliably. Estimates degrade quickly with few samples or nonstationary
+sources, and there is no ordering by explained variance — components are
+sorted only by post-hoc convention.
+
+## In context
+
+ICA is the linear branch's outlier: it shares PCA's matrix-factorization
+frame (`same-family` edge, with the Gaussian case as the exact frontier
+between them) but its objective — statistical independence, an
+information-theoretic quantity — comes from probability and information
+theory, not from variance geometry. Its founding application, blind
+separation of audio, is developed in the Speech Separation node (`informs`);
+beyond audio it is a workhorse for artifact removal in EEG/MEG analysis,
+feature extraction, and finding hidden factors in biomedical and financial
+time series. As a generative story — independent latent variables combined
+linearly — it is also a member of the Latent Variable Models family, though
+a deliberately non-Gaussian one that resists the conjugate machinery of the
+probabilistic branch. Kernel ICA, filed here, is the bridge to the Kernel
+Methods family.
+
+## Further reading
+
+The defining works live in `_literature/`: Comon's founding paper, the
+FastICA fixed-point algorithm, the JADE eigen-method, the identifiability
+theory, the kernel generalization, and the standard survey and monograph by
+Hyvärinen and Oja / Hyvärinen, Karhunen & Oja.

@@ -1,0 +1,49 @@
+---
+id: gin
+---
+# GIN
+
+## What it is
+
+GIN — the Graph Isomorphism Network of Xu and colleagues (2019) — is the spatial convolutional GNN built to be **exactly as powerful as possible**: its aggregation, sum followed by a multilayer perceptron with an $\epsilon$ term, is provably as expressive as the classical **Weisfeiler–Leman (1-WL) graph isomorphism test**, which bounds every neighborhood-based message-passing GNN. The paper's twin contribution was the theorem — sum aggregation with an injective update is *maximal* among GNNs that aggregate over neighborhoods — and the diagnosis that the popular alternatives were strictly weaker: GCN's averaging and GraphSAGE's max-pooling are each unable to distinguish simple pairs of graphs that 1-WL separates. GIN's layer,
+$$h_v' = \mathrm{MLP}\bigl((1 + \epsilon)\, h_v + \sum_{u \in \mathcal{N}(v)} h_u\bigr),$$
+with $\epsilon$ a learned scalar, is the minimal change that restores full 1-WL power to message passing.
+
+## The idea
+
+A message-passing layer updates each vertex from two ingredients: the vertex itself, and the **multiset** (set with multiplicities) of its neighbors' representations. The whole question of GNN expressive power is then: *can your aggregation tell multisets apart?* The 1-WL test also iterates — each vertex repeatedly relabels itself by "me plus the (sorted) multiset of my neighbors" — and 1-WL is known to be exactly the ceiling for neighborhood-aggregating GNNs: any GNN whose layer is a function of self-plus-neighbor-multiset distinguishes only graphs that 1-WL distinguishes. The engineering question is whether a *realizable* GNN actually *reaches* that ceiling.
+
+GIN's answer is a matching lower bound. **Sum** is injective on multisets (over a bounded, countable feature space): $\{1, 1\}$ sums to $2$, $\{1\}$ to $1$ — multiplicities survive. **Mean** maps both to $1$: multiplicities are destroyed; it captures the neighborhood *distribution*, useful for tasks that need "what kinds of neighbors," blind to "how many." **Max** keeps only the dominant coordinate values: it captures neither multiplicities nor anything about the non-maximal elements. GCN is (normalized) sum with a specific *fixed linear* update — not injective — and GraphSAGE's pooling is max — so both sit strictly below the 1-WL ceiling, with concrete pairs of graphs where they produce identical representations for non-isomorphic inputs.
+
+Two refinements complete the design. First, self-information must not be *swallowed* by the neighborhood: the learned $\epsilon$ term interpolates between "neighbors only" ($\epsilon = -1$) and "self matters as much as one neighbor" ($\epsilon = 0$, the GIN-0 variant). Second, raw sums need to be *decoded* injectively: a multilayer perceptron, applied after aggregation, can realize any injective function of the aggregate (a universal-approximation argument shows any injective multiset function factors as an MLP after sum). Together: **GIN ≡ 1-WL**, neither more nor less — which is why the paper's title is a question, and its answer is "as powerful as the test that bounds them all."
+
+## Formally
+
+**Setting.** Graph $g = (v, E)$ with features $h_v^{(0)} = x_v \in \mathbb{R}^d$; $\mathcal{N}(v)$ the neighborhood of $v$. A **multiset** $\mathfrak{X} = \{\!\{x_1, \dots, x_m\}\!\}$ is a set with repetitions; aggregation is a function from multisets to vectors, and it is **injective** if $\mathrm{AGG}(\mathfrak{X}_1) = \mathrm{AGG}(\mathfrak{X}_2)$ implies $\mathfrak{X}_1 = \mathfrak{X}_2$.
+
+**The reference test.** 1-WL iteration $k$ assigns each vertex a color (canonical label):
+$$c_v^{(k)} = \mathrm{HASH}\Bigl(c_v^{(k-1)},\; \bigl\{\!\{\, c_u^{(k-1)} : u \in \mathcal{N}(v) \,\}\!\}\Bigr),$$
+where HASH is injective on (label, multiset-of-labels) pairs. Two graphs are 1-WL-*distinguished* if their color multisets ever differ across iterations. It is classical that message-passing GNNs can only distinguish 1-WL-distinguishable graphs: the layer's input is exactly the pair (self, neighbor-multiset), so if 1-WL colors coincide, every GNN embedding coincides.
+
+**The architecture.** GIN's layer applies an MLP to the $\epsilon$-weighted self plus the **sum** of neighbors:
+$$\boxed{\; h_v^{(k)} = \mathrm{MLP}^{(k)}\Bigl((1 + \epsilon^{(k)})\, h_v^{(k-1)} + \sum_{u \in \mathcal{N}(v)} h_u^{(k-1)}\Bigr) \;}$$
+with $\epsilon^{(k)}$ either fixed at $0$ (GIN-0) or learned. Two facts make this maximal:
+
+1. **Injectivity of sum (Xu and colleagues, Lemma 5).** For a countable feature space $\mathcal{X}$, the sum $\sum_{x \in \mathfrak{X}} \phi(x)$ over an injective encoding $\phi : \mathcal{X} \to \mathbb{R}^m$ is itself injective on multisets over $\mathcal{X}$. Hence any injective multiset function $f$ factors as $f(\mathfrak{X}) = \varphi\bigl(\sum_{x \in \mathfrak{X}} \psi(x)\bigr)$ for suitable $\varphi, \psi$ — and $\varphi$, $\psi$ can be realized by MLPs (universal approximation).
+2. **Maximality (Theorem 3).** A GNN whose aggregation is injective on multisets over its input space — GIN, by step 1 — maps the same input to the same output *if and only if* 1-WL does: GIN's power equals 1-WL exactly.
+
+**The failures of mean and max.** Mean collapses multiplicities: $\mathrm{mean}\{\!\{1, 1\}\!\} = \mathrm{mean}\{\!\{1\}\!\}$, so e.g. the multiset of neighbor labels $\{a, a\}$ and $\{a\}$ are indistinguishable (their distributions coincide). Max keeps only top coordinate values: $\max\{\!\{1, 2\}\!\} = \max\{\!\{1, 2, 2\}\!\}$, and it ignores everything but the element-wise maximum — it sees the *unique* elements, not the multiset. In contrast sum captures identities *and* multiplicities, and (unlike mean/max) also preserves the *total* information: $f(\mathfrak{X}) + f(\mathfrak{Y}) = f(\mathfrak{X} \uplus \mathfrak{Y})$-style additivity is exactly what makes hierarchical pooling of substructures possible.
+
+**Graph-level readout.** For graph classification, vertex embeddings must be pooled into one graph vector. GIN concatenates the *iterations* (early layers see local, late layers global structure):
+$$h_g = \mathrm{READOUT}\Bigl(\bigl\{\!\{\, h_v^{(K)} : v \in v \,\}\!\}\Bigr) \quad \text{or} \quad h_g = \Bigl\Vert_{k=1}^{K}\, \mathrm{READOUT}\bigl(\{\!\{\, h_v^{(k)} : v \in v \,\}\!\}\bigr),$$
+with sum as the readout function (injective, by the same lemma).
+
+**Where the ceiling binds.** GIN is *bounded by* 1-WL, not beyond it: the standard counterexample is two 3-cycles versus one 6-cycle — every vertex's (self, neighbor-multiset) view coincides across both graphs, so no GIN network, whatever its width, can separate them. Surpassing 1-WL requires leaving the message-passing format: higher-order nodes that aggregate over substructures, positional encodings, or subgraph methods (*Expressive Power of GNNs*). Separately, Loukas (2020) showed that *finite-width, finite-depth* GNNs fall short even of 1-WL in an approximation sense — representational capacity costs width exponentially in radius — filed in this node's `_literature/`.
+
+## In context
+
+GIN's theorem is the exact hinge between this family and the *Expressive Power of GNNs* family: it imports the Weisfeiler–Leman test as the yardstick of message passing (the structural edge declares the borrowing; the WL node develops the test itself) and states both the upper bound (all neighborhood GNNs, GIN included, sit at 1-WL) and the matching lower bound (GIN attains it; Morris and colleagues' 2019 "WL go neural" paper — filed in the family `_literature/` — independently proved the same ceiling). Its aggregation analysis is the sharpened form of *Aggregation and Update Functions*' taxonomy: sum / mean / max stop being taste and become ranked by injectivity. Within the spatial family, GIN targets graph-level tasks (molecule classification), where injectivity is everything, while GCN-style averaging remains competitive on homophilic node-level tasks — the practical trade is *distinguishability of neighborhoods* against *robustness to noisy neighbors* that averaging provides. Follow-up design work makes aggregation multi-functional — Principal Neighbourhood Aggregation (Corso and colleagues, 2020) combines many aggregators with degree scalers — filed in the *Message Passing Neural Networks* family's `_literature/`. The defining paper (Xu and colleagues, ICLR 2019) lives in the graph-learning family's shared `_literature/`.
+
+## Further reading
+
+The defining paper (Xu and colleagues, 2019) lives in the family `_literature/`; the depth-vs-width limits of finite GNNs (Loukas, 2020) live in this node's `_literature/`.

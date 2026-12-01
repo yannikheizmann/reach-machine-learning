@@ -1,0 +1,54 @@
+---
+id: deduplication-and-cleaning
+---
+# Deduplication and Cleaning
+
+## What it is
+
+Real data is full of repeats. Web corpora contain the same document a hundred times over (mirrors, boilerplate, templates), image collections contain near-identical shots, and benchmark answers leak into training sets. **Deduplication** is the pipeline stage that finds and removes those repeats — exact copies by hashing, near-copies by approximate set similarity, semantic copies by embedding distance; **cleaning** is the broader filtering around it (junk, wrong language, quality). The stage looks like a housekeeping detail and is one of the load-bearing walls of the field: duplicates shared between training and evaluation silently inflate metrics (a leakage failure), duplicated training examples are what models memorize verbatim, and at the scale of large language models, a duplicate between a benchmark and the pretraining corpus — *benchmark contamination* — invalidates the benchmark entirely. This node covers the mathematics of near-duplicate detection and the consequences of leaving duplicates in.
+
+## The idea
+
+**Exact duplicates are trivial; the world is not exact.** Hashing finds byte-identical copies in one pass. But the internet's repeats are *near*-duplicates: the same article with a different footer, the same photo resized, the same page with a new timestamp. Bytes differ, content matches. Measuring that requires a notion of similarity between documents as *sets of content fragments* — and the classic scale answer is Broder's min-wise hashing (MinHash): compress each document into a tiny sketch from which the set similarity of any pair can be *estimated*, then use locality-sensitive hashing to avoid comparing all pairs.
+
+**Why removal matters, in order of severity.** (1) *Leakage*: if the same example sits in both train and test, the test no longer measures generalization — the model can pass by recall (this is the *Data Leakage* sibling's canonical cause). (2) *Memorization and privacy*: Lee and colleagues showed language models trained on deduplicated corpora memorize training sequences roughly an order of magnitude less — duplication is the strongest driver of verbatim recall, which is both a generalization and a privacy problem. (3) *Efficiency*: repeats waste training compute in direct proportion to their frequency. (4) *Contamination*: for LLM benchmarks, a near-duplicate of a test question in the pretraining corpus is the same thing as cheating on the exam — the model "knows" the answer before the question is asked.
+
+**Scale changes the tools, not the problem.** Web-scale pipelines run MinHash-style clustering over hundreds of billions of documents before any model training; modern variants like SemDeDup deduplicate *semantically* — embeddings plus clustering, removing near-neighbors within clusters — because two documents can convey the same content in different words. And cleaning goes beyond duplication: quality filters, language identification, length and boilerplate rules. Audits such as Kreutzer and colleagues' multilingual crawl audit found that a startling share of "data" in released web corpora is wrong-language, boilerplate, or junk — the cleaning stage is what stands between a crawl and a corpus.
+
+## Formally
+
+**Documents as sets.** Map each document to its set of $k$-shingles (contiguous $k$-grams of tokens): $x \mapsto S_x$. The natural similarity is the **Jaccard index**
+
+$$J(A, B) \;=\; \frac{|A \cap B|}{|A \cup B|},$$
+
+equal to $1$ for identical sets and $0$ for disjoint ones. ($J$ is the established notation of this literature — a stated local departure from the project's symbol table, where $J$ is unused.)
+
+**MinHash: a sketch whose collision probability is the similarity.** Let $h$ be a uniformly random permutation of the universe of shingles and define the signature $h_{\min}(S) = \min_{s \in S} h(s)$. Then
+
+$$\Pr\big[h_{\min}(A) = h_{\min}(B)\big] \;=\; J(A, B).$$
+
+The proof is one observation: let $z^* = \arg\min_{z \in A \cup B} h(z)$, the shingle achieving the minimum over the union. $h_{\min}(A) = h_{\min}(B)$ exactly when $z^* \in A \cap B$; since $h$ is a uniform permutation, $z^*$ is uniformly distributed over $A \cup B$, so $\Pr[z^* \in A \cap B] = |A \cap B| / |A \cup B|$.
+
+**From one hash to an estimator.** Draw $r$ independent permutations $h_1, \dots, h_r$ and store the sketch $\phi(A) = \big(h_{1,\min}(A), \dots, h_{r,\min}(A)\big)$. The fraction of matching components
+
+$$\hat{J} \;=\; \frac{1}{r}\sum_{t=1}^{r} \mathbf{1}\big[h_{t,\min}(A) = h_{t,\min}(B)\big]$$
+
+is an unbiased estimator of $J(A,B)$ — a sum of $r$ independent Bernoulli($J$) trials — with variance $\operatorname{Var}(\hat{J}) = J(1-J)/r$, so the relative error is $\sqrt{(1-J)/(rJ)}$: 512 hashes give about a 4% relative error at $J = 0.5$. Two documents are near-duplicates when $\hat J$ (and behind it $J$) exceeds a policy threshold; a 64–256-component sketch is a few hundred bytes regardless of document size.
+
+**Locality-sensitive hashing: avoiding all-pairs comparison.** With $N$ documents, $N(N-1)/2$ comparisons is infeasible at web scale. Split the sketch into $b$ **bands** of $r$ rows each ($\phi = b \cdot r$ components). Two documents are declared a *candidate pair* if they agree exactly on all $r$ components of at least one band. Since agreement of one band has probability $J^r$ (independence across both bands and rows),
+
+$$\Pr[\text{candidate}] \;=\; 1 - \big(1 - J^r\big)^b.$$
+
+This is a sigmoid-like **S-curve in $J$**: near $0$ it is negligible, near $1$ it is almost certain, and the transition steepens as $b$ and $r$ grow together. Choosing $b, r$ places the threshold where the policy wants it — with $b = 20, r = 5$ the candidacy probability crosses $0.5$ near $J \approx 0.5$ and is below $1\%$ already at $J \approx 0.2$ — so dissimilar pairs are usually never compared, and the work concentrates on genuinely similar candidates, which are then confirmed by exact sketch comparison. This is the machinery Broder introduced for web-scale near-duplicate detection in search engines, and the same machinery runs in dataset pipelines.
+
+**Semantic deduplication.** MinHash matches literal overlap. When two documents express the same content differently, $J \approx 0$ though semantic distance is small. SemDeDup and its relatives replace shingles with embeddings $\psi(x)$ from a pretrained encoder, cluster the corpus (say by $k$-means), and within each cluster remove examples whose nearest neighbors are closer than a threshold — pruning the *semantic* repeats while keeping enough diversity to preserve rare content. The trade-off is the opposite of MinHash's: it needs a model in the loop (embeddings at corpus scale), but it removes paraphrase-level duplication that shingles cannot see.
+
+**Contamination, precisely.** For a training corpus $D_{\text{tr}}$ and benchmark test items $T$: contamination is the event that a test item (or its near-duplicate, $J(x, x') \geq \tau$) appears in $D_{\text{tr}}$. The risk estimate on the benchmark is a generalization claim under an implicit independence of train and test; contamination breaks it — the reported number measures recall, not capability. Detecting it after the fact is exactly a duplicate-detection problem: match $T$ against $D_{\text{tr}}$ (exactly for code and math, by similarity for text) — which is why provenance records of what a model was trained on (the foundation-models family's concern) are the precondition of any honest contamination audit.
+
+## In context
+
+This is the curation child of *Dataset Construction*, sitting between sampling and annotation in the pipeline: it operates on the collected pool before labels are paid for (why label the same image twice?). Its declared edges record three flows: it **informs** the *Data Leakage* sibling of the Data Splitting family, whose train/test discipline is broken by the duplicates this node removes; it **informs** *Pretraining Data Pipelines* in the foundation-models family, which industrialize exactly this machinery at web scale (MinHash dedup is a standard stage of every large corpus pipeline, and the memorization results above are from language-model training); and it **informs** *Synthetic Data and Provenance*, where the contamination question is tracked — the audit tools there consume the near-duplicate matching defined here. The cleaning audit of Kreutzer and colleagues connects on to the documentation discipline: their findings are exactly the kind of fact a datasheet must record. The founding algorithmic paper — Broder's resemblance measure — predates machine learning's interest by two decades; it was built for deduplicating the web for search.
+
+## Further reading
+
+The defining works live in `_literature/`: Broder's *On the Resemblance and Containment of Documents* (broder-1997-resemblance), where MinHash, the Jaccard estimator, and LSH banding were introduced; Lee and colleagues' *Deduplicating Training Data Makes Language Models Better* (lee-2022-deduplicating), the memorization and generalization study; Abbas and colleagues' *SemDeDup* (abbas-2023-semdedup), the semantic-deduplication line; Kreutzer and colleagues' *Quality at a Glance* (kreutzer-2022-quality), the crawl-quality audit; and Golchin and Surdeanu's *Time Travel in LLMs* (golchin-2024-timetravel), the contamination-detection study for large language models.

@@ -1,0 +1,48 @@
+---
+id: pac-learning
+---
+# PAC Learning
+
+## What it is
+
+PAC learning — "probably approximately correct" learning — is the standard mathematical definition of what it means for a machine-learning task to be *solvable from examples*. Introduced by Leslie Valiant in 1984, it pins learning down as a statistical promise: an algorithm learns a hypothesis class if, from a modest number of randomly drawn training examples, it returns a model whose true error is small (that is "approximately correct") with high probability over the random draw of the sample (that is "probably") — and this must hold under every data distribution, not just friendly ones. PAC is not an algorithm; it is the yardstick by which the sample complexity of every supervised method is measured.
+
+## The idea
+
+The learner sees only a finite sample but is judged on the whole distribution — infinitely many future points. Two things can go wrong: the sample can be unlucky (atypical of the distribution), and the class of candidate models can be so flexible that fitting the sample is trivially easy without saying anything about the future. PAC learning makes both failures precise and controllable. The "probably" (probability $1-\delta$) absorbs the unluck of the draw; the "approximately" (error at most $\epsilon$) tolerates imperfect accuracy; and demanding the guarantee for *all* distributions is the honesty condition — the learner knows nothing about the world except the sample, so its guarantee cannot depend on the world being kind.
+
+The original definition makes one strong assumption, *realizability*: some hypothesis in the class is perfectly correct on the distribution. Under that assumption a one-line principle emerges: any model that fits the training data perfectly is probably good, provided the class is small enough that "bad models fitting the data perfectly" is unlikely. The counting argument is elementary — a bad model survives $m$ random examples with probability at most $(1-\epsilon)^m$, and there are only $|\mathcal{H}|$ candidates to worry about, so the union bound finishes the job. The sample cost grows only logarithmically in the size of the class. The agnostic extension drops realizability and re-targets the best model *in the class*, giving the modern form in which the whole of learning theory is stated.
+
+## Formally
+
+*Notation.* Learning theory reserves $\mathcal{D}$ for the unknown data distribution and writes the sample as $S = \{(x_i, y_i)\}_{i=1}^m$ with $m$ examples — a departure from this project's $D$/$n$ convention that follows the subfield's established usage. Logarithms are natural; only constants change otherwise.
+
+Fix an instance space $\mathcal{X}$, labels $\mathcal{Y} = \{0,1\}$, and a hypothesis space $\mathcal{H} \subseteq \mathcal{Y}^{\mathcal{X}}$ (the project's generic model $f_\theta$ is an element $h \in \mathcal{H}$). Let $\mathcal{D}$ be an arbitrary probability distribution over $\mathcal{X} \times \mathcal{Y}$, let $S \sim \mathcal{D}^m$ be i.i.d. training data, and define the true error (risk) and training error of a hypothesis $h$:
+
+$$L_{\mathcal{D}}(h) = \mathbb{P}_{(x,y)\sim\mathcal{D}}\big[h(x) \neq y\big], \qquad \hat{L}_S(h) = \frac{1}{m}\sum_{i=1}^m \mathbb{1}\big[h(x_i) \neq y_i\big].$$
+
+**Definition (realizable PAC learnability).** $\mathcal{H}$ is PAC-learnable if there exist an algorithm $A: S \mapsto \hat{h}$ and a function $m_{\mathcal{H}} : (0,1)^2 \to \mathbb{N}$ such that: for every $\epsilon, \delta \in (0,1)$ and every distribution $\mathcal{D}$ under which some $h^{\star} \in \mathcal{H}$ has $L_{\mathcal{D}}(h^{\star}) = 0$ (realizability), if $S \sim \mathcal{D}^m$ with $m \ge m_{\mathcal{H}}(\epsilon, \delta)$, then with probability at least $1-\delta$ the output satisfies $L_{\mathcal{D}}(\hat{h}) \le \epsilon$. The probability is over the draw of $S$ and any internal randomness of $A$. "Distribution-free" refers to the quantifier: one and the same $m_{\mathcal{H}}$ must work for *every* $\mathcal{D}$. The minimal such function is the **sample complexity** of $\mathcal{H}$. Valiant's framework additionally demands *efficient* learnability — running time polynomial in $1/\epsilon$, $1/\delta$ and the example size — which is the computational half of the story; his original positive results included boolean conjunctions, learnable in polynomial time under arbitrary distributions.
+
+**The finite-class bound.** If $\mathcal{H}$ is finite, realizability holds, and the learner returns any hypothesis consistent with the sample ($\hat{L}_S(\hat{h}) = 0$), then
+
+$$m \;\ge\; \frac{1}{\epsilon}\left(\ln|\mathcal{H}| + \ln\frac{1}{\delta}\right)$$
+
+examples suffice. *Proof (the $\epsilon$-exhaustion argument).* Call $h$ *bad* if $L_{\mathcal{D}}(h) > \epsilon$. A bad $h$ agrees with one random example with probability at most $1-\epsilon$, hence with $m$ i.i.d. examples with probability at most $(1-\epsilon)^m \le e^{-\epsilon m}$. By the union bound, the probability that *some* bad hypothesis is consistent with all $m$ examples is at most $|\mathcal{H}|\, e^{-\epsilon m}$, which is at most $\delta$ exactly under the displayed bound. On the complementary event, every consistent hypothesis — the learner's output among them — has error at most $\epsilon$. $\square$
+
+Two remarks. First, the argument is *one-sided*: it only needs that bad hypotheses make mistakes somewhere on the sample. A two-sided uniform-convergence argument (training error within $\epsilon$ of true error for *all* $h$, as in the uniform-convergence node) costs an extra factor $1/\epsilon$; the exact relationship between the two analyses is the subject of refined sample-complexity work, resolved optimally for VC classes by Hanneke (2016). Second, $\ln|\mathcal{H}|$ is a pure capacity term: it enters the sample price linearly, which is why capacity control is arithmetic, not aesthetics.
+
+**Agnostic PAC learnability.** Realizability is an idealization — the true relation may be noisy, or lie outside $\mathcal{H}$. The agnostic model (Haussler 1992; Kearns, Schapire and Sellie 1994) drops it. Fix a loss $\ell : \mathcal{Y} \times \mathcal{Y} \to [0,1]$ and define $L_{\mathcal{D}}(h) = \mathbb{E}_{(x,y)\sim\mathcal{D}}[\ell(h(x), y)]$ and $\hat{L}_S(h) = \frac{1}{m}\sum_i \ell(h(x_i), y_i)$. $\mathcal{H}$ is *agnostically* PAC-learnable if the learner returns $\hat{h}$ with bounded **excess risk**,
+
+$$L_{\mathcal{D}}(\hat{h}) \;\le\; \inf_{h \in \mathcal{H}} L_{\mathcal{D}}(h) + \epsilon,$$
+
+with probability at least $1-\delta$, for every $\mathcal{D}$. Any (approximate) empirical risk minimizer achieves this with $m = O\big(\tfrac{1}{\epsilon^2}(\ln|\mathcal{H}| + \ln\tfrac{1}{\delta})\big)$ for finite classes; the $\epsilon^2$ scaling, as against $\epsilon$ above, is the irreducible price of noise.
+
+**Beyond finite classes.** For infinite $\mathcal{H}$ the term $\ln|\mathcal{H}|$ is useless, and the correct capacity quantity is the VC dimension $d$ of the class: realizable sample complexity $m = O\big(\tfrac{1}{\epsilon}(d \ln\tfrac{1}{\epsilon} + \ln\tfrac{1}{\delta})\big)$, improved to the optimal $\Theta\big(\tfrac{1}{\epsilon}(d + \ln\tfrac{1}{\delta})\big)$ by Hanneke (2016); agnostic complexity $\Theta\big(\tfrac{1}{\epsilon^2}(d + \ln\tfrac{1}{\delta})\big)$. The VC dimension node develops this; the uniform-convergence node supplies the mechanism; and the converse — that PAC learnability *forces* finite VC dimension — is the fundamental theorem of statistical learning, with the no-free-lunch theorem as the obstruction for classes of infinite VC dimension.
+
+## In context
+
+PAC learnability is the definition against which everything else in this group is calibrated: the VC dimension characterizes which classes meet it, uniform convergence is the mechanism by which they do, Rademacher complexity sharpens the resulting bounds. It reuses the empirical-risk-minimization framework — the learner analyzed in every bound above is (approximately) the ERM rule. Its relation to online learning is a productive contrast, declared as a same-family edge: the mistake-bound model defines learnability adversarially and incrementally (no distribution, worst-case sequence, count the mistakes), PAC distributionally and in one batch — yet the two notions of *polynomial* learnability coincide in power (Haussler, Kearns, Littlestone and Warmuth 1991), and the online-to-batch conversion reuses online regret guarantees to produce PAC-style distributional ones. The no-free-lunch theorem is the constant companion: it is exactly the statement that PAC learnability fails for the class of all classifiers, and hence that every positive result above encodes a structural restriction.
+
+## Further reading
+
+Valiant's 1984 paper, the Kearns–Vazirani textbook, and the Mohri et al. and Shalev-Shwartz–Ben-David treatments live in the learning-theory family library, together with Haussler's decision-theoretic generalization and the Kearns–Schapire–Sellie agnostic-learning paper (filed with empirical risk minimization); Valiant's popular account *Probably Approximately Correct* (2013) is filed with the computational-limits group. The library of this node adds Hanneke's optimal-sample-complexity paper and the Haussler–Kearns–Littlestone–Warmuth equivalence-of-models paper.

@@ -1,0 +1,142 @@
+---
+id: non-negative-matrix-factorization
+---
+# Non-negative Matrix Factorization
+
+## What it is
+
+Non-negative Matrix Factorization (NMF) decomposes a matrix whose entries are
+all non-negative — image intensities, word counts, spectra, ratings — into a
+product of two smaller non-negative matrices: a small set of non-negative
+**parts** and, for every data item, non-negative **activations** saying how
+much of each part to combine. Every data point becomes an additive,
+non-subtracting recipe: this face is 30% left-eye region plus 20% nose plus
+…; this document is 3×"stock-market" vocabulary plus 1×"earnings-report". The
+non-negativity is not cosmetic — forbidding negative coefficients forbids
+cancellation, and that single constraint is what makes the factors come out
+as interpretable, sparse, part-like objects rather than the signed, globally
+supported, sign-cancelling components PCA produces. NMF is a standard tool
+for topic modeling, document clustering, image parts discovery, audio
+spectral decomposition, hyperspectral unmixing and collaborative filtering.
+
+## The idea
+
+A factorization is a way of writing each data column as a combination of
+basis columns. With arbitrary signs allowed, combinations cancel: a bit of
+basis vector 3 minus a bit of basis vector 7 may land the result somewhere
+expressive but meaningless — and PCA's components do exactly that, spreading
+every component across every feature with both signs. NMF's constraint is a
+modeling statement: the generating process is *additive* — parts are present
+to some degree or absent, never present with negative amount. Faces
+decompose into facial parts, documents into topics, songs into notes.
+Paatero had the factorization in environmental chemometrics in 1994
+(positive matrix factorization), but Lee and Seung's 1999 *Nature* paper made
+it machine learning's own by the demonstration: on faces, PCA gives
+"holographic" ghosts while NMF gives eyes, noses, mouths.
+
+Computationally, NMF gives up almost every comfort PCA enjoys. The problem
+is non-convex in the two factors jointly (each factor is convex given the
+other, but not together), globally solving it is NP-hard in general, and
+different initializations can reach different factorizations. The workhorse
+algorithm — Lee and Seung's **multiplicative updates** — keeps every iterate
+non-negative automatically and decreases the objective monotonically, but
+converges only to a stationary point. Interpretability is bought with
+instability, and the theory of *when the parts come out right* (Donoho &
+Stodden's conditions, near-separability) is a separate, harder question from
+the optimization.
+
+## Formally
+
+NMF follows its canonical notation, a stated departure from the table: the
+data matrix is $V$, the factors $W$ and $H$.
+
+**The problem.** Given $V \in \mathbb{R}_{\geq 0}^{n \times m}$ (rows =
+features, columns = data items) and a target rank $r \ll \min(n, m)$, find
+$$
+V \;\approx\; W H, \qquad
+W \in \mathbb{R}_{\geq 0}^{n \times r}, \quad
+H \in \mathbb{R}_{\geq 0}^{r \times m}.
+$$
+Column $v_j \approx \sum_{a=1}^r W_{:a} H_{aj}$: each item is a non-negative
+combination of the $r$ parts (columns of $W$) with activations $H_{:j}$. Two
+objectives dominate:
+$$
+\mathcal{L}_{F}(W, H) \;=\; \tfrac{1}{2} \bigl\| V - W H \bigr\|_F^2 ,
+\qquad
+\mathcal{L}_{D}(W, H) \;=\; \sum_{ij} \Bigl( V_{ij} \log \frac{V_{ij}}
+{(W H)_{ij}} - V_{ij} + (W H)_{ij} \Bigr),
+$$
+the squared-Frobenius error and the (generalized KL) **divergence**. The
+choice is a modeling choice: squared error fits Gaussian noise; the
+divergence is (up to constants) the Poisson negative log-likelihood — the
+right one for count data such as term-document matrices.
+
+**Multiplicative updates.** Alternately, with each factor fixed in turn, the
+other is updated entrywise by a *ratio* of the gradient's terms. For the
+squared error:
+$$
+H_{aj} \;\leftarrow\; H_{aj}\,
+\frac{(W^\top V)_{aj}}{(W^\top W H)_{aj}},
+\qquad
+W_{ia} \;\leftarrow\; W_{ia}\,
+\frac{(V H^\top)_{ia}}{(W H H^\top)_{ia}} .
+$$
+Positivity is preserved by construction — a non-negative number times a
+non-negative ratio stays non-negative (entries can reach zero and stay
+there, which is why NMF factors come out *sparse*); and the updates decrease
+the objective monotonically (Lee & Seung 2001, this node's library): they
+are gradient steps with an automatic, entrywise-adaptive step size. The
+divergence objective gets the analogous pair
+$$
+H_{aj} \leftarrow H_{aj}\,
+\frac{\sum_i W_{ia} V_{ij} / (WH)_{ij}}{\sum_i W_{ia}},
+\qquad
+W_{ia} \leftarrow W_{ia}\,
+\frac{\sum_j H_{aj} V_{ij} / (WH)_{ij}}{\sum_j H_{aj}} .
+$$
+Convergence is to a stationary point only, and initialization (random,
+NNDSVD from a truncated SVD, or repeated runs) is part of the method.
+
+**When is NMF really "parts"?** Donoho and Stodden (2004, this node's
+library) formalized when an exact, unique parts decomposition exists and is
+found: essentially, each part must be "separable" — some data item uses it
+in isolation, so the cone of the data is spanned by clean extreme rays —
+with sufficient data filling the convex hull. This **separability** /
+near-separability program (Gillis, this node's library) is the tractable
+island of NMF theory: under it, NMF becomes polynomial-time solvable and
+robust to noise, which is why it underpins practical provable algorithms
+for topic modeling and hyperspectral unmixing. Without such structure, the
+factorization problem is NP-hard and the parts interpretation is a hope,
+not a theorem.
+
+**Variants.** Sparseness-constrained NMF (Hoyer 2004, this node's library)
+puts $L_1$/norm constraints on either factor so parts or activations come
+out explicitly sparse; orthogonal NMF on $H$ is a relaxation of $k$-means
+clustering, the bridge to the clustering family; for count data, NMF with
+the divergence objective is (in likelihood) equivalent to the probabilistic
+topic model PLSA, making it the matrix-completion sibling of Latent
+Dirichlet Allocation; and in recommender systems, NMF applied to the
+user-item rating matrix is the nonnegative member of the matrix
+factorization family.
+
+## In context
+
+NMF sits between three neighbors. Against **PCA** (and the SVD) it trades
+orthogonality and closed-form solving for positivity and interpretability —
+the two constraints cannot both hold in general, and NMF is the choice when
+the data's generating story is additive. Against **topic models** it is the
+likelihood-equivalent of PLSA and the frequentist sibling of Latent
+Dirichlet Allocation (`same-family` edge). Against **recommender systems'
+matrix factorization** it contributes the nonnegative reading of the
+user-item matrix (`same-family` edge to the Matrix Factorization node), and
+against the clustering family the orthogonal-NMF relaxation of $k$-means.
+Historically it is the second life of Paatero's positive matrix
+factorization, which is why chemometrics — where spectra are additive mixes
+of pure substances — had it a decade before machine learning.
+
+## Further reading
+
+The defining works live in `_literature/`: Paatero & Tapper's origin,
+Lee & Seung's two papers (the Nature demonstration and the multiplicative
+updates), Donoho & Stodden's uniqueness theory, Hoyer's sparse variant,
+and Gillis' synthesis of the why and the how.

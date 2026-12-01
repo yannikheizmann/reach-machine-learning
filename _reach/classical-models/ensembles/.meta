@@ -1,0 +1,34 @@
+---
+id: ensembles
+---
+# Ensemble Methods
+
+## What it is
+
+An **ensemble** is a single prediction model built out of many: instead of training one model $f_\theta$ on the dataset $D = \{(x_i, y_i)\}_{i=1}^n$ and trusting it, train several models and merge their predictions — by averaging their numbers, by letting them vote on the class, or by training a small second model that learns how best to combine them. The remarkable and counterintuitive fact this branch explains is that the merged committee can be *substantially more accurate than every one of its members*, even though each member is trained on exactly the same data and each is, on its own, mediocre. Ensemble methods are the systematic study of how to make that happen, and they produced the models that still dominate tables of numbers in industry today: random forests and the gradient-boosted-tree libraries (XGBoost, LightGBM, CatBoost).
+
+This node is the map of the branch. The mathematics of *why* merging works lives in the theory child; the methods split into two great families plus one outsider:
+
+- **Why Ensembles Work** — *the theory*: the bias-variance algebra of averaged estimators and the ambiguity decomposition, which say precisely when and how much a committee beats its members.
+- **Bagging** and **Random Forests** — *the parallel family*: build many models at once on randomly perturbed versions of the data and features, then average. Attacks **variance**.
+- **AdaBoost** and **Gradient Boosting** — *the sequential family*: build models one at a time, each new member trained to fix what the current committee still gets wrong. Attacks **bias**.
+- **XGBoost, LightGBM, CatBoost** — *the industrial endpoint*: the engineered gradient-boosting engines that hold the state of the art on tabular data.
+- **Stacking** — *the outsider*: instead of a fixed merge rule, learn the rule itself, on cross-validated predictions of heterogeneous base models.
+
+## The idea
+
+Why would a committee of mediocre models beat its best member? Because the members make *different* mistakes. A single decision tree grown on one sample of the data carves the input space into staircase regions; another tree grown on a slightly different sample carves a different staircase. Where the first tree errs, the second may be right, and when their votes are averaged the errors that are *not shared* — the idiosyncratic ones — largely cancel. What survives is the signal they agree on. This is the mathematical content of the folk wisdom about committees: averaging only helps when the members disagree in the right way, that is, when they are individually competent but collectively diverse. The entire field is therefore an engineering discipline for manufacturing useful disagreement among models, and every classic method is a different recipe for it.
+
+The recipes come in two flavors that mirror the two terms of the bias-variance decomposition. **Averaging methods (bagging, random forests)** perturb the training problem — resampling the data with replacement, restricting each split to a random subset of features — so that an *unstable but low-bias* model (a deep, unpruned tree) yields many genuinely different fits; averaging then cancels their shared tendency to overfit particular quirks of the sample, killing variance while the low bias is preserved. **Sequential methods (boosting)** work in the opposite direction: each new weak model is trained specifically on what the current committee gets wrong — AdaBoost by reweighting the misclassified training examples, gradient boosting by fitting the residuals of the current fit — so the committee's systematic errors, its **bias**, are corrected step by step. Averaging parallelizes; boosting corrects.
+
+**Stacking** differs from both. Bagging and boosting combine many copies of *one* kind of base model with a *fixed* merge rule (average or weighted vote). Stacking instead takes genuinely different algorithms — a linear model, a forest, a nearest-neighbor classifier — and trains a **meta-learner** to decide, from their cross-validated predictions, whom to trust in which region of the input space. It trades the homogeneous, theoretically tidy committee for a heterogeneous one whose combination rule is itself learned, at the price of a strictly more delicate training protocol.
+
+The practical reach of this branch is enormous. On ordinary tabular data — spreadsheets of heterogeneous columns, the bread and butter of business and science — tree ensembles remain the tool to beat, a finding documented quantitatively by Grinsztajn and colleagues (their paper is filed with the classical-models family library) and confirmed yearly in prediction competitions. The idea also radiates outward: in deep learning, averaging independently trained networks ("deep ensembles") is the standard strong baseline for uncertainty estimation, and the learned-combination idea of stacking reappears inside the architecture as mixture-of-experts gating.
+
+## In context
+
+Within the classical model families, ensembles are the great sequel to decision trees: the tree's defining flaw — instability, one split flipping when the data wiggles — is exactly the property that makes it the ideal ensemble member, and every method in this branch canonically instantiates its base learner as a shallow CART tree (the `reuses` relation to the decision-trees branch is declared in `.edges`). The theory child stands on the bias-variance decomposition from learning theory, and the generalization analysis of boosting is the canonical case study of margin theory there. Sibling classical families feed the branch from the outside too: bagging has been profitably applied to nearest-neighbor classifiers, and stacking's meta-learner is simply another supervised model. Historically, the branch runs from Schapire's 1990 proof that weak learners can be recycled into strong ones, through Breiman's bagging (1996) and random forests (2001) on the statistics side, and Freund and Schapire's AdaBoost (1997) with Friedman's gradient boosting (2001) on the learning-theory side, to the three industrial libraries that conclude the branch — each of these defining papers is filed with the classical-models family library and is cited in the prose of the child that it founded.
+
+## Further reading
+
+The defining works of every child — Breiman's bagging and random-forests papers, Freund and Schapire's AdaBoost, Friedman's gradient boosting, the XGBoost, LightGBM, and CatBoost system papers, and the tabular-data study — live in the classical-models family library; this node's own `_literature/` holds the branch's surveys: Dietterich's short course on ensemble methods, Kuncheva's book on combining pattern classifiers, Polikar's magazine survey, and Zhou's monograph on ensemble foundations.

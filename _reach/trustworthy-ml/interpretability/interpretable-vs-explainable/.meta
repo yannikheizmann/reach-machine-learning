@@ -1,0 +1,51 @@
+---
+id: interpretable-vs-explainable
+---
+# Interpretable vs Explainable
+
+## What it is
+
+"Interpretability" and "explainability" are often used interchangeably, but the field has converged on a useful distinction. An **interpretable** model is one a person can inspect and understand *directly* — the model itself is transparent. An **explainable** model, in the strict sense, is one whose behavior can be *described after the fact* by a separate explanation method, even though the model itself stays opaque. This node is about that distinction: where it comes from, why it matters, and how one could ever measure either property.
+
+## The idea
+
+The distinction tracks a design fork. You can make the *model* simple enough to understand, or you can keep the model complicated and produce a second, simpler artifact that describes it — a surrogate, a heat-map, a score list. The first route gives you interpretability; the second gives you explainability. Cynthia Rudin sharpened this into a programmatic claim (in *Stop Explaining Black Box Machine Learning Models for High Stakes Decisions*, filed at the trustworthy-ml family level): for consequential decisions — medicine, criminal justice, credit — post-hoc explanations of black boxes are the wrong tool entirely, because the explanation is itself a fallible model of the model, and a second fallible layer is exactly what high-stakes deployment cannot afford.
+
+Three structuring ideas from the literature:
+
+- **Lipton's taxonomy of "transparency"** (The Mythos of Model Interpretability): interpretability talk conflates three different things — *simulatability* (a human can run the model in their head: a small decision tree), *decomposability* (each part — feature, parameter, computation — admits a human explanation), and *algorithmic transparency* (the training procedure itself is understood, e.g. a convex linear model). None of these survive in a deep network.
+- **Doshi-Velez and Kim's evaluation ladder**: explanations can be evaluated *functionally* (against formal proxies), *by humans* (do lay or expert users perform better with them?), or *in the real application* (does the doctor + model system do better?). Real evaluation is expensive, which is why the field drifted to functional proxies — a recurring weakness.
+- **Murdoch et al.'s definitional cleanup** (Definitions, methods, and applications in interpretable machine learning): interpretability = the ability to extract from a model a *description* that is both *predictive* of the model's behavior and *describable* to a human, where that description should be accurate as a model of the model, not merely persuasive.
+
+## Formally
+
+A compact way to see the difference is in the objects involved. Let $f_\theta \in \mathcal{H}$ be the trained model and $x$ an input.
+
+**Interpretability** is a property of $f_\theta$ itself: there exists a human-processable description $\mathrm{desc}(f_\theta)$ — the actual model, if it is small enough, or its structure — from which a person can approximate or reproduce $f_\theta(x)$. Formally one demands an upper bound of the form: for inputs drawn from the use distribution, the human's mental prediction $\hat{y}_{\text{human}}(x)$ built from $\mathrm{desc}(f_\theta)$ satisfies
+
+$$
+\mathbb{E}\big[\, \mathrm{dist}\big(\hat{y}_{\text{human}}(x),\, f_\theta(x)\big) \,\big] \;\le\; \varepsilon ,
+$$
+
+for a small error tolerance $\varepsilon$ — simulatability made precise. Additive models make $\mathrm{desc}(f_\theta)$ concrete: if $f_\theta(x) = \beta_0 + \sum_{j=1}^{d} f_j(x_j)$, the $d$ one-dimensional component plots *are* the model, and nothing is lost in the description.
+
+**Explainability** instead introduces a second object: an explanation map
+
+$$
+g \;=\; \mathrm{explain}(f_\theta, x) \;\in\; \mathcal{G},
+$$
+
+where $\mathcal{G}$ is a class of artifacts a human can read (a sparse weight vector over features, a rule, a perturbation set), and $g$ lives in the source node's *Local Post-Hoc Explanations*. The quality of $g$ splits into two orthogonal measures:
+
+- **Faithfulness**: $g$'s content tracks what $f_\theta$ actually computes — e.g. an attribution vector $g \in \mathbb{R}^d$ is faithful to the degree that perturbing the features it highlights changes $f_\theta(x)$ accordingly (this is testable, and the *Faithfulness of Explanations* node collects the tests);
+- **Plausibility**: $g$ is convincing and intelligible to a human reader.
+
+The two can be maximized independently, which is the field's central hazard: a plausible explanation can be entirely unfaithful to the model's computation, and the most faithful explanation of a deep network (the weights and their products) is useless to a human because its description length exceeds any human processing budget. Explainability is thus formally a *lossy compression* of $f_\theta$ into $\mathcal{G}$, and evaluating it means evaluating the compression from both ends at once.
+
+## In context
+
+This node supplies the vocabulary for the whole **Interpretability and Explainability** branch: the post-hoc culture (local and global explanations) accepts the surrogate artifact $g$ and its risks; the design culture (**Intrinsically Interpretable Models**) refuses them and constrains $\mathcal{H}$ to human-simulatable classes instead; and the branch's honesty node (**Faithfulness of Explanations**) is what happens when the faithfulness coordinate of $g$ is measured seriously. Doshi-Velez and Kim's evaluation ladder also frames why results in this field are often contested: human-grounded evaluation is expensive, so most published numbers are functional proxies whose connection to actual human understanding is asserted rather than shown. The linear-regression and tree-based model classes referred to here as the interpretable benchmarks are developed in their own homes in the **classical-models** family.
+
+## Further reading
+
+The three definitional anchors live in `_literature/`: Doshi-Velez and Kim's *Towards A Rigorous Science of Interpretable Machine Learning* (doshi-2017-rigorous), Lipton's *The Mythos of Model Interpretability* (lipton-2018-mythos), and Murdoch, Singh, Kumbier, Yu and Bien's *Definitions, methods, and applications in interpretable machine learning* (murdoch-2019-definitions). Rudin's programmatic paper for the design culture is filed at the trustworthy-ml family level.

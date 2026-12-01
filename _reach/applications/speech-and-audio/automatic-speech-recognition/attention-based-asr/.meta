@@ -1,0 +1,39 @@
+---
+id: attention-based-asr
+---
+# Attention-Based End-to-End ASR
+
+## What it is
+
+The second great recipe for end-to-end speech recognition: instead of summing over all possible alignments between audio and text like CTC, train an encoder–decoder network whose *decoder learns to point* — at each step it uses attention to pick which parts of the audio it is currently spelling out, and emits text tokens one at a time. This is machine translation's sequence-to-sequence machinery transplanted onto speech, and it produced the first large-vocabulary systems trained with nothing but (audio, transcript) pairs: Listen, Attend and Spell (LAS).
+
+## The idea
+
+CTC buys tractability with two hard assumptions: output tokens are conditionally independent given the audio, and every output token must be explained by at least one input frame (a monotonic, frame-anchored view of alignment). LAS drops both. An encoder turns the spectrogram into high-level features; a decoder starts from nothing and produces tokens one by one — at step $i$ it looks back over *all* encoder frames with attention, gathers a weighted summary of the audio, and decides the next character. The attention weights are the alignment, learned end to end and soft. Because the decoder sees its own previous outputs, the model has an internal language model for the first time; because attention is free-form, repeated deletions of whole words are also possible — the recipe's characteristic failure, attention collapsing on long utterances ("alignment failures": the decoder repeats a word forever or skips ahead mid-word).
+
+Two refinements became standard. First, **hybrid CTC/attention training**: add a CTC head on top of the encoder and minimize both losses at once — the CTC's monotonic frame-anchored gradient regularizes the attention into clean, monotonic behavior, while attention provides its language-model capacity; at decoding the two scores are interpolated. Second, the encoder itself became a **transformer**: first RNNs with attention inside, then the Conformer — a transformer block with a convolution module sandwiched into it, pairing the transformer's global context with convolution's local phase/edge sensitivity, which turns out to matter for audio. Decoding is beam search over token prefixes, interpolated with any external language model as in classical ASR.
+
+## Formally
+
+Let $x = (x_1, \dots, x_T)$ be input frames, $y = (y_1, \dots, y_L)$ the token sequence.
+
+**Listen.** An encoder $g_\theta$ maps $x$ to high-level states $h = (h_1, \dots, h_{T'})$, $h_j \in \mathbb{R}^d$ (LAS used a pyramidal bidirectional LSTM, down-sampling time by a factor of 2 per level to shorten the decoder's attention range; Conformer stacks self-attention, a depthwise convolution module, and feed-forward layers instead).
+
+**Attend and spell.** The decoder is a language model over outputs conditioned on the audio, factorized autoregressively:
+$$p(y \mid x) = \prod_{i=1}^{L} p(y_i \mid y_{<i}, x),$$
+with step $i$ computed by an attention over the encoder states: with decoder state $s_{i-1}$ (an LSTM or transformer state consuming $y_{<i}$), energies $e_{i,j} = v^\top \tanh(W s_{i-1} + U h_j)$ (additive attention; dot-product in transformer variants), softmax weights
+$$a_{i,j} = \frac{\exp(e_{i,j})}{\sum_{j'=1}^{T'} \exp(e_{i,j'})}, \qquad c_i = \sum_{j} a_{i,j} \, h_j,$$
+and output distribution $p(y_i \mid \cdot) = \mathrm{softmax}(W_o [\,s_{i-1}; c_i\,] + b_o)$ over the vocabulary, with an end-of-sequence token ending generation. Training minimizes the negative log-likelihood with **teacher forcing** (feeding the gold $y_{<i}$):
+$$\mathcal{L}_{\mathrm{att}}(\theta) = -\sum_{i=1}^{L} \log p(y_i \mid y_{<i}, x).$$
+
+**Hybrid multi-task objective.** With a CTC head $p_{\mathrm{ctc}}$ reading the same $h$:
+$$\mathcal{L}(\theta) = \lambda \, \mathcal{L}_{\mathrm{ctc}}(\theta) + (1 - \lambda) \, \mathcal{L}_{\mathrm{att}}(\theta), \qquad \lambda \in [0, 1] \text{ (typically } \sim 0.5\text{)},$$
+and decoding maximizes a corresponding interpolation $\lambda \log p_{\mathrm{ctc}} + (1-\lambda) \log p_{\mathrm{att}}$ (plus optional external LM fusion) by beam search.
+
+## In context
+
+This node is the application of the attention-mechanism family's encoder–decoder recipe to audio — Chorowski and colleagues' 2015 speech-attention model (filed with the attention-mechanism node) was the bridge from Bahdanau's machine-translation attention to Chan and colleagues' LAS. The declared edges record the two structural debts: it *reuses* the attention mechanism, and it *reuses* the sibling CTC node's loss in the hybrid architecture that became the default in tools like ESPnet and WeNet. The transformer takeover of the encoder generalizes the transformers-beyond-text story to audio (Conformer is that family's speech-native branch). Its internal language model is the recipe's asset and its liability — freedom from frame monotonicity buys flexibility on hard cases and hallucination on silence and noise, a trade Whisper's purely data-driven scaling attacks from another direction (the sibling whisper-asr node).
+
+## Further reading
+
+The defining works live in `_literature/`: Chan and colleagues' *Listen, Attend and Spell* (chan-2016-las); Watanabe and colleagues' hybrid CTC/attention architecture (watanabe-2017-hybrid); and Gulati and colleagues' Conformer (gulati-2020-conformer), the encoder that closed the quality gap to production-grade ASR.

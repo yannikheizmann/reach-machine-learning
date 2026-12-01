@@ -1,0 +1,156 @@
+---
+id: target-networks
+---
+# Target Networks
+
+## What it is
+
+The target network is DQN's second stabilizer: a frozen copy of the
+Q-network whose only job is to compute the *targets* the learning
+network regresses toward. While the online network $Q(s, a;
+\theta)$ is updated at every step, its copy $Q(s, a; \theta^-)$ —
+the target network — is held fixed between updates, so the
+bootstrap value $r + \gamma \max_{a'} Q(s', a'; \theta^-)$ stands
+still while the network learns to predict it. Where experience
+replay repairs the *data* (this node's sibling below), the target
+network repairs the *labels*: it removes the feedback loop in which
+every update changes the target of the next update.
+
+## The idea
+
+Supervised regression is stable because the targets do not move:
+predict the price, compare with the price, descend. Q-learning is
+not regression against labels — it is regression against the
+model's *own predictions*, one step further along. The "label" for
+the transition $(s, a)$ is $r + \gamma \max_{a'} Q(s', a')$, and
+the $Q$ inside that label is the very function being trained. Every
+gradient step therefore moves the target too: the network is
+chasing its own tail, and nothing anchors it. The failure mode this
+creates is a positive feedback loop — a small overestimate in some
+state raises the targets of nearby states, which raises their
+predictions, which raises the targets again — the classic divergence
+of bootstrapping with function approximation, one leg of the deadly
+triad (this node declares the `informs` edge to that node: the triad
+names the instability the target network is the standard
+countermeasure for).
+
+The fix is almost embarrassingly direct: compute the target with
+an old copy of the network. As long as $\theta^-$ is fixed, the
+learning problem within that window is *ordinary regression toward
+fixed labels* — the supervised setting gradient descent is built
+for. Periodically the copy is refreshed with the current
+parameters, and the targets step forward to a new, better estimate.
+Lag is the whole mechanism: targets that are slightly stale in
+exchange for being momentarily constant. The trade-off is
+explicit: update the copy too often and the feedback loop returns;
+too rarely and the network regresses toward an obsolete value
+function — a bias/variance dial with the update schedule as its
+knob.
+
+Two dials, in fact, and the family settled on two settings. DQN
+uses the **hard update**: copy everything, $\theta^- \leftarrow
+\theta$, every $10{,}000$ parameter updates. The alternative,
+popularized by DDPG (Lillicrap et al., filed with the
+reinforcement-learning branch library), is the **soft update**:
+nudge the copy toward the online network every step, a little at a
+time,
+
+$$\theta^- \leftarrow \tau \theta + (1 - \tau)\, \theta^- ,$$
+
+with a small $\tau$ (DDPG uses $0.001$), so the target network is
+an exponential moving average of past online networks — smooth
+targets that never jump. That averaging has a lineage of its own:
+it is the iterative-averaging idea of Polyak (1964), the same
+paper that introduced heavy-ball momentum and is filed, for that
+role, with the momentum-methods library — target networks are
+Polyak averaging pointed at a regression target instead of an
+iterate. The mean-teacher trick in semi-supervised learning
+(Tarvainen and Valpola, filed with the consistency-regularization
+node) is the same mechanism again: an EMA of network weights
+supplying a steadier target for the fast-moving one. A mechanism
+invented to steady RL bootstrapping turns out to steady any
+self-referential training loop.
+
+The counterpoint is worth knowing: the asynchronous methods of Mnih
+et al. (2016) showed that many *parallel actors* can stabilize deep
+Q-learning without replay or target networks — decorrelated data
+from many environment streams substitutes for both pillars — and
+later replay-free agents returned to that design. The pillars are
+the engineering answer, not the only one.
+
+## Formally
+
+Split the parameters in DQN's squared-Bellman loss into the online
+$\theta$ (trained) and the target $\theta^-$ (frozen):
+
+$$\mathcal{L}(\theta) = \mathbb{E}_{(s,a,r,s') \sim \mathcal{D}}
+\bigl[ \bigl( r + \gamma \max_{a'} Q(s', a'; \theta^-) - Q(s, a;
+\theta) \bigr)^2 \bigr].$$
+
+Because the target network's parameters are constants during the
+window, the gradient is the semigradient of the squared TD error
+with no self-reference in the target — the update is a genuine
+regression step,
+
+$$\nabla_\theta \mathcal{L} = -2\,\mathbb{E}\bigl[ \delta \,
+\nabla_\theta Q(s, a; \theta) \bigr], \qquad \delta = r + \gamma
+\max_{a'} Q(s', a'; \theta^-) - Q(s, a; \theta),$$
+
+and the equilibrium of that regression within a window is the fixed
+point of the Bellman operator *as evaluated by $\theta^-$* —
+solving, approximately, the projected Bellman equation defined by a
+lagged value function. **Hard updates** reset the window: with
+update period $k$, the sequence of frozen parameters
+$\theta^-_0, \theta^-_1, \dots$ is a subsequence of the online
+trajectory, and each window's regression fits
+$\mathcal{T}^{\theta^-}$-targets; the scheme is a nested
+optimization — inner regression, outer target refresh — whose
+theory (Lee and He 2020, filed here, for tabular *periodic
+Q-learning*; Chen, Clarke and Maguluri 2022, filed here, for
+truncated linear updates) shows that periodic target fixing
+provably stabilizes what plain Q-learning with function
+approximation does not, at no asymptotic sample-complexity cost in
+the tabular case. **Soft updates** replace the window with the
+exponential average: unrolling $\theta^-_{t+1} = \tau \theta_{t+1}
++ (1-\tau)\theta^-_t$ shows $\theta^-_t \approx \tau \sum_{j \ge 0}
+(1 - \tau)^j \theta_{t-j}$ — an exponentially weighted average of
+past online parameters over an effective horizon of
+$1/\tau$ steps — and the update period $k$ of the hard scheme is
+the analogous "how stale" knob. Zhang, Yao and Whiteson (2021,
+filed here) give the modern convergence-side result: a target
+network — Polyak-style averaging plus projections, applied to
+off-policy linear TD/Q-learning — is enough to *break the deadly
+triad* in settings where the same update diverges without it. The
+fixed-target rationale is now a theorem, not just a trick that
+worked.
+
+## In context
+
+Within this subtree, the target network is the second half of DQN's
+stabilization pair — replay decorrelates what the network learns
+from, the target network steadies what it learns toward — and the
+refinement family inherits it unchanged: Double DQN turns the
+frozen copy into the *second estimator* of its bias fix (an elegant
+reuse, since it adds nothing to compute), and Rainbow keeps soft
+target updates in the combined agent. Outward, the declared
+`informs` edge to the deadly-triad node says what the mechanism
+answers; the theory papers filed here (Lee and He; Chen et al.;
+Zhang et al.) are the convergence analysis catching up with the
+2013-era engineering. The same trick reappears across the field
+wherever a network is trained against its own outputs: mean
+teachers in semi-supervised learning, EMA critic targets in
+diffusion and self-supervised training, and the Polyak-averaged
+iterates of schedule-free optimization.
+
+## Further reading
+
+The mechanism's mathematical root — Polyak (1964) — is filed with
+the momentum-methods library (this node's `Further reading` says
+so deliberately, since the same paper is heavy ball's origin).
+Filed here instead are the three analyses specific to *target*
+freezing in Q-learning: periodic Q-learning (Lee and He 2020),
+truncation-based stabilization (Chen et al. 2022), and breaking the
+deadly triad with a target network (Zhang et al. 2021). The two
+systems that defined the hard/soft update variants — DQN (Mnih et
+al. 2015) and DDPG (Lillicrap et al. 2015) — are filed with the
+reinforcement-learning branch library.

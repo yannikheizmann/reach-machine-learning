@@ -1,0 +1,35 @@
+---
+id: preference-optimization-family
+---
+# Preference Optimization Beyond PPO
+
+## What it is
+
+RLHF's canonical third stage — sample from the policy, score with a reward model, update with PPO, pay the KL toll — works, but it is expensive and brittle: four models in memory (policy, reference, reward, value), a reinforcement-learning loop full of hyperparameters, and notorious training instabilities. The preference-optimization family is the collection of methods that train on the *same* preference data with *ordinary supervised-style objectives*: no separate reward model to serve, no online sampling loop, no PPO. The founding insight — due to DPO, the first child below — is that the whole RL detour can be collapsed: the optimal policy of the KL-regularized objective has a closed form *in terms of the reward*, so the reward can be eliminated from the training objective entirely, leaving a simple classification-style loss on the policy itself. This node is the family map; the DPO child carries the derivation, and the KTO/SimPO child the later simplifications. It is a grouping node: the members and their shared theory, not new mathematics, live here.
+
+## The idea
+
+**The family resemblance.** Every member is a loss on the policy $\pi_\theta$ computed over preference-labeled text, with these knobs in common:
+
+- a **reference policy** $\pi_{\text{ref}}$ (the SFT model) whose log-probabilities anchor the updates — dropped by the reference-free members;
+- a **temperature/bandwidth** $\beta$ (the RL objective's KL-penalty strength, surviving as a loss coefficient) controlling how far the policy may move;
+- a **discrimination signal** — pairwise preference (winner vs. loser), ranking over many candidates, or a margin target.
+
+The family tree, by what each member eliminates or changes:
+
+- **DPO** (Rafailov and colleagues, 2023) eliminates the *reward model and the RL loop*: derive the optimal policy's closed form, invert it to express reward through the policy's own log-ratios, and plug that into the Bradley–Terry preference loss — a direct, offline objective on $(x, y^{w}, y^{l})$ triples.
+- **IPO / the theory branch** (Azar and colleagues) treats the family with proper statistics: the preference loss is a *classification* objective over an infinite hypothesis space of policies, and its optimum under realistic assumptions is not the RLHF optimum; this line supplies the family's theory and fixes DPO's overfitting-to-noisy-pairs pathology.
+- **RRHF** (Yuan and colleagues, NeurIPS 2023) eliminates the *RL-ness* differently: sample several responses, score them by log-likelihood (and by external reward when available), and train with a listwise ranking loss to align the model's own sequence scores with the preference ranking — SFT-plus-rejection-sampling as an optimizable loss.
+- **RAFT / rejection-sampling fine-tuning** (Dong and colleagues) is the family's degenerate limit: sample $n$, keep the best by reward, fine-tune on it — best-of-$n$ turned into a training loop, no negative gradient at all. It is simple, robust, and (the honest note) strictly weaker per example: with no negative gradient, it can only re-weight, never push down (the suboptimality analysis in the DPO child's library makes this precise).
+- **KTO and SimPO** (the second child) relax DPO's data requirements: unpaired good/bad labels, then reference-free scoring — covered in their own node.
+- **Contrastive Preference Optimization** (Xu and colleagues, ICML 2024) shows the family's objectives transfer beyond chat: the same DPO-style contrast on high-quality machine-translation pairs pushed a 13B model to GPT-4-level translation.
+
+**The honest accounting.** What the family gives up for simplicity: *on-policy data*. PPO samples fresh responses from the current policy throughout training; offline losses train on a frozen dataset, and a policy trained only on others' responses can drift where the dataset never looked. The controlled comparison (Tajwar and colleagues, in the DPO child's library) is the field's reference answer: what matters most is (i) *on-policy or near-on-policy data* — iterated rounds of sample-then-prefer close most of the gap — and (ii) a *negative gradient*, a term that actively pushes probability off bad responses. Practical convergence: modern recipes rarely choose "PPO or DPO" — they run iterated preference optimization (sample from the current model, label with a reward or AI judge — often RLAIF-flavored — then DPO-style update), which is RLHF's loop with the family's cheap inner step. Llama 2's rejection-sampling rounds and Llama 3's DPO stages are the industrial expressions of exactly this.
+
+## In context
+
+The family `follows` RLHF: every member's objective is a simplification of the same KL-regularized problem, and the parent's closed-form optimum is the shared derivation route (the `reuses` edge to the cross-entropy node records that the resulting losses are cross-entropy-style classification losses on preference labels — the family reuses the classical toolkit one more time). Within the alignment family: the constitutional sibling supplies labels at scale (AI feedback makes the iterated, on-policy loops affordable — the two branches compose in practice); the preference-data node's biases (length, sycophancy) reappear inside these losses unchanged, since the losses only encode *whatever the labels encode*; and the reward-overoptimization node's containment knobs appear here as the coefficients $\beta$ and margins — the same discipline, renamed. The REINFORCE-style alternative (Ahmadian and colleagues, filed with the parent) is the family's mirror: it also simplifies PPO, but keeps the online loop, which is the axis — offline simplicity versus online adaptivity — on which the whole discussion turns.
+
+## Further reading
+
+The defining works live in `_literature/`: the theoretical paradigm unifying the family (Azar and colleagues), RRHF (Yuan and colleagues), and RAFT (Dong and colleagues). DPO (Rafailov and colleagues), KTO (Ethayarajh and colleagues), SimPO (Meng and colleagues) and the on-policy-data analysis (Tajwar and colleagues) are filed in the two children's libraries.

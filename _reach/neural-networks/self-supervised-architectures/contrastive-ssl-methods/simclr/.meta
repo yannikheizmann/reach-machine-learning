@@ -1,0 +1,45 @@
+---
+id: simclr
+---
+# SimCLR
+
+## What it is
+
+SimCLR ("A Simple Framework for Contrastive Learning of Visual Representations", Chen et al., ICML 2020) is the architecture that made contrastive self-supervised learning look *easy*: take a big batch of unlabeled images, make two augmented views of each, pass all views through one shared encoder, and train the network to pick each view's partner out of the batch with a softmax over cosine similarities — no memory bank, no clustering, no custom head. With enough views per batch, a strong augmentation pipeline, a small projection head, and a temperature-scaled loss, the features it learns match those of a supervised model on ImageNet under linear evaluation. SimCLR's real legacy, though, is its ablation science: it produced the field's empirical rulebook — that augmentation *composition* matters more than any single transformation, that the projection head is essential, that batch size is a resource — which every subsequent self-supervised architecture, including its rivals, adopted.
+
+## The idea
+
+The design is deliberately minimal. Each image $x_i$ in a batch of $N$ unlabeled images is independently augmented twice, giving $2N$ views. The *positive* pair for image $i$ is its own two views; the negatives are, for simplicity, *all other views in the batch* — the other view of the same image is excluded in the original formulation. The encoder (a ResNet) maps each view to a feature vector; a small two-layer MLP (the **projection head**) maps that to the embedding on which the loss is computed; the head is thrown away after pretraining, and the ResNet features *before* the head are what gets transferred. The loss is a normalized temperature-scaled cross-entropy (NT-Xent): each view must rank its partner above the $2N-1$ distractors.
+
+Two of SimCLR's findings shaped the field. First, **the augmentation pipeline is the real design surface.** No single transformation teaches much; the magic is in composition — random cropping (the core transformation) is nearly useless *unless combined with* color distortion, because a model can match crops by relying on low-level color statistics alone. The published pipeline: random crop and resize, horizontal flip, color jitter (brightness, contrast, saturation, hue, strength 0.8), random grayscale (probability 0.2), and Gaussian blur. Second, **the projection head is not optional**: contrasting the raw ResNet features directly costs several points of linear-probe accuracy; contrasting an MLP-mapped embedding lets the loss sculpt an *invariant* subspace while leaving instance-specific information in the backbone features that survive the head's removal. Third, **negatives are a batch-size resource**: performance improved monotonically as the batch grew from 256 to 8192, because larger batches supply more (and, averaged over training, harder) negatives — which is exactly the cost MoCo engineered away, and why training SimCLR at batch 4096 needed the layer-wise adaptive optimizer LARS built for large-batch convex training.
+
+## Formally
+
+Let $x_1, \dots, x_N$ be a batch of unlabeled images (a departure from the notation table's labeled $D$: no $y_i$ exist) and let $t, t'$ be two independent draws from the augmentation distribution. Set $v_{2i-1} = t(x_i)$, $v_{2i} = t'(x_i)$, giving $2N$ views. The encoder $f_\theta$ (ResNet-50 by default) and projection head $g$ (two-layer MLP with ReLU) produce embeddings $z_k = g(f_\theta(v_k)) \in \mathbb{R}^d$ with $d \ll$ feature dimension (e.g. $d = 128$); $\ell_2$-normalize each to $\hat z_k = z_k / \lVert z_k \rVert_2$ so inner products are cosine similarities $s_{k,l} = \langle \hat z_k, \hat z_l \rangle \in [-1, 1]$. The **NT-Xent loss** (normalized temperature-scaled cross-entropy) for the ordered pair $(k, l)$, where $l$ is $k$'s positive partner, is
+
+$$
+\ell_{k,l} \;=\; -\,\log\; \frac{\exp\!\big(s_{k,l}/\tau\big)}
+{\displaystyle\sum_{m=1}^{2N} \mathbf{1}[m \neq k]\,\exp\!\big(s_{k,m}/\tau\big)},
+$$
+
+a softmax classification of the positive among the $2N - 1$ other views, with temperature $\tau \in (0.1, 1.0)$ ($\tau = 0.5$ in the reference setup). The total loss averages over both orderings of every positive pair:
+
+$$
+\mathcal{L}(\theta) \;=\; \frac{1}{2N}\sum_{i=1}^{N}\Big(\ell_{2i-1,\,2i} \;+\; \ell_{2i,\,2i-1}\Big).
+$$
+
+Three properties give the formula its meaning:
+
+- **InfoNCE instance.** Each term is InfoNCE with $K = 2N-1$ candidates drawn from in-batch views, so minimizing $\mathcal{L}$ maximizes a lower bound on the mutual information between the two views of an image: $I(v;\,v^+) \ge \log(2N-1) - \mathcal{L}$. Larger batches tighten the bound's negative budget — the quantitative face of "negatives are a resource".
+- **Temperature as hardness knob.** The per-negative gradient of $\ell$ is weighted by $\exp(s/\tau)$: the smaller $\tau$, the more the loss concentrates its effort on the negatives the model currently finds confusable ("hard" negatives), trading alignment of positives against uniformity of the whole embedding distribution.
+- **Head, then discard.** Because $\mathcal{L}$ shapes only $z = g(f_\theta(v))$, the invariant, information-poor geometry the loss enforces lives in the head's output, while $f_\theta(v)$ retains richer, instance-specific features for downstream use — the empirical reason for training with the head and deploying without it.
+
+Training used SGD with momentum plus the LARS layer-wise adaptive scaling scheme (built by You et al. 2017 for very large minibatches) at batch 4096 with mixed precision.
+
+## In context
+
+SimCLR crystallized the in-batch branch of *Contrastive SSL*. Its closest sibling is *MoCo*, which appeared months earlier and instead of huge batches used a memory queue; the two directly informed one another — MoCo v2 adopted SimCLR's projection head and augmentation pipeline wholesale, and the large-batch vs. queue trade-off defined the family's design space. Downstream of SimCLR: *BYOL* showed the negatives SimCLR depends on could be deleted given an asymmetric design; *Barlow Twins* and *VICReg* replaced them with embedding statistics; Khosla et al.'s supervised contrastive loss re-used NT-Xent with human-labeled positives; and Chen et al.'s follow-up ("Big Self-Supervised Models are Strong Semi-Supervised Learners", 2020) scaled the backbone up (SimCLRv2), fine-tuned on 1% of ImageNet labels, and distilled back down — reaching 73.9% top-1 with 1% of labels and 77.5% with 10%, beating full-label supervised ResNet-50 training on the latter. The augmentation findings are the empirical foundation of the *Data Augmentation* branch's image-augmentation practice.
+
+## Further reading
+
+The defining paper (Chen et al., 2020, "A Simple Framework for Contrastive Learning of Visual Representations") is filed with the *Neural Networks* family library; `_literature/` here carries the large-batch optimizer it required (You et al., 2017), the supervised extension of its loss (Khosla et al., 2020), and its semi-supervised scaling sequel (Chen et al., 2020).

@@ -1,0 +1,57 @@
+---
+id: bert
+---
+# BERT
+
+## What it is
+
+BERT — **B**idirectional **E**ncoder **R**epresentations from **T**ransformers, Devlin et al., 2019 — is the model that made pretrained Transformers the default starting point for language understanding. It is an encoder-only Transformer: a stack of bidirectional attention layers that reads a sentence and produces one contextual embedding per token, with every token's representation built from **both its left and its right context**. It is pretrained on plain text by a fill-in-the-blank game (mask some words, predict them) plus a two-sentence puzzle, and then handed to practitioners as a general-purpose "understanding machine" that is retrained with a small task-specific head. For roughly two years after its release, BERT and its derivatives were the state of the art for essentially every English language-understanding benchmark, and the encoder-only shape it established still lives at the heart of retrieval and embedding models.
+
+## The idea
+
+The pre-BERT world offered a dilemma. Word embeddings (word2vec-era) were static: "bank" has one vector, whether the sentence is about rivers or finance. The original GPT (Radford et al., 2018 — its history is chronicled at @the-gpt-lineage) fixed this by running a Transformer decoder left to right, so each word's representation could absorb its context — but only the context to its *left*, because a next-token predictor must not be allowed to see the future. Understanding tasks, however, are symmetric: whether "it" refers to a mountain matters to the word before "it" just as much as to the word after.
+
+BERT's move is disarmingly simple: keep GPT's Transformer stack, throw away the causal mask, and train with a **cloze test** instead of next-token prediction. Blank out 15% of the words; ask the model to recover them. Now every word's representation may draw on the entire sentence, because at no point does the model have to *generate* left-to-right — it only has to *fill holes*. The pretraining corpus is unlabeled text (3.3 billion words from BooksCorpus and English Wikipedia); the labels are manufactured by the masking itself, which makes this a self-supervised recipe (see @self-supervised-paradigm). A second, coarser objective — given two sentences, was the second really the next one in the original document? — was intended to teach sentence-level relations such as question–answer or premise–claim coherence.
+
+The second half of the idea is the **transfer** in "transfer learning": the pretrained stack is not the product, the *representations* are. Downstream, one attaches a tiny head — often a single linear layer $W, b$ — for whatever the task is, and continues training all weights. Every NLP task with a fixed input format (one sentence, two sentences, a paragraph plus question) maps onto the same stack with a different head, and the fine-tuning-strategies node (@fine-tuning-strategies) treats this whole craft: what to freeze, how fast to move, how to protect the pretrained knowledge.
+
+## Formally
+
+*The Transformer-literature notation of @the-transformer is used here: $X \in \mathbb{R}^{n \times d}$ stacks $n$ token vectors, $d$ is the hidden dimension.*
+
+**Architecture.** BERT is the encoder stack of the original Transformer, unchanged in its block mechanics (multi-head self-attention over the full, unmasked $n \times n$ matrix, position-wise FFN, residual connections with layer normalization) and changed only at the input and output:
+
+- Input tokens come from a **WordPiece** subword vocabulary of 30,000 entries, so any word is decomposable into known pieces.
+- Each token's input embedding is the sum of three learned embeddings: the token embedding, a *segment* embedding (sentence A or B), and a learned positional embedding.
+- Two special tokens scaffold the format: a `[CLS]` token, always first, whose final-layer representation serves as the aggregate sentence representation; and `[SEP]` separators between the two segments.
+
+Two sizes were released: **BERT-base** with $L = 12$ layers, $d = 768$, $h = 12$ heads ($\approx$110M parameters) and **BERT-large** with $L = 24$, $d = 1024$, $h = 16$ ($\approx$340M parameters).
+
+**Objective 1: masked language model (MLM).** Let $x = (x_1, \dots, x_n)$ be a token sequence and let $M \subset \{1, \dots, n\}$ be the set of masked positions, sampled so that $|M| \approx 0.15\,n$. The corrupted input $\tilde{x}$ replaces each $x_i,\ i \in M$ with one of three things — the special token `[MASK]` with probability 0.8, a uniformly random vocabulary token with probability 0.1, and *no change* with probability 0.1. The model $f_\theta$ outputs a distribution over the vocabulary at every position, and the MLM loss is cross-entropy on the corrupted positions only:
+$$\mathcal{L}_{\text{MLM}}(\theta) \;=\; -\,\frac{1}{|M|}\sum_{i \in M} \log p_\theta\bigl(x_i \,\big|\, \tilde{x}\bigr).$$
+The three-way corruption exists precisely because of the pretraining–deployment mismatch it hides: `[MASK]` never occurs in real text, so if every masked position *became* `[MASK]`, the model would learn a dialect of the language that has no `[MASK]` words. The 10% "keep" and 10% "random replacement" branches force the model to keep a usable representation of tokens that look perfectly ordinary.
+
+**Objective 2: next sentence prediction (NSP).** From each training example, half the time the pair $(A, B)$ is a genuine consecutive pair from the corpus (label $y_{\text{NSP}} = 1$), half the time $B$ is a random sentence from elsewhere (label $0$). A binary classifier reads the final `[CLS]` vector and the NSP loss is binary cross-entropy:
+$$\mathcal{L}_{\text{NSP}}(\theta) \;=\; -\,\bigl[\,y_{\text{NSP}} \log p_\theta(y_{\text{NSP}} = 1 \mid A, B) + (1 - y_{\text{NSP}}) \log p_\theta(y_{\text{NSP}} = 0 \mid A, B)\,\bigr].$$
+Pretraining minimizes $\mathcal{L}_{\text{MLM}} + \mathcal{L}_{\text{NSP}}$ jointly. (The NSP objective aged badly: RoBERTa's controlled replication — Liu et al., 2019 — found that removing it *helps*, and that BERT's true bottleneck was being undertrained: train longer, on more data, with more steps and dynamically re-sampled masks, and the original architecture beats most of its fancier successors.)
+
+**Fine-tuning taxonomy.** The pretraining objectives define no task; they define a *representation*. Tasks are then grafted on, and the shapes of the grafts sort into a small taxonomy — all instances of the general craft at @fine-tuning-strategies:
+
+- *Sentence (pair) classification* — sentiment, entailment: read the final `[CLS]` vector, apply a linear head $\hat{y} = W\,h_{\texttt{[CLS]}} + b$; fine-tune everything.
+- *Span extraction (extractive QA)* — given a paragraph and a question, predict the start and end positions of the answer span: two linear heads over per-token final representations, trained with cross-entropy on position labels (the SQuAD setup).
+- *Token-level tagging* — named-entity recognition, part-of-speech: one classifier per token position.
+- *Cloze-style tasks* — a handful of tasks (notably the original Winograd schemas) were recast by masking the queried word, so that the *pretraining objective itself* becomes the task head — an early preview of prompt-based task casting.
+
+In every case the recipe is the same at heart: initialize from pretrained $\theta$, append a fresh head, minimize the task loss $\mathcal{L}(\theta) = \frac{1}{n}\sum_i \ell(f_\theta(x_i), y_i)$ over the task's dataset $D = \{(x_i, y_i)\}_{i=1}^n$ with a small learning rate — the pretrained representations make the search sample-efficient (the mechanism is quantified in the fine-tuning-strategies node).
+
+**What the representations learned.** Probing studies made BERT the most dissected model of its era. Tenney et al. (2019) showed that the layers resolve English sentence structure in a classical pipeline order — parts of speech, then syntactic constituents, then semantic roles — as one climbs the stack; Hewitt & Manning (2019) showed the geometric structure of a whole dependency parse can be recovered from the embedding space by a linear projection; Rogers et al.'s (2020) "BERTology" primer collects the whole dissection. The `[MASK]`-centered objective also leaves traces: BERT has tokens whose behavior at fine-tuning time is subtly warped by never having been seen uncorrupted during pretraining.
+
+## In context
+
+BERT's contrast with the GPT line (@the-gpt-lineage) is the founding axis of the three-topologies story told by the parent node: bidirectional encoder versus causal decoder, fill-in-the-blank versus next-token, per-task fine-tuning versus prompting. BERT won the 2018–2020 understanding benchmarks; GPT won the next decade by making the *task* disappear into the prompt. Against the sibling T5, the contrast is subtler: T5 kept BERT's masking idea but moved it into a generative encoder-decoder, generalizing token-level blanks to whole spans — and T5's controlled experiments found BERT-style objectives to be among the best, confirming that Devlin et al.'s objective choice, at least, was right.
+
+The immediate family tree of modifications, all filed below or at their own homes: **RoBERTa** — the undertraining exposé (dynamic masking, no NSP, longer training, more data); **XLNet** (Yang et al., 2019) — permutation-based autoregression that lets a *causal* objective see bidirectional context in expectation, attacking the pretrain–finetune mismatch at its root; **ELECTRA** (Clark et al., 2020) — replace-token *detection* over all positions instead of reconstruction of 15%, buying dramatically better compute efficiency; and **ALBERT** — the parameter-sharing route to a smaller BERT, whose bib home is the weight-sharing node (@weight-sharing-and-tying) because sharing is its contribution. In the LLM era the bidirectional encoder no longer competes as a general interface — Wang et al.'s 2022 BigScience comparison (filed at the parent node) ranks causal decoder-only highest for zero-shot generalization — but the encoder-only lineage never died: retrieval models, rerankers, and embedding services are its direct descendants, and the masked-modeling idea itself became one of the main architectural templates of self-supervised learning (@masked-modeling-architectures), including in vision.
+
+## Further reading
+
+The defining works live in `_literature/`: Devlin et al.'s BERT itself is filed at the family level; here are filed Liu et al.'s RoBERTa (2019), the replication that re-established the recipe's true requirements; Yang et al.'s XLNet (2019) and Clark et al.'s ELECTRA (2020), the two sharpest objective-level successors; and the dissection literature — Tenney et al. (2019), Hewitt & Manning (2019), and Rogers et al.'s BERTology primer (2020).

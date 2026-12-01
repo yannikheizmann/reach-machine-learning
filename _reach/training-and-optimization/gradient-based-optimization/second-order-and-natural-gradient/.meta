@@ -1,0 +1,213 @@
+---
+id: second-order-and-natural-gradient
+---
+# Second-Order and Natural-Gradient Methods
+
+## What it is
+
+Everything else in the gradient-based-optimization family steers by the
+*slope* of the loss. This branch steers by the *shape*: it asks how the
+slope itself changes when the parameters move — the second derivative,
+or *curvature* — and uses that information to decide not just which way
+to go but how far, per direction. The payoff is potentially huge: on a
+well-conditioned quadratic problem, a curvature-aware method reaches
+the minimum in essentially one step, where plain gradient descent needs
+a number of steps that grows with how stretched the loss surface is.
+The catch is that the full curvature information is astronomically
+expensive for a modern network — the object that describes it has as
+many entries as there are *pairs* of parameters — and even if it were
+free, it is partly misleading on the saddle-riddled surfaces of deep
+learning. Every member of this group is therefore an escape route: a
+way to buy a useful amount of curvature information at an affordable
+price.
+
+The four children stand in the same relation to this node: each is one
+escape route, one answer to the question "how much curvature can we
+afford, and from where do we get it?"
+
+- **Natural Gradient** — the geometric route: measure distances between
+  parameter settings by the change they induce in the model's
+  *probability distribution*, not by the change in the raw parameter
+  numbers. This yields a curvature-like matrix (the Fisher information)
+  that is a property of the model family rather than of the particular
+  coordinates, and, crucially, is well-behaved where the raw Hessian is
+  not.
+- **K-FAC** — the deep-learning instantiation of that geometry: the
+  natural-gradient matrix, per layer, approximated as a Kronecker
+  product of two small statistics matrices (input-activation spread and
+  error-signal spread), which makes it cheap to store and invert.
+- **L-BFGS** — the deterministic numerical-analysis route: never
+  estimate curvature from the model at all, but *observe* it along the
+  optimization trajectory — if you moved here and the gradient changed
+  by that, the surface must curve like so — and keep the last few such
+  observations in place of a full matrix.
+- **Shampoo** — the statistical route: AdaGrad's idea of accumulating
+  gradient moments, upgraded from one scalar per parameter to one
+  *matrix per tensor dimension*, giving a full preconditioner from the
+  optimizer's own running statistics.
+
+## The idea
+
+Why does curvature buy speed? Picture the loss surface near a minimum
+as an elongated bowl: steep in one direction, nearly flat in another.
+The gradient points mostly along the steep direction, so gradient
+descent zigzags, and the flat direction is crawled along with a step
+size small enough to be safe in the steep one. The formal statement is
+Newton's method: model the loss near the current parameters $\theta$ by
+its second-order Taylor expansion and minimize that quadratic model
+over the step, instead of merely descending the model's linear part.
+The resulting step lands exactly at the model minimum: on a quadratic
+bowl, one step; on a general smooth function, distance-independent
+(superlinear) convergence near a good minimum, where plain gradient
+descent needs a number of steps that scales with the bowl's *condition
+number* — the ratio of its steepest to flattest curvature.
+Preconditioning, the generic name for everything in this group, means
+replacing the exact curvature inverse by some affordable stand-in and
+stepping through it: rescaling the bowl into something rounder, so the
+gradient points where it should.
+
+Why is the exact Hessian unaffordable? Size. A network with $d$
+parameters has a Hessian with $d^2$ entries: at $d$ in the millions or
+billions, just *storing* it is out of reach ($O(d^2)$ memory), and
+forming or inverting it costs $O(d^3)$ arithmetic. Even reading all
+its entries — one Hessian-vector product costs only a few
+backward passes, but there are $d$ independent directions — cannot be
+done in a training lifetime. Any practical method must therefore see
+at most a vanishing fraction of the curvature.
+
+And even a free, exact Hessian is fragile. Three failure modes
+(1) *Eigenvalue spread*: where the surface is nearly flat, $H^{-1}$
+is enormous — the Newton step is gigantic exactly where the quadratic
+model is least trustworthy. (2) *Indefiniteness*: at a saddle the
+Hessian has negative eigenvalues, and Newton's step then moves
+*uphill* along them — it is attracted to every stationary point, not
+just minima. The saddle-point pathology of high-dimensional
+non-convex surfaces is the subject of the **Saddle Points and Local
+Minima** node in the loss-landscape family, and it is the reason the
+members of this group all damp, regularize, or replace the raw
+Hessian. (3) *Coordinate dependence*: the Hessian is a property of the
+parameter numbers, and deep networks have exact reparameterization
+symmetries (rescale one layer, shrink the next) along which curvature
+changes wildly while the learned function does not — the same critique
+the flat-minima literature levels at Hessian-based sharpness measures.
+
+The three escape routes, in their purest terms:
+
+1. **Never form the matrix.** Curvature can be *acted with* without
+   being *stored*: Hessian-vector products are as cheap as a
+   backpropagation pass, so the Newton step can be solved iteratively
+   by conjugate gradients (Martens' Hessian-free optimization, the
+   method that first made second-order training of deep autoencoders
+   credible) — or curvature can be *implied by history*: quasi-Newton
+   methods such as L-BFGS reconstruct a curvature model from the
+   observed sequence of parameter changes and gradient changes,
+   costing a few vectors of memory. This route inherits the noise of
+   nothing — but precisely because it assumes a deterministic,
+   faithfully measurable objective, it is the branch that struggles
+   in the minibatch-noise regime the rest of the family lives in.
+2. **Change the geometry.** The natural gradient measures parameter
+   change by distributional change — locally, by the Kullback–Leibler
+   divergence the model's predictions undergo — producing the Fisher
+   information matrix as the metric. It is "curvature" of a different
+   object: it is always positive semidefinite (no saddle attraction),
+   transforms correctly under reparameterization, and equals the
+   Gauss–Newton matrix for the standard prediction losses — the
+   Hessian with its most troublesome term already removed.
+3. **Approximate with structure.** The full matrix is unaffordable,
+   but the parameters come in layers, and layers in blocks and
+   matrices; pretending curvature couples nothing across blocks and
+   factorizes within them gives preconditioners of manageable size.
+   K-FAC factors the Fisher per layer into two small matrices; Shampoo
+   keeps one small gradient-moment matrix per tensor dimension. The
+   diagonal version of this route is the adaptive-optimizers sibling
+   (AdaGrad's per-coordinate normalization is the crudest
+   preconditioner); the 2020s optimizers (Lion, Muon, and successors,
+   the recent-optimizers sibling) continue the same search for
+   well-shaped, affordable $P$.
+
+A last framing: curvature is not optional even for first-order
+training. Gradient descent is stable only for step sizes below the
+reciprocal of the Hessian's largest eigenvalue, and full-batch
+training demonstrably self-tunes to run at that boundary (the
+edge-of-stability phenomenon, in the loss-landscape family) — so
+"managing curvature without paying for it" is what every optimizer in
+this encyclopedia does implicitly; this group is the branch that does
+it explicitly.
+
+## Formally
+
+Model the loss near the current parameters $\theta$ by its second-order
+Taylor expansion,
+
+$$\mathcal{L}(\theta + \Delta) \;\approx\; \mathcal{L}(\theta) +
+\nabla\mathcal{L}(\theta)^\top \Delta +
+\tfrac{1}{2}\,\Delta^\top H\,\Delta,$$
+
+where $H = \nabla^2\mathcal{L}(\theta)$ is the **Hessian**, the matrix of
+second derivatives whose entry $(i,j)$ says how the loss's slope in
+direction $j$ changes as you move in direction $i$. Minimizing the
+quadratic model over $\Delta$ gives the **Newton step**
+
+$$\Delta_{\mathrm{Newton}} = -\,H^{-1}\,\nabla\mathcal{L}(\theta),$$
+
+which lands exactly at the model minimum. **Preconditioning** — the
+generic name for everything in this group — replaces $H^{-1}$ by an
+affordable stand-in $P$ and steps
+
+$$\Delta \;=\; -\eta\, P\, \nabla\mathcal{L}(\theta),$$
+
+rescaling the bowl into something rounder so the gradient points where
+it should. The cost accounting that forces the substitution is the next
+paragraph's subject; each child node is one way to choose $P$.
+
+## In context
+
+This group reuses the skeleton of **Stochastic Gradient Descent** —
+the sampled-gradient loop, the learning rate, the schedules — and
+changes only the direction rule: the update is the gradient passed
+through a preconditioner. Its mathematical raw material is the
+second-derivative machinery of **Calculus Essentials**, where the
+Hessian, the quadratic Taylor model, and Newton's method are defined;
+this branch supplies the ML-specific question: what does one do with
+$H$ when $d$ is a billion and the objective is sampled and non-convex?
+
+The three practical regimes split the children. **L-BFGS** owns the
+deterministic regime (full-batch objectives: deep autoencoder
+fine-tuning, physics-informed network training, surrogate-model
+fitting), where objective values are exact and line searches mean
+something. **Natural Gradient** and **K-FAC** own the probabilistic
+regime, where the loss is a negative log-likelihood and the geometry
+of the model family — not of the parameter coordinates — is the right
+thing to descend; their machinery is reused across the encyclopedia:
+TRPO's trust region solves to a natural policy gradient in
+reinforcement learning, stochastic variational inference climbs the
+ELBO by natural gradient, and the Kronecker-factored curvature blocks
+reappear as structured-covariance Laplace approximations in Bayesian
+deep learning and as the importance weights of continual-learning
+penalties. **Shampoo** bridges to the adaptive-optimizers sibling
+(it is AdaGrad with matrix statistics) and forward into the
+recent-optimizers generation, whose flagship Muon is a cheap relative
+of its matrix whitening.
+
+Historically the group is the oldest part of the optimization
+lineage: Newton's method and its quasi-Newton descendants (BFGS,
+1970; the limited-memory form, 1980) predate backpropagation, and
+Amari's natural gradient (1998) predates deep learning's
+industrialization; what the 2010s added was the set of
+approximations — Hessian-free, K-FAC, Shampoo — that finally let
+curvature-aware updates run at deep-learning scale.
+
+## Further reading
+
+The group-level anchors live in `_literature/` here: Martens'
+Hessian-free optimization paper (2010), which defined the
+matrix-free route for deep learning, and Dennis and Moré's SIAM
+Review survey of quasi-Newton methods (1977), the classical theory of
+curvature models built from observations. Amari's natural-gradient
+paper and the K-FAC paper are filed in the training-and-optimization
+family library; the field-level surveys of optimization for deep
+learning live with the gradient-based-optimization parent (Sun et
+al.) and the neighboring-fields library (Bottou, Curtis and Nocedal's
+large-scale optimization survey), and the canonical numerical
+treatment of Newton and quasi-Newton methods (Nocedal and Wright,
+2006) with the calculus-essentials library.

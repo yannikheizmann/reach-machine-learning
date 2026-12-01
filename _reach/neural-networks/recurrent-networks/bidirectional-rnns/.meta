@@ -1,0 +1,123 @@
+---
+id: bidirectional-rnns
+---
+# Bidirectional RNNs
+
+## What it is
+
+A bidirectional RNN is two recurrent networks run over the same
+sequence at once: one reads left to right, the other right to
+left, and at every position their two states are joined so that
+the output sees *both* the entire past *and* the entire future
+of the sequence. This is the natural architecture for labeling
+tasks — deciding what a sound, letter, or word *is* is much
+easier when you can look at what comes after it — and it is
+also the source of a hard constraint: because each prediction
+waits for the whole sequence, a bidirectional network cannot
+run on a live stream.
+
+## The idea
+
+A plain recurrent network is causal: its state at position $t$
+summarizes $x_1, \dots, x_t$ only. For *generating* — the next
+word, the next frame — that is exactly right, since the future
+genuinely is unavailable. But for *judging* a sequence — is
+this phoneme a /t/? is this word a noun? — the future is not
+unavailable, it is sitting right there in the input, and a model
+that refuses to look at it is handicapping itself. Schuster and
+Paliwal's 1997 insight was that the fix costs nothing
+structurally: train a second, independent recurrent chain over
+the reversed sequence, and let each position's prediction read
+both chains' states. The two chains never interact; each is an
+ordinary recurrent network, unrolled and trained by exactly the
+same BPTT as before. The only novelty is at the output, where
+the two states are concatenated. What the trick really does is
+remove the *temporal asymmetry* of recurrence: every position's
+representation carries the full sequence, left context through
+forward states, right context through backward states.
+
+## Formally
+
+Let the sequence be $x_1, \dots, x_T$ with $x_t \in
+\mathbb{R}^d$, and let each chain have hidden size $m$. The
+forward chain uses weights $W_{\overrightarrow h},\,
+W_{\overrightarrow x}$ and bias $\overrightarrow b$, with
+$\overrightarrow h_0$ initialized (typically to zero):
+
+$$\overrightarrow{h}_t = \tanh\big(W_{\overrightarrow h}\, \overrightarrow{h}_{t-1} + W_{\overrightarrow x}\, x_t + \overrightarrow b\big), \qquad t = 1, \dots, T.$$
+
+The backward chain uses its *own*, separate weights and runs
+from the end to the beginning:
+
+$$\overleftarrow{h}_t = \tanh\big(W_{\overleftarrow h}\, \overleftarrow{h}_{t+1} + W_{\overleftarrow x}\, x_t + \overleftarrow b\big), \qquad t = T, \dots, 1.$$
+
+The per-position output — for classification a score vector
+$\hat y_t \in \mathbb{R}^K$ — reads the *concatenation*
+$[\overrightarrow h_t;\, \overleftarrow h_t] \in
+\mathbb{R}^{2m}$:
+
+$$\hat y_t = W_y [\overrightarrow{h}_t;\, \overleftarrow{h}_t] + b_y, \qquad W_y \in \mathbb{R}^{K \times 2m},$$
+
+with the loss $\mathcal{L}(\theta) = \sum_{t=1}^{T}
+\ell(\hat y_t, y_t)$ over the full sequence. The chains share
+no weights with each other; all parameters $\theta$ are trained
+jointly. Since neither chain feeds the other, the unrolled
+whole is still an acyclic feedforward graph — forward states
+flowing in increasing $t$, backward states in decreasing $t$,
+outputs hanging off both — so BPTT applies unchanged: forward
+pass in both directions, then backpropagate through both
+unrolled chains, taking care at the sequence boundaries, where
+the missing initial states $\overrightarrow h_0$ and
+$\overleftarrow h_{T+1}$ are fixed rather than learned.
+Everything said about gradient flow in *Backpropagation Through
+Time* holds per chain — which is why bidirectional networks are
+almost always built from gated cells: the standard configuration
+is the bidirectional LSTM of Graves and Schmidhuber, one LSTM
+chain per direction.
+
+**Why bidirectionality forbids streaming.** The backward state
+$\overleftarrow h_t$ depends on $\overleftarrow h_{t+1}$, hence
+on $x_{t+1}, \dots, x_T$ — every later input. The output at
+position $t$ is therefore not computable until the last element
+$x_T$ of the sequence has arrived:
+
+$$\hat y_t \text{ depends on } x_{t+1}, \dots, x_T \quad \Rightarrow \quad \text{no output before the full sequence is observed.}$$
+
+That is the defining cost of the architecture. A unidirectional
+recurrent network emits $\hat y_t$ as soon as $x_t$ arrives,
+with $O(1)$ memory per step — a genuine streaming model. A
+bidirectional one holds the sequence and only then labels it,
+which is why real-time systems (live speech recognition,
+incremental generation, online control) use unidirectional or
+chunked variants, accepting worse accuracy for lower latency,
+while offline systems — transcription, document understanding
+— take the bidirectional accuracy for free. (The same tradeoff
+reappears in the transformer world as the encoder/decoder
+split: full bidirectional attention for offline understanding,
+causal attention for generation.)
+
+## In context
+
+Bidirectional RNNs are the recurrent family's answer to a
+task-shape question rather than a memory question: the gated
+cells (LSTM, GRU) solved *how long* a state can remember, and
+bidirectionality solved *which direction* it may look. The two
+compose in the obvious way — BLSTM stacks were the
+state-of-the-art labelers of the 2010s, setting the benchmark
+results in phoneme classification, handwriting recognition, and
+named-entity tagging that are described under sequence-labeling
+applications; Graves's monograph on supervised sequence
+labelling built its whole recognition framework on them. The
+idea outlived its substrate: a transformer *encoder* — the
+reading half of the transformer's two halves — is precisely the
+successor of the bidirectional read, giving every position
+direct access to both directions without the serial chain. What
+the transformer did not inherit is the streaming property the
+bidirectional design never had anyway; conversely, the
+*unidirectional* recurrent chain remains, with its per-step
+constant memory, the model of choice when outputs must be
+emitted as data arrives.
+
+## Further reading
+
+The defining works live in `_literature/`.

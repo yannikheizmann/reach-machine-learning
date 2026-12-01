@@ -1,0 +1,195 @@
+---
+id: simulated-annealing
+---
+# Simulated Annealing
+
+## What it is
+
+Simulated annealing is an optimization algorithm named after the
+ metallurgical trick of cooling a hot piece of metal *slowly* so that
+ its atoms settle into a strong, ordered arrangement instead of
+ freezing into a defective one. As an algorithm, it searches for a
+ good solution by proposing random changes to the current candidate
+ and accepting them — including changes that make the objective
+*worse* — with a probability governed by a "temperature" that starts
+high and is gradually lowered. While the temperature is high the
+search wanders freely and escapes bad regions; as it cools, the
+search becomes pickier until it settles into one region and refines
+it. This single mechanism — controlled, gradually withdrawn randomness
+— makes it one of the classic tools for landscapes full of local
+traps, and essentially *the* classic tool when the search space is
+discrete or the objective has no derivative at all.
+
+## The idea
+
+A hill climber — repeatedly take any step that improves the objective
+— is optimal in its laziness: every step is cheap, and every step is
+greedy. Its fatal weakness is the local minimum: a solution that is
+better than all of its immediate neighbors but far worse than
+solutions elsewhere. Greedy search walks into the nearest basin and
+never comes out. Pure random search explores but never exploits; it
+never uses the information that one candidate beat another.
+Simulated annealing, introduced by Kirkpatrick, Gelatt and Vecchi in
+1983 (with an independent 1985 formulation by Černý), splits the
+difference with a schedule: **early, behave like random search;
+late, behave like a hill climber.** The transition is smooth, and it
+is driven by a single number, the temperature $T$ — inherited, along
+with the whole "energy" vocabulary, from statistical physics, where
+low temperature means order.
+
+The acceptance rule that makes this work was not invented for
+optimization at all. It is the Metropolis rule of 1953 (the founding
+move of the Markov-chain-Monte-Carlo family, filed under the
+metropolis-hastings node): accept an uphill move of size $\Delta E$
+with probability $e^{-\Delta E/T}$. At high $T$ almost everything is
+accepted and the search diffuses; near $T = 0$ nothing uphill is
+accepted and the search descends. The "annealing schedule" — how fast
+$T$ falls — is the whole art: cool too fast ("quenching") and the
+search freezes into whatever basin it happened to be in; cool slowly
+enough and, remarkably, there is a theorem saying it must end up in a
+*global* optimum.
+
+## Formally
+
+Let $S$ be a finite set of candidate solutions and let
+$E : S \to \mathbb{R}$ be the objective, to be *minimized*. (Notation
+departure, standard in this subfield: the objective is written as an
+"energy" $E$, in honor of the physics source; it plays exactly the
+role of the loss $\mathcal{L}$ elsewhere in this encyclopedia, and for
+a machine-learning problem one would take $E(\theta) = \mathcal{L}(\theta)$
+over a parameter space or a discrete structure space.) Fix a
+neighborhood proposal: from state $x$, propose $x'$ by perturbing $x$
+locally (flip one bit of a bitstring, swap two cities of a tour, add
+Gaussian noise in the continuous case). Write
+$\Delta E = E(x') - E(x)$. The **Metropolis acceptance rule** accepts
+the proposal with probability
+
+$$A(x \to x') \;=\; \begin{cases}
+1, & \Delta E \le 0,\\[2pt]
+\exp\!\bigl(-\Delta E / T\bigr), & \Delta E > 0,
+\end{cases}$$
+
+i.e. downhill moves are always taken, uphill moves are taken with
+exponentially decaying probability — small uphill steps survive
+longer than large ones, and everything uphill dies off as $T \to 0$.
+On rejection, the chain stays at $x$ and a new proposal is drawn.
+
+**Why the rule is what it is: the Boltzmann distribution.** At fixed
+temperature $T$, the accept/reject chain is a Markov chain whose
+stationary distribution is the Boltzmann–Gibbs distribution
+
+$$\pi_T(x) \;=\; \frac{\exp(-E(x)/T)}{\sum_{y \in S} \exp(-E(y)/T)},$$
+
+the equilibrium distribution of a physical system in a heat bath of
+temperature $T$. This single formula explains the whole method. At
+high $T$, $\pi_T$ is nearly uniform — the chain wanders over the whole
+space, blind to quality. As $T \to 0$, the mass of $\pi_T$ piles up
+onto the set of *global* minima: a Boltzmann equilibrium at
+vanishing temperature *is* an optimal solution. Simulated annealing
+is therefore nothing but the following program: run the Metropolis
+chain, and lower $T$ slowly enough that the chain keeps tracking the
+moving equilibrium $\pi_T$ all the way down. Optimization is reduced
+to controlled sampling.
+
+**The logarithmic schedule and the convergence guarantee.** How slow
+is "slowly enough"? The founding answer, due to Geman and Geman
+(1984), is that a **logarithmic cooling schedule**
+
+$$T(t) \;=\; \frac{c}{\log(1 + t)}, \qquad t = 1, 2, \dots$$
+
+with $c$ large enough, makes the chain converge to the global minima:
+with the temperature decaying only logarithmically in time, the
+probability of *not* being at an optimum tends to zero. The precise
+threshold was found by Hajek (1988). Define the *depth* of a
+non-global local minimum $x$ as the smallest energy increase the
+chain must climb to escape $x$'s basin and reach a state from which
+descent to a better solution is possible, and let $d^\ast$ be the
+maximum such depth over all non-global local minima — the height of
+the deepest trap in the landscape. Hajek's theorem: with
+$T(t) = c/\log(1+t)$, simulated annealing converges in probability to
+the set of global minima **if and only if $c \ge d^\ast$**. Cool at
+this critical rate or slower and the chain provably climbs out of
+every trap, no matter how deep; cool even slightly faster — in
+particular on any exponentially faster schedule, such as the
+geometric schedules practitioners actually use — and there are
+landscapes where the chain gets trapped with positive probability,
+and the only guarantee that survives is "some local minimum."
+(These are guarantees in *probability* on finite spaces; the
+continuous-space versions hold under regularity assumptions on the
+proposal, and everything degrades, as always in this branch, with
+dimension.)
+
+**The honest price.** A logarithmic schedule is a guarantee of
+correctness, not of efficiency: under
+$T(t) = c/\log(1+t)$ the temperature falls by a constant factor only
+over *exponentially* growing stretches of time, so a provably correct
+cooling needs an astronomical number of iterations — which is exactly
+why practical runs use faster, unguaranteed schedules. The theorem
+proves the mechanism *can* find optima, at a cost that makes literal
+use absurd. Gradient descent, on the convex problems where it enjoys
+polynomial rates, is not in the same universe of efficiency. The trade the
+method makes is exactly the branch trade: give up the information in
+a gradient, buy the ability to (i) climb hills deliberately and
+(ii) run on spaces and objectives where no gradient exists.
+
+**When it beats gradient descent.** Three situations, matching the
+three failure modes of the gradient. (1) *The gradient does not
+exist*: discrete and combinatorial spaces — the traveling salesman
+tours of Kirkpatrick's and Černý's original studies, chip placement
+and VLSI layout (the paper's application), timetables and
+scheduling; and non-differentiable continuous objectives, such as
+piecewise losses, rank-based scores like validation accuracy, or any
+quantity produced by a black-box simulation. (2) *The gradient is
+unreliable*: evaluations so noisy that finite-difference or
+estimated gradients are dominated by noise — annealing tolerates
+noise gracefully because it only ever asks *which of two candidates
+is better*, a question noise must answer correctly on average alone.
+(3) *The gradient is unwise*: rugged landscapes with deep barriers,
+where descent locks into the nearest basin. The control knob is the
+point: annealing can cross a barrier of height $h$ as long as
+$T \gtrsim h$, whereas plain gradient descent has no crossing
+mechanism at all, and stochastic gradient descent's noise floor is
+tied to the minibatch statistic, not to the landscape's barrier
+heights.
+
+## In context
+
+Simulated annealing is the optimization-side child of the
+Metropolis–Hastings kernel: the acceptance rule is *verbatim* the
+Metropolis rule (1953, filed in the metropolis-hastings library), and
+at a fixed $T$ the algorithm simply *is* a Markov-chain-Monte-Carlo
+sampler of the Boltzmann distribution — the edge this node declares.
+Lowering $T$ converts sampling into optimization: at $T = 1$ with
+$E$ the negative log-density you are doing posterior inference, and
+as $T \to 0$ the same chain does maximum a posteriori estimation.
+Geman and Geman arrived at the schedule in exactly this role —
+annealing the Gibbs sampler (the MCMC sibling) for Bayesian image
+restoration. In continuous spaces, annealed Langevin dynamics —
+gradient descent plus Gaussian noise of temperature-scaled magnitude,
+with $T$ cooled — is the continuous-time limit of the same idea, and
+the practice of injecting decaying noise into stochastic gradient
+training descends from it. Within this branch, simulated annealing is
+the single-candidate minimalist: the population children (evolution
+strategies, CMA-ES, neuroevolution) replace the one wandering
+candidate with a whole population and get their directions from
+ranked samples of several candidates at once; the shared limitation
+of everything here is the no-free-lunch boundary declared on the
+parent — each method pays for its generality in evaluations. In
+modern machine learning proper, annealing survives wherever the
+gradient genuinely cannot go: combinatorial subproblems (routing,
+matching, discrete structure selection), surrogate-free
+hyperparameter and architecture selection on small budgets, and
+physical-chemistry problems (protein and molecular conformation)
+where the energy metaphor is not a metaphor at all.
+
+## Further reading
+
+The founding papers live in `_literature/`: Kirkpatrick, Gelatt and
+Vecchi (1983), the Science paper that introduced annealing for
+optimization on VLSI layout and the traveling salesman; Černý's
+independent thermodynamic formulation; Geman and Geman (1984), where
+the logarithmic schedule and its convergence behavior originate
+(alongside the Gibbs sampler); Hajek (1988), the sharp if-and-only-if
+threshold theorem for cooling schedules; and the Bertsimas–Tsitsiklis
+Statistical Science survey, the standard compact overview of the
+theory.

@@ -1,0 +1,54 @@
+---
+id: group-lasso
+---
+# Group Lasso
+
+## What it is
+
+The group lasso (Yuan and Lin, 2006) is the lasso lifted one level: instead of selecting individual features, it selects whole *predefined groups* of them. The trick is a two-norm penalty — the sum of absolute values (an $\ell_1$ norm) over the *groups*, where each group's contribution is measured by its *Euclidean norm* (an $\ell_2$ norm). An $\ell_1$ penalty over group-magnitudes behaves exactly like the lasso's penalty over feature-magnitudes — it drives entire groups' magnitude to exactly zero — while the inner $\ell_2$ part treats the members of a surviving group democratically, ridge-style. The result: the fitted model includes or drops blocks of features together, which is what one wants when the features come in meaningful units — the dummy variables of one categorical factor, the indicators of one gene pathway, the pixels of one region, the columns encoding one categorical variable expanded from one input.
+
+## The idea
+
+Ordinary $\ell_1$ selection is blind to structure. Encode a five-level categorical factor as four dummy columns and the lasso happily keeps two of them and zeroes the rest — a statistically meaningless move (the factor is partially in, partially out) that also makes the model unstable and uninterpretable. The analyst's prior knowledge is not "these four coefficients are probably zero" but "this *factor* is irrelevant." The group lasso makes the penalty speak that language: charge each group by its overall magnitude $\lVert\beta_g\rVert_2$, and sum those charges. Geometrically the budget region is again a diamond, but one drawn in the space of *groups*, with its corners on group-axes — and a corner means "all coefficients of every group but one are zero." Selection happens at group granularity, while inside a selected group the $\ell_2$ geometry spreads weight like ridge.
+
+Two refinements matter in practice. Groups have different sizes, so each group's norm is scaled by $\sqrt{p_g}$ (its member count) — the penalty then charges per-*degree-of-freedom* rather than per-group, keeping selection unbiased between small and large groups (large groups must justify themselves proportionally). And if one wants *also* sparse coefficients within surviving groups — drop irrelevant levels of a relevant factor — the sparse-group lasso (Simon, Friedman, Hastie and Tibshirani, 2013) mixes the group lasso's penalty with the plain lasso's, a convex combination exactly parallel to the elastic net's blend.
+
+## Formally
+
+Notation as in the sibling nodes: standardized design matrix $X \in \mathbb{R}^{n \times p}$, targets $y \in \mathbb{R}^n$, coefficients $\beta \in \mathbb{R}^p$ (the linear-models convention for the generic $\theta$). Partition the feature indices into $G$ disjoint groups, $\{1,\dots,p\} = G_1 \cup \dots \cup G_G$ with sizes $p_g = |G_g|$; write $X_g$ and $\beta_g$ for the group's columns and coefficients.
+
+**The estimator.**
+
+$$\hat{\beta} \;=\; \arg\min_\beta \;\Bigl\{ \frac{1}{2}\,\lVert y - X\beta\rVert_2^2 \;+\; \lambda \sum_{g=1}^{G} \sqrt{p_g}\,\lVert\beta_g\rVert_2 \Bigr\}, \qquad \lVert\beta_g\rVert_2 = \Bigl(\textstyle\sum_{j \in G_g}\beta_j^2\Bigr)^{1/2} .$$
+
+The penalty is convex in $\beta$ (a sum of norms) but not differentiable where any group sits at exactly zero — that singularity is precisely the selection mechanism: the group lasso's $\ell_1$-over-$\ell_2$ shape has *corners on the group axes*, where entire groups vanish.
+
+**Block soft-thresholding.** The cleanest analytic handle is the blockwise generalization of the lasso's soft-threshold. The proximal operator of the group penalty — the solution of $\min_u \tfrac{1}{2}\lVert u - z\rVert^2 + \gamma\lVert u\rVert_2$ — is *groupwise shrinkage*:
+
+$$\operatorname{prox}_{\gamma\lVert\cdot\rVert_2}(z) \;=\; \Bigl(1 - \frac{\gamma}{\lVert z\rVert_2}\Bigr)^{+} z ,$$
+
+i.e. either leave $z$ alone scaled down by a common factor (never distorting its *direction* — the within-group pattern is preserved, only its magnitude shrinks) or zero it entirely. In the idealized case where the groups' column blocks $X_g$ are orthonormal and mutually orthogonal, the full problem decouples across groups and the solution is exactly this: fit each group's plain (ridge-flavored) sub-fit $u_g = X_g^\top y$, then apply the block threshold $\bigl(1 - \lambda\sqrt{p_g}/\lVert u_g\rVert\bigr)^{+} u_g$ — groups whose sub-fit energy $\lVert u_g\rVert$ falls below the size-scaled threshold $\lambda\sqrt{p_g}$ are eliminated wholesale. Compare the lasso's coordinate soft-threshold: same sentence with vectors in place of scalars.
+
+**Optimality conditions.** A vector $\hat\beta$ is optimal iff for every group either $\hat\beta_g \neq 0$ and
+
+$$-X_g^\top\bigl(y - X\hat\beta\bigr) \;=\; \lambda\sqrt{p_g}\,\frac{\hat\beta_g}{\lVert\hat\beta_g\rVert_2}$$
+
+(the group's residual correlation points *along* the fitted coefficient pattern, with magnitude pinned at the group's threshold $\lambda\sqrt{p_g}$), or $\hat\beta_g = 0$ and $\lVert X_g^\top(y - X\hat\beta)\rVert_2 \leq \lambda\sqrt{p_g}$ (the group's residual-correlation *vector* has not reached its entry bar). These conditions drive both computation and theory: blockwise, every candidate group is judged by the $\ell_2$ norm of its correlation vector.
+
+**Computation.** Block coordinate descent is the workhorse, exactly parallel to the lasso's coordinate descent: cycling over groups, solve each group's subproblem — a ridge-flavored smooth problem plus the group threshold, a one-dimensional root-find in the group's scalar magnitude $\lVert\beta_g\rVert$ — with warm starts along a $\lambda$ path. The glmnet engine of the elastic-net node implements the sparse-group variant this way. For very large $G$, proximal-gradient methods apply with the block prox above.
+
+**Sparse-group lasso.** The two-level selection of the sparse-group lasso (Simon et al., 2013) replaces the penalty with the convex combination
+
+$$\lambda\,\Bigl( \alpha\lVert\beta\rVert_1 \;+\; (1-\alpha)\sum_g \sqrt{p_g}\,\lVert\beta_g\rVert_2 \Bigr), \qquad \alpha \in [0,1] :$$
+
+$\alpha = 0$ is the group lasso, $\alpha = 1$ the plain lasso, intermediate values select groups and then sparsify within them — "bet on relevant factors, then on relevant levels."
+
+**Extensions.** *Overlapping* groups (a feature in several blocks) are handled by duplicated variables or latent decomposition — at the price of more delicate geometry (the group-lasso ball then encourages *differences* between overlapping blocks to be sparse, which is exactly how total-variation and fused penalties arise). *Group elastic net* adds an overall $\ell_2$ term for the elastic-net node's stability. *Group GLMs* put the penalty on the negative log-likelihood of any exponential-family output, as in the generalized-linear-models node. Consistency and oracle-type results for group selection mirror the lasso's (Zhao–Yu-style conditions read groupwise; the effective sparsity counts *groups*).
+
+## In context
+
+The group lasso sits between its two nearest siblings: from the *lasso* node it inherits the $\ell_1$-corner selection geometry, generalized from coordinates to blocks; from the *elastic net* it differs in the *source of grouping* — the elastic net discovers correlated groups from the data and shares credit implicitly, while the group lasso takes groups as prior structure and enforces them explicitly; the sparse-group lasso is the meeting point. Its $\sqrt{p_g}$-weighting and block thresholding are direct applications of the linear-algebra essentials, and its computation rides the same coordinate-descent-at-scale practice (glmnet) as the whole penalty dial of this branch. Canonical applications: categorical factors in actuarial GLMs, gene-set/pathway selection in genomics, neuroimaging with structured features — anywhere the design matrix is a concatenation of meaningful blocks. The defining paper is Yuan and Lin (2006); Simon et al. (2013) define the sparse-group refinement.
+
+## Further reading
+
+The defining works live in `_literature/`: Yuan and Lin (2006) and Simon–Friedman–Hastie–Tibshirani (2013). Tibshirani's lasso paper (family library) and the glmnet algorithm (filed with the elastic-net node) supply the surrounding machinery.

@@ -1,0 +1,50 @@
+---
+id: cosine-similarity
+---
+# Cosine Similarity
+
+## What it is
+
+Sometimes "how far apart are two data points?" is the wrong question, and the right one is "do they point the same way?" Cosine similarity answers that: it measures the **angle** between two vectors, ignoring their lengths entirely. Two points score $1$ when they point in exactly the same direction, $0$ when they are perpendicular (nothing in common), and $-1$ when they point in opposite directions. This one shift — position out, direction in — made it the standard measure of text search in the 1970s and, unchanged, the standard measure of modern embedding-based machine learning: search engines, recommendation, retrieval-augmented generation, and self-supervised representation learning all compare vectors by cosine.
+
+## The idea
+
+Represent each object as a list of counts or weights — a document as the vector of how often each word occurs, a user as the vector of how they rated each movie. Now the length of the vector is an accident of size: a long document has more words than a short one, a prolific user rated more movies, but the *pattern* — which words, which genres, in what proportions — is what the two objects have in common. Cosine similarity projects that intuition: normalize away magnitude and keep only direction. Geometrically it is the dot product of the two vectors after both have been shrunk to length 1, which is exactly the cosine of the angle between them. If you have ever matched documents by "which words do they use in similar proportions" or trusted two embeddings because they nearly coincide, cosine is the number that formalized that judgement.
+
+## Formally
+
+For vectors $x, x' \in \mathbb{R}^d$ (not both zero), with inner product $\langle x, x' \rangle = \sum_{j=1}^d x_j x'_j$ and norm $\|x\|_2 = \sqrt{\langle x, x\rangle}$, the **cosine similarity** is
+
+$$
+s_{\cos}(x, x') \;=\; \frac{\langle x, x' \rangle}{\|x\|_2 \, \|x'\|_2} \;=\; \cos\theta,
+$$
+
+where $\theta \in [0, \pi]$ is the angle between the two vectors. It takes values in $[-1, 1]$ and is **scale-invariant**: $s_{\cos}(c\,x, x') = s_{\cos}(x, x')$ for any $c > 0$ — that property, not the specific formula, is what text and embedding applications need.
+
+**Relation to Euclidean distance.** Normalize each vector to unit length, $\hat x = x / \|x\|_2$. Then cosine similarity and Euclidean distance agree perfectly, in the strong sense
+
+$$
+\|\hat x - \hat x'\|_2^2 \;=\; 2\,\big(1 - s_{\cos}(x, x')\big).
+$$
+
+On the unit sphere, "small Euclidean distance" and "high cosine similarity" are the same statement.
+
+**Metric-axiom check.** As a *similarity* it is deliberately not a metric: it is larger for closer points, and $s_{\cos}(x, x) = 1$, not $0$. The naive conversion $1 - s_{\cos}$ ("cosine distance") is **still not a metric**: the triangle inequality can fail. The honest metric hiding inside it is the **angular distance**
+
+$$
+d_{\angle}(x, x') \;=\; \frac{\arccos s_{\cos}(x, x')}{\pi} \;\in\; [0, 1],
+$$
+
+which satisfies all four metric axioms on directions. Consequence for practice: ranking items by similarity (or by $1 - s_{\cos}$) is always safe, but search indexes and pruning bounds that require the triangle inequality must use $d_{\angle}$, not $1 - s_{\cos}$.
+
+**Where it is the right choice.** Text and discrete counts: with non-negative bag-of-words or TF-IDF vectors, cosine in $[0,1]$ is the classical relevance score of the vector space model (Salton et al., 1975) — "cosine ranking" was the heart of the SMART retrieval system and remains the textbook baseline of information retrieval. Embeddings: word and document embeddings (e.g. word2vec) are trained so that semantically related items have high cosine similarity, and the same convention carries through to modern retrieval — vector databases and approximate nearest-neighbor indexes serve queries by cosine (or its inner-product equivalent) over unit-normalized vectors. Representation learning: contrastive objectives such as SimCLR's NT-Xent score $\ell_2$-normalized embeddings by cosine similarity, because normalization prevents the loss from being gamed by vector length. Wherever *magnitude is an artifact* (document length, sensor exposure, number of purchases), cosine is the right default.
+
+**Where it is the wrong choice.** When magnitude is *information*: a heartbeat that is twice as strong, a transaction of twice the amount, a document twice as long that should not be "equally similar" to every query — cosine is deaf to all of that. In high dimension it faces its own curse: random vectors in very high-dimensional space are nearly orthogonal, so cosine similarities concentrate near $0$ and the spread that ranking depends on shrinks (a variant of the same concentration that afflicts Euclidean distance). And because it is not a metric, algorithms justified via the triangle inequality need the angular conversion above.
+
+## In context
+
+Cosine similarity is the bridge between this distance family and the world of text and learned representations. It is the dot product renormalized to be scale-free, which makes it the sibling of the raw dot-product scores inside attention mechanisms (which skip the normalization, and add their own rescaling instead) and of the matrix-factorization scores in recommender systems. Its consumers span the modern stack: information retrieval's vector space model, embedding-based similarity (word2vec and its descendants), vector databases and retrieval-augmented generation, and self-supervised contrastive learning. Within this family it complements rather than competes: Euclidean for geometry where length matters, Manhattan for robustness, Mahalanobis for correlated features — cosine for direction.
+
+## Further reading
+
+The defining works live in `_literature/`: Salton, Wong & Yang (1975) for the vector space model that introduced cosine ranking, Manning et al.'s *Introduction to Information Retrieval* and Singhal's overview for the retrieval view, Mikolov et al. (2013) for cosine over learned word embeddings, and Chen et al. (2020, SimCLR) for cosine at the heart of contrastive representation learning.

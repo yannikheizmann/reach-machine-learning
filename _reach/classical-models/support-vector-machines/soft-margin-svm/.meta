@@ -1,0 +1,65 @@
+---
+id: soft-margin-svm
+---
+# The Soft Margin and the Dual
+
+## What it is
+
+Real data is messy: the two classes almost always overlap, and no boundary — straight or curved — can classify every training example correctly. The **soft margin** is the SVM's answer: each example is *allowed* to sit inside the margin street or even on the wrong side of the boundary, but every such violation buys a penalty, and the optimization trades the width of the street against the total violation bill. The result is a convex quadratic program with one price dial, $C$. Taking that program to its **dual form** — re-expressing the same optimization in terms of one variable $\alpha_i$ per training example — is the second half of this node, and it is the half that made the SVM famous: in the dual, the solution is expressed using only the **support vectors** (the handful of examples that pay, or exactly clear, their margin bill), training data enters solely through inner products $\langle x_i, x_j \rangle$ (which is where the kernel trick plugs in), and the resulting problem is a box-constrained quadratic program for which highly efficient solvers exist — from Platt's SMO to the coordinate-descent engines inside LIBLINEAR.
+
+## The idea
+
+**From "separate everything" to "separate what you can, pay for the rest".** The hard-margin program demands $y_i f_\theta(x_i) \ge 1$ for every example; one noisy point inside the enemy camp makes the whole problem infeasible. The soft margin relaxes each constraint to $y_i f_\theta(x_i) \ge 1 - \xi_i$ with a **slack variable** $\xi_i \ge 0$ that measures how far example $i$ undercuts its required clearance ($\xi_i$ is exactly the hinge loss of that example). The objective adds a price: minimize $\tfrac{1}{2}\|w\|^2 + C\sum_i \xi_i$. Small $C$ buys a wide, tolerant street with many violations; large $C$ buys strictness. Nothing about the problem's convexity changes — there is still one global optimum.
+
+**The dual: one variable per example, and only inner products in sight.** For a constrained convex program, Lagrange duality replaces the search over weights with a search over constraint prices $\alpha_i \ge 0$ — one per training example. Three things fall out of the algebra. First, the weights recover as a combination of examples, $w = \sum_i \alpha_i y_i x_i$, and most $\alpha_i$ are exactly zero: only the support vectors — the examples that violate or exactly clear their margin — have nonzero weight, so the trained model is a sparse kernel-sum over a small subset. Second, both the dual objective and the recovered prediction involve the data *only* through pairwise inner products $\langle x_i, x_j \rangle$, never through the coordinates of an $x$ individually — replace the inner product with a kernel and the same code learns curved, even infinite-dimensional, boundaries (the trick itself is the next branch over, at *The Kernel Trick*). Third, the dual's constraints are just $0 \le \alpha_i \le C$ and one linear equation — so solvers can update one or two $\alpha_i$ at a time, which is exactly what the scale-out algorithms (SMO, dual coordinate descent, LIBSVM, LIBLINEAR) do.
+
+**The KKT conditions read the geometry off the solution.** At the optimum, the Karush–Kuhn–Tucker (KKT) complementary-slackness conditions partition the training set into three kinds of example: comfortably correct ($\alpha_i = 0$, ignored forever), exactly on the street's edge ($0 < \alpha_i < C$, a support vector with zero slack), and paying for violations ($\alpha_i = C$, a support vector sitting inside the street or beyond the boundary). The $\alpha$'s are a diagnostic: the optimal boundary is a weighted combination of the borderline and violating examples alone.
+
+## Formally
+
+**The soft-margin primal.** With $D = \{(x_i, y_i)\}_{i=1}^n$, $y_i \in \{-1, +1\}$, $x_i \in \mathbb{R}^d$, and the linear score $f_\theta(x) = \langle w, x\rangle + b$ (SVM notation: $w$ is the weight vector, $b$ the bias, $\theta = (w,b)$), the soft-margin SVM is the convex quadratic program
+$$\min_{w,\,b,\,\xi} \;\; \tfrac{1}{2}\|w\|^2 \;+\; C\sum_{i=1}^n \xi_i$$
+$$\text{subject to} \qquad y_i\bigl(\langle w, x_i\rangle + b\bigr) \ge 1 - \xi_i, \qquad \xi_i \ge 0, \qquad i = 1, \dots, n,$$
+with fixed price $C > 0$. The slack satisfies $\xi_i = \max(0,\, 1 - y_i f_\theta(x_i))$ at the optimum — it is the hinge loss of example $i$ — so this is exactly the regularized hinge objective of the *Margins and Hinge Loss* node.
+
+**The Lagrangian and stationarity.** Attach a multiplier $\alpha_i \ge 0$ to each margin constraint and $\mu_i \ge 0$ to each nonnegativity constraint $\xi_i \ge 0$:
+$$L(w, b, \xi; \alpha, \mu) \;=\; \tfrac{1}{2}\|w\|^2 + C\textstyle\sum_i \xi_i - \sum_i \alpha_i\bigl[y_i(\langle w, x_i\rangle + b) - 1 + \xi_i\bigr] - \sum_i \mu_i \xi_i.$$
+Setting the derivatives in $(w, b, \xi)$ to zero gives the stationarity conditions
+$$w = \sum_{i=1}^n \alpha_i y_i x_i, \qquad \sum_{i=1}^n \alpha_i y_i = 0, \qquad C - \alpha_i - \mu_i = 0.$$
+The last identity with $\mu_i \ge 0$ is the origin of the **box constraint** $0 \le \alpha_i \le C$.
+
+**The dual problem.** Substituting the stationarity conditions back into $L$ eliminates $w$, $b$ and $\xi$, leaving the dual — maximize over $\alpha \in \mathbb{R}^n$:
+$$W(\alpha) \;=\; \sum_{i=1}^n \alpha_i \;-\; \tfrac{1}{2}\sum_{i=1}^n\sum_{j=1}^n \alpha_i \alpha_j\, y_i y_j\, \langle x_i, x_j\rangle$$
+$$\text{subject to} \qquad 0 \le \alpha_i \le C \;\; (i = 1, \dots, n), \qquad \sum_{i=1}^n \alpha_i y_i = 0.$$
+This is again a convex quadratic program: the Hessian is the Gram matrix $G_{ij} = y_i y_j \langle x_i, x_j \rangle$, which is positive semidefinite because it is a signed product of the matrix of inner products. Because the primal is convex and its constraints are linear, **strong duality** holds: the optimal primal and dual values coincide, and any primal-dual feasible pair satisfying the KKT conditions below is optimal.
+
+**KKT conditions and support vectors.** At the optimum, complementary slackness gives, for every $i$:
+$$\alpha_i\bigl[y_i(\langle w, x_i\rangle + b) - 1 + \xi_i\bigr] = 0, \qquad (C - \alpha_i)\,\xi_i = 0, \qquad \xi_i \ge 0,\;\; \alpha_i \in [0, C].$$
+Combining these partitions the data:
+- $\alpha_i = 0$ ⟹ $\xi_i = 0$ and $y_i f_\theta(x_i) \ge 1$: the example is comfortably outside the street and drops out of the solution entirely.
+- $0 < \alpha_i < C$ ⟹ $\xi_i = 0$ and $y_i f_\theta(x_i) = 1$: the example lies *exactly on the street's edge* — a free support vector.
+- $\alpha_i = C$ ⟹ $\xi_i = 1 - y_i f_\theta(x_i) \ge 0$: the example undercuts its clearance, sitting inside the street ($0 < y_i f_\theta(x_i) < 1$) or past the boundary ($y_i f_\theta(x_i) < 0$, a margin error).
+
+Examples with $\alpha_i > 0$ are the **support vectors**; by stationarity $w = \sum_i \alpha_i y_i x_i$ is their weighted combination, and the learned model is the sparse expansion
+$$f_\theta(x) \;=\; \sum_{i: \alpha_i > 0} \alpha_i y_i \langle x_i, x\rangle + b,$$
+where the bias $b$ is recovered from any free support vector via $y_i f_\theta(x_i) = 1$. Once trained, all comfortably-correct examples can be discarded: the model is the support vectors and their $\alpha$'s.
+
+**Kernelized form.** Every occurrence of the data in the dual and in $f_\theta$ is an inner product. Replacing $\langle x_i, x_j\rangle$ by a positive-semidefinite kernel function $K(x_i, x_j)$ — the *kernel trick*, treated in its own branch at *The Kernel Trick* — yields the kernel SVM: train on the matrix $K(x_i, x_j)$, predict with $f_\theta(x) = \sum_{i: \alpha_i > 0} \alpha_i y_i K(x_i, x) + b$, and the learned boundary is the max-margin boundary in the kernel's feature space, curved in the original coordinates. The theorems of this node survive the substitution verbatim; this is precisely why the SVM, of all classical methods, became the kernel method's flagship. Its regression twin applies the same dual program with a tube loss (*Support Vector Regression*), and the sibling kernel machine that skips margins entirely — kernel ridge regression — solves the same Gram-system with squared loss instead; the two are compared at *Kernel Ridge Regression*.
+
+**Solving it at scale.** Generic QP solvers handle the dual for small $n$, but the constraint structure invited specialized algorithms:
+- **Sequential Minimal Optimization (SMO)** (Platt, 1999) takes the coordinate-descent idea to its extreme, optimizing just *two* $\alpha$'s at a time (two, because the equality constraint $\sum \alpha_i y_i = 0$ couples them), each subproblem solved analytically in closed form; with heuristics for choosing the pair, this trains SVMs in time that scales well past $10^5$ examples, requires no external QP package, and is the algorithm lineage inside LIBSVM.
+- **Dual coordinate descent** (Hsieh, Chang, Lin, Keerthi and Sundararajan, 2008) sweeps the $\alpha_i$ one at a time, each update an exact one-dimensional maximization; with shrinking and careful stopping criteria it dominates on *linear* SVMs, and it is the core of LIBLINEAR (Fan, Chang, Hsieh, Wang and Lin, 2008), the standard solver for large sparse data such as text.
+- **Primal stochastic subgradient** methods attack the hinge objective directly without any dual: Pegasos (Shalev-Shwartz, Singer and Srebro, 2007) reaches an $\varepsilon$-accurate separator in $O(1/\varepsilon)$ iterations, one example per iteration.
+- **LIBSVM** (Chang and Lin, 2011) packages the SMO-family solvers with the kernel interface; its documentation is the de facto manual of practical SVM usage, and the canonical recipe — standardize features, grid-search $C$ and kernel parameters by cross-validation — is the capacity-control workflow of *Model Selection and Capacity Control* in practice.
+
+**The $\nu$-reparametrization.** The dial $C$ is dimensionless and its meaning depends on scale. Schölkopf, Smola, Williamson and Bartlett (2000) re-parametrize the program with a quantity $\nu \in (0, 1]$ in place of $C$: $\nu$ is an upper bound on the fraction of margin errors and a lower bound on the fraction of support vectors, and the dual constraint $0 \le \alpha_i \le C$ is replaced by $\sum_i \alpha_i \ge \nu n$. This gives the practitioner a knob with an operational meaning, and the same paper derives the one-class SVM (a density-support estimator) from the same program; the $\nu$-trick carries over to regression as $\nu$-SVR.
+
+**Beyond binary, and the transductive turn.** Multi-class prediction is built from binary SVMs by one-vs-rest or pairwise one-vs-one voting (the scheme LIBSVM implements). The most celebrated extension is *transductive*: the transductive SVM of Joachims (1999) — filed with *Semi-Supervised Learning* — forces the boundary to keep a large margin from *unlabeled* points as well, letting cheap unlabeled data sharpen the street; it is treated in the semi-supervised branch, and it inherits everything on this page unchanged except the constraint set.
+
+## In context
+
+This node solves the program posed by *Margins and Hinge Loss*, and is the machinery the family's other nodes assume: *Support Vector Regression* reuses this dual structure verbatim with a tube in place of the street, and every kernel application of the family runs on the inner-product-only dual derived here. The dual's inner-product form is what makes the SVM the canonical customer of *The Kernel Trick* (next branch over, at *Kernel Methods*), and the same Gram-matrix QP with a different loss is the sibling *Kernel Ridge Regression*. Its direct ancestor is Bennett and Mangasian's (1992) robust linear program, which first priced separability violations by linear programming, generalized into the quadratic soft margin by Cortes and Vapnik (1995) — the defining paper, filed in the family library one level up. The $C$ dial makes the SVM a textbook case study in *Model Selection and Capacity Control*; its margin geometry is what the generalization bounds of *Margin Theory* quantify; and its semi-supervised descendant connects across branches to *Semi-Supervised Learning*.
+
+## Further reading
+
+The defining works live in `_literature/`: the robust LP precursor (Bennett and Mangasian 1992), the $\nu$-SVM derivation (Schölkopf et al. 2000), and the solver lineage — SMO (Platt 1999), dual coordinate descent (Hsieh et al. 2008), LIBLINEAR (Fan et al. 2008), LIBSVM (Chang and Lin 2011), Pegasos (Shalev-Shwartz et al. 2007). Cortes and Vapnik (1995) is in the family library; Joachims's transductive SVM (1999) is filed with *Semi-Supervised Learning*.

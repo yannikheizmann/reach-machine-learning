@@ -1,0 +1,43 @@
+---
+id: rwkv
+---
+# RWKV
+
+## What it is
+
+RWKV — "Receptance Weighted Key Value", created by Bo Peng and a large open-source community in 2021–2023 — is the recurrent network reborn for the Transformer era: a language-model architecture that trains fully in parallel like a Transformer and decodes with the constant-size state of an RNN. Its trick is to reformulate linear attention as a recurrence with a *learnable exponential decay per channel*, so the whole past contributes to every prediction with recency weights the model tunes itself — and the entire mechanism has two closed forms, one parallel for training and one recurrent for inference.
+
+## The idea
+
+Linear attention (see @linear-attention) replaces the softmax with a kernel and computes, for each position, essentially an *average of the past values*, weighted by key similarities. RWKV's observation is that this average is too democratic: in real language, the last few tokens usually matter far more than the distant ones, and different channels should forget at different speeds. RWKV therefore gives every channel its own decay rate $w$ — an exponential $e^{-w(t-i)}$ multiplying the contribution of the token at time $i$ — plus a bonus $u$ for the present token. The resulting weighted average is the WKV mechanism, the model's heart.
+
+The decisive property is that this weighted average can be maintained *incrementally*: the numerator and denominator of the decay-weighted sum each satisfy a one-line linear recurrence, so at inference time the model keeps only two running vectors — constant memory for any context length. And during training, the same sums have a closed parallel form, evaluated across the whole sequence at once. Attention-shaped training, RNN-shaped decoding: RWKV is the first architecture to make this dual identity work at scale, reaching 14 billion parameters — by far the largest dense RNN ever trained at the time (2023) — with perplexity on par with same-size Transformers.
+
+## Formally
+
+*Notation follows the linear-attention/RWKV literature: $x_t \in \mathbb{R}^d$ is the token vector at position $t$; $r_t, k_t, v_t \in \mathbb{R}^d$ are receptance, key, and value projections of $x_t$; $\sigma$ is the logistic sigmoid; all elementwise products are $\odot$.*
+
+**Token shift — the positional mechanism.** RWKV has no positional encodings and no attention over distances; instead each sublayer first blends the current and previous token per channel:
+$$\tilde{x}_t = \mu \odot x_t + (1 - \mu) \odot x_{t-1}, \qquad \mu \in (0,1)^d \text{ learnable per channel},$$
+a one-step learnable interpolation that gives every gate access to a short positional context (generalized in later versions to several shifted lags).
+
+**Time-mixing — the WKV mechanism.** With per-channel decay $w > 0$ and present-token bonus $u$ (both learned, per channel), the output at position $t$ is the decay-weighted average of all values,
+$$\mathrm{wkv}_t \;=\; \frac{\displaystyle\sum_{i<t} e^{-(t-1-i)\,w + k_i}\, v_i \;+\; e^{\,u + k_t}\, v_t}{\displaystyle\sum_{i<t} e^{-(t-1-i)\,w + k_i} \;+\; e^{\,u + k_t}}.$$
+The parallel form above is the training view: every numerator and denominator is a weighted cumulative sum over time, computable for all $t$ at once (RWKV's custom "time-parallel" kernels evaluate these sums directly, with per-step max-rescaling of the exponentials for numerical stability). The recurrent view maintains two running states per channel,
+$$a_t = e^{-w}\, a_{t-1} + e^{k_t}\, v_t, \qquad b_t = e^{-w}\, b_{t-1} + e^{k_t}, \qquad \mathrm{wkv}_t \approx \frac{a_{t-1} + e^{u+k_t}\, v_t}{b_{t-1} + e^{u+k_t}},$$
+so decoding each new token costs constant time and memory — the running pair $(a_t, b_t)$ *is* the model's memory of the past. Read the mechanism against linear attention: with $w = u = 0$ it degenerates to the uniform average; the learned $w$ turns it into a bank of exponential smoothers with tunable timescales, and $k_i$ inside the exponent makes the decay content-sensitive — a soft, cheap version of the gating Mamba achieves with $\Delta_t$. This is exactly the *fast-weight* view of Schlag et al. (filed at @linear-attention): keys choose which memory channels get written.
+
+**Channel-mixing — the gated feed-forward.** The second sublayer is a position-wise gated MLP in the same spirit: a *receptance* gate and a key are computed from token-shifted inputs, $r_t = \sigma(W_r \tilde{x}_t)$ and $k_t = W_k \tilde{x}_t'$ (different shifts $\tilde{x}_t, \tilde{x}_t'$), the key drives a squared-ReLU value path, and the sigmoid receptance modulates how much of it each channel accepts:
+$$\mathrm{out}_t = \sigma(r_t) \odot W_v\big(\mathrm{ReLU}(k_t)^2\big),$$ The name is the recipe: **R**eceptance (sigmoid gate) **W**eighted **K**ey **V**alue.
+
+**The architecture.** Stack: token embedding → blocks of (time-mixing + channel-mixing), each wrapped in residual connections, with layer normalization implemented *inside* the blocks (RWKV's custom LayerNorm placement for stable deep training) → output head on the usual next-token objective (see @next-token-prediction). The model is causal, trained from scratch on web scale.
+
+**The lineage through RWKV-4 to RWKV-7.** RWKV-4 (the version described by Peng et al. 2023) has scalar decay; Eagle (RWKV-5) and Finch (RWKV-6) upgrade the per-channel state to *matrix-valued, multi-headed* states with *dynamic recurrence* — decay and bonus become functions of the current token, so the forget rate adapts to content. RWKV-7 "Goose" (2025) generalizes the delta rule: the state update carries vector-valued gates and *in-context learning rates*, and the authors show RWKV-7 can recognize all regular languages — placing it, provably, outside the $\mathsf{TC}^0$ class that bounds both Transformers and the state-space family (Merrill et al.'s bound, filed at the parent node) — while retaining parallel training and constant-state inference.
+
+## In context
+
+RWKV is *informed by* @linear-attention — the WKV mechanism is a decay-armed reformulation of the linear-attention recurrence, and the fast-weight reading of Schlag et al. applies verbatim — and *follows* the @recurrent-networks lineage in keeping the constant-state cell while making its update linear. It competes with @s4 and @mamba on the same linear-time promise (the three are the usual comparison set in the recall literature, e.g. Arora et al.'s), shares their fixed-state weakness on exact recall, and appears as the recurrent half of @hybrid-architectures mixes. Its distinctive strength is the open, community-driven lineage that has kept the design iterating (RWKV-4 → 5 → 6 → 7) faster than any single-lab architecture.
+
+## Further reading
+
+The lineage lives in `_literature/`: Peng et al.'s RWKV paper (EMNLP 2023), the defining 14B-parameter result; Peng et al.'s *Eagle and Finch* (2024), the matrix-valued-state RWKV-5/6; and Peng et al.'s RWKV-7 "Goose" (2025), the generalized-delta-rule version that escapes the $\mathsf{TC}^0$ bound.

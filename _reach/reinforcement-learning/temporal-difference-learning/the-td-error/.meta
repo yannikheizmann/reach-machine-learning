@@ -1,0 +1,165 @@
+---
+id: the-td-error
+---
+# The TD Error and Bootstrapping
+
+## What it is
+
+The TD error, written $\delta_t$, is the *surprise signal* at the
+heart of every temporal-difference algorithm: the difference between
+what the agent just experienced — a one-step reward plus its current
+prediction of the future — and what it had predicted a moment
+earlier. It is a single number, available after every time step, and
+it is the only learning signal a TD agent needs: positive means
+"better than expected", negative means "worse than expected", zero
+means "exactly as expected, nothing to learn". Every algorithm in the
+temporal-difference family — TD(0) prediction, SARSA, Q-learning,
+actor-critic methods — is a different rule for pushing value
+estimates in the direction of this error.
+
+## The idea
+
+An agent predicts how good each state is with a number $V(s)$. When it
+moves from state $s_t$ to state $s_{t+1}$ and receives reward
+$r_{t+1}$, it can immediately compute what its old prediction *should
+have been* given this single transition: the reward, plus the
+discounted prediction for the new state, $r_{t+1} + \gamma
+V(s_{t+1})$. The gap between that and the old prediction,
+
+$$\delta_t \;=\; r_{t+1} + \gamma V(s_{t+1}) - V(s_t),$$
+
+is the TD error. The whole learning update is then "move the old
+prediction a fraction $\alpha$ of the way toward eliminating the
+surprise":
+
+$$V(s_t) \leftarrow V(s_t) + \alpha\,\delta_t.$$
+
+Two properties make this signal remarkable. First, it is *cheap*: it
+uses one reward and two predictions, not the whole future. Second, it
+is *local in time yet global in meaning*: an unexpected reward at time
+$t+1$ produces a nonzero $\delta_t$ at that moment and nowhere else —
+but through repeated visits, the correction propagates backwards,
+step by step, to the predictions of earlier states, each of which
+becomes "surprised" in turn when its successor's value changes. This
+backward propagation of credit through time is exactly the
+**credit-assignment** problem the branch's foundations node poses, and
+TD solves it incrementally rather than retrospectively.
+
+The most striking fact about $\delta$ is that biology appears to
+compute it. The midbrain dopamine neurons of Schultz, Dayan and
+Montague (1997 — the paper is filed in the paradigm-level library of
+the learning-paradigms family) respond not to reward itself but to
+reward *prediction error*: they fire when an unexpected reward arrives,
+fall silent when an expected reward is omitted, and do nothing when
+everything proceeds as predicted — precisely the sign and timing of
+$\delta_t$. The papers in this node's library carry the story forward:
+Schultz's 1998 review lays out the phasic dopamine findings;
+Hollerman and Schultz's 1998 *Nature Neuroscience* paper shows the
+error is about the *timing* of reward, the detail that forced the
+switch from static reinforcement models to TD-style temporal
+prediction; Bayer and Glimcher's 2005 *Neuron* paper shows the firing
+rate encodes $\delta$ quantitatively, scaling linearly from negative
+to positive prediction error; Niv's 2009 review and Glimcher's 2011
+PNAS assessment set the RL-in-the-brain story in its proper, still
+contested frame (Dayan and Niv's 2008 "The Good, The Bad and The Ugly"
+— also filed at the paradigm level — is the standard rejoinder: much
+of animal learning looks like RL, and much does not).
+
+## Formally
+
+The setting is a Markov decision process. At each step the agent in
+state $s_t$ takes action $a_t$ following a policy $\pi(a \mid s)$,
+the environment returns reward $r_{t+1}$ and next state $s_{t+1}$,
+and future rewards are discounted by $\gamma \in [0,1)$. (This is the
+established RL notation for states, actions, rewards and discounting;
+it deliberately departs from the dataset notation $D = \{(x_i,
+y_i)\}$ of the supervised tradition, which has no room for time or
+actions.) The value of a state under $\pi$ is the expected discounted
+return, $v_\pi(s) = \mathbb{E}_\pi[\sum_{k=0}^{\infty} \gamma^k
+r_{t+1+k} \mid s_t = s]$, and $V$ is the agent's estimate of it.
+
+**Why the update is biased but low-variance.** The TD target
+$r_{t+1} + \gamma V(s_{t+1})$ is a *biased* estimate of the true
+expected return from $s_t$: unless $V$ is already exactly correct,
+$\mathbb{E}[r_{t+1} + \gamma V(s_{t+1})] = r_\pi(s_t) + \gamma
+\mathbb{E}[V(s_{t+1})] \ne v_\pi(s_t)$, because the estimate inside
+the target is not the true value. The Monte-Carlo target — the actual
+sampled return $G_t$ summed to the end of the episode — is
+*unbiased*, since it is the very quantity being predicted. But the TD
+target has far **lower variance**: it depends on the randomness of one
+transition only, whereas $G_t$ absorbs the randomness of every step
+of the whole remaining episode, compounded. This is the central
+statistical trade of the family — TD buys low variance with bias,
+Monte Carlo buys unbiasedness with variance — and empirically TD
+usually converges faster from the same data, exactly as a
+bias-variance analysis suggests.
+
+**Why it converges anyway: the contraction story.** The reason the
+bias is safe in the tabular, on-policy case is that the mapping being
+iterated is a **contraction**. The Bellman operator behind the TD(0)
+target, $(T V)(s) = \mathbb{E}_\pi[r_{t+1} + \gamma V(s_{t+1}) \mid s_t
+= s]$, moves any two value functions strictly closer together: $\|
+T V_1 - T V_2 \|_\infty \le \gamma \| V_1 - V_2 \|_\infty$. A
+$\gamma$-contraction on a complete space has exactly one fixed point
+(Banach's theorem), and each full sweep of expected updates shrinks
+the distance to it by the factor $\gamma$. The stochastic,
+asynchronous version of this argument — updating one state at a time
+from samples with step sizes $\alpha_t$ satisfying the Robbins–Monro
+conditions $\sum_t \alpha_t = \infty$, $\sum_t \alpha_t^2 < \infty$ —
+gives the convergence theorem for tabular, on-policy TD(0). Jaakkola,
+Jordan and Singh (1994) prove it in the form of stochastic iterative
+dynamic programming, and Tsitsiklis (1994) gives the cleanest
+asynchronous stochastic-approximation treatment (both papers are
+filed with the Q-learning node, where they also cover the control
+case). Monte-Carlo prediction needs no contraction argument — its
+target is the truth — but pays for the privilege with the variance of
+full returns; that is the whole trade in one sentence.
+
+**$\delta$ as a gradient.** For a parameterized estimate $\hat{v}(s,
+w)$ (tabular: one parameter per state), the TD(0) update is
+
+$$w \leftarrow w + \alpha\, \delta_t\, \nabla_w \hat{v}(s_t, w),$$
+
+which is *half* of gradient descent on the squared TD error
+$\delta_t^2$: the derivative of $\tfrac{1}{2}\delta_t^2$ in $w$ is
+$-\delta_t \nabla_w \delta_t = \delta_t(\nabla_w \hat v(s_t) - \gamma
+\nabla_w \hat v(s_{t+1}))$, and the TD update keeps only the first
+term, treating the target as a constant. The update is therefore a
+**semigradient** method — it follows the gradient of the loss as if
+the target did not depend on the parameters. Using the full gradient
+instead gives the *residual-gradient* method, which is convergent in
+different circumstances but slower and in need of double sampling;
+Sutton and Barto's textbook (filed in the branch library) develops
+this distinction. The semigradient view explains the TD error's role
+everywhere else in RL: in actor-critic methods the same $\delta_t$
+multiplies the critic's value gradient *and* the actor's preference
+gradient, so one surprise signal trains both halves of the agent.
+
+## In context
+
+This node is the atom of the temporal-difference family: its siblings
+are the algorithms built out of $\delta$. SARSA and Q-learning replace
+the state-value in the target with an action-value (the error then
+measures surprise about *action* choices); eligibility traces reuse
+$\delta_t$ itself but distribute it backward across many recent states
+weighted by a fading memory; the on-policy/off-policy distinction
+determines whose predictions enter the target. The declared `reuses`
+edge to the rewards-returns-and-discounting node records that $\delta$
+is assembled entirely from that node's primitives — a one-step reward,
+a discount factor, and the value it corrects. Upstream, the
+contraction argument it borrows is the Bellman-equation machinery of
+the dynamic-programming family. Downstream, the dopamine connection
+made $\delta$ the founding quantity of computational neuroscience's
+reward-learning literature, and the same signal drives the critics
+(and, through them, the actors) of the policy-gradient family.
+
+## Further reading
+
+The dopamine line — Schultz's 1998 review, Hollerman and Schultz
+1998, Bayer and Glimcher 2005, Niv's 2009 review, and Glimcher's 2011
+assessment — lives in this node's `_literature/`; the founding
+prediction-error papers (Sutton 1988; Schultz, Dayan and Montague
+1997; Dayan and Niv 2008) are filed in the reinforcement-learning
+branch and learning-paradigm libraries respectively, and the
+convergence proofs (Jaakkola, Jordan and Singh 1994; Tsitsiklis 1994)
+with the Q-learning node.

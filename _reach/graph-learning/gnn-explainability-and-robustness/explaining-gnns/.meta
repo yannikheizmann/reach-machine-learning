@@ -1,0 +1,86 @@
+---
+id: explaining-gnns
+---
+# Explaining GNNs
+
+## What it is
+
+A graph neural network takes a network of things — users and their friendships, atoms and their bonds, proteins and their interactions — and returns a verdict: this account is a fraud, this molecule is toxic, this protein belongs to that pathway. **Explaining GNNs** is the research field that asks the model to show its work: which subgraph, and which node features, actually caused this particular prediction? The answer is not for curiosity alone. A chemist wants to see the functional group the model flagged before spending a wet lab on it; a fraud analyst needs a legally presentable reason to freeze an account; a biologist wants the subnetwork, not a probability. The field produces methods that return exactly such objects — typically a small subgraph plus a small set of features — and a measurement theory that says whether the returned explanation actually matters to the model.
+
+## The idea
+
+Every GNN prediction is computed from a *computational graph*: for a node $t$ and an $L$-layer message passer, only the $L$-hop neighborhood of $t$ can influence its output. This makes the explanation problem unusually concrete: an explanation is a selection from a known, finite candidate set (the edges and features of that neighborhood), and "which selection" can be posed as an optimization — score candidate subgraphs by how well they alone reproduce the model's decision.
+
+The field's methods differ in how they search that space. The founding method, **GNNExplainer**, learns a continuous *mask* over the edges (and features) of the computational graph by gradient descent: keep the model fixed, softly delete edges, and find the sparsest soft subgraph under which the model still makes the same prediction. **PGExplainer** replaces per-instance mask optimization with one small network that is trained across many instances to output masks, buying amortization and inductive explanations for unseen graphs. **PGM-Explainer** goes statistical: perturb the input, watch which components' changes move the prediction, and fit a small Bayesian network over the important ones. **SubgraphX** searches whole connected subgraphs directly — with tree search and Shapley values scoring each candidate — because a human-readable explanation is a structure, not a pile of edge weights. And the **counterfactual** line (CF-GNNExplainer) flips the question from "what mattered?" to "what minimal edit would have changed the answer?" — which is simultaneously the most actionable explanation and the admission that explanation and attack are the same computation with opposite intent.
+
+## Formally
+
+Throughout, we follow the established GNN notation, which the charter permits where the subfield's conventions require it: the graph is $g = (v, E)$ with vertex set $v$, adjacency matrix $A \in \{0,1\}^{|v| \times |v|}$, and feature matrix $X \in \mathbb{R}^{|v| \times d}$; the trained model $f_\theta$ with frozen parameters $\theta$ makes a prediction $\hat{y} = f_\theta(g)$. For node classification of a target node $t$, the model's relevant input is the computational graph $g_c = (v_c, E_c)$ — the $L$-hop neighborhood around $t$ — with outputs taken from the row of $f_\theta$'s log-probability matrix corresponding to $t$.
+
+**The mask-based objective (GNNExplainer).** Introduce an edge mask $M_e \in \mathbb{R}^{|E_c|}$ and a feature mask $M_f \in \mathbb{R}^{d}$. Each mask entry is squashed by the sigmoid $\sigma$ into $[0,1]$ and applied multiplicatively, $A \odot \sigma(M_e)$, so $\sigma(M_{e,i})$ is the *inclusion probability* of edge $i$ — a soft, differentiable subgraph. GNNExplainer selects $M_e$ to maximize the mutual information between the model's prediction $Y$ and the subgraph distribution induced by the mask:
+
+$$
+\max_{M_e} \; \mathrm{MI}\big(Y;\, g \mid M_e\big) \;=\; H(Y) - H\big(Y \mid g, M_e\big),
+$$
+
+where $H$ denotes (conditional) entropy. Since the model is frozen, $H(Y)$ is constant, so maximizing mutual information is exactly minimizing the conditional entropy of the prediction given the masked input — which for the predicted class $\hat{y}$ reduces to maximizing the log-probability that the model re-issues its own prediction on the masked graph. The full objective adds two regularizers that make the soft subgraph usable:
+
+$$
+\max_{M_e, M_f} \;
+\log p_\theta\big(\hat{y} \,\big|\, A \odot \sigma(M_e),\, X \odot \sigma(M_f)\big)
+\;-\; \lambda_1 \big\lVert \sigma(M_e) \big\rVert_1
+\;-\; \lambda_2 \sum_{i} H\big(\sigma(M_{e,i})\big),
+$$
+
+where $\lambda_1 \lVert \sigma(M_e) \rVert_1$ is a **sparsity** penalty driving most inclusion probabilities to zero (a small subgraph), and the **entry-wise entropy** term with
+
+$$
+H\big(\sigma(M_{e,i})\big) = -\sigma(M_{e,i}) \log \sigma(M_{e,i}) - \big(1 - \sigma(M_{e,i})\big) \log \big(1 - \sigma(M_{e,i})\big)
+$$
+
+is minimized (near zero) when each entry is close to $0$ or $1$ — it forces the mask to *decide* about each edge instead of keeping a mush of half-weights. The optimization runs by gradient ascent on $M_e, M_f$ with $f_\theta$ fixed; the explanation is the near-discrete subgraph that survives.
+
+**The parameterized variant (PGExplainer).** GNNExplainer optimizes one mask per instance. PGExplainer trains a small multilayer perceptron $h_\phi$ on edge embeddings (the concatenated embeddings of the edge's endpoints in the GNN), $M_e = h_\phi(\text{emb}(E_c))$, on the same mask objective accumulated over many training instances. One instance's explanation is then a single forward pass, and — because $h_\phi$ sees only embeddings — the explainer transfers inductively to new graphs.
+
+**The statistical variant (PGM-Explainer).** Treat the components of the computational graph (node-feature indicators, node degrees, neighborhood statistics) as random variables and the prediction as the target. Sample $N$ perturbed copies of the neighborhood, record for each the components' values and the model's prediction, and estimate each variable's conditional mutual information with the outcome. Keep the informative variables, then fit a small probabilistic graphical model — a Bayesian network — over them by maximizing the likelihood of the records. The returned explanation is the PGM itself: its edges show which components interact, its conditional probability tables quantify the interactions, and the theory guarantees the learned PGM contains the Markov blanket of the prediction — everything statistically relevant to it.
+
+**The subgraph level (SubgraphX).** Edge masks produce importance *scores*; humans read *structures*. SubgraphX searches over connected subgraphs $g_S$ of size at most $k$ by Monte Carlo tree search, and scores each candidate $g_S$ with a Shapley value — treating $g_S$ as a coalition of vertices and the GNN as the value function:
+
+$$
+\phi(g_S) \;=\; \sum_{S \subseteq v \setminus g_S} \frac{|S|!\,\big(|v| - |S| - 1\big)!}{|v|!} \Big[ f_\theta\big(S \cup g_S\big) - f_\theta\big(S\big) \Big],
+$$
+
+approximated efficiently by sampling the outer terms. The Shapley score is exactly the additive-attribution quantity of general XAI (Lundberg and Lee's SHAP, filed with the trustworthy-ml family), applied with the graph as the set of players — the field's cleanest bridge between the graph-native and general explanation traditions.
+
+**Counterfactual explanations (CF-GNNExplainer).** Counterfactuals ask the inverse question: find the smallest edit to the input that *flips* the prediction. CF-GNNExplainer parameterizes edge deletions by a binary perturbation matrix $P \in \{0,1\}^{|v| \times |v|}$ applied as $\hat{A} = A \odot (1 - P)$, and solves
+
+$$
+\min_{P \in \{0,1\}^{|v|\times|v|}} \;\; \mathcal{L}_{\mathrm{CF}}(P) \;=\; \ell\big(\hat{y},\, f_\theta(\hat{A}, X)\big) \;+\; \eta \lVert P \rVert_1,
+\qquad \text{subject to } f_\theta(\hat{A}, X) \neq \hat{y},
+$$
+
+with the discrete constraint handled by relaxing $P$ to $[0,1]$ and greedily deleting the edge whose deletion moves the prediction furthest toward the alternative class. The result — on benchmarks, fewer than three edge deletions suffice for most instances — is at once an explanation ("this one edge was carrying the verdict") and a fragility report.
+
+**Evaluating explanations: fidelity.** An explanation is only as good as the evidence that removing it changes the model. The canonical family of metrics is **fidelity**, first introduced for GNNs in molecular property prediction (Pope and colleagues defined it as the drop in classification accuracy obtained by occluding the components the explanation marks salient) and standardized by the taxonomic survey of Yuan and colleagues. For a prediction $f_\theta(g)_y$ of class $y$ and an explanation subgraph $g_S$:
+
+$$
+\mathrm{fid}_{-}(g) \;=\; f_\theta(g)_y \;-\; f_\theta\big(g \setminus g_S\big)_y
+\qquad\text{(deletion fidelity)}
+$$
+
+measures how much the predicted probability collapses when the explanation is *removed* — a faithful explanation should wound the prediction; and
+
+$$
+\mathrm{fid}_{+}(g) \;=\; f_\theta\big(g_S\big)_y
+\qquad\text{(insertion fidelity)}
+$$
+
+measures how much of the prediction survives when *only* the explanation is kept. Sparsity — the fraction $\lVert g_S \rVert / \lVert g \rVert$ of edges retained — must be read alongside: a trivially faithful "explanation" is the whole graph, so fidelity and sparsity trade off, and honest evaluation reports both, plus the counterfactual check (does the prediction flip when the explanation is deleted alone?). The metrics are the graph-native instance of the general **faithfulness** question — whether an explanation reflects what the model computed rather than what a human hopes it computed.
+
+## In context
+
+The field is honest about being a graft: its machinery is the general local post-hoc toolbox — gradients and occlusion, surrogate models (LIME), additive attribution (SHAP) — re-based onto a discrete structural substrate. What the graph setting adds is the *structural mask* as the primitive attribution target (the subgraph, not the feature vector), and the declared edges record this debt: this node **reuses** the *Interpretability and Explainability* home for the general toolkit, and it **informs** that family's *Faithfulness of Explanations* node with the discrete deletion/insertion metrics. Within graph learning it **reuses** *Graph Classification* — molecule-level prediction is the canonical benchmark on which explainers are developed and scored — and *Message Passing Neural Networks*, because the $L$-hop computational graph defines both the candidate set of every explanation and the ceiling of what can matter. The methods compete on the same leaderboards but disagree on output granularity (edges vs.\ subgraphs vs.\ probabilistic programs), and the evaluation literature's soberest finding is that rankings are metric-sensitive: an explainer that wins on fidelity may lose on sparsity or on human-aligned structure, which is why the survey tradition insists on reporting the whole metric suite rather than a single score.
+
+## Further reading
+
+The defining works live in `_literature/`: GNNExplainer (Ying and colleagues, NeurIPS 2019), the mask-based founding method; the molecular functional-group study (Pope and colleagues, ICLR 2019), which brought Grad-CAM-style saliency to GNNs and introduced fidelity; PGExplainer (Luo and colleagues, NeurIPS 2020); PGM-Explainer (Vu and Thai, NeurIPS 2020); SubgraphX (Yuan and colleagues, ICML 2021); and CF-GNNExplainer (Lucic and colleagues, AISTATS 2022) for the counterfactual line. The field's unified treatment and benchmark suite — Yuan, Yu, Gui and Ji's taxonomic survey — is filed one level up with the grouping node.

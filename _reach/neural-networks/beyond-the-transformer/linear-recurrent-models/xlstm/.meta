@@ -1,0 +1,45 @@
+---
+id: xlstm
+---
+# xLSTM
+
+## What it is
+
+xLSTM — the Extended Long Short-Term Memory, presented by Beck, Pöppel, Hochreiter and colleagues at NXAI and JKU Linz in 2024 — is the LSTM's answer to the Transformer era: instead of abandoning the recurrent cell (as attention and the state-space models did), it repairs the cell's two defining limitations and scales it to billions of parameters. Two changes carry the design: gates built from *exponentials* instead of saturated sigmoids, so the memory can amplify as well as decay; and a *matrix memory* with a covariance update rule, so the recurrence becomes parallelizable and the state a full outer-product fast-weight store rather than a scalar cell.
+
+## The idea
+
+The original LSTM (see @lstm) had two structural debts that the Transformer's rise called in. First, its gates are sigmoids, bounded in $(0,1)$: an LSTM can only ever *damp* its memory and inputs — it cannot selectively boost them, and its sigmoid gates saturate, so gradients through long histories fade. Second, its cell state is a *vector*, and its hidden-to-hidden recurrence is nonlinear and sequential: no parallel training, no growing state.
+
+xLSTM's diagnosis is that both debts are payable. **Exponential gating**: replace $\sigma$ with $\exp$ in the gates. An exponential gate ranges over $(0, \infty)$ — the cell can multiply its memory by more than one, letting recent evidence outweigh the carry, and can also drop it to nearly zero. Raw exponentials overflow, so the design carries a running *normalizer* and a running *maximum* stabilizer alongside the cell, exactly the bookkeeping that keeps $e^{\tilde{i}_t}$ numerically sane. **Matrix memory**: for the parallelism debt, xLSTM splits into two cell types. The sLSTM keeps the scalar cell and the recurrent memory mixing — the expressive, sequential half. The mLSTM stores the key–value outer products in a full matrix $C_t$ updated by a covariance rule, with queries reading it back; since nothing in that update feeds hidden state to hidden state, it parallelizes across the sequence exactly like linear attention — the fast-weight machine, but with exponential gates and a stabilizer.
+
+The architecture interleaves both blocks (7:1 mixes of mLSTM to sLSTM in the best reported configurations) in a residual stack shaped like a modern decoder, trained on the usual next-token objective. The reported outcome: xLSTM matches or beats Transformers, Mamba and RWKV at matched parameter counts on language modeling, scales favorably in follow-up scaling-law studies, and — in the 7B model distilled at NXAI — delivers the fastest token-generation of any same-size open model, the constant-state advantage showing up as pure inference speed.
+
+## Formally
+
+*Notation follows the LSTM/xLSTM literature: $x_t \in \mathbb{R}^d$ the token vector at position $t$; $c_t, h_t$ cell state and hidden state; $i_t, f_t, o_t$ input, forget, and output gates; $\sigma$ the logistic sigmoid; $\odot$ elementwise product.*
+
+**Recall: the classic cell.** The LSTM computes
+$$c_t = f_t \odot c_{t-1} + i_t \odot z_t, \qquad h_t = o_t \odot \tanh(c_t), \qquad f_t, i_t, o_t \in (0,1),$$
+with all gates sigmoids of learned projections of $x_t$ (and, in the original, $h_{t-1}$). Both debts are visible: every coefficient is $\le 1$, and the $h_{t-1}$ dependence makes the cell sequential.
+
+**sLSTM — scalar memory with exponential gating.** Keep the scalar (vector-valued, per channel) cell and its recurrent mixing; change the gates:
+$$f_t = \exp(\tilde{f}_t), \qquad i_t = \exp(\tilde{i}_t), \qquad c_t = f_t \odot c_{t-1} + i_t \odot z_t,$$
+and carry two auxiliary states alongside the cell: a **normalizer** $n_t = f_t \odot n_{t-1} + i_t$ and a **stabilizer** $m_t = \max\big(f_t \odot m_{t-1},\; \tilde{i}_t\big)$, in terms of which the exponentials are internally rescaled ($i_t \!\leftarrow e^{\tilde{i}_t - m_t}$, $f_t \!\leftarrow e^{\tilde{f}_t + m_{t-1} - m_t}$) so no overflow can occur. The hidden readout normalizes through the normalizer state,
+$$h_t = o_t \odot \tanh\!\Big(\frac{c_t}{n_t}\Big),$$
+with $o_t$ carrying an additional learnable additive branch. Because $f_t$ and $i_t$ can now exceed $1$, the cell is no longer a pure leaky average: it can *amplify* a memory channel transiently, which is what saturated sigmoids could never do. sLSTM blocks arrange multiple cell memories per block with recurrent (block-diagonal, multi-head) mixing among them — sequential, but the more expressive memory of the two cells.
+
+**mLSTM — parallelizable matrix memory.** Drop the hidden-to-hidden recurrence entirely and store history in a matrix. With query, key, value projections $q_t, k_t, v_t \in \mathbb{R}^d$ and scalar exponential gates $f_t = e^{\tilde f_t}$, $i_t = e^{\tilde i_t}$:
+$$C_t = f_t\, C_{t-1} + i_t\, v_t k_t^{\top} \qquad \text{(matrix memory, covariance rule)},$$
+$$n_t = f_t\, n_{t-1} + i_t\, k_t \qquad \text{(normalizer)}, \qquad h_t = o_t \odot \frac{C_t\, q_t}{\max\big(|n_t^{\top} q_t|,\, 1\big)}.$$
+The readout is a query–memory inner product with the same max-stabilized normalization. This is precisely a fast-weight store (the Schlag et al. view of linear attention, filed at @linear-attention): $C_t$ accumulates outer products of keys and values, decayed exponentially by $f_t$ — but with exponential gates and a stabilizer rather than uniform averaging. Since $C_t$ depends only on the inputs up to $t$, never on $h_{t-1}$, the whole sequence of updates is a parallel scan across time: mLSTM trains like attention's cheap cousin, decodes with a $d \times d$ constant state.
+
+**Architecture and results.** xLSTM blocks wrap each cell with pre-normalization, residual connections, and up-projections (the sLSTM block adds a funnel structure to handle its sequential core), stacked in ratios like $[7:1]$ mLSTM:sLSTM. Trained on SlimPajama-scale data, the best xLSTM configurations outperform matched-size Transformers, Mamba and RWKV at 125M–2.7B parameters in the authors' controlled comparisons. The follow-ups scale the claim: Vision-LSTM (Alkin et al. 2024) carries the cells to images; the 7B xLSTM LLM (Beck et al. 2025) is distilled from a large Transformer teacher and reports the fastest inference in its class with Llama-level quality; and the xLSTM scaling-law study (Beck et al. 2026) finds xLSTM Pareto-dominating Transformers at equal compute budgets across the 80M–7B range.
+
+## In context
+
+xLSTM *follows* @lstm directly — it is the original cell re-engineered, by Hochreiter's own group — and enters the @beyond-the-transformer comparison set against @rwkv (the other RNN-revival architecture), @s4 and @mamba. Its mLSTM is a sibling of the linear-attention/fast-weight family (the @linear-attention page holds the shared mathematics), while its sLSTM keeps a genuinely sequential, more expressive core — the one component in this whole subtree that does not parallelize, kept because scalar memory with amplifying gates buys expressivity the parallel cells lack. Like every fixed-state family it inherits the retrieval ceiling documented at the parent node, and it participates in the same recall-versus-throughput tradeoff that @hybrid-architectures negotiates.
+
+## Further reading
+
+The defining works live in `_literature/`: Beck et al.'s xLSTM paper (NeurIPS 2024) — the cells, stabilization, and the controlled comparison against Transformers, Mamba, and RWKV; Alkin et al.'s Vision-LSTM (2024), the vision backbone; Beck et al.'s xLSTM 7B (2025), the fast-inference LLM; and the xLSTM scaling-laws study (2026), the compute-matched comparison with Transformers. Hochreiter and Schmidhuber's original 1997 LSTM is filed at the @lstm node's branch.

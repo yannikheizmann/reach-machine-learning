@@ -1,0 +1,74 @@
+---
+id: linear-regression
+---
+# Linear Regression and OLS
+
+## What it is
+
+Linear regression is the oldest and most fundamental supervised learning algorithm: it predicts a *number* — a price, a temperature, a dosage — as a weighted sum of the input's features plus a constant. Each weight says how much the prediction moves when one feature moves by one unit, holding the others fixed. *Ordinary least squares* (OLS) is the classical way of fitting those weights: choose them so that the sum of *squared* errors between predicted and observed outputs is as small as possible. Because the objective is a clean quadratic bowl, the best weights can be written as a single closed-form matrix expression, computed in one shot — no iterative tuning loop required. Almost everything a later node in this encyclopedia does by gradient descent, OLS does by solving one linear system, which is why it is both the workhorse of statistics and the reference point against which every fancier model is judged.
+
+## The idea
+
+Suppose each example comes as a vector of numbers $x$ and a real target $y$. The model's prediction is $\hat{y} = \beta_0 + x^\top\beta$: a constant (intercept) plus one coefficient per feature. To fit is to score every candidate coefficient vector by how badly it mispredicts the data — the classical score is the *squared* vertical error, summed over the training set — and pick the best score. Three intuitions explain why this works and what it means:
+
+**Least squares averages out errors.** Squaring penalizes big misses quadratically and treats positive and negative misses symmetrically, so the optimal fit passes through the "middle" of the data — the errors balance on either side. Fitting $n$ observations with $p+1$ unknowns is an over-determined system; least squares resolves the contradiction by choosing the compromise that no residual can improve without another worsening. This is exactly the "equilibrium of errors" Legendre described in 1805, and the idea Gauss had used earlier for astronomical orbits (the priority dispute is told in Plackett's history of the discovery, filed under the regression task node).
+
+**The fit is a projection.** Stack the data as a matrix $X$ whose rows are the examples. Every linear model's set of predictions is a vector in the $p+1$-dimensional subspace spanned by $X$'s columns. OLS finds the point of that subspace *closest* to the observed target vector $y$ in Euclidean distance: it drops a perpendicular from $y$ onto the column space. This single geometric picture generates everything — the formula, the orthogonality of residuals, the degrees-of-freedom count, and the statistical properties.
+
+**Squared loss is Gaussian noise in disguise.** If the targets are the true linear signal plus independent Gaussian noise, then maximizing the likelihood of the data is *exactly* minimizing squared error. The choice of loss secretly encodes a belief about the noise; believing in Gaussian noise yields least squares, and — as later nodes show — believing in heavier-tailed noise yields other losses.
+
+## Formally
+
+A note on notation: the linear-models literature writes the parameter vector as $\beta$ rather than the encyclopedia's generic $\theta$; we follow that convention — $\beta$ plays the role of $\theta$ throughout this branch.
+
+**The estimator.** Let the dataset be $D = \{(x_i, y_i)\}_{i=1}^n$ with $x_i \in \mathbb{R}^p$, $y_i \in \mathbb{R}$. The hypothesis space is all affine functions, and predictions take the form $\hat{y}_i = \beta_0 + x_i^\top\beta$. Absorb the intercept by augmenting each input with a constant 1 and collecting coefficients into $\beta \in \mathbb{R}^{p+1}$; stack the augmented rows into the **design matrix** $X \in \mathbb{R}^{n \times (p+1)}$ and the targets into $y \in \mathbb{R}^n$. The squared-loss training objective (up to the constant factor $1/(2n)$, which does not move the minimizer) is
+
+$$\mathcal{L}(\beta) \;=\; \frac{1}{2n}\,\lVert y - X\beta \rVert_2^2 .$$
+
+This is empirical risk minimization over a linear hypothesis space with the squared loss $\ell(\hat{y}, y) = (\hat{y}-y)^2$. Setting the gradient to zero, $-\tfrac{1}{n}X^\top(y - X\beta) = 0$, yields the **normal equations**
+
+$$X^\top X \,\beta \;=\; X^\top y ,$$
+
+and, whenever $X$ has full column rank ($X^\top X$ invertible), the unique solution
+
+$$\hat{\beta} \;=\; (X^\top X)^{-1} X^\top y .$$
+
+If $X$ is rank-deficient (collinear features, or $p > n$), the same equations define the *set* of minimizers; the canonical choice is the **minimum-norm** solution $\hat{\beta} = X^{+} y$ given by the Moore–Penrose pseudoinverse, computed from the singular value decomposition (SVD) of $X$.
+
+**Orthogonal design.** When the (augmented) columns $x_1, \dots, x_{p+1}$ are mutually orthogonal, the fit decouples into one-dimensional fits:
+
+$$\hat{\beta}_j \;=\; \frac{x_j^\top y}{x_j^\top x_j},$$
+
+each coefficient is the plain correlation of its feature with the target, scaled by the feature's own energy. This special case recurs throughout the branch — it is the case in which ridge, lasso, and elastic net all admit explicit one-line solutions — and orthonormalizing the features (e.g. by QR) is one classical way to *compute* the general OLS fit.
+
+**The geometric picture.** The fitted values are
+
+$$\hat{y} = X\hat{\beta} = P\,y, \qquad P = X(X^\top X)^{-1}X^\top,$$
+
+where $P$ is the **projection matrix** (the "hat matrix") onto the column space of $X$. It satisfies $P^\top = P^2 = P$. Residuals $e = y - \hat{y} = (I - P)y$ are orthogonal to every column: $X^\top e = 0$, which is the normal equations restated. Orthogonality gives the Pythagorean decomposition $\lVert y\rVert^2 = \lVert \hat{y}\rVert^2 + \lVert e \rVert^2$; after centering the target, the fraction $\lVert\hat{y}\rVert^2 / \lVert y\rVert^2$ is the **coefficient of determination** $R^2$ — the share of target variance the linear model reproduces. The quantity $\operatorname{tr}(P) = \operatorname{rank}(X)$ (typically $p+1$) is the fit's **degrees of freedom**: the effective number of independent quantities the fit consumes, which is why $R^2$ never decreases when a feature is added and why penalized variants (the next nodes) report a *shrunk* effective degrees of freedom.
+
+**The statistical model and OLS as MLE.** Assume targets are generated as
+
+$$y = X\beta^{*} + \varepsilon, \qquad \varepsilon \sim \mathcal{N}(0, \sigma^2 I_n),$$
+
+with $\beta^{*}$ the true coefficient vector and independent, homoscedastic Gaussian noise. Then the log-likelihood of $y$ is $-\frac{1}{2\sigma^2}\lVert y - X\beta\rVert^2$ plus constants, so the maximum likelihood estimator is exactly $\hat{\beta}$ above. Moreover $\hat{\beta} \sim \mathcal{N}(\beta^{*},\, \sigma^2 (X^\top X)^{-1})$: the estimator is *unbiased* and its covariance is computable from the data — which is what makes confidence intervals and t-tests for single coefficients (and F-tests for groups of them) possible, using the unbiased noise estimate $\hat{\sigma}^2 = \lVert y - \hat{y}\rVert^2 / (n - p - 1)$. The standard error of $\hat{\beta}_j$ is $\sigma\sqrt{[(X^\top X)^{-1}]_{jj}}$: it blows up exactly when feature $j$ is nearly a linear combination of the others — collinearity is a variance disease, not a bias one.
+
+**The Gauss–Markov theorem.** The normality assumption is not needed for OLS's headline guarantee. Assume only $\mathbb{E}[\varepsilon] = 0$ and $\operatorname{Var}(\varepsilon) = \sigma^2 I_n$ (zero mean, independent, equal variance). Call an estimator *linear* if it has the form $a^\top C y$ for a fixed vector $a \in \mathbb{R}^{p+1}$ and matrix $C$ with $n$ columns, and *unbiased* for $a^\top\beta^{*}$ if $a^\top C X = a^\top$. OLS corresponds to $C_0 = (X^\top X)^{-1}X^\top$. **Gauss–Markov:** among all linear unbiased estimators, $a^\top \hat{\beta}$ has the smallest variance for every $a$. The proof is a two-line quadratic decomposition: write any competitor as $C = C_0 + D$, so unbiasedness forces $a^\top D X = 0$; then
+
+$$\operatorname{Var}(a^\top C y) \;=\; \operatorname{Var}(a^\top C_0 y) + \sigma^2 \lVert D^\top a\rVert_2^2 \;\geq\; \operatorname{Var}(a^\top C_0 y),$$
+
+since the cross term $\sigma^2 a^\top C_0 D^\top a = \sigma^2 a^\top D X (X^\top X)^{-1} a$ vanishes. OLS is the **best linear unbiased estimator** (BLUE). Two caveats matter for this branch: the theorem restricts to *linear* estimators and to *unbiased* ones — it does not prevent a deliberately biased estimator (ridge, next node) from having uniformly smaller mean-squared error, and it says nothing about robustness to non-Gaussian contamination (the robust-regression node).
+
+**Computation.** Never form $X^\top X$ explicitly for numerically hard problems: the stable routes are a QR decomposition of $X$ (cost $O(np^2)$) or the SVD (which also delivers the minimum-norm solution and the collinearity diagnostics). Iterative alternatives — stochastic gradient descent on $\mathcal{L}(\beta)$, or the classical LMS rule — matter when $n$ is so large that even one pass over $X$ is expensive; the LMS rule is the direct ancestor of the perceptron-era algorithms described in the history branch.
+
+**Diagnostics.** Because OLS is optimal only under its noise assumptions, practice checks them on the fit: residual plots reveal heteroscedasticity and curvature (systematic misfit means the *linear* hypothesis space is wrong, not the loss); **Cook's distance** measures how much each single observation moves $\hat{\beta}$ (leverage $\times$ residual size); variance-inflation factors expose collinear feature clusters (Belsley, Kuh and Welsch's diagnostics monograph); and Anscombe's quartet — filed under the regression task node — is the classic warning that a good $R^2$ can hide a completely wrong model.
+
+## In context
+
+OLS is the root of this family and the reference point for every sibling. Its covariance $\sigma^2(X^\top X)^{-1}$ is the disease the penalty-dial children treat: **ridge** shrinks coefficients to trade a little bias for a large variance cut; **the lasso** adds selection; **elastic net** and **group lasso** refine both for correlated and grouped features. Its squared loss is the assumption the loss-dial child revolts against: **robust and quantile regression** replaces it with outlier-resistant alternatives. Its Gaussian-noise interpretation is generalized by the **GLM** machinery, whose Bernoulli-with-logit-link case is **logistic regression**.
+
+Beyond the family, OLS is where the encyclopedia's general theory becomes concrete: it instantiates empirical risk minimization on a hypothesis space of capacity $p+1$, and it is the model on which the bias–variance tradeoff was first quantified (Geman, Bienenstock and Doursat's analysis lives in the learning-theory branch). Its geometric picture — fitting as orthogonal projection — is the same picture reused by every linear-algebra-based method downstream, from PCA to kernel ridge; and historically the least-squares/LMS lineage feeds directly into the Adaline and perceptron story of the neural-network history. Cited throughout: Seber and Lee's *Linear Regression Analysis* is the standard mathematical reference, Legendre's 1805 appendix the first publication, Gauss's *Theoria Motus* the Gaussian-noise justification, and Cook, Belsley et al. the diagnostics tradition.
+
+## Further reading
+
+The defining and survey works live in `_literature/`: Legendre (1805), Gauss (1809), Seber and Lee (2003), Belsley–Kuh–Welsch (1980), and Cook (1977). The family-level library (classical-models `_literature/`) holds Hastie–Tibshirani–Friedman's *Elements of Statistical Learning*; the regression task node files Galton, Plackett and Anscombe.

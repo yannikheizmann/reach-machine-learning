@@ -1,0 +1,60 @@
+---
+id: feature-construction
+---
+# Feature Construction
+
+## What it is
+
+Feature construction is the deliberate invention of new input columns from the ones you already have. Given a raw dataset $D = \{(x_i, y_i)\}_{i=1}^n$ where each $x_i \in \mathbb{R}^d$ (possibly mixed with categorical, temporal, or free-text components), construction replaces $x_i$ by an expanded vector $\phi(x_i) \in \mathbb{R}^{d'}$ with $d' \gg d$, where every new coordinate is a hand-designed function of the original ones — products, polynomials, counts, distances, calendar facts, text statistics. The bet is that some pattern which is *hard to learn* from the raw columns becomes *easy to learn* from the engineered ones: the practitioner's domain knowledge is injected into the model not through the algorithm but through the representation.
+
+## The idea
+
+Every model family has a limited vocabulary. A linear model $f_\theta(x) = w^\top x + b$ can only express weighted sums, so any pattern that lives in a *combination* of columns — "young *and* high-income", "distance travelled *per* hour" — is literally inexpressible unless someone materializes the product or the ratio as a column. Tree ensembles can find interactions, but only by spending splits on them; a $k$-nearest-neighbor classifier cannot see a ratio at all. Construction closes the gap between what the domain expert can *see in a spreadsheet* and what the model can *express*. It is the single highest-leverage hour in classical machine learning practice: a well-chosen feature (the logarithm of a skewed income, the day-of-week of a timestamp, the distance between two coordinates) routinely buys more than weeks of algorithm tuning.
+
+The danger is symmetrical: the most powerful new columns are the ones computed *from the labels* — "average outcome for this user's city", "number of past purchases that were refunded" computed over data that includes the future. Those features are so informative that they make the model look perfect, and they are frauds: at deployment time the label does not exist yet, so the model's accuracy is an illusion. This is the construction-specific face of *Data Leakage*, and the discipline that goes with it (compute any label-derived statistic only from training data, ideally out-of-fold) is not optional.
+
+## Formally
+
+**Interaction and polynomial expansion.** For $x = (x_1, \dots, x_d)$, the degree-2 polynomial map is
+
+$$
+\phi_2(x) \;=\; \big(1,\; x_1, \dots, x_d,\; \{x_i x_j\}_{1 \le i \le j \le d}\big) \in \mathbb{R}^{1 + d + \frac{d(d+1)}{2}},
+$$
+
+i.e. every pairwise interaction term $x_i x_j$ with $i \le j$ (the case $i = j$ gives the squares $x_j^2$) becomes its own coordinate. Applied to a linear model this yields a quadratic decision surface — a *kernel trick* done by hand, and the reason a "linear" model with engineered features is really a nonlinear one. The cost is combinatorial: degree-2 expansion already has $\tfrac{d(d+1)}{2}$ interaction terms, and degree-$p$ grows as $\binom{d+p}{p}$, so blind expansion is only viable for small $d$; selection of which interactions to keep is where construction meets its sibling, *Feature Selection*.
+
+**Date and time recipes.** A timestamp column is almost useless raw. Standard decompositions: calendar components (hour, day-of-week, month, holiday indicators); *elapsed* quantities (time since a known event, time to a deadline); and cyclic encodings, because hour-of-day is a circle, not a line — midnight is close to 23:00 but numerically far. For a period $T$, map
+
+$$
+t \;\mapsto\; \Big(\sin \tfrac{2\pi t}{T},\; \cos \tfrac{2\pi t}{T}\Big),
+$$
+
+which places each instant on the unit circle so that neighboring instants stay neighbors. The same trick applies to day-of-week, season, and angle-like quantities; learned variants of the same idea (e.g. Time2Vec) parametrize the frequencies instead of fixing them.
+
+**Text recipes.** Raw text becomes features by counting: bag-of-words and its weighted descendant TF–IDF, where for document $d$ and term $w$,
+
+$$
+x_w(d) \;=\; \mathrm{tf}(w, d)\,\cdot\,\log\!\frac{N}{\mathrm{df}(w)},
+$$
+
+with $\mathrm{tf}$ the term's frequency in the document, $N$ the corpus size, and $\mathrm{df}(w)$ the number of documents containing $w$ — rare-but-present terms get boosted, ubiquitous ones washed out. Character $n$-grams capture morphology and typos; later recipes replaced counts with dense vectors (word embeddings, then contextual ones), which is construction by *learning* rather than by formula — the boundary this node shares with *Representation Learning*.
+
+**Geospatial recipes.** Coordinates are a pair of numbers whose *raw* Euclidean distance is meaningless on a sphere. The Haversine distance between $(\phi_1, \lambda_1)$ and $(\phi_2, \lambda_2)$ (latitude, longitude in radians, Earth radius $R$) is
+
+$$
+d \;=\; 2R \arcsin\!\sqrt{\sin^2\!\tfrac{\Delta\phi}{2} \;+\; \cos\phi_1 \cos\phi_2 \sin^2\!\tfrac{\Delta\lambda}{2}}\,,
+$$
+
+and the standard recipe set continues: distances to fixed landmarks (city center, nearest hospital, nearest competitor), spatial binning or rounded coordinates as categorical groupings, and joins that bring external geography (population density, land use) to each point.
+
+**Target-derived features and the leakage rule.** A feature is *target-derived* if the labels $y_i$ enter its computation — group means ("average house price in this postal code"), outcomeness encodings, smoothing statistics. These are legitimately among the strongest features available (they are how target encoding works), and they are safe only under one rule: for row $i$, the label $y_i$ must not participate in the value of $\phi(x_i)$ that any evaluation will see. The safe patterns are out-of-fold computation (row $i$'s value comes from rows outside its evaluation fold) and smoothing with shrinkage toward a prior. Every violation of this rule is an instance of feature leakage — the failure the *Data Leakage* node systematizes, and the single most common way an engineered feature produces a too-good-to-be-true score.
+
+**Automated construction.** The craft has been mechanized in two styles. MARS (Friedman, 1991) searches over hinge functions $\max(0, x_j - t)$ and their products, growing an additive interaction model automatically. Deep Feature Synthesis (Kanter and Veeramachaneni, 2015) walks a relational schema and stacks aggregation primitives (mean, count, max over one-to-many links) depth by depth, turning a multi-table database into a single design matrix. Both make explicit what the hand craft does implicitly: pick primitives, compose them, keep what survives selection.
+
+## In context
+
+This node is the additive half of the *Feature Engineering and Selection* group; its sibling *Feature Selection* prunes what it produces — the two meet in every real pipeline, since uncontrolled expansion (all interactions, all $n$-grams) immediately demands selection. It *reuses* *Preprocessing* (encoding, binning, and scaling are its primitive moves) and it is the manual counterpart of *Representation Learning*: where this node fixes $\phi$ by hand before training, a deep model learns $\phi$ as part of minimizing $\mathcal{L}(\theta)$ — in perception domains the learned route replaced the hand-built one almost completely, while on tabular and relational data hand-built features remain competitive and are increasingly automated (the *AutoML* family) rather than replaced. The empirical map of which model families can synthesize which engineered features on their own — so that the feature need not be built at all — is Heaton's contribution (heaton-2016-empirical).
+
+## Further reading
+
+The defining works live in `_literature/`: Friedman's *Multivariate Adaptive Regression Splines* (friedman-1991-mars), the classic automatic interaction constructor; Kanter and Veeramachaneni's *Deep Feature Synthesis* (kanter-2015-dfs), the relational automation behind Featuretools; and Heaton's *An Empirical Analysis of Feature Engineering for Predictive Modeling* (heaton-2016-empirical), the controlled study of which engineered features each model family needs supplied. The book-length recipe collections (Kuhn and Johnson; Zheng and Casari) are filed with the parent group; the leakage discipline that governs target-derived features is anchored by the *Data Leakage* node's library.

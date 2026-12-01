@@ -1,0 +1,71 @@
+---
+id: data-programming
+---
+# Data Programming and Labeling Functions
+
+## What it is
+
+**Data programming** is the idea that a training set can be *written* rather than labeled. A domain expert encodes their knowledge as **labeling functions** — short, noisy programs ("if the document contains 'sale', vote SPAM"; "if the person was mentioned after 'graduated from', vote ALUMNI") — and a statistical layer learns, from the functions' overlapping votes alone, how much to trust each one. The output is a probabilistic label for every example: not "SPAM" but "SPAM with probability 0.83". A million training labels are then produced from an afternoon of programming, and the human never labels a single example. The framework was introduced by Ratner et al. (2016) and systematized in Snorkel (Ratner et al., 2017, in the family library), the system that made "write the rules, learn the weights" an industrial pipeline.
+
+## The idea
+
+The obstacle is obvious: labeling functions are wrong, and *individually* too wrong to train on — one might be right 60% of the time, another might fire only on 2% of data. Taking a majority vote helps but fails in two ways: it cannot say how confident it is, and it is fooled when the functions' errors are correlated (five rules all keyword-matching "free money" are really one mistake, not five votes). The insight of data programming is that the whole problem is a **latent-variable estimation problem**. The true label of each example exists but is unobserved; each labeling function is a noisy channel reporting it. Crucially, the accuracies of the channels are *identifiable from the data itself*: two labeling functions built independently will agree on an example more often than chance predicts exactly when they are both accurate, and those agreement statistics — computable without any ground truth — pin down the unknown accuracies. (The lineage runs straight back to Dawid and Skene's 1979 model of overlapping hospital annotators, filed one level up; data programming replaces human raters with programs and adds abstentions, correlations, and scale.)
+
+So the pipeline has three stages. **Write**: the expert drafts $m$ labeling functions over unlabeled data — heuristics, patterns, knowledge-base lookups, model outputs, anything that outputs a vote or abstains. **Fit**: a generative *label model* is fitted to the matrix of votes, estimating every function's accuracy and (optionally) pairwise dependencies — the statistics of who is right, who abstains, and who copies whom. **Generate and train**: the label model outputs $P(\text{true label} \mid \text{votes})$ for every example, and a discriminative end model $f_\theta$ is trained on these soft labels — which, if the functions are decent, outperforms every individual function and rivals hand-labeling at a tiny fraction of the cost. The expert's workflow is a programming task: functions can be debugged, versioned, and deleted, and adding a mediocre function usually *helps* — a vote worth 55% accuracy still carries information the label model knows how to weigh.
+
+## Formally
+
+**Setup and notation** (a departure from the project table: labeling functions are conventionally written $\lambda_j$, and no table symbol collides). Let there be $n$ unlabeled examples $x_1, \dots, x_n$ and $m$ labeling functions. Each labeling function
+
+$$
+\lambda_j : x \;\mapsto\; \{-1, 0, +1\}
+$$
+
+outputs a vote $\pm 1$ for the binary label or **abstains** with $0$. The observed data is the vote matrix $\Lambda \in \{-1, 0, +1\}^{n \times m}$, with $\Lambda_{ij} = \lambda_j(x_i)$. The true label $Y_i \in \{-1, +1\}$ of each example is a **latent variable** — never observed for any training example. (Multi-class generalizations exist; the binary case carries the whole logic.)
+
+**The generative label model.** Data programming posits a joint distribution over the latent label and the votes. With $p = P(Y = +1)$ the class balance, each labeling function described by its coverage $c_j = P(\lambda_j \neq 0)$ and its conditional accuracy $a_j = P(\lambda_j = Y \mid \lambda_j \neq 0)$, the **conditionally independent** label model factorizes:
+
+$$
+P_\theta(\Lambda, Y) \;=\; P(Y) \prod_{j=1}^{m} P(\lambda_j \mid Y),
+\qquad
+P(\lambda_j = v \mid Y = y) =
+\begin{cases}
+1 - c_j & v = 0\\[2pt]
+c_j\, a_j & v = y\\[2pt]
+c_j\, (1 - a_j) & v = -y
+\end{cases}
+$$
+
+with parameter vector $\theta = (p, \{c_j, a_j\}_{j=1}^m)$. The parameters are estimated by **maximizing the marginal likelihood of the observed votes** — the true labels are summed out, exactly as latent-class models do:
+
+$$
+\hat\theta \;=\; \arg\max_\theta \sum_{i=1}^{n} \log \Bigl( \sum_{y \in \{-1,+1\}} P_\theta(\Lambda_i, \, y) \Bigr),
+$$
+
+which is non-convex and is fitted by stochastic gradient descent in Snorkel. This is where the EM algorithm's role enters: the sufficient statistics are agreement and coverage counts between functions, and the latent label acts as the mixture variable — the estimation problem is the same latent-class problem Dawid and Skene solved by expectation-maximization, with programs in place of raters.
+
+**Identifiability — why this is possible at all.** The claim that accuracies are recoverable without ground truth is a theorem, not a slogan, and its proof mechanism has become a practical tool. Under conditional independence, the joint statistics of any **triplet** of functions satisfy moment equations that pin down their accuracies up to a global sign symmetry: three views of an unobserved label, with no pair colluding, determine who is reliable. Fu et al. (2020) exploited this to replace iterative optimization with **closed-form solutions**: FlyingSquid decomposes the problem into triplet subproblems, solves each by a system of equations, and recovers parameters orders of magnitude faster — which matters because the label model then fits in an interactive loop with the expert writing functions.
+
+**Modeling correlations.** Conditional independence is the fiction that makes identifiability easy, and it is often false: labeling functions written by one person share keywords and blind spots. If two functions are *positively correlated* — wrong together — the independence model over-credits their agreement and overestimates their accuracies. Two remedies matter. First, *structure learning*: Varma et al. (2019) recover the dependency structure itself from the vote matrix, using a robust-PCA-style factorization to find which pairs of functions are correlated, then add edges to the graphical model and refit — with recovery guarantees showing the unlabeled data needed can scale *sublinearly* in $m$ when the true dependency graph is sparse. Second, the general recipe: the label model is a small **probabilistic graphical model** — an Ising-like MRF over $\Lambda$ and $Y$ with hand- or learned edges — and all the machinery of latent-variable models (the *Latent Variable Models* node) applies.
+
+**Generating labels and training the end model.** Once $\hat\theta$ is fitted, Bayes' rule turns votes into probabilistic labels:
+
+$$
+\tilde{y}_i \;:=\; P\bigl(Y = +1 \mid \Lambda_i\bigr) \;=\; \frac{P_{\hat\theta}(\Lambda_i, Y = +1)}{\sum_{y} P_{\hat\theta}(\Lambda_i, y)}.
+$$
+
+The **end model** $f_\theta$ is then trained on the soft labels by minimizing the expected loss under the label posterior rather than the loss against a hard label:
+
+$$
+\mathcal{L}(\theta) \;=\; \frac{1}{n} \sum_{i=1}^{n} \mathbb{E}_{y \sim \tilde{y}_i} \Bigl[ \ell\bigl(f_\theta(x_i), y\bigr) \Bigr],
+$$
+
+which for the cross-entropy collapses to a single soft-target term. Two structural facts give the pipeline its quality guarantees: the label model generalizes to unseen examples through the end model (which sees $x$, not just votes), and label-model error bounds (proved in the FlyingSquid line without assuming the generative model is correctly specified) control how much noise the soft labels inject. This is also the honest statement of the method's boundary: if the labeling functions are *collectively* wrong — correlated errors that structure learning cannot see because they never conflict — the label model will confidently learn the wrong thing. The safeguard is human: the expert inspects which functions fire and how they conflict, which is why the framework is presented as *interactive* data curation rather than one-shot magic.
+
+## In context
+
+Data programming is the constructive core of *Weak Supervision*: the parent node supplies the Dawid–Skene lineage and the "sources police each other" principle, and this node supplies the formal object (the generative label model over labeling functions) and the systems (Snorkel; Snorkel DryBell, which carried the pipeline to Google-scale organizational knowledge and matched classifiers trained on tens of thousands of hand labels; WRENCH, the benchmark standardizing evaluation across 22 datasets). Its nearest relative outside the subtree is *Self-Training*, which declares from its side that pseudo-labels are one more weak source — a data programming pipeline can include a pretrained model's votes as an $m{+}1$-th labeling function, and the *LLM-era* version of exactly that move is now standard: Smith et al. (2023) treat a large language model prompted in many different ways as a whole family of labeling functions, gaining an average 19.5% error reduction over zero-shot prompting on WRENCH by letting the label model denoise the prompt-responses. The pipeline's output — probabilistic, imperfect labels — flows into *Learning with Noisy Labels* as the downstream discipline; and the write-programs-not-labels ethos is the *Human-in-the-Loop Machine Learning* node's "the human programs" interaction paradigm made concrete. A last kinship is practical: programmatic labeling manufactures *labels for existing data*, while *Synthetic Training Data* manufactures *new inputs with known labels* — the two converge in the LLM era, where the same foundation models both label and generate.
+
+## Further reading
+
+The founding NeurIPS paper (Ratner et al., 2016), the dependency-structure learner (Varma et al., 2019), the triplet-method label model FlyingSquid (Fu et al., 2020), the industrial-scale case study Snorkel DryBell (Bach et al., 2019), and the prompted-language-model generation of the framework (Smith et al., 2023) live in `_literature/`; the Snorkel system paper lives in the family library one level up.

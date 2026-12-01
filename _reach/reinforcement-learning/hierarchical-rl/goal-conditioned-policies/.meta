@@ -1,0 +1,60 @@
+---
+id: goal-conditioned-policies
+---
+# Goal-Conditioned Policies
+
+## What it is
+
+A goal-conditioned policy is one single policy that can pursue *any* goal: a network $\pi(a \mid s, g)$ that reads the state $s$ and a description $g$ of a desired situation — typically a target state or a target configuration of part of the world — and outputs actions for reaching it. Instead of training a separate policy for "go to the door", another for "go to the window", and a million others, one universal policy is trained across all goals at once, and asking for a new goal is just a new input. The same trick applies to value functions: a universal value function $V(s, g)$ or $Q(s, a, g)$ generalizes not only over states but over goals. This one design choice turns reinforcement learning from a single-task technology into a multi-task one, and it is the load-bearing wall of modern robotics ("put the object *anywhere*") and of hierarchical RL, where a planner treats "reach $g$" as a single abstract action.
+
+## The idea
+
+Two problems make naive goal-conditioned learning fail, and the two key inventions solve one each.
+
+**Problem one: one network, many tasks.** The policy must share knowledge across goals — reaching position $x$ and position $x + \epsilon$ are nearly the same skill. The universal-value-function idea (Schaul, Horgan, Gregor and Silver, 2015) makes the sharing explicit: $V(s, g)$ is one function of *two* arguments, so generalization over goals is ordinary function generalization. Their construction even learns *embeddings* of goals alongside embeddings of states, so that the network understands the geometry of goal space (nearby goals get nearby values) before ever training on them — a representation-learning move that is the reason the declared edge to state representation exists.
+
+**Problem two: sparse rewards.** For state-reaching goals the natural reward is binary — equal to reaching the goal, nothing otherwise. Almost every trajectory a beginner produces then earns a total reward of zero, and there is no gradient to climb: the agent cannot learn to reach goals it has never once reached. The hindsight trick (Andrychowicz et al., 2017, Hindsight Experience Replay, HER) removes the dead end with one observation: a trajectory that *failed* its commanded goal is a *flawless demonstration* of reaching the place it actually ended up. Relabel the episode as if its achieved endpoint had been the goal all along, and every attempt — however bad — becomes correct, informative supervision for *some* goal. Failures are recycled into successes by changing the interpretation, not the behavior. Since the policy is shared across goals, the lesson still transfers to goals the agent cares about, and the sequence of goals it can reliably reach grows outward from where it already is: an *implicit curriculum*, no scheduler required.
+
+The relabeling is not a training hack bolted on top; it is a data-augmentation step compatible with any *off-policy* algorithm (DQN, DDPG — the family library holds both), because relabeled transitions are used as if they had been collected under the relabeled goal.
+
+## Formally
+
+Notation (stated departures from the global table): $s$ is a state, $a$ an action, and — overriding the table's graph meaning — $g$ denotes a **goal**. Let the MDP have states $\mathcal{S}$, actions $\mathcal{A}$, discount $\gamma$, and let a fixed map $\phi : \mathcal{S} \to \mathcal{G}$ project a state onto the goal space $\mathcal{G}$ of things worth reaching (a joint configuration, an object's pose). The reward for goal $g$ is sparse and outcome-only,
+
+$$
+r_g(s, a, s') \;=\; -\,\mathbb{1}\big[\phi(s') \neq g\big],
+$$
+
+(or a dense variant $-\|\phi(s') - g\|$ used for shaping in some robotics work). The learning target is a policy $\pi_\theta(a \mid s, g)$ and value $Q_\theta(s, a, g)$ satisfying the goal-conditioned Bellman equation
+
+$$
+Q_\pi(s, a, g) \;=\; \mathbb{E}\!\left[ r_g(s, a, s') + \gamma \max_{a'} Q_\pi(s', a', g) \right].
+$$
+
+**Universal value function approximation (UVFA).** Schaul and colleagues learn $V(s, g)$ in two phases. First, sample many state–goal pairs and estimate their values $V(s, g)$ by one-step TD updates along trajectories; the sampled matrix of values is approximately low-rank, $V(s, g) \approx \langle \phi_s(s), \psi_g(g) \rangle$, and a singular-value decomposition yields embeddings $\phi_s, \psi_g$ of states and goals. Second, distill: train networks $f_\theta(s) \approx \phi_s(s)$ and $h_\theta(g) \approx \psi_g(g)$ on these targets, so the value of *unseen* goals can be predicted from their raw description; then keep improving the whole thing with ordinary TD learning. The goal embedding $\psi_g$ is the interesting by-product — goals are represented, and generalize, like states.
+
+**Hindsight relabeling.** Run episodes with a commanded goal $g$; an episode produces $\tau = (s_0, a_0, s_1, \ldots, s_T)$. For each transition, HER draws a *hindsight goal* $\tilde g$ from a relabeling strategy over the episode's own achieved states — the paper's four: **final** ($\tilde g = \phi(s_T)$), **future** ($\tilde g$ uniform over $\{\phi(s_{t+1}), \ldots, \phi(s_T)\}$), **episode** ($\tilde g$ uniform over all states of the episode), **random** ($\tilde g$ uniform over all goals seen so far) — and rewrites the transition as
+
+$$
+\big(s_t, a_t, s_{t+1}\big)
+\;\longrightarrow\;
+\big(s_t, a_t, \underbrace{r(s_t, a_t, s_{t+1}, \tilde g)}_{=\,-\mathbb{1}[\phi(s_{t+1}) \neq \tilde g]\;=\;0 \text{ almost always}},\ s_{t+1}\big)
+\quad\text{commanded by } \tilde g .
+$$
+
+The crucial property: under the state-identity map $\phi(s) = s$, a relabeled transition has *exactly* the distribution the environment would have produced had $\tilde g$ been the goal all along (reaching a state one did reach requires no counterfactual dynamics); for general $\phi$ the match is approximate, which is one source of relabeling bias. The training signal then is an expectation over hindsight goals,
+
+$$
+\mathbb{E}_{\tau \sim \pi}\;\mathbb{E}_{(s_t, a_t, s_{t+1}) \sim \tau}\;\mathbb{E}_{\tilde g \sim m(\tau)}
+\Big[\; \text{off-policy update on } \big(s_t, a_t, r(s_t,a_t,s_{t+1},\tilde g),\, s_{t+1},\, \tilde g\big) \Big],
+$$
+
+with $m$ the relabeling distribution. The HER paper reads this in EM language: an **E-step** populates a buffer (episodic memory) with the relabeled, re-rewarded copies of the episode's transitions — taking the expectation over hindsight goals — and an **M-step** runs the ordinary off-policy algorithm over the augmented data to improve $\pi_\theta(\cdot \mid s, \tilde g)$. Each stored experience thereby trains not one goal but as many as the strategy samples, which is precisely what a *universal* policy can digest and a per-task policy cannot. Two boundaries are immediate: the trick needs off-policy learning (on-policy data belongs to the goal it was collected for), and it can only ever relabel with goals the agent *achieved* — hindsight grows the reachable set outward from demonstrated states, it does not create supervision for goals never visited.
+
+## In context
+
+The node is the objective-side child of hierarchical RL: a planner built on $\pi(a \mid s, g)$ gets a single abstract action "reach $g$" for free, and everything reduces to choosing good $g$'s — the feudal and skill-discovery siblings are, at bottom, different answers to that choice. Its most consequential export is the relabeling trick itself: the return-conditioned family in offline RL replaces the goal $g$ with a scalar desired return, relabels with the return each trajectory actually achieved, and trains by supervised learning — the declared edge there records the lineage in the opposite direction (that sibling declares this node's trick as its own foundation). Within this branch, the UVFA is the representation-learning moment (the reuses edge to state representation): goal and state embeddings learned jointly are what let one network generalize over both. The remaining question — *which goals should the agent practice?* — is the curriculum problem: Florensa, Held, Geng and Abbeel (2018) answer it with an adversarially trained goal generator that proposes goals at the frontier of the agent's ability, and it is filed below. Skill discovery shares the variational machinery but swaps goals for latent skills: both make one policy serve many masters, one by target states, the other by a latent code.
+
+## Further reading
+
+The defining works live in `_literature/`: HER (Andrychowicz et al., NeurIPS 2017), the universal value function approximators (Schaul et al., ICML 2015), and automatic goal generation (Florensa et al., ICML 2018).

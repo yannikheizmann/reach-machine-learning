@@ -1,0 +1,70 @@
+---
+id: kernel-approximation
+---
+# Kernel Approximation
+
+## What it is
+
+Kernel approximation is the branch of the kernel-methods family that fixes the family's fatal scaling problem. Exact kernel algorithms pay $O(n^2)$ just to write down the Gram matrix $K$ of all pairwise kernel values and $O(n^3)$ to solve systems with it — hopeless beyond a few tens of thousands of examples. The idea: replace the kernel's *implicit*, infinite feature map $\phi$ by an **explicit, finite, random or sampled feature map** $\tilde{\phi} : \mathcal{X} \to \mathbb{R}^m$ whose inner products *approximate* kernel values,
+$$
+\langle \tilde{\phi}(x), \tilde{\phi}(x') \rangle \;\approx\; k(x, x'),
+$$
+and then run a plain linear algorithm (ridge regression, logistic regression) on the $m$ explicit features. Two constructions dominate: **Random Fourier Features**, which sample random frequencies from the kernel's spectrum, and the **Nyström method**, which subsamples landmark data points and builds a rank-$m$ approximation of the Gram matrix. Both bring training cost down to (near) linear in $n$, at the price of a controllable approximation error — and, remarkably, theory shows that the number of features needed for *learning* can be far smaller than the number needed to approximate the kernel itself.
+
+## The idea
+
+The kernel trick's economy — never build the features, only their inner products — is exactly what becomes a bottleneck: every algorithm must touch all $n^2$ pairs. The escape is to *partially undo* the trick: manufacture explicit features that reproduce the kernel approximately, and then exploit everything linear features offer — streaming, stochastic gradients, out-of-core computation, distributed storage — none of which is possible with a monolithic $n \times n$ Gram matrix.
+
+Where do good features come from? Two complementary intuitions. **Spectral intuition (Random Fourier Features)**: by Bochner's theorem, a shift-invariant kernel is the Fourier transform of a nonnegative spectral density; so sample random frequencies $\omega_j$ from that spectrum and use the trigonometric identity $\cos\omega^\top x \,\cos\omega^\top x' = \tfrac{1}{2}(\cos \omega^\top(x{-}x') + \cos \omega^\top(x{+}x'))$ to turn cosines of random projections into unbiased similarity estimates. Each random feature is a random low-dimensional "view" of the kernel, and averaging $m$ such views shrinks the noise like any Monte Carlo estimate — at rate $1/\sqrt{m}$. **Data intuition (Nyström)**: the Gram matrix of a typical kernel is approximately low-rank (its eigenvalues decay), so $K$ can be reconstructed from a small random subset of $m$ landmark *columns*; the classical Nyström quadrature formula for eigenfunctions, applied to a finite sample, supplies the reconstruction $K \approx C W^{+} C^{\top}$. RFF approximates the kernel *function* uniformly, with quality independent of the data; Nyström approximates the *matrix* on the actual data, and wins exactly when the data's spectrum decays fast.
+
+The statistical punchline: for prediction, this is not merely lossy compression. Analysis of ridge regression with random features shows that $O(\sqrt{n}\log n)$ features suffice to match the learning rate of the exact kernel machine — approximation error and estimation error can be made to cancel rather than add.
+
+## Formally
+
+**Random Fourier features (Rahimi and Recht, 2007; this node's library).** Let $k$ be shift-invariant: $k(x, x') = k(x - x')$ (RBF, Matérn, Laplacian, periodic). By Bochner's theorem, normalized $k$ is the characteristic function of a probability density $p(\omega)$:
+$$
+k(x - x') \;=\; \int_{\mathbb{R}^d} p(\omega)\, e^{i \omega^\top (x - x')}\, d\omega \;=\; \mathbb{E}_{\omega}\bigl[ \zeta_\omega(x)\, \zeta_\omega(x')^* \bigr], \qquad \zeta_\omega(x) = e^{i \omega^\top x}.
+$$
+Real-valued features follow by the phase trick: draw $\omega_1, \dots, \omega_m$ i.i.d. from $p$ and $b_1, \dots, b_m$ i.i.d. uniform on $[0, 2\pi)$, and set
+$$
+\tilde{\phi}(x) \;=\; \sqrt{\tfrac{2}{m}}\, \bigl( \cos(\omega_1^\top x + b_1), \dots, \cos(\omega_m^\top x + b_m) \bigr) \in \mathbb{R}^m .
+$$
+Then $\mathbb{E}\bigl[\langle \tilde{\phi}(x), \tilde{\phi}(x')\rangle\bigr] = k(x - x')$: each coordinate is an unbiased Monte Carlo draw, so
+$$
+k_m(x, x') \;:=\; \langle \tilde{\phi}(x), \tilde{\phi}(x') \rangle \;=\; \frac{2}{m} \sum_{j=1}^{m} \cos(\omega_j^\top x + b_j)\, \cos(\omega_j^\top x' + b_j)
+$$
+concentrates around $k(x,x')$ with Monte Carlo variance $\Theta(1/m)$. For the Gaussian RBF kernel the sampling density is itself Gaussian, $p(\omega) = \mathcal{N}(0, \ell^{-2} I)$, so a feature costs one random projection; Rahimi and Recht prove that for inputs in a compact ball, choosing $m = O\bigl(d\, \varepsilon^{-2} \log(1/\delta)\bigr)$ (up to constants depending on the ball's radius and the length-scale) makes the **uniform** kernel error satisfy
+$$
+\sup_{x, x'} \bigl\lvert\, k_m(x, x') - k(x, x') \,\bigr\rvert \;\leq\; \varepsilon
+$$
+with probability $1 - \delta$, by concentration-of-measure over the random draws plus a covering argument on the ball. **FastFood** (Le, Sarlós and Smola, 2013) accelerates the sampling: Hadamard-structured random matrices generate the $\omega_j$ in $O(d \log d)$ instead of $O(d^2)$ per feature.
+
+**Learning with the features.** Run ridge regression on $\tilde{\phi}$: with $Z \in \mathbb{R}^{n \times m}$ the stacked features, solve
+$$
+\min_{w \in \mathbb{R}^m} \; \lVert Z w - y \rVert_2^2 + \lambda \lVert w \rVert_2^2
+$$
+at $O(n m^2 + m^3)$ — linear in $n$. Equivalently $K \approx Z Z^\top$: the Gram matrix never forms. If the kernel-value approximation is good, the learning problems are close; the surprising result of Rudi and Rosasco (2017; NIPS, arXiv 1602.04474) is that learning needs far fewer features than uniform approximation: under standard source conditions on the regression function, $\sqrt{n}$-type learning rates of exact kernel ridge regression are preserved with only
+$$
+m \;=\; O\bigl( \sqrt{n} \log n \bigr)
+$$
+random features (improvable further when the sampling distribution is adapted to the data), while keeping the regularization $\lambda$ tuned as usual. Approximation error and estimation error trade against each other instead of stacking.
+
+**The Nyström method (Williams and Seeger, 2001; Drineas and Mahoney, 2005).** Here the approximation is anchored to the data. Let $I \subset \{1, \dots, n\}$ be $m$ uniformly sampled landmark indices and partition
+$$
+K \;=\; \begin{pmatrix} W & C^{\top} \\ C & K_{\bar{I}\bar{I}} \end{pmatrix}, \qquad W = K_{I I} \in \mathbb{R}^{m \times m},\; C = K_{\bar I, I} \in \mathbb{R}^{(n-m) \times m},
+$$
+so $C$ holds the kernel values between the rest of the data and the landmarks. The Nyström approximation is the rank-$m$, positive-semidefinite surrogate
+$$
+\tilde{K} \;=\; C\, W^{+}\, C^{\top} \in \mathbb{R}^{n \times n}, \qquad W^{+} = \text{Moore--Penrose pseudoinverse},
+$$
+i.e., the exact Gram matrix restricted to the landmark block, extended by treating every non-landmark point as the kernel combination of landmarks closest to it — the finite-sample echo of the classical Nyström quadrature $\psi_j(x) \approx \frac{1}{m \mu_j} \sum_{i \in I} k(x, x_i)\, \psi_j(x_i)$ for the Mercer eigenfunctions (see the RKHS and the Representer Theorem node). Its dual feature form is explicit: $\tilde{\phi}(x) = \sqrt{m}\; k_{x, I}\, W^{+1/2}$, and plugging $\tilde{K}$ into the kernel ridge system $(K + \lambda I)\alpha = y$ (or the Woodbury identity on $Z$) gives an $O(n m^2 + m^3)$ solver. **Error intuition**: the quality of $\tilde{K}$ is governed by the spectrum of $K$. If the eigenvalues $\mu_1 \geq \mu_2 \geq \dots$ decay fast — equivalently the *effective dimension* $d_{\mathrm{eff}}(\lambda) = \mathrm{tr}\bigl(K(K + \lambda I)^{-1}\bigr)$ is small, which is exactly the low-dimensional structure the smoothness of $k$ and of the true regression function induce — then a few landmarks capture the dominant eigensystem and the excess risk of Nyström-regularized ridge regression stays near the exact one. **Sampling matters**: uniform landmark choice can miss small-but-important eigen-directions; leverage-score sampling (sampling landmark $i$ proportional to its ridge leverage $\bigl[K(K + \lambda I)^{-1}\bigr]_{ii}$) targets exactly the columns that span the dominant subspace and yields provably better rank-$m$ approximations (Drineas and Mahoney, this node's library).
+
+**RFF vs Nyström.** Random Fourier features approximate the kernel *function*, data-independently — features can be generated before seeing data, and streaming/stochastic training is natural; their error is a Monte Carlo $1/\sqrt{m}$ decay that does not respond to the data's spectrum. Nyström approximates the Gram *matrix*, data-dependently — it inherits spectral decay for free and is typically more accurate per feature, but the landmark set must be chosen and stored. The theoretical and empirical comparison of Yang, Li, Mahdavi, Jin and Zhou (2012) matches this intuition: Nyström with well-chosen landmarks usually matches or beats RFF at equal feature count, while RFF's data independence wins in streaming regimes. For the Gaussian RBF specifically, both families meet in the middle: RFF draws Gaussian frequencies, Nyström picks data columns — two Monte Carlo views of the same eigen-expansion.
+
+## In context
+
+This node answers the question its sibling Kernel Ridge Regression poses: how to keep the family's accuracy at large $n$. Its Nyström half is mathematically the same low-rank idea as the inducing-point machinery of the Sparse Gaussian Processes branch (in Probabilistic ML), so the two literatures cross-fertilize; its feature half feeds standard large-scale linear solvers and, with FastFood-style structure, scales the RBF family to millions of examples. The approximation lens also runs in reverse in modern theory: the neural tangent kernel analysis of infinitely wide networks treats the network itself as a (learned) random feature map for its own kernel — the classical approximation question turned into a description of what deep networks are.
+
+## Further reading
+
+The defining works live in `_literature/`.

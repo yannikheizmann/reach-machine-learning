@@ -1,0 +1,66 @@
+---
+id: learning-rewards-from-humans
+---
+# Learning Rewards from Humans
+
+## What it is
+
+Learning rewards from humans is the strategy of *not writing the reward function at all*. Instead of a designer encoding what "good" means, a human — who usually cannot write down what she wants but can reliably *recognize* it — supplies judgments: which of these two behaviors is better, whether that action was good or bad, or simply a demonstration of the right way to do it. From these judgments a machine-learning model is fitted to the human's implicit standard, and the learned model is installed as the reward that a reinforcement-learning agent then optimizes. The idea transforms the reward-specification problem from an act of authorship into an act of inference: the reward becomes something *estimated from data*, with everything that entails — sample complexity, noise, bias, and, crucially, the fact that the agent will be optimizing an estimate, which is the entry point for every hacking concern in the sibling node. Born in robotics as preference-based RL and interactive shaping, this strategy became — under the name RLHF — the decisive technique for aligning large language models, which makes it arguably the highest-stakes idea in modern machine learning.
+
+## The idea
+
+**The observation that makes it possible.** Ask a person to write a reward function for "make a good cup of coffee" and you get a blank stare; show her two robot videos and ask which pour is better and you get an instant, confident answer. Human evaluative knowledge is *much easier to access through comparison and judgment than through specification*. The whole field is the systematic exploitation of that asymmetry: collect the judgments that humans give easily, and fit a model to them.
+
+**The feedback menu.** Judgments come in more than one flavor, and the branches of the field follow the flavors:
+
+- *Pairwise preferences* — "A is better than B" — the richest and most scalable form, because comparing two concrete behaviors is the easiest judgment a human can make, and every comparison is a constraint on the reward.
+- *Numerical evaluative feedback* — a trainer pressing a good/bad button at the agent's actions in real time (the TAMER and COACH tradition from robotics, borrowed from how people train animals).
+- *Demonstrations* — the human *shows* good behavior and the reward is inferred backwards from the fact that this behavior is good (the imitation-learning family's inverse reinforcement learning — the founding form of reward inference, and the bridge over which this node connects to its neighbor family).
+
+**From judgments to a reward model to RL.** The canonical pipeline (Christiano, Leike, Brown, Martic, Legg and Amodei's *Deep Reinforcement Learning from Human Preferences*, 2017 — filed in the reinforcement-learning family library, cited in prose) has three moving parts: the agent's current behavior generates pairs of short trajectory segments; a human judges which segment of each pair is better; a *reward model* is fitted to the accumulated comparisons; and the agent's RL loop uses the fitted model as its reward. The cycle repeats — the agent's improving behavior keeps generating the pairs the human must judge, so the feedback budget is spent where the current policy actually needs discrimination. Two facts give the pipeline its shape: preferences identify reward only *up to order* (any monotone transformation of the fitted reward preserves every observed comparison — absolute scale is a fiction the fit invents), and the fitted reward is a *proxy for the human's judgment*, which the RL loop will happily overfit — the reason the pipeline always pairs reward learning with regularization against exactly that.
+
+**What the human is actually being modeled as.** The deepest question in the field is what the judgments *mean*. The working assumption is a rational-human model: the human prefers the segment she scores higher, with some noise. The assumption is false in detail — humans are policy-dependent trainers (they grade improvement, not absolutes: a mediocre action from a bad policy earns praise that the same action from a good policy would not), inconsistent, and exploitable — and much of the craft is in choosing how much rationality to assume. The unifying formalism treats every feedback type as *approximately rational choice*: demonstrations, comparisons, ratings and corrections are all choices from some implicit option set, approximately optimal for the intended reward — a framing that lets one estimation principle cover the whole menu, and that honestly prices in the human's bounded rationality as noise to be modeled rather than truth to be obeyed.
+
+## Formally
+
+**The Bradley–Terry preference model.** Let a trajectory be $\tau = (s_0, a_0, \dots, s_T)$, and let the human provide judgments of the form $\tau_1 \succ \tau_2$ ("$\tau_1$ is better than $\tau_2$"). The classical statistical model for such paired-comparison data — Bradley and Terry, 1952, from the statistics of taste tests — posits a latent *score* $\hat r(\tau)$ per option and models the preference probability as a logistic function of the score difference:
+
+$$
+P(\tau_1 \succ \tau_2) \;=\; \frac{e^{\hat r(\tau_1)}}{e^{\hat r(\tau_1)} + e^{\hat r(\tau_2)}} \;=\; \sigma\big(\hat r(\tau_1) - \hat r(\tau_2)\big),
+$$
+
+where $\sigma(z) = 1/(1 + e^{-z})$ is the logistic function. The human is modeled as a noisy maximizer of the latent score: the larger the reward gap, the more reliable the judgment; near-ties produce coin flips. (There is no dedicated Bradley–Terry node in this encyclopedia; the probabilistic machinery — logistic link, log-odds, maximum likelihood — is exactly the machinery of *Logistic Regression* in the classical-models family, and the declared edge records the reuse: fitting a Bradley–Terry model *is* logistic regression on pairwise differences.)
+
+**Fitting the reward model.** The reward model $\hat r_\phi$ is a function (in practice a neural network; its parameters are $\phi$, distinct from the policy it will later grade — a notational departure from this project's blanket $\theta$, following the RLHF literature's convention) mapping trajectories to scores. Given a dataset of preference judgments
+
+$$
+\mathcal{D}_p \;=\; \big\{ (\tau_i^{w}, \tau_i^{l}) \big\}_{i=1}^{n},
+$$
+
+each pair labeled with a *winner* $w$ and a *loser* $l$, the reward model is fitted by maximum likelihood — equivalently, by minimizing the negative log-likelihood of the observed preferences under the Bradley–Terry model:
+
+$$
+\mathcal{L}(\phi) \;=\; -\sum_{i=1}^{n} \log \sigma\Big(\hat r_\phi(\tau_i^{w}) - \hat r_\phi(\tau_i^{l})\Big).
+$$
+
+This is a cross-entropy on pairwise score differences: gradient descent on $\mathcal{L}$ pushes the model's score for each winner above its loser, with force inversely proportional to the margin already achieved. Two structural facts follow directly from the objective. *Identifiability*: the loss depends only on score *differences*, so $\hat r_\phi$ and $\hat r_\phi + c$ fit any dataset equally well — the reward is identified up to an additive constant (and, at the trajectory level, up to potential-based transformations of any state-level lift, the same invariance the shaping sibling proves harmless). *Statistical nature*: $\hat r_\phi$ is an estimator of the human's judgment function trained on $n$ finite, noisy samples — the proxy the sibling node's Goodhart taxonomy will later watch get overoptimized.
+
+**Closing the loop.** The learned reward then serves as the objective of standard RL: the policy $\pi$ is optimized against
+
+$$
+J(\pi) \;=\; \mathbb{E}\Big[\sum_{t \ge 0} \gamma^t\, \hat r_\phi(s_t, a_t, \dots)\Big],
+$$
+
+with the preference cycle re-fitting $\phi$ as new comparisons arrive — Christiano and colleagues' asynchronous loop, later PEBBLE's off-policy version, which *relabels* the entire replay buffer each time $\hat r_\phi$ changes so that past experience is re-scored under the improved model, and which precedes the queries with unsupervised exploration so that the human is asked about behavior worth asking about. *Active* preference learning (Sadigh, Dragan, Sastry and Seshia) closes the loop tighter still: choose the next query $(\tau_1, \tau_2)$ to maximize the expected information the answer carries about $\phi$ — spend the human's scarce attention where the reward model is most uncertain.
+
+**Real-time evaluative feedback — the other lineage.** The TAMER framework (Knox and Stone) models the human trainer *as* a reward source: her button-presses define a human reward function $\hat H(s, a)$, which the agent learns by plain supervised learning and then maximizes myopically (no discounting, no backup — the human is assumed to be grading recent behavior directly). COACH (MacGlashan and colleagues) sharpens the model with an empirical discovery: human trainers are *policy-dependent* — their feedback tracks the *advantage* of an action relative to the learner's current policy rather than its absolute quality — so the human signal can be used directly as the critic's error signal, with the policy updated by $\delta \nabla \log \pi(a \mid s)$ on each feedback event, no learned reward model in between. The two lineages bracket the design space: fit a reward model offline from judgments, or read the human as a live advantage signal.
+
+**The demonstrations bridge.** Inverse reinforcement learning poses the complementary inference: given a set of *demonstrations* — trajectories known to be high-quality — recover the reward under which they are (approximately) optimal: from behavior to objective, where preference learning runs from judgments to objective. The unified reading (Jeon, Milli and Dragan's reward-rational choice, filed at the family grouping) makes the two the same estimator with different data sources: demonstrations are choices from the option set "all possible behaviors", preferences are choices from the option set "these two segments" — and the option set's size is exactly the strength of the assumption one must grant the human's rationality.
+
+## In context
+
+Three declared edges place this node in the graph. It **reuses** *Inverse Reinforcement Learning* — the founding demonstration-to-reward inference is the program this node generalizes, from one feedback type to the full menu of judgments (that node declares the same relation from its side: demonstrations are only its first supervision type). It **informs** *RLHF*, in the foundation-models alignment family: everything in this node is the reward-learning half of the RLHF pipeline, and the full LLM-scale pipeline — preference data collection at scale, reward models on language models, PPO with KL regularization, and its failure modes — lives there; the declared edge marks the hand-off (RLHF's children on preference data and reward overoptimization are the applied continuations of this node's $\mathcal{L}(\phi)$ and its overoptimization concern). And it **reuses** *Logistic Regression*, across the classical-models boundary: the Bradley–Terry fit is pairwise logistic regression — the logistic link, the cross-entropy objective, the convexity of the objective in the linear case, and the whole interpretation of scores-as-log-odds are lifted verbatim from the classical family. In prose, the remaining neighbors: the sparse-reward sibling motivates this node from one side (learning a reward only makes sense where writing one is genuinely hard — and its hardest tasks are exactly the sparse, real ones); the hacking sibling shadows it from the other (every reward model is a proxy, and the agent that optimizes it is the optimizer that finds the proxy's corners — the feedback loop where a policy fools its own rater is the adversarial Goodhart wearing this node's hat); the exploration family supplies the unsupervised pre-training that makes preference queries efficient; and the alignment family's constitutional line (Bai and colleagues' *Constitutional AI*, filed in the foundation-models family library) is the natural extrapolation of the feedback menu — replace the human labeler with a language model judging by a written constitution (RLAIF), which trades label cost for the same specification-of-the-judge problem one level up. The survey literature — Wirth, Akrour, Neumann and Fürnkranz on preference-based RL, Kaufmann, Weng, Bengs and Hüllermeier on RLHF — maps the territory this node covers; both are filed below.
+
+## Further reading
+
+The defining works live in `_literature/`: the paired-comparison model that started the statistics (Bradley and Terry, 1952), the preference-based RL survey (Wirth and colleagues, 2017), the interactive-shaping framework TAMER (Knox and Stone, 2009) and its deep-scale successor (Warnell and colleagues, 2018), the policy-dependent feedback model COACH (MacGlashan and colleagues, 2017), active preference learning (Sadigh and colleagues, 2017), the feedback-efficient off-policy pipeline PEBBLE (Lee, Smith and Abbeel, 2021), and the RLHF survey (Kaufmann, Weng, Bengs and Hüllermeier, 2025). Christiano and colleagues' *Deep Reinforcement Learning from Human Preferences* — the modern pipeline's founding paper — is filed in the reinforcement-learning family library and is cited in prose throughout.

@@ -1,0 +1,56 @@
+---
+id: full-parameter-fine-tuning
+---
+# Full-Parameter Fine-Tuning
+
+## What it is
+
+**Full-parameter fine-tuning** is the original and still the maximal meaning of "fine-tuning": take a pretrained model and *continue training every one of its parameters* on the downstream data. Before parameter-efficient methods qualified the term, fine-tuning simply was this — warm-start the optimizer at the pretrained weights, run the task's loss, and move all of them. The method is trivial to state; this node exists for what surrounds the statement: the memory arithmetic that makes it expensive (Adam's optimizer state alone prices a model at many bytes per parameter), the *catastrophic forgetting* risk that comes from moving weights the pretraining paid millions to fill, the regimes where full fine-tuning still beats every parameter-efficient alternative (large distribution shift, plentiful data, genuinely new knowledge), and the boundary line against its sibling concept — *continued pretraining*, which is the same method pointed at a different layer of the adaptation workflow. It is the baseline that the neighboring efficient-adaptation branch defines itself against, and the honest account of it is the honest account of what the parameter-efficient bet gives up.
+
+## The idea
+
+**Why full fine-tuning at all, when PEFT matches it on most benchmarks?** Because the PEFT claim — that adaptation only *selects and formats* what pretraining already stored — is a bet, and it fails exactly where the downstream distribution is genuinely far from the pretraining one: a new programming language, a domain vocabulary, a low-resource script, a different modality's statistics. Low-rank and bottleneck updates provably live in restricted subspaces; when the task needs *new* knowledge rather than new behavior, the restriction binds. The strongest empirical evidence is deliberately filed on the other side of the fence: Biderman and colleagues' *LoRA Learns Less and Forgets Less* (filed with the LoRA node of the efficient-adaptation branch, cited in prose) — the same two-sided result this node leans on: full fine-tuning *learns more* under distribution shift and *forgets more* of what the base model knew. Full fine-tuning is the choice when the shift is large and the data is plentiful; its risks and costs are the price.
+
+**What it costs.** The arithmetic that made PEFT a necessity rather than a fashion: with Adam in fp32, every trainable parameter drags four fp32 arrays behind it — the weight, the gradient, and the optimizer's first- and second-moment buffers — 16 bytes per parameter before a single activation is stored. A 7-billion-parameter model needs ~112 GB just for this; a 70-billion-parameter model ~1.1 TB. Mixed precision shaves the compute-side precision but keeps fp32 master weights and moments; the systems answers (activation checkpointing, ZeRO-style sharding — the training-and-optimization family's chapters, cited in prose) are what make full fine-tuning feasible at all, and every one of them is spent on *optimizer state that PEFT never allocates*, because a frozen parameter has no gradient and no moments.
+
+**What it risks.** Moving every weight is the maximal exposure to catastrophic forgetting (@catastrophic-forgetting): the new objective competes with the old ones in exactly the parameters where the old ones live. The empirical signature in the LLM era (Luo and colleagues' study, this node's library): continual fine-tuning on a stream of tasks degrades earlier-task and general abilities measurably and unevenly, and the degradation is not fixed by the objective alone — it is managed by mixing, replaying, and regularizing. A sharper, subtler risk: full fine-tuning *distorts the pretrained features themselves* (Kumar and colleagues, this node's library) — fine-tuning everything can overfit to the small downstream set and underperform *out of distribution* even while winning in distribution; their fix (linear-probe first, then fine-tune) is a reminder that "move all the weights" is a blunt instrument for what is often a head-plus-scaling problem.
+
+**The boundary with continued pretraining.** The confusion to dissolve: *full-parameter fine-tuning is the how; continued pretraining is the what-for.* Continued pretraining (the sibling child of this group) is a *workflow decision* — resume the pretraining objective on in-domain unlabeled text — and it is, in practice, executed *by* full-parameter fine-tuning (or high-rank approximations of it), precisely because the shift is large: the regime where restricted updates underperform. The sibling's replay mixture $\lambda$ is the forgetting defense that this node's method needs at that regime; the two nodes meet there.
+
+## Formally
+
+Let $f_\theta$ be a pretrained model with $\theta \in \mathbb{R}^{P}$, $P = |\theta|$ parameters, warmed up at the pretrained value $\theta_0$. Full-parameter fine-tuning solves
+
+$$
+\min_{\theta} \;\; \mathcal{L}(\theta) \;=\; \frac{1}{n} \sum_{i=1}^{n} \ell\bigl(f_\theta(x_i), y_i\bigr)
+\qquad \text{initialized at } \theta = \theta_0,
+$$
+
+by the same gradient-based machinery as pretraining — every component of $\theta$ trainable; the distinction from pretraining is only the initialization, the data, and (typically) a much smaller learning rate.
+
+**The 16-bytes-per-parameter arithmetic.** Adam maintains, per trainable parameter, the exponential moving averages
+
+$$
+m_t = \beta_1 m_{t-1} + (1-\beta_1) g_t,
+\qquad
+v_t = \beta_2 v_{t-1} + (1-\beta_2) g_t^2,
+$$
+
+with $g_t$ the gradient; in the standard fp32 training configuration, weights ($4P$ bytes), gradients ($4P$), and both moment buffers ($4P + 4P$) are each stored in fp32:
+
+$$
+\underbrace{4P}_{\text{weights}} + \underbrace{4P}_{\text{gradients}} + \underbrace{4P}_{\text{Adam } m} + \underbrace{4P}_{\text{Adam } v} \;=\; 16P \text{ bytes}
+\;=\; 16 \text{ bytes per parameter},
+$$
+
+before activations (which scale with batch, sequence length, and the checkpointing scheme). Mixed-precision variants (bf16/fp16 compute with fp32 master weights) keep the fp32 master copy and moments — the number stays at 16 bytes per parameter in the common configuration, and it is *this* arithmetic that PEFT attacks: freezing all but a delta $\Delta \theta$ with $|\Delta\theta| = p \ll P$ reduces the state to roughly $16\,p + 2P$ bytes (the frozen backbone stored in low precision, no gradients, no moments). For scale: $P = 7\text{B}$ gives $16P \approx 112$ GB of optimizer-plus-weight state on a single fine-tune; the sharding machinery that spreads this across devices (ZeRO and its descendants, filed with the training-and-optimization family's distributed chapters) is the systems enabler of full fine-tuning — and its per-task storage is the deployment tax: every fully fine-tuned task is a *full copy* of the model, where a PEFT task is a small delta file.
+
+**When the full method wins, in one objective sentence:** when the downstream risk is minimized at a $\theta$ far from $\theta_0$ — large distribution shift, plentiful task data, knowledge (not behavior) to acquire — the restricted update sets $\{\theta_0 + B A\}$ of the efficient branch cannot reach, and the empirical record (Biderman and colleagues, filed at the LoRA node) confirms the trade: more learning, more forgetting, and the forgetting managed by the sibling continued-pretraining's replay mixture or the continual-learning branch's defenses rather than by the update rank.
+
+## In context
+
+This node is the *how-much-moves* baseline child of the **adaptation workflows** group: the neighboring **efficient adaptation** branch owns the parameter-efficient recipes that define themselves against it (the declared `same-family` edge), and the sibling forks — continued pretraining, SFT-versus-preference tuning, model merging — are the workflows that *choose* it or its rivals. Its machinery debts: the optimizer whose state dominates the memory arithmetic is the gradient-based-optimization family's Adam (@adam-and-adamw, the declared reuse); the systems that make it tractable — mixed precision, activation checkpointing, ZeRO sharding — are filed with the training-and-optimization family and cited in prose; the continual-learning lens for the forgetting risk is the learning-paradigms family's, with the empirical LLM-era study (luo-2023-catastrophic) and the out-of-distribution feature-distortion result (kumar-2022-finetuning) in this node's library; the large-distribution-shift evidence (Biderman and colleagues) is filed with the LoRA node of the efficient-adaptation branch, cited in prose. The workflow parent's cost-benefit framing is this node's practical summary: try the cheap branches first; escalate to full fine-tuning when the shift is large, the data is plentiful, and the knowledge must go into the weights.
+
+## Further reading
+
+The works in `_literature/` anchor the two honest risks of the method: Luo and colleagues' empirical study of catastrophic forgetting in LLMs under continual fine-tuning (luo-2023-catastrophic) and Kumar and colleagues' result that full fine-tuning distorts pretrained features and underperforms out of distribution (kumar-2022-finetuning), plus the cost-benefit guide to the full-versus-efficient decision from the PEFT literature's own side (lialin-2023-peftguide). The memory arithmetic's primary sources (mixed-precision training, ZeRO) are filed with the training-and-optimization family, and the learns-more-forgets-more comparison (Biderman and colleagues) with the efficient-adaptation branch's LoRA node — all cited in prose.

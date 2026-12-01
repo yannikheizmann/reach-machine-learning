@@ -1,0 +1,68 @@
+---
+id: confidence-intervals
+---
+# Confidence Intervals
+
+## What it is
+
+A confidence interval is a range, computed from data, that is designed to trap an unknown fixed quantity — a model's true accuracy, the average effect of a treatment, a regression coefficient — a known fraction of the time. The number most often quoted is 95%, and the number is about *the procedure*, not about any one interval: if you reran the whole experiment many times and recomputed the interval each time, about 95% of those intervals would contain the true value. It is the standard tool for saying "here is my estimate, and here is how wrong it might plausibly be" — the everyday meaning of an "error bar" — and it is the honest alternative to reporting a bare number, which is why ML papers report accuracy with a ± and why "0.3% better than the baseline" without one is close to meaningless.
+
+## The idea
+
+The subtlety that defines the whole topic: after the data is in, the computed interval — say $[0.81, 0.84]$ — either contains the true value or it does not. There is nothing random left about it, so it is *not* "95% probable" that the truth is inside this particular interval; that sentence has no meaning in the classical (frequentist) frame where the true value is a fixed unknown constant. What is random is the *interval*: its endpoints are functions of the data, and the data is random *before you collect it*. The guarantee is a property of the construction method — 95% of the random intervals it produces, over the long run of imagined repetitions, cover the truth. The construction is a recipe whose coverage you can verify; the single interval on your desk is one draw from that recipe, and you never learn whether it was one of the 95% or one of the 5%.
+
+How is such a recipe built? By finding a quantity that mixes data and parameter and whose distribution does not depend on the parameter at all — a *pivotal quantity*. Subtract the estimate, divide by its standard error, and the result is a pure standard-variable (a standard normal, say) regardless of the truth. Invert that relation and out falls the interval.
+
+## Formally
+
+Let $X = (X_1, \dots, X_n)$ be the data, drawn from a distribution $P_\theta$ depending on an unknown parameter $\theta \in \Theta$ (for ML: think of the dataset $D = \{(x_i, y_i)\}_{i=1}^n$, with $\theta$ a performance metric of a model trained on it). Statistics $L(X)$ and $U(X)$ define a **confidence interval** with **confidence level** $1 - \alpha$ when
+
+$$P_\theta\big( L(X) \le \theta \le U(X) \big) \ge 1 - \alpha \quad \text{for every } \theta \in \Theta.$$
+
+Read carefully: the probability is over $X$ (the randomness is in the interval, which moves with the sample); $\theta$ is fixed, outside the probability. The confidence level is a worst-case coverage guarantee over all worlds consistent with the model.
+
+### The normal-mean construction, from the pivot
+
+Suppose $X_1, \dots, X_n$ are i.i.d. $\mathcal{N}(\mu, \sigma^2)$ with known $\sigma^2$, and the goal is a $1-\alpha$ interval for $\mu$. The sample mean $\bar{X} = \frac{1}{n}\sum_i X_i$ is exactly normal: $\bar{X} \sim \mathcal{N}(\mu, \sigma^2/n)$. The **pivotal quantity** is
+
+$$Z = \frac{\bar{X} - \mu}{\sigma / \sqrt{n}} \;\sim\; \mathcal{N}(0, 1) \quad \text{for every } \mu —$$
+
+a quantity that involves the unknown $\mu$ yet has a distribution free of it; that is what "pivotal" means, and it is the entire trick. Let $z_{\alpha/2}$ be the standard-normal quantile with $P(Z > z_{\alpha/2}) = \alpha/2$ ($z_{0.025} \approx 1.96$). Then
+
+$$P\Big( -z_{\alpha/2} \le \frac{\bar{X} - \mu}{\sigma/\sqrt{n}} \le z_{\alpha/2} \Big) = 1 - \alpha,$$
+
+and the event inside — pure algebra, no probability — is equivalent to
+
+$$\bar{X} - z_{\alpha/2}\frac{\sigma}{\sqrt{n}} \;\le\; \mu \;\le\; \bar{X} + z_{\alpha/2}\frac{\sigma}{\sqrt{n}}.$$
+
+So the interval $\bar{X} \pm 1.96\,\sigma/\sqrt{n}$ has exactly 95% coverage, for every $\mu$: the pivot's known distribution pulls through to a coverage guarantee. Width $O(1/\sqrt{n})$: to halve the interval, quadruple the data — the same $1/\sqrt{n}$ law that governs test-set error bars (see Probability Essentials).
+
+When $\sigma$ is unknown (the usual case), replace it by the sample standard deviation $s = \sqrt{\tfrac{1}{n-1}\sum_i (X_i - \bar{X})^2}$; the pivot $\tfrac{\bar{X} - \mu}{s/\sqrt{n}}$ then follows Student's $t$-distribution with $n-1$ degrees of freedom — Gosset's 1908 result, obtained to make quality control possible on small brewery samples — and the interval becomes $\bar{X} \pm t_{n-1,\alpha/2}\, s/\sqrt{n}$, slightly wider to account for the extra uncertainty in estimating $\sigma$. For a model accuracy $p$ estimated from $n$ held-out examples, the same logic with a binomial (or, for tail probabilities, a Wilson-type interval) gives the "±" that benchmark reports should carry; the proportions are an ML-ubiquitous instance of exactly this construction.
+
+### Duality with hypothesis tests
+
+Intervals and tests are the same object in two guises. Fix a family of level-$\alpha$ tests of $H_0: \theta = \theta_0$, one for each candidate $\theta_0$, and define the set
+
+$$C(X) = \{\theta_0 : \text{the level-}\alpha \text{ test does not reject } H_0: \theta = \theta_0 \text{ at the observed } X\}.$$
+
+Then $C(X)$ is a $1-\alpha$ confidence set: $P_{\theta_0}(\theta_0 \in C(X))$ is exactly the probability of *not* rejecting when $\theta_0$ is true, which is $\ge 1-\alpha$ by the test's level. Inverting the two-sided $z$-test of the Hypothesis Testing node reproduces the interval above term for term. Every converse works too: a $1-\alpha$ interval yields a level-$\alpha$ test by "reject $\theta_0$ iff $\theta_0 \notin C(X)$". Neyman (1937), who coined the term, built estimation exactly this way — as the inversion of his testing theory with Pearson — which is why "the 95% interval excludes 0" and "the 5% test rejects $\theta = 0$" are one sentence about one dataset, not two findings.
+
+### The misinterpretation taxonomy
+
+The interval is misread so reliably that the misreadings have names (Hoekstra et al., 2014, found majorities of researchers — including statistics teachers — endorsing several at once):
+
+1. **"There is a 95% probability that $\theta$ is in this interval."** The classic. False in the classical frame: $\theta$ is fixed, this interval is fixed, nothing is random. The sentence with that shape that *is* true is the Bayesian **credible interval**, which puts probability on $\theta$ via a posterior — a genuinely different object that happens to share the format.
+2. **"95% of the data (or of future observations) fall inside."** No — that is a *prediction interval*, an interval for a random future draw, which is necessarily wider (it must absorb the observation noise on top of the parameter uncertainty).
+3. **"95% of the population's parameter values lie in the interval."** No — there is one $\theta$; the interval is not a slice of a population.
+4. **"If we repeat the procedure and get new intervals, each new interval has a 95% chance of overlapping this one."** No — the 95% is a coverage rate against the fixed $\theta$, not a pairwise-overlap property.
+5. **"Because this interval has 95% confidence and that one has 99%, the wider one is more likely to contain $\theta$."** No — coverage is a pre-data guarantee; after the data, wider just means wider.
+
+The one honest post-data summary is the plainest: *the interval is the set of parameter values that the data has not ruled out at level $\alpha$* — the test-inversion reading — and every one of the five false comfort sentences above quietly converts the method's long-run property into a belief statement about the single interval on the page (Morey et al., 2016, trace how even careful textbooks propagate this).
+
+## In context
+
+This node grows directly out of Probability Essentials (the construction is the sampling distribution of the mean plus one quantile) and stands beside Hypothesis Testing, to which it is dual — the declared edges of this node point at the practice family: Bootstrap Resampling, which replaces the analytic pivot by resampling the empirical distribution when no clean pivot exists (the default for complicated ML statistics), and Conformal Prediction, the modern distribution-free descendant of interval thinking that produces guaranteed-coverage *prediction* sets. The Bayesian counterpart — credible intervals from posteriors, where "95% probability the parameter is inside" is legitimate — lives in the probabilistic-ML family. The recurring practice failure this node guards against is the bare leaderboard number reported without its interval: two models whose accuracies differ by less than the width of their overlapping intervals have not been shown to differ at all, which is the whole content of the significance-testing methodology in the practice family.
+
+## Further reading
+
+One line: Neyman (1937) is the founding paper, "Student" (1908) supplies the small-sample pivot everyone actually uses, and Hoekstra et al. (2014) with Morey et al. (2016) document and dissect the misinterpretation record — the defining works live in `_literature/`.

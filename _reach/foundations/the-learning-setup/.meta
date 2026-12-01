@@ -1,0 +1,86 @@
+---
+id: the-learning-setup
+---
+# The Learning Problem, Formally
+
+## What it is
+
+Strip away every detail of every learning method — the neural networks, the trees, the kernels, the gradients — and what remains is one small recipe that almost all of machine learning shares:
+
+1. **Data.** A set of examples, each an input together with its correct answer (or, in some settings, just the input, or delayed feedback).
+2. **A hypothesis space.** A family of candidate rules — models — the learner is allowed to choose from.
+3. **A loss function.** A way to score how wrong any candidate's prediction is on any single example.
+4. **A selection principle.** A rule for picking a candidate from the family — canonically: the one with the smallest average error on the observed examples.
+
+This node writes that recipe in precise mathematics: the definitions of data, risk, empirical risk, and the *empirical risk minimization* principle, plus the guarantee-shaped question — when does low error on observed data imply low error in the future? It is the formal twin of the preceding node, *What Is Learning?*, and its notation is the notation used by every other node of this encyclopedia. The treatment stays paradigm-neutral wherever possible; each paradigm specializes it.
+
+## The idea
+
+Three intuitions carry the whole construction.
+
+**Learning is choosing among candidates.** A model is not created from nothing; it is *selected* from a family of possibilities. A spam filter, for instance, might be a rule that scores emails by adding up weighted contributions of their words; the family is every possible assignment of weights, and learning is finding a good assignment. Everything a learner can ever express must live inside its family of candidates — the *hypothesis space*. If the truth is not in the family, the best choice inside the family is still imperfect. If the family is enormous, the data may be too weak to identify a good member of it. This tension — the family must be rich enough to contain something good, but small enough to be searched reliably — recurs through the entire field.
+
+**The sample stands in for the population.** The learner cannot measure how well it would do on all future cases; it only has the examples it was given. The bet is that the examples are *representative* — drawn, like a well-shuffled sample from a deck, from the same distribution that will generate future cases. When that holds, average error on the sample is a natural estimate of average error in the future, and improving the one tends to improve the other. The precise name for the future-facing quantity is *risk*, and the sample-based estimate is *empirical risk*.
+
+**Fitting is not the same as generalizing.** A sufficiently flexible family can make its average error on the observed examples arbitrarily small — by contorting itself through every observed point — while doing badly on new ones, the way a student who memorizes the answer key aces last year's exam and fails this year's. What matters is the *gap* between sample error and true error. Learning theory exists to bound that gap: to say how much data, of what kind, relative to how rich the family, makes the two track each other closely. All the famous failure vocabulary — overfitting, underfitting, bias, variance — describes positions in this small space of quantities.
+
+## Formally
+
+**Data.** Let $\mathcal{X}$ be the input space and $\mathcal{Y}$ the output space. Experience consists of a dataset
+$$D = \{(x_i, y_i)\}_{i=1}^n,$$
+assumed drawn **independently and identically (i.i.d.)** from an unknown probability distribution $\mathcal{D}$ on $\mathcal{X} \times \mathcal{Y}$. (Calligraphic $\mathcal{D}$ — the data distribution — is deliberately distinct from the dataset $D$.) "Identically" expresses that future cases come from the same source as the sample; "independently" that the sample carries no internal duplication of information. These are the setup's core assumptions, and they are real assumptions — the bridge to inductive bias is taken up at the end of this section.
+
+**Model and predictions.** A model is a map $f_\theta : \mathcal{X} \to \mathcal{Y}$, with behavior fixed by parameters $\theta$; on an input $x$ it predicts $\hat{y} = f_\theta(x)$. The **hypothesis space** is the family of candidates,
+$$\mathcal{H} = \{f_\theta : \theta \in \Theta\},$$
+for instance all linear functions of the input (then $\theta$ is the weight vector), or all decision trees of bounded depth, or all neural networks with a given architecture (then $\theta$ collects the weights $W$ and biases $b$).
+
+**Loss.** A loss function $\ell(\hat{y}, y) \geq 0$ scores one prediction against the true answer. Standard choices: squared loss $\ell(\hat{y}, y) = (\hat{y} - y)^2$ for real-valued outputs; 0–1 loss $\ell(\hat{y}, y) = \mathbb{1}[\hat{y} \neq y]$ for classification; cross-entropy loss for probabilistic predictions. The choice of $\ell$ encodes what kind of mistake hurts, and how.
+
+**Risk.** The performance measure that matters is the loss *in expectation over future cases*:
+$$R(\theta) = \mathbb{E}_{(x, y) \sim \mathcal{D}}\left[\ell(f_\theta(x), y)\right].$$
+$R(\theta)$ is the **risk** of the model. Since $\mathcal{D}$ is unknown, $R$ cannot be evaluated — the central obstacle of the entire subject.
+
+**Empirical risk.** The observable stand-in is the average loss on the dataset,
+$$\hat{R}(\theta) = \frac{1}{n} \sum_{i=1}^n \ell(f_\theta(x_i), y_i),$$
+the **empirical risk**. That $\hat{R}(\theta)$ concentrates around $R(\theta)$ as $n$ grows — for a *fixed* candidate — is the law of large numbers. The hard part is that learners *choose* candidates by looking at $\hat{R}$, which introduces the very fitting-and-failing risk described above; bounding the damage of that choice is the subject of the learning-theory family.
+
+**Empirical risk minimization.** The canonical selection principle picks the candidate with the smallest empirical risk:
+$$\hat{\theta} \;=\; \arg\min_{\theta \in \Theta}\; \hat{R}(\theta).$$
+This is **empirical risk minimization (ERM)**. In practice the minimized quantity is the training objective $\mathcal{L}(\theta)$ — throughout this encyclopedia, $\mathcal{L}(\theta)$ denotes a loss or objective, typically
+$$\mathcal{L}(\theta) \;=\; \hat{R}(\theta) + \lambda\, \Omega(\theta),$$
+an empirical risk plus an optional penalty $\Omega$ (weighted by $\lambda$) that encodes a preference among candidates — a regularizer. In this language, *training* a model of any kind means running an optimizer (typically some form of stochastic gradient descent on $\mathcal{L}$) to find an approximate ERM solution.
+
+**Bayes risk and the error decomposition.** Even the best possible predictor is limited by the irreducible randomness of $\mathcal{D}$. The **Bayes risk**
+$$R^{*} = \inf_{f} \; \mathbb{E}\left[\ell(f(x), y)\right],$$
+the infimum over *all* measurable functions, is the floor; the gap between $R(\theta)$ and $R^{*}$ for a learner inside $\mathcal{H}$ splits cleanly into two parts:
+$$R(\hat{\theta}) - R^{*} \;=\; \underbrace{\bigl(R(\hat{\theta}) - \inf_{h \in \mathcal{H}} R(h)\bigr)}_{\text{estimation error}} \;+\; \underbrace{\bigl(\inf_{h \in \mathcal{H}} R(h) - R^{*}\bigr)}_{\text{approximation error}}.$$
+Estimation error is the price of identifying a good member of $\mathcal{H}$ from finite data — it shrinks with more data or a *simpler* family. Approximation error is the price of the family not containing (or not being able to single out) the ideal predictor — it shrinks with a *richer* family. The two demands conflict; managing that conflict is capacity control, and the statistical face of it is the bias–variance tradeoff.
+
+**Generalization gap.** The quantity
+$$R(\hat{\theta}) - \hat{R}(\hat{\theta})$$
+is the **generalization gap**. *Overfitting* means a large gap, made good on the sample but not in reality: small $\hat{R}$, large $R$. *Underfitting* means the learner fails even on the sample — both large. A useful learner keeps the gap small *and* the empirical risk low.
+
+**The guarantee.** The classical theorem template, descending from Vapnik–Chervonenkis and Valiant's PAC framework, bounds what ERM can promise. For suitable notions of the *capacity* of $\mathcal{H}$ (the VC dimension being the classical one), one shows: with probability at least $1 - \delta$ over the draw of $D$,
+$$R(\hat{\theta}) \;\leq\; \inf_{h \in \mathcal{H}} R(h) \;+\; \varepsilon(n, \operatorname{capacity}(\mathcal{H}), \delta),$$
+where $\varepsilon$ shrinks as $n$ grows and grows with the capacity of $\mathcal{H}$ — in the VC bound, roughly $\varepsilon \sim \sqrt{\tfrac{d_{\mathrm{VC}} \log n \,+\, \log(1/\delta)}{n}}$. Read plainly: past a sample size that grows with the family's capacity, low training error *provably certifies* low true error. The learning-theory family develops the capacity notions (VC dimension, Rademacher complexity), the failure modes, and the modern extensions; nothing more is needed here.
+
+**Specializations.** The setup is stated for input–output prediction, and specializes across the field:
+
+- **Regression:** $\mathcal{Y} = \mathbb{R}$ (or $\mathbb{R}^k$); $\ell$ typically squared or absolute error.
+- **Classification:** $\mathcal{Y}$ finite, say $\{1, \dots, K\}$; $\ell$ typically 0–1 (or convex surrogates such as cross-entropy, because 0–1 loss is hard to optimize).
+- **Structured prediction:** $\mathcal{Y}$ is a combinatorial space (sequences, trees, images); the loss scores structured disagreement.
+- **Unsupervised learning:** only inputs $\{x_i\}$ are observed — no $y$; "risk" becomes a fit criterion defined without labels (likelihood, reconstruction error, cluster tightness), and the empirical/true distinction reappears as fit on the sample vs. structure of the underlying distribution.
+- **Reinforcement learning:** experience is not a static sample but interactions — situations, actions, rewards; the objective is an expected return over time, and the i.i.d. sampling above is replaced by a trajectory generated partly by the learner's own actions. The formal skeleton (states, policies, value functions) is developed in the reinforcement-learning family.
+- **Online learning:** the assumption of a fixed $\mathcal{D}$ is dropped entirely — examples arrive in a sequence that may be adversarial — and performance is measured by regret against the best fixed candidate in hindsight.
+
+**The inductive step, made explicit.** The move from $\hat{R}$ to $R$ — from observed to unobserved — is not a mathematical deduction but an *assumption*: that the sample is representative of the future. Nothing forces this. Which assumptions about the world a learner bakes in, why they are unavoidable, and how model families differ in the assumptions they carry is the subject of the sibling node *Inductive Bias*.
+
+## In context
+
+This formalization descends from two sources. One is statistical decision theory and classical pattern recognition, which supplied the distribution, loss, and risk concepts. The other is the statistical learning theory of Vapnik and Chervonenkis — the systematic study of the conditions under which the empirical risk is a faithful guide — with Valiant's PAC framework supplying the computational, complexity-conscious formulation. Leo Breiman's *Two Cultures* essay frames the same recipe sociologically: as the "algorithmic modeling" stance, concerned less with modeling the data-generating mechanism than with rules that predict well, which is precisely what the ERM principle demands.
+
+Within the encyclopedia, this node is the notational anchor: whenever another node writes "the model is trained by minimizing the loss $\mathcal{L}(\theta)$," the reader can translate it as "ERM (or regularized ERM) under this setup." The learning-theory family works the guarantee through in depth: *Empirical Risk Minimization* as a principle; *Risk and Generalization* for the theory of the gap; *Overfitting and Underfitting* for the failure modes; capacity control, the VC dimension, and structural risk minimization for the bounds; the bias–variance tradeoff for the statistical decomposition. The paradigms family instantiates the specializations listed above; the regularization-concept node develops the $\lambda \Omega(\theta)$ term; and the practice family (data splitting, cross-validation) is the empirical answer to the question this setup poses but cannot itself settle with finite data: *will the chosen candidate actually be good on new cases?*
+
+## Further reading
+
+The defining works — Vapnik's statistical learning theory, the Vapnik–Chervonenkis uniform-convergence theorem, Valiant's PAC paper, and the modern textbook treatments — live in `_literature/`.

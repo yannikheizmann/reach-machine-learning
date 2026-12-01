@@ -1,0 +1,124 @@
+---
+id: vanilla-rnn
+---
+# The Vanilla RNN
+
+## What it is
+
+The vanilla RNN is the minimal recurrent network: a single layer
+that reads a sequence one element at a time and, after each
+element, updates a hidden state — a running summary of everything
+seen so far. One set of weights is reused at every step, so the
+same small model can process sequences of any length. It is the
+purest expression of the recurrent idea, and also the clearest
+demonstration of its central flaw: on its own it cannot remember
+over long spans, because the gradients that would teach it to do
+so vanish as they travel back through time.
+
+## The idea
+
+Suppose you want to predict the next word in a sentence. A
+feedforward network would need the whole past as one fixed-size
+input, which changes with every sentence. The recurrent solution
+is to keep a notepad — the hidden state $h_t$ — and to rewrite it
+a little after each new input $x_t$. The network is then just one
+function, applied repeatedly:
+
+$$h_t = \tanh(W_h h_{t-1} + W_x x_t + b)$$
+
+Old inputs are never stored explicitly; whatever remains useful
+of them survives inside $h_t$. The state is a *lossy summary of
+the entire past*, rewritten at every step. Crucially, the
+matrices $W_h, W_x$ and the bias $b$ are the same at every step:
+the model has a constant number of parameters and constant
+per-step memory, whatever the sequence length. Historically the
+idea appeared twice in the 1980s — Jordan's network (with
+feedback from outputs to state) and Elman's (with feedback from
+hidden state to itself, trained by backpropagation) — and
+resurfaced around 2010 as the recurrent language model that
+revived neural methods in speech and language.
+
+## Formally
+
+Let a sequence be $x_1, \dots, x_T$ with each
+$x_t \in \mathbb{R}^d$. The hidden state is $h_t \in \mathbb{R}^m$
+with a fixed initialization $h_0$ (usually the zero vector). The
+parameters are $W_h \in \mathbb{R}^{m \times m}$ (recurrent
+weights), $W_x \in \mathbb{R}^{m \times d}$ (input weights), and
+bias $b \in \mathbb{R}^m$. The transition is
+
+$$h_t = \tanh(W_h h_{t-1} + W_x x_t + b),$$
+
+where $\tanh$ acts elementwise. A prediction is read off the
+state, e.g. for language modeling over a vocabulary of size $V$:
+
+$$\hat{y}_t = \mathrm{softmax}(W_o h_t + b_o), \qquad W_o \in \mathbb{R}^{V \times m},$$
+
+and the objective over the whole sequence is the summed loss
+
+$$\mathcal{L}(\theta) = \sum_{t=1}^{T} \ell(\hat{y}_t, y_t),$$
+
+with $\theta = (W_h, W_x, b, W_o, b_o)$ and $\ell$ e.g. the
+cross-entropy for next-step classification. (Throughout the
+recurrent-networks family, $x_t$ denotes the step-$t$ input and
+$h_t$ the hidden state — the standard notation of this
+subfield.)
+
+**Unrolling: a deep network with tied weights.** Apply the
+recurrence for $t = 1, \dots, T$ and lay the copies out in
+order. The result is a feedforward network of depth $T$: layer
+$t$ receives $h_{t-1}$ and $x_t$ and produces $h_t$. Every layer
+uses the *same* weights — the layers are *tied* — which is what
+distinguishes a recurrent network from an ordinary deep one, and
+what lets it handle sequences of any length with one parameter
+set. Two consequences follow immediately:
+
+1. **Depth in time.** The dependency of $h_t$ on $x_1$ passes
+   through $t$ nonlinear steps, so a 1000-step sequence is, for
+   gradient purposes, a 1000-layer network.
+2. **Weight sharing as a learning prior.** The transition rule
+   must work at *every* position: the same dynamics, not
+   position-specific machinery, must encode what "remember" and
+   "forget" mean for this task. This is the recurrent inductive
+   bias that convolution borrows for space, recurrence enforces
+   for time.
+
+**The state as a sufficient statistic.** For a first-order
+recurrence, $h_t$ is the only channel through which $x_1, \dots,
+x_{t-1}$ can influence predictions at times $\ge t$. Formally,
+$P(x_{t+1:T} \mid x_{1:t})$ must factor through $h_t$; the state
+must be a compressed representation that is (ideally)
+*predictively sufficient* for the future. This framing makes the
+vanilla RNN a learned state-space model: fix dynamics, learn
+them end to end by gradient descent. The $\tanh$ matters
+deliberately: it bounds the state in $(-1, 1)$, keeping the
+recurrence stable, but it also forces information through a
+saturating bottleneck at every step — the tension explored in
+*Backpropagation Through Time*.
+
+## In context
+
+The vanilla RNN builds directly on the multi-layer perceptron —
+it is the MLP's one-step update turned into a loop — and is
+trained by the loop-unrolling algorithm described in
+*Backpropagation Through Time*. Its theoretical ceiling is high
+(recurrent networks with rational weights can simulate any Turing
+machine, so no expressiveness argument rules the architecture
+out), but its practical ceiling was always gradient flow: the
+product of state Jacobians across steps either vanishes or
+explodes, so plain tanh cells reliably failed to learn
+dependencies longer than roughly five to ten steps — the result
+that motivated the LSTM and the whole gated-cell line. The
+empirical high-water mark of the plain architecture was the
+recurrent language model of Mikolov and colleagues, which beat
+n-gram baselines on perplexity but was itself soon eclipsed by
+gated cells; careful initialization and momentum (Sutskever et
+al., ICML 2013) could stabilize its training, but could not
+remove the fundamental long-range limitation. Within this
+family, it has been superseded by the gated cells; its structural
+idea — a fixed-size state updated per step — survives in
+every streaming and on-device sequence model.
+
+## Further reading
+
+The defining works live in `_literature/`.

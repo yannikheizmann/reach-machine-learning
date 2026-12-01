@@ -1,0 +1,172 @@
+---
+id: online-convex-optimization
+---
+# Online Convex Optimization
+
+## What it is
+
+Online convex optimization (OCO) is the continuous-state unification of
+online learning: at each round the learner picks a point $\theta_t$ inside a
+convex set $\mathcal{K} \subseteq \mathbb{R}^d$, the environment reveals a
+convex loss function $f_t : \mathcal{K} \to \mathbb{R}$, and the learner
+suffers $f_t(\theta_t)$ — with no assumptions on how $f_t$ is chosen. The
+promise, delivered by a family of gradient- and mirror-type algorithms, is
+$\Theta(\sqrt{T})$ regret against the best fixed point in hindsight
+($\Theta(\log T)$ when the losses are strongly convex). Because "pick a
+model, suffer the loss it induces on today's example" is exactly this
+protocol whenever the per-example loss is convex in the model parameters,
+OCO is the mathematical engine room of the whole group: expert advice is OCO
+with linear losses on the simplex, and stochastic gradient descent is OCO's
+stochastic twin.
+
+## The idea
+
+The naive strategy for "do as well as the best fixed point" is **follow the
+leader**: pick the point with the smallest cumulative loss so far. It is
+unstable — with two linear losses alternating on $[-1, 1]$, the leader
+zig-zags between the endpoints and suffers linear regret while the midpoint
+sits still. Two repairs, both adding inertia, define the field. **Follow the
+regularized leader (FTRL)** damps the zig-zag by appending a convex penalty
+that anchors the choice to a stable point. **Online gradient descent (OGD)**
+(Zinkevich, 2003) takes a small step against today's gradient instead of
+solving for a leader at all. **Mirror descent** generalizes the "small step"
+notion to geometries beyond Euclidean: measure step size by a Bregman
+divergence fitted to the domain — and on the simplex the right choice
+(negative entropy) reproduces exponential weights, closing the loop with
+learning with expert advice. All routes deliver the same $\sqrt{T}$ scaling,
+matching the lower bound, and all of them degrade gracefully to the standard
+statistical rates when the data happens to be i.i.d. — the door through which
+online-to-batch conversion walks.
+
+## Formally
+
+**The protocol.** A convex compact set $\mathcal{K}$ with Euclidean diameter
+$D$; convex functions $f_t : \mathcal{K} \to \mathbb{R}$, each revealed only
+after the learner commits to $\theta_t$. Losses are bounded by the gradient
+norm: $\|\nabla f_t\|_2 \le G$ throughout. Regret against the best fixed
+comparator:
+
+$$
+R_T \;=\; \sum_{t=1}^{T} f_t(\theta_t) \;-\; \min_{\theta \in \mathcal{K}} \sum_{t=1}^{T} f_t(\theta).
+$$
+
+**Follow the leader, and why it fails.** FTL plays
+$\theta_t = \arg\min_{\theta} \sum_{s < t} f_s(\theta)$. On
+$\mathcal{K} = [-1, 1]$ with $f_t(\theta) = (-1)^t \theta / 2$ for $t \ge 2$,
+the leader is always an endpoint while $\theta = 0$ suffers nothing: FTL has
+*linear* regret. The pathology is oscillation, so the cure is a stabilizer.
+
+**Follow the regularized leader.** FTRL plays
+
+$$
+\theta_t \;=\; \arg\min_{\theta \in \mathcal{K}} \left\{ \sum_{s < t} f_s(\theta) + \frac{1}{\eta}\, r(\theta) \right\},
+$$
+
+with $r$ strongly convex (typically $r(\theta) = \tfrac{1}{2}\|\theta\|_2^2$)
+and $\eta$ a step size. The **Be-the-leader lemma** is the engine of all
+FTRL analyses: at each round, the *previous* point $\theta_t$ would have
+outperformed the new leader $\theta_{t+1}$ even on the loss sequence
+including $f_t$ — formally
+$\sum_{s \le t} f_s(\theta_{t+1}) \le \sum_{s \le t} f_s(\theta_t)$ — so
+summing the "regret paid at the moment of leadership change" telescopes the
+entire regret into the stabilizer's contribution. With quadratic
+regularization the result is
+$R_T \le \tfrac{D^2}{2\eta} + \tfrac{\eta}{2} \sum_t \|\nabla f_t\|_2^2
+\le \tfrac{D^2}{2\eta} + \tfrac{\eta T G^2}{2}$, minimized at
+$\eta \propto 1/\sqrt{T}$. McMahan (2011) proved the structural fact that
+makes FTRL canonical: with matching regularizers and step sizes, mirror
+descent and FTRL generate *identical* iterates — the two repairs are one
+algorithm in two guises, which is also the cleanest way to see why OGD (a
+mirror descent) and regularized-leader methods have the same bounds.
+
+**Online gradient descent (Zinkevich).**
+
+$$
+\theta_{t+1} \;=\; \Pi_{\mathcal{K}}\bigl( \theta_t - \eta \nabla f_t(\theta_t) \bigr),
+$$
+
+with $\Pi_{\mathcal{K}}$ the Euclidean projection. The one-line analysis uses
+convexity plus the smoothness of the squared norm and the non-expansiveness
+of projection:
+
+$$
+f_t(\theta_t) - f_t(\theta^\star)
+\;\le\; \frac{\|\theta_t - \theta^\star\|_2^2 - \|\theta_{t+1} - \theta^\star\|_2^2}{2\eta} + \frac{\eta G^2}{2};
+$$
+
+telescoping and summing,
+
+$$
+R_T \;\le\; \frac{D^2}{2\eta} + \frac{\eta T G^2}{2}
+\;=\; G D \sqrt{T}
+\quad \text{at } \eta = \frac{D}{G \sqrt{T}}.
+$$
+
+**Mirror descent.** Replace the squared norm by a mirror map: let
+$\psi : \mathcal{K} \to \mathbb{R}$ be $\rho$-strongly convex w.r.t. a norm
+$\|\cdot\|$ with dual norm $\|\cdot\|_\star$, and $D_\psi$ its Bregman
+divergence. The update maps $\theta_t$ through $\nabla \psi$ into the dual
+space, steps by the gradient, and maps back:
+
+$$
+\nabla\psi(\theta_{t+1}) \;=\; \nabla\psi(\theta_t) - \eta \nabla f_t(\theta_t).
+$$
+
+The analysis telescopes $D_\psi$ instead of the squared norm, giving
+
+$$
+R_T \;\le\; \frac{D_\psi(\theta^\star, \theta_1)}{\eta} + \frac{\eta}{2\rho} \sum_{t=1}^{T} \|\nabla f_t(\theta_t)\|_\star^2 .
+$$
+
+The point of the generality is matching the geometry to the domain: with
+$\psi = \tfrac{1}{2}\|\cdot\|_2^2$ one recovers OGD; with
+$\psi$ the negative entropy on the simplex one gets **exponentiated
+gradient**, whose iterates are exactly exponential weights over experts, and
+whose regret bound $\sqrt{T}$-scales with the $\ell_1$-geometry constant
+$\sqrt{\ln N}$ in place of $\sqrt{d}$ — the right geometry for probability
+vectors and high-dimensional sparse parameter vectors.
+
+**Faster rates under curvature.** If every $f_t$ is $\lambda$-strongly
+convex, OGD with the decaying step $\eta_t = 1/(\lambda t)$ gives
+$R_T = O(G^2 \log T / \lambda)$ — the logarithmic-regret regime of Hazan,
+Agarwal & Kale — and $\Omega(\log T)$ is also a lower bound, so the
+three-tier minimax structure is: general convex $\Theta(\sqrt{T})$,
+strongly convex $\Theta(\log T)$, with exp-concave losses (such as the
+log loss in online logistic regression) sitting strictly between via
+ Online Newton-type second-order methods.
+
+**The lower bound.** The minimax rate for the general convex case is
+$\Omega(G D \sqrt{T})$: the adversary randomizes between two linear losses
+whose gradients point along a random walk, and any algorithm's iterates
+perform that walk while some fixed point (revealed in hindsight) has stayed
+within the segment's center. Hence OGD/FTRL are minimax-optimal up to
+constants in the general case.
+
+## In context
+
+OCO is the analytic core of the online-learning-theory group: regret
+minimization supplies its objective; the mistake-bound model and expert
+advice are its discrete special cases (experts = linear losses + entropy
+geometry, as shown above); and online-to-batch conversion is the corollary
+that turns $O(\sqrt{T})$ regret into $O(1/\sqrt{T})$ risk on i.i.d. data.
+The declared `informs` edge to stochastic gradient descent records the
+identity at the heart of the applied side: running OGD on per-example losses
+$\mathcal{L}(f_{\theta_t}(x_t), y_t)$ *is* SGD — Robbins & Monro's
+stochastic approximation re-derived with a worst-case guarantee — which is
+why the optimization family of this project treats OCO as its
+theory backbone (Zinkevich's paper, Hazan's survey, Bottou's large-scale-SGD
+writings are all filed there and at the paradigms level). Downstream, FTRL
+with proximal composite regularization (McMahan) is the production training
+algorithm behind large-scale click-through-rate models, the adaptive-rate
+extensions (Adagrad, filed under Training & Optimization) are OCO algorithms
+with per-coordinate geometry, and no-regret FTRL dynamics are the standard
+tool for equilibrium convergence in adversarial and GAN training.
+
+## Further reading
+
+The defining works live in `_literature/` — Zinkevich's OGD paper and Hazan's
+OCO survey are filed at the paradigms level; Shalev-Shwartz & Ben-David's
+textbook treatment and Orabona's monograph (filed in this subtree) cover
+every rate stated here. This node's bundle adds the mirror-descent
+foundations, the logarithmic-regret strongly-convex analysis, the FTRL/mirror
+equivalence, and the efficient-FTL paper for combinatorial experts.

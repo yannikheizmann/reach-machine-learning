@@ -1,0 +1,174 @@
+---
+id: losses-as-likelihoods
+---
+# Losses as Negative Log-Likelihoods
+
+## What it is
+
+Almost every loss in this branch is, in disguise, a statement about
+probability: minimizing it is mathematically the same act as fitting a noise
+model to the data by maximum likelihood. There is a small dictionary that
+translates loss into likelihood: squared loss is the negative log-likelihood
+(NLL) of *Gaussian* noise, so least squares secretly assumes thin-tailed
+errors and estimates the mean; absolute loss is the NLL of *Laplace*
+(double-exponential) noise, so it assumes heavy tails and estimates the
+median; cross-entropy is the NLL of the categorical distribution; the logistic
+loss of the Bernoulli. Exactly one member of this branch has no dictionary
+entry: the hinge loss is a geometric margin objective, not a likelihood —
+which is why support-vector-machine outputs are margins rather than
+probabilities. Read through this lens, the behavior of the whole branch
+stops being a list of facts and becomes one theorem: choose a loss and you
+have chosen, whether you meant to or not, what you believe about the data.
+
+## The idea
+
+Every regression loss silently asserts a model of the error. Suppose the
+prediction misses by $\varepsilon$: a loss that charges $\varepsilon^2$ is
+exactly the right charge — the maximum-likelihood charge — if errors of size
+$\varepsilon$ occur with a Gaussian bell-curve frequency; a loss that charges
+$|\varepsilon|$ is the right charge under the Laplace curve, whose tails are
+exponentially fatter, tolerating rare wild misses. The same translation
+explains *what* is being estimated: the center that maximizes a Gaussian
+likelihood is the mean, the center that maximizes a Laplace likelihood is the
+median — so "least squares targets the mean, least absolute deviations the
+median" is not a coincidence of the calculus but a consequence of the assumed
+noise. Outlier sensitivity, robustness, mean-seeking versus median-seeking:
+all of it is tail behavior of an assumed error distribution.
+
+Classification translates the same way. Cross-entropy is exactly the NLL of
+the softmax model — this branch's account of its gradient
+$\hat{y} - y$ is the categorical model's own bookkeeping — and the logistic
+loss is the Bernoulli's. The statistics tradition that runs the dictionary in
+reverse is the theory of *proper scoring rules* (Good, Brier, Savage):
+devices for scoring probability forecasts under which the best strategy is
+honesty — announcing your true probabilities. The log score of that
+tradition *is* cross-entropy; the Brier score *is* squared loss moved into
+probability space. Savage proved that, under mild regularity, the log score is
+the only proper rule that judges a forecast solely by the probability it
+assigned to what actually happened — which is a deep reason why cross-entropy,
+not some other proper rule, is the canonical classification loss.
+
+The hinge is the exception that proves the branch. A likelihood must punish
+assigning zero probability to the truth with an infinite charge
+($-\log p_t \to \infty$); the hinge's charge saturates. As a function of the
+probability $p_t$ assigned to the correct class, the hinge is simply
+*linear*, and a linear-in-probability score is minimized by a confident
+hard guess rather than by the true probability — the incentive of a decision
+rule, not a belief. The hinge optimizes geometry (the separating margin), so
+its outputs need a separate calibration step before they mean anything
+probabilistic.
+
+## Formally
+
+Let the model define, for each input $x$, a conditional density or mass
+function $p_\theta(y \mid x)$. The negative log-likelihood objective on a
+dataset $D = \{(x_i, y_i)\}_{i=1}^n$ is
+
+$$\mathcal{L}(\theta) \;=\; -\sum_{i=1}^n \log p_\theta(y_i \mid x_i),$$
+
+and the dictionary is the observation that each classic loss equals this
+expression, up to constants and reparameterization, for one specific model
+family:
+
+| loss | implicit model for $y \mid x$ | NLL, up to constants | population minimizer |
+|---|---|---|---|
+| squared $(y - \hat{y})^2$ | Gaussian noise $y = f(x) + \varepsilon$, $\varepsilon \sim \mathcal{N}(0, \sigma^2)$ | $(y - \hat{y})^2 / 2\sigma^2$ | conditional mean $\mathbb{E}[Y \mid X]$ |
+| absolute $\lvert y - \hat{y} \rvert$ | Laplace noise $\varepsilon \sim \mathrm{Laplace}(0, b)$ | $\lvert y - \hat{y} \rvert / b$ | conditional median |
+| cross-entropy | categorical: $p_\theta(k \mid x)$ via softmax | $-\log p_\theta(y \mid x)$ | conditional class probabilities |
+| logistic | Bernoulli: $p_\theta(1 \mid x)$ via sigmoid | $-[y \log p + (1-y)\log(1-p)]$ | $\mathbb{P}(Y = 1 \mid X)$ |
+| hinge | none | — | margin-maximizing hyperplane |
+
+**Row derivations.** The Gaussian density of a residual $\varepsilon$ is
+$\propto \exp(-\varepsilon^2/2\sigma^2)$; taking $-\log$ yields the squared
+row. The Laplace density is $\propto \exp(-|\varepsilon|/b)$; taking $-\log$
+yields the absolute row. The minimizers follow by first-order conditions
+in $\hat{y}$: $\mathbb{E}[Y - \hat{y} \mid X] = 0$ gives the mean;
+$\mathbb{E}[\operatorname{sign}(Y - \hat{y}) \mid X] = 0$ gives the median.
+
+**Proper scoring rules.** A scoring rule $S(p, y)$ charges a probability
+forecast $p$ for outcome $y$. It is *proper* if, whenever $Y \sim q$, the
+expected score is minimized by announcing the true distribution $q$ —
+honesty is optimal — and *strictly* proper if only by that. The log score
+$S(p, y) = -\log p(y)$ is strictly proper (this is Gibbs' inequality:
+$\mathbb{E}_q[-\log p(Y)] - \mathbb{E}_q[-\log q(Y)]$ is the KL divergence
+from $q$ to $p$, which is nonnegative and zero only at $p = q$). Savage
+(1971) showed the log score is the only strictly proper rule that is also
+*local* — depending on the forecast only through the probability assigned to
+the realized outcome. The Brier score $S(p, y) = \sum_k (p_k - \mathbf{1}[y
+= k])^2$ is strictly proper but not local. Gneiting and Raftery (2007)
+characterize the whole family and its role in evaluating predictive
+distributions; Gneiting (2011) extends the same logic to point forecasts,
+with the elicitability results that match losses to functionals: a scoring
+function is consistent for the *mean* functional if and only if it is a
+Bregman function (squared loss being the symmetric member of that class),
+and for *quantiles* if and only if it is generalized piecewise linear — the
+pinball family behind quantile regression.
+
+**M-estimation as generalized likelihood.** Any loss $\rho(y - \hat{y})$ on
+residuals corresponds, up to normalization, to a noise density
+$f(\varepsilon) \propto \exp(-\rho(\varepsilon))$. The robust-regression
+canon is exactly this reading: Huber's loss is the NLL of a density that is
+Gaussian in the center and Laplace in the tails — a *deliberately
+misspecified* likelihood traded for outlier stability.
+
+**Why the hinge is not in the table.** Take binary labels
+$y \in \{0, 1\}$, a model probability $p \in (0, 1)$ for class 1, the signed
+score $s = 2p - 1$ and label sign $t = 2y - 1 \in \{-1, 1\}$. The hinge on
+this score is
+
+$$[1 - t\,s]_+ \;=\; 2\,(1 - p_t),$$
+
+where $p_t$ is the probability assigned to the correct class: the hinge is
+*linear* in $p_t$. Let $q = \mathbb{P}(Y = 1 \mid x)$ be the true conditional
+probability. The expected hinge under $q$, as a function of the announced
+$p$, is
+
+$$\mathbb{E}\bigl[2(1 - p_t)\bigr]
+\;=\; 2\bigl[q(1 - p) + (1 - q)\,p\bigr]
+\;=\; 2\,(q + p - 2qp),$$
+
+linear in $p$: minimized at $p = 0$ or $p = 1$ whenever $q \neq \tfrac{1}{2}$.
+The optimal announcement is a hard guess, not the true probability — the
+rule is not proper, hence the NLL of no noise model, since every NLL
+$-\log p_\theta(y \mid x)$ *is* strictly proper in its own parameter (the true
+parameter minimizes the expected NLL, again by Gibbs' inequality). The two
+failures are the same failure: $-\log p_t \to \infty$ as $p_t \to 0$, while
+the hinge saturates at $2$ — the hinge tolerates declaring the truth
+impossible, a likelihood never does. The modern reconciliation, filed with
+the hinge sibling, is *classification calibration* (Zhang 2004; Bartlett et
+al. 2006): margin losses are justified not as likelihoods but by guarantees
+they induce about 0-1 error — a criterion the likelihood dictionary cannot
+express.
+
+## In context
+
+This node is the branch's translation table, and the sibling nodes read
+through it: the squared-versus-absolute comparison of this branch is exactly
+Gaussian versus Laplace tails; cross-entropy's gradient is the categorical
+NLL's first-order condition; focal loss reshapes the *per-example*
+likelihood and thereby, as its calibration dividend shows, changes what the
+trained weights believe; the hinge sibling's non-probabilistic outputs are
+the table's one empty row. Beyond the branch it connects to the statistical
+foundations: to maximum likelihood, of which every dictionary row is an
+instance; to the generalized-linear-models canon, which industrializes the
+dictionary (each link function pairs one exponential-family noise model with
+one loss); to robust regression, whose M-estimators are likelihoods modified
+on purpose; and to the practice entry on calibration metrics, which is what
+one must do when a loss produces no probabilities at all — or overconfident
+ones (Guo et al. 2017). The proper-scoring canon itself — the
+decision-theoretic case for the log score (Good 1952), the Brier score
+(Brier 1950), the elicitation theory and uniqueness of the log score (Savage
+1971), the characterization of proper rules (Gneiting and Raftery 2007),
+and the elicitability of point forecasts (Gneiting 2011) — is the defining
+literature of this node. The information-theoretic continuation (losses as
+divergences; Reid and Williamson 2011) is filed with the cross-entropy
+sibling.
+
+## Further reading
+
+The defining works live in `_literature/`: the proper-scoring-rule canon
+above. Gauss's and Laplace's original memoirs are filed with the
+linear-regression entry; the maximum-likelihood machinery with the
+maximum-likelihood-estimation entry; Huber's monograph with the
+robust-regression entry; the classification-calibration works with the
+hinge sibling; and the divergence view with the cross-entropy sibling.

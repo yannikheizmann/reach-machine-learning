@@ -1,0 +1,48 @@
+---
+id: relu-family
+---
+# The ReLU Family
+
+## What it is
+
+The rectified linear unit — ReLU$(z) = \max(0, z)$ — is the default nonlinearity of the deep-learning era: pass positives through unchanged, zero out negatives. It looks almost too simple to matter, but it fixed the one thing the classical sigmoids got fatally wrong: on its active side its derivative is exactly $1$, so a ReLU layer multiplies the backward-flowing error signal by neither a shrinking fraction nor an exploding factor. That single property, plus trivial cost and a natural sparsity (units with negative pre-activations output exactly zero), carried the AlexNet-era breakthroughs and made rectification the standard on which everything later — including its own smoother successors, GELU and Swish — is defined. The "family" in the title is the set of amendments to ReLU's one weakness: when a unit's pre-activation is driven negative, it passes no gradient at all, and if that persists the unit is *dead* — the leaky, parametric and exponential variants all exist to keep a little gradient flowing on the negative side.
+
+## The idea
+
+Compare with the sigmoid's peak derivative of $\tfrac14$ and exponential decay away from zero: the rectifier is a hinge. Flat at zero, then a straight line of slope one — so within its active half it is as if the layer were linear, and gradients cross it untouched. The geometry is also what gives modern networks their shape: a ReLU network is a piecewise-affine function, carving input space into convex polytopes on each of which the network computes a plain affine map. Depth then buys expressiveness combinatorially: the number of such linear regions can grow exponentially with the number of layers (the counting results are part of the universal-approximation story).
+
+The price is the zero half. A unit sitting at $z < 0$ contributes nothing and learns nothing — its gradient is exactly zero from above *and* below, so if the data keep a unit's pre-activation negative, no amount of training revives it through its own output. Usually enough units stay active that this is noise; sometimes it accumulates into the dead-unit pathology, whose training-side treatment (and the empirical guidance on when to worry) is the training family's entry. The family members below are all variants of one move: soften the zero half just enough to leak gradient.
+
+## Formally
+
+**The rectifier.** For a scalar pre-activation $z$,
+
+$$a \;=\; \operatorname{ReLU}(z) \;=\; \max(0, z), \qquad \operatorname{ReLU}'(z) \;=\; \mathbb{1}\{z > 0\},$$
+
+a subgradient (at $z = 0$ any value in $[0,1]$ is valid; implementations use $0$). Sparse activations: for symmetrically distributed $z$, about half the units output exactly $0$. Variance bookkeeping: with $z = W a + b$ and roughly half the units killed, the activation variance is halved per layer, which is why the He initialization of the training family prescribes weight variance $\sim 2/n_{\ell-1}$ — twice the Xavier value, to compensate for exactly this half.
+
+**Leaky ReLU (and PReLU).** Keep the negative side but flatten it:
+
+$$a \;=\; \max(0, z) + \alpha \min(0, z) \;=\; \begin{cases} z & z > 0 \\ \alpha z & z \le 0 \end{cases}, \qquad \phi'(z) = \begin{cases} 1 & z > 0 \\ \alpha & z \le 0, \end{cases}$$
+
+with a small fixed slope such as $\alpha = 0.01$: dead units keep $\alpha$ of their gradient and can recover. The *parametric* variant PReLU (He et al., 2015, filed in the training family) makes $\alpha$ a learned parameter per layer or per unit.
+
+**Exponential linear unit (ELU).** Replace the negative ray with a saturating exponential:
+
+$$a \;=\; \begin{cases} z & z > 0 \\ \alpha\,(e^{z} - 1) & z \le 0, \end{cases} \qquad \phi'(z) = \begin{cases} 1 & z > 0 \\ a + \alpha & z \le 0. \end{cases}$$
+
+The negative side saturates smoothly at $-\alpha$, pulling activations toward zero mean — the anti-zig-zag argument from the sigmoid node, obtained without the positive-side saturation that made sigmoids fail.
+
+**Scaled ELU (SELU).** $\;\phi(z) = \lambda \begin{cases} z & z > 0 \\ \alpha(e^{z}-1) & z \le 0 \end{cases}$ with the fixed magic constants $\alpha \approx 1.6733$, $\lambda \approx 1.0507$, chosen analytically so that — under a matched initialization and with the architecture's constraints respected — the map with mean $0$, variance $1$ is a *fixed point* of each layer: activations self-normalize as they propagate, and the variance cannot vanish or explode. The self-normalizing network paper (Klambauer et al., 2017) shows this buys vanishing-gradient protection without batch normalization.
+
+**Concatenated ReLU (CReLU).** A trick of doubling rather than softening: output $[\max(0,z), \max(0,-z)]$ — keep both halves of the hinge, letting the next layer see the sign it would otherwise have lost; empirically helpful in some convnets, at doubled width.
+
+**Guidance.** ReLU remains the default and the thing to try first; leaky/ELU if dead units appear; SELU only inside its own special-conditions architecture. The empirical literature (Xu et al., 2015) supports the leak above pure ReLU in many settings, but the margins are modest — the big win was rectification itself, not any particular slope of the negative branch.
+
+## In context
+
+The rectifier answers the saturation question raised by the sigmoid family, and displaced it from hidden layers. Its one failure — the zero gradient below zero — is analyzed as the dead-units entry in the training family, which this node relates to and points at; the same training family owns He initialization, whose $2/n$ variance is derived from the rectifier's half-killed activations, and whose PReLU is one of this family's members. The vanishing-gradients treatment lists the rectifier as the standard remedy. Its geometry feeds the expressivity results: the piecewise-affine structure and the exponential region counts are the technical backbone of the width-versus-depth theorems in the universal-approximation node, and the smooth modern activations of the next node are best read as probabilistic softenings of this family's hinge.
+
+## Further reading
+
+One line: Nair & Hinton (2010) and Glorot, Bordes & Bengio (2011) are the rectifier's founding papers, He et al. (2015) lives in the training family — the family's full library is in `_literature/`.

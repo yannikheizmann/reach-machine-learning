@@ -1,0 +1,169 @@
+---
+id: hinge-losses
+---
+# Hinge Losses
+
+## What it is
+
+The hinge loss is the loss function of the maximum-margin idea. For a binary
+classifier that scores confidence in $\mathbb{R}$, it charges nothing at all
+while the example sits safely on the correct side of the boundary — and then
+rises *linearly* with the amount by which the example falls short of a full
+safety margin: $\max(0, 1 - t)$ on the score $t = y f_\theta(x)$. The name comes
+from the shape: the loss is a flat zero, then bends — hinges — at the margin
+boundary and continues as a straight line through misclassification and beyond.
+Two properties make it a landmark in loss design. First, it is the convex
+surrogate that stays *closest* to the 0–1 loss: zero on correct answers beyond
+the margin, 1 or more on errors, unlike cross-entropy which never stops
+pushing. Second, its gradient is *sparse*: every example that clears the margin
+sends exactly zero gradient, so the trained model depends only on the examples
+near the boundary — the support vectors. This entry is the loss-theoretic view;
+the geometric SVM machinery built on it is the subject of the support-vector
+family, whose margin node develops the same function from the geometric side.
+
+## The idea
+
+Classification's honest score — did the answer match the label — is
+untrainable: it is a step function, flat at 0 and flat at 1, so its gradient is
+zero almost everywhere and gives the optimizer no direction. The hinge is the
+most economical repair: keep the flat zero, but let the penalty *hinge* upward
+at the point where correctness runs out, and charge by the distance still owed.
+The repair preserves the honest loss's best feature — once an example is
+comfortably right, *stop charging for it* — while installing the missing slope
+that makes improvement measurable. And it installs something extra, deliberately:
+the loss does not merely want the example on the right side of the boundary, it
+wants it a full margin (normalized to 1) away from the boundary. Examples that
+are right but too close still pay, so the optimizer keeps pushing the boundary
+until a clean empty street separates the classes. That demand for breathing
+room is a form of regularization purchased through the loss itself, and it is
+the reason hinge-trained classifiers generalize as though their capacity were
+set by the margin, not the parameter count.
+
+The contrast with cross-entropy sharpens both designs. Cross-entropy never
+reaches zero: even a 99.9%-confident correct answer still pays, so every
+example in the dataset exerts pull forever and the solution is dense; the hinge
+releases its examples once they are safely inside the street, so the solution
+is carried only by the stragglers. Cross-entropy outputs probabilities; the
+hinge outputs a score with no probabilistic reading — the one member of this
+family that the likelihood dictionary cannot translate.
+
+## Formally
+
+A binary classification dataset $D = \{(x_i, y_i)\}_{i=1}^n$ with labels
+$y_i \in \{-1, +1\}$ and a real-valued score $f_\theta(x)$, with prediction
+$\hat{y} = \operatorname{sign}(f_\theta(x))$. Write the *margin variable*
+$t = y\, f_\theta(x) \in \mathbb{R}$ — positive when the sign is right, larger
+when more confidently right (the SVM branch develops the same quantity
+geometrically as the functional margin).
+
+**Definition.**
+
+$$\ell_{\text{hinge}}(t) \;=\; \max(0,\, 1 - t).$$
+
+It is convex (a maximum of affine functions), piecewise linear, non-negative,
+and zero exactly for $t \ge 1$. Pointwise it dominates the 0–1 loss: at $t \le 0$
+the hinge pays $\ge 1$ (the 0–1 loss pays 1), in the margin band $0 < t < 1$ it
+pays $1 - t \in (0,1)$ (the 0–1 loss pays 0), and beyond $t \ge 1$ both pay 0.
+
+**Sparse gradients.** The (sub)gradient in $t$ is
+
+$$\partial_t \,\ell_{\text{hinge}} \;=\;
+\begin{cases}
+-1 & t < 1,\\
+[-1, 0] & t = 1,\\
+0 & t > 1,
+\end{cases}$$
+
+so any example with $y_i f_\theta(x_i) \ge 1$ contributes *nothing* to
+$\nabla_\theta \mathcal{L}(\theta)$ — the training signal comes only from the
+margin band and the errors. Minimizing the averaged hinge under a weight
+penalty $\tfrac{1}{2}\|w\|^2$ (the soft-margin program of the SVM branch) is
+therefore a sparse-support problem: at the optimum only the examples with
+$t_i \le 1$ — the *support vectors* — carry nonzero dual variables, and the
+solution is a combination of them alone. The hinge is the only standard
+classification surrogate with this exact-zero property; the logistic loss's
+gradient $p - t$ vanishes only in the limit, which is why logistic solutions
+are dense.
+
+**Calibration: the surrogate is honest.** A convex surrogate must at least
+agree with the honest loss about the answer. For a point with true positive-class
+probability $\eta = P(y = 1 \mid x)$, the conditional hinge risk is
+$R(t) = \eta \max(0, 1 - t) + (1 - \eta) \max(0, 1 + t)$; on $t \in (-1, 1)$ its
+derivative is $1 - 2\eta$, so the minimizing score satisfies $t \ge 1$ exactly
+when $\eta > \tfrac{1}{2}$ and $t \le -1$ otherwise. The sign of the
+hinge-optimal score is the Bayes classifier's answer for *every* $\eta$: the
+hinge is *classification-calibrated*, so driving hinge risk to its minimum
+drives 0–1 risk to its minimum too. The general theory — that this holds for
+essentially all convex margin losses, with explicit excess-risk transfer
+inequalities — is due to Zhang (2004) and Bartlett, Jordan and McAuliffe (2006),
+and the systematic comparison of hinge, squared hinge, logistic, exponential and
+0–1 losses as statistical estimators to Rosasco et al. (2004); all three are
+filed with the margin node of the support-vector family.
+
+**Squared hinge.**
+
+$$\ell_{\text{sq-hinge}}(t) \;=\; \max(0,\, 1 - t)^2$$
+
+is differentiable everywhere (removing the subgradient bookkeeping at the hinge
+point), grows quadratically into severe error — a partial return toward the
+outlier sensitivity of the squared loss — and stays classification-calibrated
+by the same argument. It is the loss behind the L2-loss linear SVM solvers
+(the LIBLINEAR family), and its calibration is sometimes *stronger* in the
+sense that its risk minimizer carries information about $\eta$'s distance from
+$\tfrac{1}{2}$, which the plain hinge's saturated optimum does not.
+
+**Multi-class hinge.** The margin idea extends beyond binary without reducing
+to one-versus-rest. With class scores $f_\theta(x; k)$, the **Crammer–Singer**
+multi-class hinge charges the deficit of the true class against the best
+competing class:
+
+$$\ell_{\text{MCh}} \;=\; \sum_{r \neq y} \max\bigl(0,\; 1 - f_\theta(x; y) + f_\theta(x; r)\bigr),$$
+
+zero when the true class outscores every rival by at least the margin 1
+(Crammer and Singer 2001); the Weston–Watkins variant takes only the hardest
+competitor inside the maximum. The gradient is again sparse: only classes that
+violate the deficit participate.
+
+**Leaving convexity: the ramp loss.** The hinge's linear growth into error
+means one badly mislabeled or outlier point exerts constant, unbounded
+*cumulative* pull on the objective, and (as the calibration argument shows) the
+flat optimum beyond the margin carries a spurious, unbounded score scale.
+Truncating the hinge yields the **ramp loss**
+$\min(1, \max(0, 1 - t))$, which caps the penalty at 1: bounded influence
+against outliers, at the price of non-convexity. Collobert, Sinz, Weston and
+Bottou (2006) show the price is payable — the ramp objective decomposes into a
+convex part plus a concave correction that concave-convex programming (CCCP)
+handles routine-wise — and the payoff is twofold: mislabeled examples stop
+being support vectors (shrinking the solution, and with it kernel-machine
+training time) and the classifier inherits the absolute loss's outlier
+resistance. It is the cleanest demonstration that convexity is a convenience
+of the loss, not a requirement of learning.
+
+## In context
+
+This node is the loss-theoretic twin of *Margins and Hinge Loss* in the
+support-vector family: that node derives the hinge from the geometry of the
+maximum-margin hyperplane and solves the resulting quadratic program; this node
+treats the same function as one member of the surrogate-loss zoo and asks what
+minimizing it does statistically. The ancestry runs further back to the
+perceptron, whose mistake-driven updates are hinge-like with the margin set to
+zero. Among this family's siblings, the hinge is the exception in the likelihood
+dictionary — no conditional density has it as its negative log-likelihood, which
+is exactly why hinge-trained models output scores that need Platt scaling or
+temperature scaling before they can be read as probabilities — and it is the
+natural comparison point for cross-entropy (dense, probabilistic, never
+satisfied) against which every property above was stated. In deep learning the
+hinge proper appears mostly through its squared variant and through
+structured-prediction max-margin objectives; its greatest legacy is the
+max-margin habit of thought that margin-based generalization theory turned into
+bounds.
+
+## Further reading
+
+The defining works live in `_literature/`: the multiclass hinge and its solver
+theory (Crammer and Singer 2001) and the non-convex ramp-loss study with its
+CCCP procedures (Collobert et al. 2006). The statistical theory of this loss
+family — the calibration theorems of Zhang (2004) and Bartlett, Jordan and
+McAuliffe (2006) and the loss-family comparison of Rosasco et al. (2004) — is
+filed with the margin node of the support-vector family, and Vapnik's founding
+treatments with the learning-theory and SVM branches.

@@ -1,0 +1,97 @@
+---
+id: information-theory
+---
+# Information Theory for ML
+
+## What it is
+
+Information theory is the mathematics of information itself: how to measure it (in bits), how to store and transmit it efficiently, and how much one quantity tells you about another. It was invented in 1948 for communication engineering — how many bits per second can a noisy wire carry — but it lands in machine learning with unusual directness: several of ML's central loss functions *are* information-theoretic quantities, not metaphors. When a classifier or a language model is trained with cross-entropy loss, it is literally being charged, bit by bit, for how inefficiently its probability assignments encode the true data. Entropy, cross-entropy, KL divergence, and mutual information are the four measures that make that sentence precise.
+
+## The idea
+
+Surprise is information. Being told "the coin came up heads" is barely news; being told "your ticket won the lottery" is enormous news. A good measure of information should be large for small probabilities, additive for independent events (two coin flips tell you twice as much as one), and it should average out to how unpredictable the source is. The unique function with these properties is $-\log p$: the rarer an outcome, the more bits you need to name it. A distribution's **entropy** is the average surprise over its outcomes — the expected number of bits per draw, i.e. the fundamental randomness of the source. A biased coin has low entropy; a fair coin has exactly one bit.
+
+Now the ML move: a model is, among other things, a *proposed code* for the data. If the model assigns probability near 1 to the truth, it spends almost no bits; if it hedges badly, it pays. **Cross-entropy** is exactly that bill — the expected number of bits spent coding outcomes from the true distribution using a code built from the model's probabilities. Minimizing cross-entropy is the same as compressing the data well. The **KL divergence** is the *excess* over the best possible bill — the price, in bits per sample, of using the wrong model — and so it is what "minimizing the loss against a target distribution" is really minimizing. **Mutual information**, finally, measures how many bits two variables share: how much knowing the input reduces uncertainty about the label — the currency of feature quality.
+
+## Formally
+
+### Entropy
+
+For a discrete random variable $X$ with distribution $p$,
+
+$$H(X) = -\sum_x p(x) \log_2 p(x) \quad \text{(bits)},$$
+
+or with the natural logarithm, in *nats* (the unit ML uses in practice, since $\ln$ falls out of derivatives). Properties worth internalizing: $H(X) \ge 0$; a deterministic variable has $H = 0$ (nothing to learn); the uniform distribution over $K$ outcomes has the maximum, $H = \log_2 K$ (a fair coin: exactly $1$ bit). The **coding interpretation** (Shannon's source coding theorem): $H(X)$ is the expected length of the shortest possible lossless code for the outcomes of $X$ — you cannot compress below entropy, and you can approach it. For pairs there is a **joint entropy** $H(X, Y)$ and a **conditional entropy**
+
+$$H(Y \mid X) = \sum_x p(x)\, H(Y \mid X = x),$$
+
+the uncertainty about $Y$ *remaining after* $X$ is observed. For continuous variables one defines the *differential entropy* by replacing sums with integrals, but it behaves oddly (it can be negative); in ML the robust objects are the relative ones defined next, which is why losses are built from them.
+
+### Cross-entropy
+
+Given a true distribution $P$ and a proposed distribution $Q$ on the same outcomes, the **cross-entropy** of $Q$ relative to $P$ is
+
+$$H(P, Q) = -\sum_x p(x)\, \log_2 q(x),$$
+
+the expected code length when outcomes actually come from $P$ but the code is optimized for $Q$. It is never better than knowing the truth (Gibbs' inequality):
+
+$$H(P, Q) \ge H(P), \qquad \text{with equality iff } P = Q.$$
+
+This is *the* classification loss. Concretely: an example $(x, y)$ with label $y$ among $K$ classes; the model outputs a probability vector $\hat{p} = f_\theta(x)$ (e.g. a network's softmax); the loss on the example is
+
+$$\ell = -\log \hat{p}_y,$$
+
+and the training objective on the dataset $D = \{(x_i, y_i)\}_{i=1}^n$ is the average
+
+$$-\frac{1}{n} \sum_{i=1}^n \log f_\theta(x_i)_{y_i},$$
+
+the **cross-entropy loss** — the single most used loss in modern ML (every language model, every standard classifier). The same average is the *negative log-likelihood* of the labels under the model, which is the identity connecting likelihood-based statistics to loss-based engineering. Regression with a Gaussian noise model yields its continuous analogue, the squared loss, via the same $-\log p$ route.
+
+### KL divergence
+
+The **Kullback–Leibler divergence** from $P$ to $Q$ is the excess bits — the gap opened by Gibbs' inequality:
+
+$$D_{\mathrm{KL}}(P \,\|\, Q) = \sum_x p(x) \log \frac{p(x)}{q(x)}, \qquad H(P, Q) = H(P) + D_{\mathrm{KL}}(P \,\|\, Q).$$
+
+Properties: $D_{\mathrm{KL}} \ge 0$ always (Gibbs again), $= 0$ iff $P = Q$; it is **not symmetric** and not a metric — it is a *directed* divergence, the "information lost when $Q$ is used to approximate $P$". The direction matters in practice: forward KL $D_{\mathrm{KL}}(P \| Q)$ forces $Q$ to put mass everywhere $P$ does (it *covers* all modes of $P$, possibly blurrier), while reverse KL $D_{\mathrm{KL}}(Q \| P)$ lets $Q$ concentrate on a single mode of $P$ (it *seeks* modes, possibly ignoring others) — the reason variational inference and autoencoder training behave so differently.
+
+Where KL appears in ML, in the wild:
+
+- **Variational inference**: fit an easy distribution $q$ to an intractable posterior by minimizing $D_{\mathrm{KL}}(q \| \text{posterior})$; rearranged, this becomes the ELBO — the objective of the variational branch.
+- **Regularization**: a penalty keeping a model (or a policy, in RL) close to a reference — a Gaussian prior on weights *is* an $L^2$ penalty in KL form; trust-region methods constrain each policy update to a KL ball.
+- **Knowledge distillation**: the student matches the teacher's full output distribution via KL.
+- **Generalization bounds**: PAC-Bayes bounds measure the complexity of the learned model as a KL from the prior.
+
+### Mutual information
+
+The **mutual information** between $X$ and $Y$ is the KL divergence between their joint distribution and the product of their marginals:
+
+$$I(X; Y) = D_{\mathrm{KL}}\big( p(x, y) \,\big\|\, p(x)\, p(y) \big),$$
+
+with the equivalent forms
+
+$$I(X; Y) = H(X) - H(X \mid Y) = H(Y) - H(Y \mid X),$$
+
+which read exactly as intuition demands: the bits of $X$'s uncertainty removed by observing $Y$ (and vice versa — it is symmetric, unlike KL). It is $\ge 0$, and zero iff the variables are independent. The **data processing inequality** adds a sobering rule: processing a variable can never create information about another — $I(X; Y) \ge I(f(X); Y)$ — so a pipeline cannot know more than its input carries.
+
+ML uses it wherever "does this variable tell me about that one?" is the question: feature selection (rank features by $I(\text{feature}; \text{label})$), the information bottleneck (compress $X$ into a representation that keeps $I(\text{representation}; Y)$ while shrinking $I(\text{representation}; X)$), clustering objectives, and probing what trained representations retain about their inputs.
+
+### The bit-accounting of ML losses
+
+Assembling the pieces, the field's objectives are one family:
+
+- Classification and language modeling: **cross-entropy** against the true label.
+- Maximum likelihood estimation: empirical cross-entropy, i.e. average $-\log$ probability of the data.
+- Regularized training: cross-entropy **plus a KL** to a prior or reference model.
+- Variational learning: **reverse-KL** through the ELBO.
+- Distillation: KL between teacher and student distributions.
+
+A good deal of ML is, in this exact sense, compression: fit a model that spends as few bits as possible on the data it must explain — and the measures in this node are the exchange rate.
+
+## In context
+
+This node *reuses* the machinery of **Probability Essentials** — every quantity here is a functional of the distributions defined there; nothing in this node makes sense without random variables and expectation. One child deepens the inference half: **The Maximum-Entropy Principle**, Jaynes's rule for choosing the least-committed distribution consistent with known constraints, whose solutions are the exponential families and log-linear models that run through classification. Its declared relations trace where the measures go to work: it *informs* the **cross-entropy loss** (entropy's direct appearance as the standard training objective), **losses as likelihoods** (the cross-entropy ↔ negative-log-likelihood identity that unifies statistical and loss-based views of training), the **ELBO** (KL minimization as the variational objective), and **PAC-Bayes bounds** (generalization controlled by KL from the prior). Historically the arrow points from communication to learning: Shannon (1948) created the measures for the telephone network; Kullback & Leibler (1951) added the directed divergence that compares distributions; MacKay (2003) made the inference connection canonical — his book's title, "information, inference, and learning algorithms", is this node in four words.
+
+## Further reading
+
+One line: Shannon (1948) is the origin, Cover & Thomas (2006) and MacKay (2003) the two canonical textbooks, Goodfellow et al. (2016) §3 and Murphy (2022) the ML-first treatments — the defining works live in `_literature/`.

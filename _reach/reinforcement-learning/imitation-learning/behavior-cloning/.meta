@@ -1,0 +1,149 @@
+---
+id: behavior-cloning
+---
+# Behavior Cloning
+
+## What it is
+
+**Behavior cloning** (BC) is imitation learning at its most literal:
+treat the expert's demonstrations as a labeled dataset, learn the map
+from state to expert action by ordinary supervised learning, and
+deploy the result as a policy. No reward, no environment interaction
+during training, no model of the world — just "given this input
+(state), the right output (action) was this." The idea is as old as
+practical neural networks: Pomerleau's ALVINN (1989), a small network
+steering an autonomous van from camera images, and it is the same
+recipe behind modern end-to-end driving networks and large-scale
+visuomotor robot policies. It works remarkably well — and it fails in
+a characteristic, well-understood way that gave the whole field its
+central problem.
+
+## The idea
+
+The expert demonstrates: trajectories of states visited and actions
+taken. Freeze those into pairs $(s_i, a_i)$ — the state is the input,
+the expert's action the label — and you have an ordinary dataset of
+the kind supervised learning consumes, learnable by any method from
+logistic regression to deep networks. Train $f_\theta$ to imitate the
+labels, then close the loop: let the network's own outputs drive.
+
+The catch is that closing the loop changes the statistics of the
+inputs. During training the inputs came from the *expert's* state
+distribution; at deployment, the states come from the *learner's own
+trajectory*, steered by the learner's own imperfect actions. The
+moment the learner deviates slightly, it lands in states the expert
+rarely or never visited — states on which it was never trained — and
+there it has no idea what to do, so it errs again, drifting further
+off the expert's distribution with every step. The per-step error is
+tiny; the *compounded* error is not: mistakes at one step multiply
+exposure to unfamiliar states at the next. The single-step problem is
+supervised learning; the closed-loop consequence is what makes behavior
+cloning an imitation-learning problem rather than a classification
+problem.
+
+## Formally
+
+**Setup.** A finite-horizon Markov decision process with states
+$\mathcal S$, actions $\mathcal A$, transition kernel $P(s' \mid s,
+a)$, initial-state distribution $\mu_0$, and episode length $T$. The
+expert is a policy $\pi^*$. Demonstrations are i.i.d. state–action
+pairs
+
+$$D \;=\; \{(s_i, a_i)\}_{i=1}^n, \qquad s_i \sim d_{\pi^*},
+\quad a_i \sim \pi^*(\cdot \mid s_i),$$
+
+where $d_{\pi^*}$ is the expert's state distribution — the average
+over time of the visitation frequencies of $\pi^*$. This is the
+project's dataset notation with states in the input role and expert
+actions in the label role.
+
+**The supervised objective.** Behavior cloning solves
+
+$$\min_\theta \; \mathcal L(\theta) \;=\; \frac{1}{n}
+\sum_{i=1}^n \ell\bigl(f_\theta(s_i),\, a_i\bigr),$$
+
+with $\ell$ the standard choice for the action space: cross-entropy
+over $\mathcal A$ for discrete actions, squared error (equivalently,
+Gaussian negative log-likelihood) for continuous ones. The learned
+policy is the conditional distribution $\hat\pi(\cdot \mid s)
+\equiv f_\theta(s)$. Every guarantee of supervised learning applies
+*to this objective*: with enough data, the per-state expected loss
+$\mathbb E_{s \sim d_{\pi^*},\, a \sim \pi^*}\,[\ell(\hat\pi(s),
+a)]$ is driven down to the best achievable in the hypothesis class —
+the learner imitates well **on the expert's state distribution**.
+
+**Where that guarantee dies: compounding error.** Evaluation runs the
+learner in closed loop, so states arrive from $d_{\hat\pi}$, not
+$d_{\pi^*}$ — a covariate shift the learner *inflicts on itself*.
+Suppose, optimistically, that the learner's per-state mistake
+probability on the expert's distribution is bounded:
+
+$$\Pr_{s \sim d_{\pi^*}}\bigl[\hat\pi(s) \neq \pi^*(s)\bigr]
+\;\le\; \epsilon.$$
+
+Make two assumptions. (i) *On* the expert's distribution, mistakes at
+each step are independent, each with probability at most $\epsilon$.
+(ii) *Off* the expert's distribution nothing is guaranteed — a single
+wrong action can move to a state where, worst case, the learner fails
+at every remaining step. Then the probability that the first mistake
+occurs at step $t$ is at most $\epsilon$, and each such first mistake
+costs up to $T - t$ further mistakes, so the expected number of
+mistakes per episode is
+
+$$\mathbb E[\#\text{mistakes}] \;\le\; \sum_{t=1}^{T} \epsilon\,
+\bigl(1 + (T - t)\bigr) \;=\; O(T^2 \epsilon).$$
+
+Compare the counterfactual in which the $\epsilon$ bound held at
+*every* state the learner reaches (no distribution shift): mistakes
+would stay independent and the expectation would be $O(T \epsilon)$ —
+linear. The gap between $O(T^2\epsilon)$ and $O(T\epsilon)$ is the
+entire pathology of behavior cloning, made precise by Ross and Bagnell
+(2010): to hold total failure probability constant as the horizon
+grows, the per-step error must shrink like $1/T^2$, which in the worst
+case demands training data exponential in $T$. The two quadratures
+bracket the field — every method in this branch is an attempt to buy
+the linear bound.
+
+**The diagnosis, named.** The failure is *covariate shift* — the
+same phenomenon the domain-adaptation theory formalizes for source
+and target input distributions — but with a twist that makes it
+worse here: the target distribution is not merely different, it is
+*generated by the learner's own errors*, so it degrades as the policy
+degrades, a feedback loop with no fixed target.
+
+**Repairs.** (1) *Make the data cover more:* inject noise into the
+expert's execution (DART, Laskey et al., 2017) so the demonstrations
+include off-nominal states together with the expert's recoveries.
+(2) *Make training robust to the shift:* regularization, ensembling,
+distributionally robust losses. (3) *Change where the labels come
+from:* collect labels at the states the *learner* visits — the
+interactive fix that becomes DAgger, the next node, and the one with
+a guarantee. Behavior cloning itself, done carefully on short-horizon
+or forgiving tasks with broad demonstration coverage, remains the
+workhorse it was in 1989.
+
+## In context
+
+Behavior cloning is this branch's root case: it `reuses` supervised
+learning outright — the objective above is literally empirical risk
+minimization, and its guarantees are supervised-learning guarantees —
+and it `reuses` the domain-adaptation theory as the language for its
+failure mode, the covariate shift that family formalizes. It `asks`
+the question DAgger answers: its own $O(T^2)$ analysis (Ross and
+Bagnell, 2010, in this node's library) isolates exactly what a fix
+must do — supervise the learner on the distribution *it* induces.
+Historically the arc runs ALVINN (Pomerleau, 1989) through the
+compounding-error analysis to the modern end-to-end driving line
+(Bojarski et al., 2016; Codevilla et al., 2018) and robot learning,
+where massive demonstration datasets are now the standard way to
+train visuomotor policies; the earlier planning-based imitation
+methods that anticipated the distribution-shift problem (Ratliff et
+al., 2006) round out the library.
+
+## Further reading
+
+The defining works live in `_literature/`: ALVINN, the
+compounding-error analysis, the end-to-end driving papers, and DART.
+The interactive fix, DAgger (Ross, Gordon and Bagnell, 2011), is
+filed with the reinforcement-learning branch library; its node sits
+next door.

@@ -1,0 +1,40 @@
+---
+id: depth-estimation
+---
+# Monocular Depth Estimation
+
+## What it is
+
+Monocular depth estimation predicts, for every pixel of a single photograph, how far the surface behind it is from the camera. Geometrically this is impossible — projection destroyed that information — so the task is a statistical bet: humans judge depth from single images using perspective, occlusion, size priors, and vertical placement, and a network can learn the same cues from enough data. It matters because stereo rigs and LiDAR are expensive, bulky, and power-hungry while every phone has a single camera; the task's history is therefore one of the field's cleanest "supervision was the bottleneck" stories, from scarce LiDAR labels to *no labels at all*.
+
+## The idea
+
+**The hand-engineered prior.** Make3D (saxena-2009-make3d) established the task before deep learning: patch-based features encoding the cues (the ground plane hypothesis, the "things lower in the image are closer" prior), a learned model over them, and an explicitly formulated supervised objective. Its contribution survives as the framing: single-image depth is not a measurement but a *learned scene prior*.
+
+**The self-supervised breakthrough.** The deep era's problem was labels — depth ground truth needs LiDAR or RGB-D rigs. The escape is elegant: if a video frame's depth and camera motion are correct, then the *next frame, warped by them, must reconstruct the current one*. Photometric consistency between adjacent frames is a free, dense, self-generated training signal — with two honest obstacles the classic model (godard-2019-mono2's Monodepth2) solved explicitly: moving objects (a car ahead breaks the "static world" assumption — so mask and exclude them) and occluded regions (pixels you cannot see should not contribute loss — so use minimum reprojection error across source frames rather than an average).
+
+**The zero-shot era.** Self-supervision teaches depth *up to scale* (a warping loss cannot know metric distance), and per-dataset training produces models that collapse off-distribution. MiDaS (ranftl-2022-midas) reframed the goal as *robust* depth: train on many datasets at once with a scale-and-shift-invariant loss, predict relative "affine-invariant" depth, and evaluate zero-shot on held-out domains — the task's most production-relevant idea (a shipped depth model meets a domain it was never trained on every day). Its architecture, DPT (ranftl-2021-dpt), is separately important: it turned encoders in the @vision-transformer mold into dense predictors by reassembling patch tokens into full-resolution maps at several scales — the blueprint that ViT-based dense prediction still uses.
+
+## Formally
+
+**The supervised objective** regresses logged depth ($\log$ because depth varies over orders of magnitude and its error is scale-dependent):
+
+$$\mathcal{L}_{\text{sup}}(\theta) = \frac{1}{|\mathcal{P}|} \sum_{p \in \mathcal{P}} \big\| \log d_\theta(p) - \log d^\star(p) \big\|,$$
+
+trained against LiDAR or RGB-D ground truth. **The self-supervised photometric loss** needs three networks: depth $d_\theta: I_t \mapsto d_t$, ego-motion (relative pose) $T_\theta: (I_t, I_s) \mapsto T_{t \to s}$, and a differentiable warp. Project pixels of target frame $I_t$ to 3D with the depth map and intrinsics $K$, transform by the estimated pose, reproject into source frame $I_s$:
+
+$$p_s \;\sim\; K\, T_{t \to s}\, d_t(p)\, K^{-1} p,$$
+
+and penalize the photometric reconstruction error of the warped source, $\mathcal{L}_{\text{photo}} = \frac{1}{|\mathcal{P}|}\sum_p \rho\big( I_s(p_s) - I_t(p) \big)$ with robust penalty $\rho$ (e.g. charbonnier) — edge-aware smoothness on $d_t$ regularizes the depth where textureless regions make photometric loss blind. **The two fixes:** the minimum-reprojection error $\rho(\min_{s} \|I_s(p_s) - I_t(p)\|)$ replaces per-frame averaging (occluded-in-one-frame pixels stay supervised by the other), and per-pixel auto-masking $\mu \in \{0,1\}$, learned by a motion-consistency net, downweights moving-object regions. The scale ambiguity is irreducible: the loss depends only on $d$ through the product $d \cdot T$, so $(d, T) \mapsto (\lambda d, \lambda T)$ leaves it unchanged — self-supervised depth is metrically scaled only by a known camera height, speed, or a second sensor at inference. **MiDaS's scale-and-shift invariance** turns the ambiguity into a feature: with per-dataset scale $s_i$ and shift $t_i$ (aligned before loss computation) and the objective on normalized inverse depth
+
+$$\hat{d}_i = \frac{d_i - \mathrm{median}(d_i)}{\mathrm{MAD}(d_i)}, \qquad \mathcal{L} = \tfrac{1}{2}\|\hat{d}_\theta - \hat{d}^\star\|_1 + \tfrac{1}{2}\, \mathrm{DSSIM}(\hat{d}_\theta, \hat{d}^\star),$$
+
+training mixes heterogeneous datasets and the model learns *relative* depth that survives domain change — evaluated zero-shot, which is the benchmark this task now takes most seriously. **Metrics:** absolute relative error $\frac{1}{|\mathcal{P}|}\sum_p |d_\theta(p) - d^\star(p)| / d^\star(p)$, the threshold accuracy $\%\{p : \max(d^\star/d_\theta, d_\theta/d^\star) < 1.25^k\}$ for $k = 1, 2, 3$ — a depth-estimation-specific family (filed in spirit at @dense-prediction-metrics) that survives because depth error is naturally relative.
+
+## In context
+
+This node is @3d-vision's per-pixel child — the applied inverse of the geometry the family's classical core (hartley-2004-multiview) solves with multiple views: stereo triangulates what this node bets a prior on, and the self-supervised photometric loss is precisely the classical reprojection-error objective turned into a *training signal* instead of a minimization variable. Its DPT architecture is @vision-transformer's route into dense prediction (shared with @semantic-segmentation's transformer era), and its masking/robustness moves are @image-augmentation's domain-shift lesson discovered independently. The zero-shot framing (MiDaS) is the @benchmark-overfitting critique turned into a training method — the same "train robust, test where you never trained" philosophy that defines the foundation-model era elsewhere in the tree. Its self-supervision is a cousin of @moco's "the pretext task is a free label" insight and of @masked-autoencoders' reconstruction-as-supervision: here the supervision is not even an internal corruption but the world itself, seen twice.
+
+## Further reading
+
+The defining works live in `_literature/`: Make3D (saxena-2009-make3d), KITTI (geiger-2012-kitti), Monodepth2 (godard-2019-mono2), DPT (ranftl-2021-dpt), and MiDaS (ranftl-2022-midas). The multi-view geometry this task replaces-and-complements is filed at @3d-vision's home (hartley-2004-multiview); the multiscale-CNN depth regression that bridged Make3d and the self-supervised era (eigen-2015-multiscale) is filed at @dense-prediction-networks' family library — both referenced in prose above.

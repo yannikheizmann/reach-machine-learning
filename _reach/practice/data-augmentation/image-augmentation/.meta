@@ -1,0 +1,42 @@
+---
+id: image-augmentation
+---
+# Image Augmentation
+
+## What it is
+
+Every serious image-classification pipeline begins with the same trick: before showing the network a training photo, flip it left–right at random, cut a slightly different crop out of it, wobble its colors. The photo is still, say, a golden retriever — that is the whole point — but the network never sees the exact same golden retriever twice. **Image augmentation** is the standard menu of such label-preserving transformations, applied on the fly during training: the geometric family (flips, crops, rotations, warps) and the photometric family (brightness, contrast, saturation, hue, noise), in strengths that grow with the ambition of the pipeline. It is the single most-used regularizer in computer vision, and — through AutoAugment and RandAugment — the first place where the field let a *search algorithm* design its own data.
+
+## The idea
+
+Photos of the same object vary enormously for reasons that carry no information about the *class*: where the camera was, how it was cropped, how the light fell, how the sensor reacted. A human ignores this trivially; a network does not — it will happily spend its capacity learning that this particular crop, this particular lighting, means "dog". Augmentation injects the missing common sense at training time: these variations exist, and none of them change the label. Every transform on the menu is thus a small claim about visual semantics ("a mirrored cat is a cat", "color jitter within reason leaves breed intact"), and the pipeline's design is really the design of that set of claims.
+
+The claims can be wrong, and the menu's danger is precisely that: a vertical flip is innocent for landscapes and *fatal* for digits (6 becomes 9); strong hue shifts are safe for texture-free object classes and destructive whenever color is the cue; an aggressive crop can remove the object entirely. Hence the two design rules that organize this node: **invariance must respect semantics** — a transform is admissible only if the label provably survives it *for this task* — and **strength is a hyperparameter** — too little augmentation and the model memorizes, too much and the labels stop surviving, with the optimum depending on model size, dataset size, and training length. The learned-policy line (AutoAugment, RandAugment) exists because hand-tuning that optimum is tedious: let a search, or just randomness with the right parameterization, find the strength for you.
+
+## Formally
+
+**The augmentation operator.** Let $D = \{(x_i, y_i)\}_{i=1}^n$ be an image dataset. An augmentation pipeline is a stochastic transformation $\tilde x = t(x)$ with $t \sim \mathcal{T}$, applied independently each time an example is drawn (on the fly, so the effective training set is vastly larger than $n$). The **label-preservation requirement** is the load-bearing constraint:
+$$
+y\bigl(t(x)\bigr) \;=\; y(x) \qquad \text{for (almost) all } x \text{ and } t \sim \mathcal{T}:
+$$
+the pipeline must be supported on the label-equivalence region of each example. When it is, training on augmented data is empirical risk minimization over the expanded distribution $\tilde D = \{(t(x_i), y_i)\}$ — a much harder problem than fitting $D$, hence a regularizer; when it is not, the augmentation injects label noise, and the model learns the false invariance *confidently* — one of the mechanisms behind shortcut learning (Geirhos et al., filed in the family library).
+
+**The geometric menu.** The transforms act on pixel coordinates $(u, v) \mapsto (u', v')$ via affine maps $x'(u',v') = x(u,v)$ composed with interpolation:
+- *Horizontal flip* — $u' = W - 1 - u$, applied with probability $p$ (conventionally $p=0.5$); the single highest-value transform in the standard menu, and free of parameters.
+- *Random resized crop* — sample a box of area fraction $a \sim \mathcal{U}(a_{\min}, 1]$ (the ImageNet convention is $a_{\min} = 0.08$) with a constrained aspect ratio, crop, and rescale to the network's input size; this one transform injects scale and translation invariance simultaneously and does most of the menu's work.
+- *Rotation, translation, shear* — general affine jitter, angle/shift drawn per image.
+- *Elastic deformation* — displace pixels by a smooth random field $x'(u,v) = x(u + \Delta_u, v + \Delta_v)$ with $\Delta$ a filtered Gaussian noise; the founding transform of the modern era (Simard et al.'s document-recognition work, simard-2003-best) and the direct ancestor of the whole menu.
+
+**The photometric menu.** These act on pixel *values* rather than positions: brightness/contrast as multiplicative–additive jitter $x' = \gamma\, x + \beta$ with $(\gamma, \beta)$ drawn per image; saturation and hue as jitter in HSV space; plus blur, sharpening, additive noise, grayscale (channel collapse), and solarization ($x' = x$ below a threshold, $1 - x$ above). Photometric strength is the most task-sensitive dial: natural-image objects are largely color-constant, but fine-grained classes (bird species, skin lesions, product variants) are precisely the ones where color *is* the label.
+
+**Learned policies.** The modern development was to stop hand-designing and search the menu itself. **AutoAugment** (Cubuk et al., CVPR 2019) defines a policy as a sequence of sub-policies, each a pair of transforms with per-transform probability and *magnitude* (each transform's strength discretized into bins); a reinforcement-learning controller, training on a proxy task (small model, reduced dataset), searches this space for the policy that maximizes validation accuracy, which is then transferred to the full task. The search found genuinely non-obvious choices (sharp transforms, targeted solarization) and lifted ImageNet accuracy — at a search cost often exceeding many GPU-years. **RandAugment** (Cubuk et al., 2019) then removed the search almost entirely: from the same 14 transforms, draw $N$ per batch uniformly at random, apply each at a shared magnitude $M$ — two hyperparameters, no controller, no proxy task — and matched or beat the searched policies, while exposing the real lesson: what mattered was the *strength distribution*, not the specific policy, and a shared magnitude lets regularization strength scale smoothly with model and dataset size (the two knobs are the whole design). That demotion of elaborate search to random choice is AutoML applied where it pays: the policy is a hyperparameter like any other.
+
+**Implementation.** The menu is executed at data-loading time, so its cost is measured in throughput, not accuracy: Albumentations (buslaev-2020-albumentations) is the reference fast implementation, wrapping hundreds of transforms with compositional, probability-annotated pipelines; every deep-learning framework ships the basic geometric/photometric core.
+
+## In context
+
+Image augmentation is the founding child of the data-augmentation family and its connection points spread across the encyclopedia. Downstream, its transforms are the *substrate* of representation learning: consistency-based semi-supervised learning enforces agreement across augmented views, and contrastive self-supervised learning is built on augmentation pipelines whose composition is decisive — SimCLR's ablations showed that the crop-and-color-jitter composition (and its asymmetry between the two views) determines what the representation learns, more than the contrastive loss itself; the image menu is what makes that family possible. Sideways, it borders the AutoML family (the learned-policy line), the regularization family (it *is* one, expressed as data), and its own siblings: the regional-occlusion thread (Cutout's masked patches) lives partly here and leads directly to CutMix next door, and augmentation-based oversampling is the deep-learning-era answer to class imbalance. The invariance view remains the cleanest summary: a pipeline is a machine-readable list of the visual variations the task declares meaningless — and choosing it well is the cheapest expert knowledge a vision system will ever consume.
+
+## Further reading
+
+AutoAugment (cubuk-2019-autoaugment), RandAugment (cubuk-2019-randaugment), Cutout (devries-2017-cutout), and the Albumentations paper (buslaev-2020-albumentations) live in `_literature/`; the founding elastic-distortion paper (simard-2003-best) and the image-augmentation survey (shorten-2019-survey) are filed in the parent family's library.

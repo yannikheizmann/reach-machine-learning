@@ -1,0 +1,52 @@
+---
+id: sigmoid-and-tanh
+---
+# Sigmoid and Tanh
+
+## What it is
+
+The sigmoid and the hyperbolic tangent are the classical neural network nonlinearities: two S-shaped squashing functions that compress the whole real line into a bounded interval — the logistic function $\sigma(z) = 1/(1+e^{-z})$ into $(0,1)$, and $\tanh(z)$ into $(-1,1)$. They were the default hidden-unit activations of the first neural networks because they are smooth everywhere (unlike the perceptron's hard threshold, smoothness is exactly what backpropagation needs), and the sigmoid additionally carries a probabilistic meaning: its output can be read directly as the probability of a yes. In modern networks they have been deposed from hidden layers by the ReLU family — their derivatives die to zero for large inputs, which strangles learning in deep stacks — but they are far from gone: the sigmoid's smooth-bounded behavior is exactly right for the gates of recurrent memory cells, and as the output activation for binary classification it is simply logistic regression living at the top of a network.
+
+## The idea
+
+Both functions do one thing: they *saturate*. Near zero input they behave almost linearly; far from zero they flatten against their bounds and stay there. A unit's output is thereby automatically kept small and bounded, which early practitioners liked — and its derivative, in those flat regions, is nearly zero. Now trace what that means for a multilayer network: when the error signal is propagated backward, each layer multiplies it by the derivative of its activation, so a single saturated unit multiplies the learning signal by a number close to zero, and a *stack* of them multiplies by many numbers close to zero. The signal reaching the early layers is exponentially small: the vanishing gradient problem, first analyzed by Bengio and colleagues in 1994 and the single biggest reason deep sigmoid networks were hard to train. The other classical irritant is more subtle: the sigmoid never outputs negative numbers, so downstream units receive inputs that are all the same sign, which makes their weight updates zig-zag instead of walking straight — the reason the zero-centered tanh was usually preferred between layers (LeCun's backpropagation handbook, filed in the training family, makes exactly this recommendation).
+
+## Formally
+
+**The logistic sigmoid.** For a scalar pre-activation $z$,
+
+$$a \;=\; \sigma(z) \;=\; \frac{1}{1 + e^{-z}} \;\in\; (0, 1), \qquad \sigma'(z) \;=\; \sigma(z)\big(1 - \sigma(z)\big).$$
+
+The derivative identity follows in one line from $\sigma(z) = (1+e^{-z})^{-1}$ and is computationally precious: $a$ is already stored from the forward pass, so the backward step costs one subtraction and two multiplications. The derivative is a bell with peak value $\tfrac{1}{4}$ at $z = 0$ — note the factor $\tfrac{1}{4}$, not $1$: even at its best, a sigmoid layer scales the backward signal down by four, before any saturation is considered.
+
+**The hyperbolic tangent.**
+
+$$a \;=\; \tanh(z) \;=\; \frac{e^{z} - e^{-z}}{e^{z} + e^{-z}} \;\in\; (-1, 1), \qquad \tanh'(z) \;=\; 1 - \tanh^2(z),$$
+
+with peak slope $1$ at $z = 0$. The two are the same curve up to rescaling:
+
+$$\tanh(z) \;=\; 2\,\sigma(2z) - 1,$$
+
+so every statement about one transfers to the other; tanh is merely zero-centered and twice as steep. Its derivative has the same stored-value form: $\tanh'(z) = 1 - a^2$.
+
+**Saturation, quantitatively.** Both derivatives vanish exponentially: $\sigma'(z) \sim \sigma(z)$ and $1 - \tanh^2(z) \sim 4e^{-2|z|}$ as $|z| \to \infty$. In backpropagation, the error signal $\delta$ at layer $\ell$ carries a factor $\phi'(z^\ell)$ per layer crossed:
+
+$$\delta^\ell \;=\; (W^{\ell+1})^\top \delta^{\ell+1} \odot \phi'\big(z^\ell\big),$$
+
+so with saturating units and typical $|\phi'| \ll 1$ the product across $L$ layers shrinks like the product of $L$ small numbers — exponential decay with depth. This is the mechanism of the vanishing gradient problem; its training-side analysis, and the architectural countermeasures, live in the training family (vanishing gradients).
+
+**The sigmoid as a probability.** Read as an output activation, $p = \sigma(z)$ parameterizes a Bernoulli distribution. Paired with the binary cross-entropy $\mathcal{L} = -\big[y \log p + (1-y)\log(1-p)\big]$, the chain rule collapses to
+
+$$\frac{\partial \mathcal{L}}{\partial z} \;=\; p - y,$$
+
+the output-layer error signal being simply *probability minus label* — the cancellation that makes a sigmoid output + cross-entropy the standard binary-classification head. (The derivative of $\log \sigma$: $\frac{d}{dz}\log\sigma(z) = 1 - \sigma(z)$, and $\frac{d}{dz}\log(1-\sigma(z)) = -\sigma(z)$; combining gives the result.) A sigmoid unit on linear features *is* logistic regression — the same model, fit by the same likelihood.
+
+**Where they survive.** (i) As *gates*: an LSTM's input, forget and output gates multiply by $\sigma(\cdot) \in (0,1)$ — a smooth, differentiable switch between "let through" and "block", and its candidate memory uses $\tanh$; the same recipe recurs in the GRU. (ii) As *binary outputs*: probability of a positive label. (iii) Inside *modern smooth activations*: GELU and SiLU are built from $\sigma$ itself. What they no longer do is serve as the default hidden nonlinearity — that role passed to the ReLU family precisely because a ReLU's derivative is identically $1$ on its active side.
+
+## In context
+
+This node describes the classical saturating family; the saturation analysis it presents is what raises the question its sibling answers, and it says so: the vanishing-gradient behavior is the structural reason the ReLU family took over the hidden layers. It is the same-family cousin of logistic regression (a sigmoid unit is that model applied to a layer's output), it informs the training family's vanishing-gradients entry — which is the systematic treatment of the mechanism quantified here — and it informs the LSTM and the GRU, whose gates are engineered directly out of $\sigma$ and $\tanh$ because a gate needs exactly a smooth bounded multiplier. The original backpropagation results of the 1980s were proved for sigmoids (universal approximation included), and the initialization schemes of the training family (Xavier's variance analysis) were tuned to tanh-like layers.
+
+## Further reading
+
+One line: the defining papers of the modern replacements are in the sibling nodes' libraries; this node's own `_literature/` holds the classical analyses of the sigmoid's parameters and of why tanh — read the two together with Bengio et al. (1994) and LeCun et al. (1998) from the training family.

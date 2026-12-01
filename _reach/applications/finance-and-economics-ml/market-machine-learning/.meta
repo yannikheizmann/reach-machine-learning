@@ -1,0 +1,122 @@
+---
+id: market-machine-learning
+---
+# Markets and Trading
+
+## What it is
+
+Predicting prices and trading on the predictions — the quantitative fund's
+core loop. Given everything observable about an asset (its price history, the
+order book, filings, news, satellite images of parking lots), predict its
+return over some horizon, then convert the prediction into positions. It is
+the most adversarial and lowest-signal application of machine learning in
+this encyclopedia: the best out-of-sample accuracies would be embarrassing
+in any other field, and yet — because the bets can be levered and repeated —
+they can be a business.
+
+## The idea
+
+**Why naive price prediction fails.** The efficient-markets hypothesis
+(Fama 1970) is an *information argument*, not a mystical one: prices
+aggregate the information of everyone trading, so the current price already
+embodies the market's best forecast; whatever regularity a model finds, a
+trader can trade against it, moving the price until the regularity shrinks.
+Formally, excess returns should behave like a martingale difference —
+unforecastable given the past. Decades of econometrics mostly confirmed it.
+What keeps the field alive is the *mostly*: risk premia, behavioral
+regularities, slow institutional flows, and short-lived microstructure
+effects leave small predictable components; and Lo's adaptive-markets
+amendment reframes efficiency as an ecology — edges exist, get competed
+away, and re-emerge as the environment changes. So the field's realistic
+goal is not "predict the market" but "be right 50.5% of the time, on many
+independent bets, for longer than the competition".
+
+**What ML actually changed.** Two things. First, *feature synthesis*: linear
+factor models used hand-built predictors (momentum, value); ML lets trees
+and networks learn interactions from thousands of raw signals, and the
+systematic study of that (Gu, Kelly & Xiu 2020) found trees and neural
+networks beat linear models out of sample — while being honest that monthly
+out-of-sample $R^2$ of a few basis points was a big success. Second,
+*alternative data*: the inputs now include the limit-order book itself —
+the queues of outstanding bids and offers — and models learn the short-horizon
+price dynamics directly from it (Sirignano & Cont's DeepLOB).
+
+**The discipline that makes it science.** Because the noise is enormous and
+the temptations symmetric, everything hinges on evaluation hygiene: purged
+walk-forward splits (train strictly before the test window, embargo the
+overlap, never shuffle — the group-and-time-aware-splits discipline), the
+recognition that running many configurations and keeping the best is itself
+a multiple-testing procedure (the backtest-overfitting literature: Bailey et
+al.'s pseudo-mathematics warning, filed with the data-leakage node; Harvey,
+Liu & Zhu's finding that the factor zoo's significance thresholds were
+miscalibrated by decades of mining), and the admission that a published
+backtest is a lower bound on nothing. Krauss et al. (2017) is the canonical
+"does deep learning beat gradient boosting and random forests on returns?"
+study — one of the few that reported honest out-of-sample equity-curve
+evidence.
+
+## Formally
+
+**The prediction problem.** For asset $i$ at time $t$ with feature vector
+$x_{t,i}$ (lagged returns, order-book states, fundamentals), predict the
+excess return
+$$r_{t+1,i} = f_\theta(x_{t,i}) + \varepsilon_{t+1,i},$$
+where under market efficiency the martingale-difference property gives
+$E[\varepsilon_{t+1,i} \mid \mathcal{F}_t] = 0$ and the predictable part of
+$r_{t+1,i}$ is (nearly) zero. The signal-to-noise regime: monthly out-of-sample
+$R^2$ of $0.1\%$–$0.5\%$ across thousands of stocks is a strong result
+(Gu–Kelly–Xiu) — compare $R^2 > 0.9$ in vision or language tasks. Prediction
+and profit connect through the *fundamental law of active management*:
+$$\mathrm{IR} \approx \mathrm{IC}\cdot\sqrt{\mathrm{BR}},$$
+where the information ratio IR is risk-adjusted excess return, the
+information coefficient $\mathrm{IC} = \mathrm{corr}(\hat{r}_{t+1},\, r_{t+1})$
+is the per-bet correlation with realized returns (realistically
+$0.02$–$0.05$), and breadth BR is the number of independent bets per year.
+Tiny edges become fund-sized returns only through breadth: $\mathrm{IC}=0.03$
+across $10{,}000$ annual bets yields $\mathrm{IR}\approx 3$ — which is why
+ML finance is a high-throughput, cross-sectional business, not a
+pick-one-stock business.
+
+**Backtesting.** A backtest is an experiment on a single historical path:
+simulate strategy $f_\theta$ on the test window, compute the Sharpe ratio
+$\mathrm{SR} = \frac{\bar{r}_p}{\hat{\sigma}_p}\sqrt{A}$ (annualized
+mean-to-volatility ratio). The failure mode is structural: trying $N$
+configurations and reporting $\max_n \mathrm{SR}_n$ guarantees an inflated
+number even if *no* configuration has skill — the expected maximum of $N$
+noise Sharpes grows like $\sqrt{2 \ln N}$. The remedies: purged walk-forward
+evaluation (split by time, purge training samples whose labels overlap the
+test window, embargo a gap), reporting the full distribution of trials, and
+explicit corrections — Harvey–Liu–Zhu's raised $t$-statistic hurdle for
+factor claims; Bailey et al.'s backtest overfitting probability and
+deflated Sharpe ratio, which discount reported performance for the number
+of trials run. The deeper point: at daily/monthly horizons the data is one
+path of a non-stationary process, so a backtest is not a sample from many
+worlds but a single anecdote — hence the field's preference for
+cross-sectional breadth in evaluation.
+
+**Microstructure, in words.** At intraday horizons the object is the limit
+order book: queues of outstanding bids and asks at discrete price levels,
+whose dynamics are a mix of cancellation and arrival processes. Theoretical
+models (queue-reactive, Hawkes self-excitement) capture the coarse shape;
+deep sequence models trained on the raw book states (DeepLOB) predict
+short-horizon price moves directly, learning features like imbalance and
+queue depletion without hand-coding them. Market impact — the fact that your
+own order moves the price against you — caps whatever the model predicts,
+and no backtest that ignores impact has ever survived contact with a real
+book.
+
+## In context
+
+This node is the prediction engine of the finance family: its output feeds
+portfolio optimization (the allocation step), and its evaluation hygiene is
+the practice family's splitting, leakage, and multiple-testing discipline
+applied under maximal adversarial pressure. It reuses the general
+time-series toolbox, and it stands next to econometrics-and-ml — which is
+exactly the conversation about whether its regressions estimate anything
+causal. Its competitive landscape is not other ML fields but other
+participants: every edge it finds is a claim that the rest of the market is
+systematically wrong, and the rest of the market is paid to disagree.
+
+## Further reading
+
+The defining works live in `_literature/`.

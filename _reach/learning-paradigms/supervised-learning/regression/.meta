@@ -1,0 +1,51 @@
+---
+id: regression
+---
+# Regression
+
+## What it is
+
+Regression is supervised learning where the correct answer is a *number* (or a vector of numbers): predict the sale price of a house, tomorrow's temperature, the dose a patient will need, next quarter's electricity demand. As in classification, the learner is shown input–answer pairs $D = \{(x_i, y_i)\}_{i=1}^n$ and must find a rule $f_\theta$ that produces the answer for new inputs. What changes is the geometry of the answer: it lives on a continuous scale, where being *close* is possible and meaningful. A price prediction that is off by \$2 is not the same failure as one off by \$200,000 — and unlike classification, where "almost spam" is meaningless, here near-misses deserve near-credit. Everything distinctive about the task flows from that single shift: its losses measure *distance* instead of counting mistakes.
+
+The name is historical, not descriptive. It comes from Francis Galton's 1886 study of heredity — children of tall parents are tall but *less extreme*, "regressing towards mediocrity" — and the word for that statistical phenomenon became the word for fitting any real-valued function to data. It is arguably humanity's oldest learning algorithm: fitting orbits to noisy astronomical observations by least squares predates every other method in this encyclopedia by a century.
+
+## The idea
+
+The core intuition is that data is a **trend plus noise**. The observed answers scatter around some underlying regularity — the physics of the orbit, the market's pricing of houses — blurred by measurement error, unrecorded causes, and plain randomness. Learning means capturing the trend without chasing the scatter. A model family that is too simple cannot follow the trend (underfitting); a family too flexible passes through every scattered point and mistakes noise for signal (overfitting). The bias–variance tradeoff, the most famous tension in statistics and machine learning, is native to this task: it is the formal statement of how much trend to capture at the risk of how much noise.
+
+A second intuition governs the choice of loss. How should a miss of size $u$ be charged? Square it and large misses dominate training — the fit is dragged toward the mean of the answers, and a single wild outlier can bend it. Charge the raw magnitude and the fit tracks the median and shrugs off outliers. Charge asymmetrically — under-forecasting electricity demand costs blackouts, over-forecasting costs only idle capacity — and the fit can target whichever quantile of the answer's distribution the real-world costs demand. The loss family is a modeling decision about the noise and about the stakes, not a technicality.
+
+The third idea is regression's double life. In statistics, a fitted regression is read as an *explanation*: the coefficient on "square footage" says how the market prices space, and the fit is judged by whether the mechanism it describes is believable. In machine learning the same fitted function is read as a *predictor*: it will be fed new inputs and judged only by the accuracy of its outputs. Shmueli's essay names the distinction — *to explain or to predict* — and shows it is not hair-splitting: models chosen to explain can be bad predictors and vice versa, and even the role of regularization changes meaning between the two goals. The supervised-learning tradition of this encyclopedia is squarely on the predictive side, but the explanatory side is where the task was born, and the tension surfaces in every applied regression.
+
+## Formally
+
+**Setup.** The output space is $\mathcal{Y} = \mathbb{R}$ (or $\mathbb{R}^k$ for vector-valued targets). The dataset $D = \{(x_i, y_i)\}_{i=1}^n$ is drawn i.i.d. from an unknown distribution $\mathcal{D}$ on $\mathcal{X} \times \mathcal{Y}$, the model $f_\theta : \mathcal{X} \to \mathbb{R}$ predicts $\hat{y} = f_\theta(x)$, and training means minimizing an average loss $\mathcal{L}(\theta)$ — empirical risk minimization, exactly as in the parent setup, with a distance-shaped $\ell$.
+
+**The loss families.** Write the residual as $u = y - \hat{y}$. The canonical pairings of loss with belief:
+
+- **Squared loss** $\ell(\hat{y}, y) = (\hat{y} - y)^2 = u^2$. Differentiable everywhere, and the minimizer of the *expected* squared loss over all constant predictions is the conditional **mean** $\mathbb{E}[y \mid x]$ — least-squares fitting estimates the conditional mean function. Its statistical justification: if $y = f(x) + \varepsilon$ with Gaussian noise $\varepsilon \sim \mathcal{N}(0, \sigma^2)$, the negative log-likelihood of one example is
+$$-\log p(y \mid x) \;=\; \frac{(y - f_\theta(x))^2}{2\sigma^2} \;+\; \tfrac{1}{2}\log(2\pi\sigma^2),$$
+so maximum likelihood *is* least squares. The same derivation is the bridge to the probabilistic-ml branch: squared loss is a Gaussian assumption in disguise.
+- **Absolute loss** $\ell = |u|$: the minimizer is the conditional **median**, the estimate is robust to outliers, and the corresponding noise model is the heavy-tailed Laplace. The price is a kink at zero — gradients must be handled with care.
+- **Huber loss**: quadratic for $|u| \leq \delta$, linear beyond — differentiable like the square, outlier-resistant like the absolute. This is the founding example of Huber's *M-estimation*, the general theory of replacing the square by any robustly chosen function of the residual.
+- **Quantile (pinball) loss**, for $\tau \in (0, 1)$:
+$$\ell_\tau(\hat{y}, y) \;=\; \max\bigl(\tau\,(y - \hat{y}),\; (1-\tau)\,(\hat{y} - y)\bigr),$$
+which charges the miss at rate $\tau$ on one side and $1-\tau$ on the other; minimizing its expectation yields the conditional $\tau$-**quantile**. Sweeping $\tau$ from 0 to 1 maps the entire conditional distribution of the answer, not just its center — the program of quantile regression founded by Koenker and Bassett.
+
+**The classical instance.** For the linear family $f_\theta(x) = w^\top x + b$ (a single weight vector $w$; this node uses $w, b$ in the sense of the encyclopedia's weight-and-bias convention), squared loss with a ridge penalty $\lambda \|w\|^2$ has the closed-form solution of the *regularized normal equations*:
+$$\hat{w} \;=\; (X^\top X + \lambda I)^{-1} X^\top y,$$
+with $X \in \mathbb{R}^{n \times d}$ the design matrix of stacked inputs and $y \in \mathbb{R}^n$ the stacked targets; $\lambda = 0$ recovers ordinary least squares. The point of the closed form is less practical than conceptual: here ERM is a solved computation, so every complication of modern regression — nonlinear features, nonconvex networks, stochastic optimization — is a way of buying flexibility while giving up exactly this tractability. The linear-regression node works the instance through in full.
+
+**Smoothing and nonparametrics.** Nothing forces the fit to be a straight line. Local methods — Cleveland's loess fits a low-degree polynomial in a moving window of neighbors, weighting nearby points more — let the trend bend with the data while keeping the noise-averaging effect of the window; the nearest-neighbor and kernel families in the classical-models branch are the same idea taken to its limit. On the far end sit gradient-boosted trees, still the practical default for tabular regression, and neural networks, which regress as happily as they classify with the loss swapped.
+
+**Evaluation.** Standard grades, all computed on held-out data: root-mean-square error (RMSE, in the units of $y$, dominated by large misses), mean absolute error (MAE, robust), and the coefficient of determination
+$$R^2 \;=\; 1 - \frac{\sum_i (y_i - \hat{y}_i)^2}{\sum_i (y_i - \bar{y})^2},$$
+the fraction of the answers' variance the model explains. Anscombe's quartet is the perennial caution attached to all of them: four datasets with *identical* means, variances, regression line, and $R^2$ — and wildly different shapes. Numbers summarize; they do not substitute for looking at the residuals. The metrics family of the practice branch develops the full apparatus; the uncertainty question — reporting how far off a numeric prediction might be, via prediction intervals or full distributional forecasts — leads to the probabilistic-ml branch (Gaussian processes) and the probabilistic forecasting nodes of the time-series family.
+
+## In context
+
+Regression is the continuous child of the supervised-learning group, the sibling of **Classification** (same skeleton, discrete $\mathcal{Y}$, counting losses) and of **Structured Prediction** (combinatorial outputs). Most model families serve both twins with a loss swap — trees split on squared error for regression and impurity for classification; networks trade cross-entropy for squared error — and CART even carries both tasks in its name. The task's named loss families live in the squared-and-absolute-losses node; its statistical heritage extends through the generalized linear models of the classical-models branch (any exponential-family answer, not just a Gaussian one) into econometrics; and its predictive reading reappears across the applications — market forecasting, clinical prediction, and above all time-series forecasting, where regression's i.i.d. assumption is challenged by time itself. The declared relations are in `.edges`.
+
+## Further reading
+
+The defining works live in `_literature/`: Galton's heredity study that named the task, Plackett's history of least squares, Huber's robust estimation, the two quantile-regression works, Cleveland's loess, Anscombe's quartet warning, and Shmueli's explain-versus-predict distinction.

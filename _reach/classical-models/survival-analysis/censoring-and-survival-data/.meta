@@ -1,0 +1,80 @@
+---
+id: censoring-and-survival-data
+---
+# Censoring and Time-to-Event Data
+
+## What it is
+
+Time-to-event data is supervised data whose label is a *duration* — the time from a starting point (diagnosis, activation of a machine, signing up) until an event (death, failure, churn). Its defining complication is that the label is often not fully known when the data is collected: for many subjects the event has not happened yet, so all that can be said is "the time exceeds the current follow-up." This node is the branch's foundation node: it defines the three linked functions every survival model speaks about — the survival function, the hazard, and the cumulative hazard — then defines the censoring and truncation mechanisms precisely, and derives the one construction the whole branch runs on: the **likelihood of incompletely observed event times**, in which each subject contributes exactly as much information as the data actually contains. Get this construction right, and Kaplan–Meier, Cox regression, AFT models and the modern ML variants all fall out of it by maximum likelihood or a variant; get it wrong, and every downstream estimate is biased in a direction that no amount of data can repair.
+
+## The idea
+
+Why do naive approaches fail? Consider a study of patient survival after a diagnosis, closed for analysis on a fixed date. Some patients have died — their survival times are known exactly. Others are alive — for them, the true time is *larger* than the follow-up so far. Three tempting shortcuts all fail, each in a characteristic way:
+
+- **Drop the alive patients and average the dead.** The dead are a biased subsample: everyone who survived a long time is, by construction, likely to still be alive at analysis time. Dropping them systematically favors short survival times, and the bias gets *worse* as the sample grows — no amount of data corrects it.
+- **Count the alive patients as "cured" or "event-free."** That misclassifies people who will die next month, and worse, it is not even a fixed error: whether a subject counts as event-free depends on *when* the analysis happens, which is not a property of the subject at all.
+- **Predict the label with ordinary regression, imputing the unknown times.** Imputation guesses a value the data does not contain; the honest statement "time $> 37$ months" carries real information that a guessed number replaces with noise plus bias.
+
+The field's insight is that no guessing is needed. A partially observed time is not a missing value — it is an *inequality* ("$T > c$", or "$T$ lies between two visits"), and inequalities translate into probabilities: $\mathbb{P}(T > c) = S(c)$. So each subject's data pins down a probability statement about the unknown distribution, and the product of these statements is a likelihood. The same thinking extends to the hazard view: at every moment, the still-observed subjects constitute a **risk set**, and the hazard — the event rate *within* the risk set — is well defined no matter how many people have already left observation. Censoring destroys the ability to observe individual times, but it does not destroy the ability to observe rates, and rates are what the field models.
+
+## Formally
+
+**Setup and notation.** For subject $i = 1, \dots, n$, let $T_i > 0$ be the true event time, a random variable with density $f$, distribution $F(t) = \mathbb{P}(T \le t)$, and **survival function**
+
+$$S(t) \;=\; \mathbb{P}(T > t) \;=\; 1 - F(t).$$
+
+(Departure from the project's notation table, standard in this subfield: the label is the pair $(T_i, \delta_i)$ defined below rather than a single $y_i$; covariates $x_i$ keep their usual role and are suppressed until the regression nodes.) Let $C_i$ be a censoring time — the moment observation of subject $i$ ends — and suppose we observe
+
+$$\tilde T_i = \min(T_i, C_i), \qquad \delta_i = \mathbb{1}\{T_i \le C_i\},$$
+
+the observed time together with the event indicator: $\delta_i = 1$ means the event was observed, $\delta_i = 0$ means the observation is right-censored at $\tilde T_i$.
+
+**The hazard and its companions.** The **hazard function** is the instantaneous event rate among those still at risk:
+
+$$h(t) \;=\; \lim_{\Delta t \to 0} \frac{\mathbb{P}(t \le T < t + \Delta t \mid T \ge t)}{\Delta t},$$
+
+and the **cumulative hazard** is its integral $\Lambda(t) = \int_0^t h(u)\,du$. Three identities tie the objects together and are used constantly:
+
+$$h(t) = \frac{f(t)}{S(t)}, \qquad S(t) = \exp\bigl(-\Lambda(t)\bigr), \qquad \Lambda(t) = -\log S(t).$$
+
+The first says the hazard is the density renormalized by the survivors; the second (valid for continuous $T$; the general form is $S(t) = \prod_{t_j \le t}\bigl(1 - \Delta\Lambda(t_j)\bigr)$ over jumps of $\Lambda$) is why modeling $\Lambda$ and modeling $S$ are the same problem. Reading the limit backwards gives the interpretation that organizes the field: $h(t)\,\Delta t$ is roughly the probability that a subject still event-free at $t$ has the event before $t + \Delta t$ — a property of the *risk set*, defined without knowing anyone's full outcome.
+
+**Censoring mechanisms.** *Right censoring* — observation stops before the event — is the dominant case, and comes in kinds: **Type I** (fixed horizon: the study ends at a preset date), **Type II** (the study ends after a preset number of events — common in industrial life testing), and **random censoring** ($C_i$ drawn independently of $T_i$, e.g. patients lost to follow-up at staggered times). *Left censoring* means the event already happened before observation began: all that is known is $T_i < \tilde T_i$. *Interval censoring* means the event is known only to lie in $(L_i, R_i]$: patients examined at visits get diagnosed between two of them. 
+
+**The likelihood of censored data.** Assume **independent censoring**: $T_i$ and $C_i$ are independent (conditionally on covariates, in the regression setting). The heuristic derivation slices time into small intervals and multiplies what each observation says: an observed event at $\tilde T_i$ contributes the density there; a right-censored observation at $\tilde T_i$ contributes the probability of surviving that long. The exact result for right-censored data is
+
+$$\mathcal{L} \;=\; \prod_{i=1}^{n} \bigl[f(\tilde T_i)\bigr]^{\delta_i}\,\bigl[S(\tilde T_i)\bigr]^{1-\delta_i},$$
+
+and, using the identities above, the same likelihood in hazard form —
+
+$$\mathcal{L} \;=\; \prod_{i=1}^{n} \bigl[h(\tilde T_i)\bigr]^{\delta_i} \exp\bigl(-\Lambda(\tilde T_i)\bigr)$$
+
+— which is often the more usable shape: every model of $h$ plugged in here yields a fittable likelihood. The other censoring kinds contribute their own factors:
+
+- left-censored observation at $\tilde T_i$: $\;F(\tilde T_i) = 1 - S(\tilde T_i)$;
+- interval-censored observation on $(L_i, R_i]$: $\;S(L_i) - S(R_i)$;
+- exactly observed at $\tilde T_i$: $\;f(\tilde T_i)$ — one formula covers all of them by interval degeneration.
+
+This likelihood is the branch's foundation stone: the Kaplan–Meier estimator is its nonparametric maximum, the Cox partial likelihood is a conditional version of it, parametric AFT models maximize it with a named $f$, and the ML survival models turn it (or the Cox variant) into a training loss.
+
+**Why the bias of naive approaches is structural.** Dropping censored subjects conditions the sample on "event observed early enough," and under any censoring that grows with time the retained sample over-represents short times: the survivor curve of the complete cases sits *below* the truth, and the gap does not vanish as $n \to \infty$ — the estimator is consistent for a truncated distribution, not for $S$. Treating censored cases as event-free at a horizon $t^*$ commits the mirror error and, additionally, makes every metric time-dependent in an uncontrolled way. The likelihood formulation is not just convenient; it is the only one of these options that is unbiased in general.
+
+**Truncation — the mechanism that is not censoring.** Censoring hides part of an *included* subject's time; **truncation** changes who is included at all. Under **left truncation** (delayed entry), a subject enters the study only if still event-free at an entry time $L_i$ — a registry of patients recruited after diagnosis sees only $T_i \ge L_i$ — so the correct contribution conditions on survival to entry:
+
+$$\frac{\bigl[f(\tilde T_i)\bigr]^{\delta_i}\bigl[S(\tilde T_i)\bigr]^{1-\delta_i}}{S(L_i)},$$
+
+and ignoring the denominator biases all estimates toward the experience of the long-lived, because they are over-represented among entrants. **Right truncation** symmetrically conditions on the event having occurred before a cutoff (epidemic back-calculation observes only diagnosed AIDS cases, not those yet undiagnosed). Truncation is a sampling scheme; censoring is an observation scheme; the likelihood terms above are how each enters the analysis.
+
+**The counting-process view.** Encapsulating the data as $N_i(t) = \delta_i\,\mathbb{1}\{\tilde T_i \le t\}$ (the counting process of observed events) and $Y_i(t) = \mathbb{1}\{\tilde T_i \ge t\}$ (the at-risk indicator) turns the whole setup into a stochastic-process statement: $N_i(t)$ has intensity $Y_i(t)\,h(t)$, and the difference $M_i(t) = N_i(t) - \int_0^t Y_i(u)\,h(u)\,du$ is a martingale. This formulation, systematized by Andersen, Borgan, Gill and Keiding, is what gives the field its clean asymptotic theory: every estimator in this branch — Kaplan–Meier, Nelson–Aalen, Cox — can be written as a sum over the counting processes, and its limiting distribution derived by martingale central limit theorems.
+
+**Interval and grouped data; Turnbull's estimator.** When data are interval-censored, there is in general no closed-form nonparametric maximum; Turnbull showed that the generalized empirical distribution function exists, is unique, and is computable by a self-consistency (EM-type) algorithm: start with a guess of $S$ over the intersection of the observed intervals, redistribute each censored subject's mass over the interval that could contain their event, re-estimate, and iterate to the fixed point. This is the direct generalization of Kaplan–Meier to the interval case and the computational template for censored-data imputation-free estimation generally.
+
+**Independent censoring is the load-bearing assumption.** All of the above requires that censoring carry no information about the event time (beyond covariates): formally $\mathbb{P}(T > t \mid C = c,\, T \ge c) = \mathbb{P}(T > t \mid T \ge c)$. It fails when, say, patients drop out of a trial *because* they are deteriorating — the censored are then systematically sicker than the risk set suggests, and no estimator of the kinds above can detect it from the data alone, because the data never show what the dropouts' outcomes were. This is the survival-analogue of the missing-not-at-random problem: sensitivity analyses, not statistics, are the response.
+
+## In context
+
+This node is the root of the branch's derivation tree. The likelihood above *is* the generalized template that maximum likelihood estimation fills in: it is the textbook nontrivial case of an MLE whose observations are not values but constraints, and every sibling node opens by invoking it — Kaplan–Meier as its nonparametric maximum, Cox as a conditioning of it onto event orderings, AFT models as its parametric maximization, DeepSurv and its kin as the same expression with a network inside. The counting-process formulation organizes the asymptotics that make the estimators defensible. Its nearest neighbor outside the branch is the missing-data family — both handle incompletely observed labels, but the analogy is exact only up to the crucial difference that censoring leaves an inequality, hence a probability statement, where a missing value leaves nothing; that difference is why the survival branch never needs imputation and the missing-data branch often has nothing else to offer. The grouping node above explains how the children divide the modeling labor that this machinery makes possible.
+
+## Further reading
+
+The defining works live in `_literature/`: Kalbfleisch and Prentice's *The Statistical Analysis of Failure Time Data* (the standard theory reference), Klein and Moeschberger's *Survival Analysis* (the accessible treatment that takes censoring *and* truncation seriously in its title), Andersen, Borgan, Gill and Keiding's *Statistical Models Based on Counting Processes* (the martingale-theoretic foundation), Turnbull's 1976 paper on the empirical distribution function under arbitrary grouping, censoring and truncation, and Lindsey and Ryan's tutorial on methods for interval-censored data.

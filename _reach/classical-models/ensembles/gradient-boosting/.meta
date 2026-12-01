@@ -1,0 +1,49 @@
+---
+id: gradient-boosting
+---
+# Gradient Boosting
+
+## What it is
+
+**Gradient boosting** (Friedman, 2001) is the systematic generalization of AdaBoost from one fixed loss to *any* differentiable one: a procedure that builds an additive model $F_M(x) = F_0 + \sum_{m=1}^M \rho_m h_m(x)$ one weak base learner $h_m$ at a time, where each new member is trained to match the **negative gradient of the loss, evaluated at the current model** — the *pseudo-residuals*. Read at the right altitude, it is **gradient descent lifted from parameter space to function space**: the thing being optimized is not a weight vector $\theta$ but the prediction function $F$ itself, and the base learner is the vehicle that carries the descent direction from the training points, where the gradient is computable, to the whole input space, where it is needed. With squared loss the pseudo-residuals are the plain residuals $y_i - F(x_i)$, so gradient boosting literally *fits the errors of the current fit*, round after round; with logistic loss, exponential loss (where it reproduces AdaBoost), absolute loss, or ranking losses, only the gradient changes. Shallow regression trees as base learners plus shrinkage plus early stopping produced the statistical workhorse behind the modern gradient-boosted-tree libraries.
+
+## The idea
+
+The forward-stagewise reading of AdaBoost (sibling node) left a parameter free on purpose: the exponential loss. Friedman's question was what *any* convex, differentiable loss would do in the same greedy loop — and the answer came from an unexpected direction: steepest descent. In ordinary gradient descent one writes the update as "step along the negative gradient of the objective." Here the objective is the empirical risk $\sum_i \mathcal{L}(y_i, F(x_i))$, and its gradient at the training points is computable once the loss is differentiable: for squared loss it is proportional to the residuals. But the gradient is known only *at the data points* — a table of $n$ numbers, not a function — so the descent step has to be **projected** onto the space of models we can fit: regress the pseudo-residuals on the inputs with a small model $h$, and take the step *through* $h$. That projection is exactly what "fit a weak learner to the residuals" means. Each boosting round is therefore: compute where the current model's predictions err (the pseudo-residuals), have the base learner *learn the pattern* in those errors, and add a shrunk copy of the pattern to the model. The committee's systematic mistakes — its bias — are subtracted away piece by piece; the shrinkage factor and the early stopping keep the procedure from chasing noise, making the *number of rounds* the primary regularization knob.
+
+## Formally
+
+**Setup.** Data $D = \{(x_i, y_i)\}_{i=1}^n$, a differentiable loss $\mathcal{L}(y, F)$ in the prediction $F(x)$, and a hypothesis space $\mathcal{H}$ of simple base functions (canonically, shallow regression trees). The empirical risk of a prediction function $F$ is
+$$\mathcal{J}(F) = \sum_{i=1}^{n} \mathcal{L}\big(y_i, F(x_i)\big).$$
+View $\mathcal{J}$ as a functional on the Hilbert space of real-valued functions on $\mathcal{X}$ — the prediction function itself is the argument, not a parameter vector $\theta$ (this is the one departure from the project's parameter-centric notation, and it is the subfield's own). Initialize with the loss-minimizing constant $F_0(x) = \arg\min_{c} \sum_i \mathcal{L}(y_i, c)$ (the mean for squared loss, the log-odds base rate for logistic loss).
+
+**Functional gradient and pseudo-residuals.** The (negative) gradient of the risk with respect to the function values at the training points is the vector of **pseudo-residuals**
+$$r_{im} \;=\; -\;\Big[\frac{\partial\, \mathcal{L}(y_i, F(x_i))}{\partial\, F(x_i)}\Big]_{F = F_{m-1}}, \qquad i = 1, \dots, n.$$
+Examples: squared loss $\mathcal{L} = \tfrac12(y - F)^2$ gives $r_{im} = y_i - F_{m-1}(x_i)$, the plain residuals; logistic (negative log-likelihood) gives $r_{im} = y_i - p_i$ with $p_i = \sigma(F_{m-1}(x_i))$; exponential loss $\mathcal{L} = e^{-yF}$ gives $r_{im} = y_i\, e^{-y_i F_{m-1}(x_i)}$, whose stagewise minimization reproduces AdaBoost (the sibling node's derivation).
+
+**The two-step descent step.** The steepest-descent direction $F_{m-1} + r_{\cdot m}$ is defined only at the training points. To take a step that generalizes, project the direction onto $\mathcal{H}$ by least squares — the base learner is a *regressor*, even for classification losses:
+$$h_m \;=\; \arg\min_{h \in \mathcal{H}}\; \sum_{i=1}^{n} \big(h(x_i) - r_{im}\big)^2 .$$
+Then find how far to step along $h_m$ by line search on the true loss,
+$$\rho_m \;=\; \arg\min_{\rho \ge 0}\; \sum_{i=1}^{n} \mathcal{L}\big(y_i,\; F_{m-1}(x_i) + \rho\, h_m(x_i)\big),$$
+and update with **shrinkage** $0 < \nu \le 1$,
+$$F_m \;=\; F_{m-1} \;+\; \nu\, \rho_m\, h_m .$$
+Mason, Baxter, Bartlett and Frean's "AnyBoost" (1999) is the same statement in abstract form: boosting *is* gradient descent on a cost functional in an inner-product function space, with the base-learning step an (approximate) search for the steepest feasible direction $\langle -\nabla \mathcal{J}(F), h \rangle$ — a convergence theorem for the loop above under weak conditions on $\mathcal{H}$.
+
+**The Newton (second-order) variant.** Gradient descent's classical acceleration applies verbatim in function space. Let $\kappa_{im} = \big[\partial^2 \mathcal{L}(y_i, F(x_i)) / \partial F(x_i)^2\big]_{F = F_{m-1}}$ be the per-example curvature. The one-step Newton step in the function's values is $F \mapsto F + r_{im}/\kappa_{im}$ at each training point; projected onto $\mathcal{H}$, the base learner fits the ratios *weighted by the curvature*,
+$$h_m \;=\; \arg\min_{h \in \mathcal{H}} \sum_{i=1}^{n} \kappa_{im}\,\Big(h(x_i) - \frac{r_{im}}{\kappa_{im}}\Big)^{2} ,$$
+and the per-region step becomes the Newton quotient $-\big(\sum_{i \in \text{leaf}} r_i\big) \big/ \big(\sum_{i \in \text{leaf}} \kappa_i\big)$ — a weighted-residual average. Newton steps converge in far fewer rounds (the leaf value is a one-step Taylor optimum rather than a gradient-proportional nudge) and add curvature-awareness that matters for steep losses; the industrial libraries in the sibling node (XGBoost, LightGBM, CatBoost) all solve this second-order problem in closed form per leaf of each tree.
+
+**Regularization: how boosting avoids overfitting.** Four interacting controls, none optional in practice:
+
+- **Early stopping.** The number of rounds $M$ is the dominant complexity knob: each round adds one more basis function to the sum, and on a validation set the risk traces a U-shaped curve whose minimum is found by stopping. Bühlmann and Yu's analysis of $L_2$Boosting shows early stopping *is* a statistical smoother: boosting a smoothing spline with the right stopping time achieves minimax rates over Sobolev classes, with adaptivity to unknown smoothness — the iteration count plays the role of the smoothing parameter.
+- **Shrinkage** $\nu$ (typically $0.01$–$0.2$): smaller steps buy accuracy at the cost of more rounds, always a favorable trade in practice; the same conservatism as classical stagewise regression.
+- **Stochastic gradient boosting** (Friedman, 2002): fit each round's base learner on a random subsample (fraction $\eta$ of the rows). This injects averaging into the sequential scheme — the variance reduction of bagging inside the boosting loop — and both speeds up and stabilizes training; all modern libraries expose it.
+- **Base-learner capacity.** Depth-1 trees (stumps) force a purely additive model in the coordinates — the modern face of the classical **generalized additive models** of Hastie and Tibshirani (1986); depth-$d$ trees allow order-$d$ interactions; component-wise boosting (Bühlmann and Hothorn's framework) selects *one feature* per round, turning boosting into a greedy variable-selection machine for high-dimensional regression, one of its chief uses in biostatistics.
+
+## In context
+
+Gradient boosting sits downstream of AdaBoost (the `follows` edge declared here records the lineage: same stagewise loop, the loss freed) and of the general gradient-descent tradition of the optimization branch (`reuses` edge): it lifts gradient descent from the parameter vector to the prediction function, so that the "step size," "direction," and even "curvature" all become quantities estimated by supervised regression. Within the classical-models family it is the bias-attacking, sequential counterpart to the averaging siblings, with the same canonical base learner — the shallow CART tree, whose axis-aligned stiffness keeps each round's correction small and structured. The statistics-side literature (Bühlmann and Yu's L2Boosting, Bühlmann and Hothorn's survey, Mason and colleagues' AnyBoost, Friedman's two 2001–2002 papers) and the ML-systems side (the sibling modern libraries) complete the picture: on tabular problems, gradient-boosted trees remain the default state of the art, which is why the practical handling of categoricals, missing values, and scale lives in that sibling. Friedman's "Greedy Function Approximation: A Gradient Boosting Machine" (2001), the defining paper, is filed with the classical-models family library; this node's `_literature/` holds the functional-gradient abstraction, the stochastic and L2 variants, the statistics-side survey, and the GAM ancestry.
+
+## Further reading
+
+Friedman's 2001 defining paper lives in the classical-models family library; this node's `_literature/` holds the functional-gradient view (Mason, Baxter, Bartlett and Frean 1999), stochastic gradient boosting (Friedman 2002), the L2 theory and component-wise statistics (Bühlmann and Yu 2003; Bühlmann and Hothorn 2007), and the generalized-additive-model ancestry (Hastie and Tibshirani 1986).

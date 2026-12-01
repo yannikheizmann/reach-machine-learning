@@ -1,0 +1,44 @@
+---
+id: policies
+---
+# Policies
+
+## What it is
+
+A **policy** is the agent's behavior — the complete rule saying what the agent does in every situation it can encounter. Formally it is a mapping from states to actions: a **deterministic** policy $\pi(s)$ picks one action per state, and a **stochastic** policy $\pi(a \mid s)$ picks a probability distribution over actions. In reinforcement learning the policy is the *thing being learned*: "solving" a problem means arriving at a policy whose expected long-run reward is high. Everything else in the field — value functions, Bellman equations, exploration schemes, deep networks — is scaffolding erected to find a good policy.
+
+## The idea
+
+Think of the agent as a program: feed it a state, it returns a move. That program is the policy. Once the environment is fixed, the policy alone decides everything — which states get visited, which rewards arrive, how the future unfolds. Two questions define the design space of policies, and each has a sharp answer in the MDP setting.
+
+*Deterministic or stochastic?* The natural instinct is "deterministic: in this situation, do this." But deliberate randomness earns its keep in at least three ways. It is the simplest form of **exploration** — an $\varepsilon$-greedy policy mostly takes its best-known action but occasionally rolls the dice, buying information about actions it would otherwise never try. It substitutes for **memory**: when the agent cannot observe everything (the POMDP case), a mixed action can sometimes do the work of an internal state — there are partially observable problems where every deterministic memoryless policy is strictly worse than some stochastic one. And it buys **robustness**: against an adapting opponent or a shifting environment, an unpredictable mixture can be preferable to any predictable rule — the same logic as a mixed strategy in game theory.
+
+*Time-dependent or stationary?* A policy could consult the clock — "at step 5, do this" — but in a Markov world the current state already summarizes everything relevant, so the step number is usually dead weight. A policy that ignores time is called **stationary**, and the classical MDP theory delivers a strong comfort: for finite discounted problems an optimal *stationary* policy always exists. The clock only matters when it carries real information — a fixed deadline, a known end of the episode — which is why finite-horizon formulations retain time-indexed policies.
+
+The deepest view of all: the policy is a **search space**. Learning is optimization over the set $\Pi$ of admissible policies, and the field's two grand strategies are two ways of navigating that space. The **indirect** route computes or learns a value function and derives the policy from it (act greedily with respect to what things are worth). The **direct** route parameterizes the policy itself — $\pi_\theta(a \mid s)$, a probability distribution shaped by parameters $\theta$ — and adjusts $\theta$ to improve the expected return, with no value function involved at all. Value-based methods and policy-gradient methods are the two descendants of these two routes, and actor-critic architectures combine them.
+
+## Formally
+
+Let a finite MDP $(\mathcal{S}, \mathcal{A}, P, R, \gamma)$ be given, with the notation fixed by the parent node. A **stochastic policy** is a map
+
+$$\pi : \mathcal{S} \to \Delta(\mathcal{A}), \qquad \pi(a \mid s) \ge 0, \quad \sum_{a \in \mathcal{A}} \pi(a \mid s) = 1,$$
+
+where $\Delta(\mathcal{A})$ is the set of probability distributions over actions; a **deterministic policy** is the degenerate case $\pi(s) = a_s$ for one action per state. The policy is **stationary** when $\pi$ does not depend on the time index $t$; general (non-stationary) policies $\pi_t(a \mid s)$ are allowed in the formulation but are needed only when time itself is informative, as in finite-horizon problems.
+
+A policy turns the environment into a probability machine over trajectories: choosing $a_t \sim \pi(\cdot \mid s_t)$ and letting $s_{t+1} \sim P(\cdot \mid s_t, a_t)$ generates a random trajectory $(s_0, a_0, r_0, s_1, a_1, r_1, \ldots)$. The objective of the whole field is the expected discounted return under that generator,
+
+$$J(\pi) \;=\; \mathbb{E}_{\pi}\!\left[\sum_{t \geq 0} \gamma^t r_t\right],$$
+
+and "learning" means moving through the space $\Pi$ of stationary policies toward larger $J$. Two structural facts govern this search. First, **existence**: for finite $\mathcal{S}$ and $\mathcal{A}$ with $\gamma < 1$, the maximum of $J$ over all policies is attained by a deterministic stationary policy (Blackwell's 1962 results) — so the search may be confined to the smallest, simplest part of $\Pi$ without loss, and stochasticity buys exploration or robustness, not a better limiting score. Second, **smoothness of the parameterized view**: a differentiable family $\pi_\theta$ — softmax over learned scores, a Gaussian over continuous action spaces — makes $J(\theta)$ an ordinary (if noisy) function of finitely many numbers, and $\nabla_\theta J$ a usable ascent direction; that step from the vast discrete space $\Pi$ to a $\theta$-space of fixed dimension is what the policy-gradient theorem (in the policy-gradient branch) makes rigorous.
+
+The elementary stochastic policy used throughout the field is the **mixture**: $\varepsilon$-greedy takes $\pi = (1-\varepsilon)\,\pi_{\text{greedy}} + \varepsilon \cdot \text{uniform}$ — mostly exploitation, a little built-in exploration; entropy-regularized objectives (maximum-entropy RL) keep a similar mixture permanently, trading a little return for persistent stochasticity.
+
+Where the concept is consumed: a policy is *evaluated* by the sibling value functions ($v_\pi, q_\pi$), *improved* by the Bellman machinery (greedy backup defines a better policy from a value function), *iterated over* by policy iteration in the dynamic-programming group, and *searched directly* by the policy-gradient methods. In partially observable settings — the POMDP node of this group — policies must instead react to observations and memory, and the guarantee that deterministic stationary policies suffice quietly fails.
+
+## In context
+
+Within this group, the policy is the active object: value functions exist to evaluate it, the Bellman equations exist to improve it. The declared edge to the policy gradient theorem records the direct lineage: once the policy is seen as a search space, the natural question is which direction improves it fastest, and the policy-gradient theorem is the answer — the mathematical warrant for direct policy search. Historically the concept crystallized with Bellman's and Howard's work (the word "policy" as the decision-maker's strategy), then split into the two routes above: Williams's REINFORCE (1992) established that stochastic policies could be improved by following sampled gradients of return, and the deterministic policy gradient (Silver and colleagues, 2014) showed that even a deterministic $\pi_\theta$ is trainable in the same style — provided exploration is supplied separately by an off-policy behavior distribution. The practical policy-search literature of robotics (Peters and Schaal's motor-skill line) carried the direct route into high-dimensional continuous control, where it remains dominant.
+
+## Further reading
+
+This node's `_literature/` files three works that define the policy-as-search-space view: Sutton, McAllester, Singh and Mansour's 1999 NIPS paper (policy gradients with function approximation — the bridge between the two routes above), Peters and Schaal's 2008 survey-grade treatment of policy-gradient methods for motor skills, and Silver and colleagues' 2014 deterministic policy gradient paper. Williams's REINFORCE and the maximum-entropy actor-critic line are filed in the reinforcement-learning branch library; Sutton and Barto's textbook devotes its Chapter 13 to the policy parameterization.

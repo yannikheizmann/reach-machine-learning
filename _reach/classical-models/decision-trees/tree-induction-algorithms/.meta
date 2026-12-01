@@ -1,0 +1,49 @@
+---
+id: tree-induction-algorithms
+---
+# Tree Induction: ID3, C4.5, CART
+
+## What it is
+
+Tree induction is the family of algorithms that *grow* a decision tree from labeled data. Three names define the classic lineage: **ID3** (Quinlan, 1986) and its successor **C4.5** (Quinlan, 1993) from the machine-learning tradition, and **CART** (Breiman, Friedman, Olshen and Stone, 1984) from statistics. All three share one skeleton — *top-down induction of decision trees*: start at the root with all the training data, pick the single most informative question, split the data by its answers, and repeat inside each branch until nothing useful remains to ask. They differ in which questions they are allowed to ask, how they score the answers, and how they decide to stop.
+
+## The idea
+
+The recursion is **divide and conquer**, and it predates the algorithms themselves: Hunt's concept-learning system of the 1960s (filed in the history branch) already described it — if the examples at a node are all one class, make a leaf; otherwise find a test that partitions them and recurse. Quinlan rediscovered the scheme while learning chess endgame rules and made it practical; Breiman and colleagues, from the statistics side, hardened it into a tool for noisy real-world data.
+
+What all three share is **greediness** — and it is a forced compromise, not a taste. At each node the algorithm chooses the split that looks best *right now*, by a local score computed on the data currently at the node, and never reconsiders: no backtracking, no lookahead, no global planning. It cannot afford any: Hyafil and Rivest proved in 1976 that constructing even the *optimal binary decision tree* — the one a patient search would find — is NP-complete. Greedy myopia is therefore the family's engine *and* its flaw. A locally brilliant split can be globally mediocre (the greedy choice may fork on a feature that helps now but walls off the data so that no later split can repair the damage), and because early splits are never revised, the same question asked at a slightly perturbed dataset can produce a completely different tree. The myopia has a name in the literature — greedy induction is a *myopic search* — and its two visible symptoms, instability and the *replication problem* (the same subtree re-learned over and over because no single axis-aligned cut can express the underlying pattern), are exactly the weaknesses that the ensemble methods of the next branch turned into strengths.
+
+## Formally
+
+**Setup.** The dataset is $D = \{(x_i, y_i)\}_{i=1}^n$ with features $x_i \in \mathcal{X}$ and labels $y_i$ (classes $c \in \{1, \dots, K\}$, or real values for regression). A node $t$ of the tree receives the subset $D_t \subseteq D$ of examples that reach it ($D_{\text{root}} = D$). A **candidate test** at $t$ is a partition of $D_t$ into disjoint children $D_{t,1}, \dots, D_{t,m}$ ($m \ge 2$). How the three algorithms generate and score candidate tests is the subject of the sibling node on splitting criteria; this node fixes the recursion and each algorithm's design choices.
+
+**The shared recursion.** All three algorithms run the same procedure:
+
+$$
+\textsc{Grow}(t, D_t):\quad
+\begin{cases}
+\text{if } D_t \text{ satisfies a stopping rule} \;\Rightarrow\; \text{leaf}(t) \\
+\text{else choose } t^* = \arg\max_{t \in \text{candidates}(t)} \Delta(t) \text{ (the criterion's improvement),} \\
+\quad \text{install } t^* \text{ at } t, \text{ and call } \textsc{Grow}(t_j, D_{t,j}) \text{ for each child.}
+\end{cases}
+$$
+
+A leaf predicts the majority class of $D_t$ (classification) or the mean $\bar{y}_t$ (regression); more usefully, a leaf may store the full class distribution, giving probability estimates $p_t(c) = \tfrac{1}{|D_t|}\sum_{(x_i,y_i) \in D_t} \mathbb{1}[y_i = c]$.
+
+**ID3** (Iterative Dichotomiser 3). Tests are restricted to *nominal* attributes, and the split is *multi-way*: an attribute with $V$ distinct values yields $V$ branches, so a test never has to be asked twice on a path. The criterion is information gain; attributes are consumed as the recursion deepens. Stopping is early ("pre-pruning"): stop when all examples are pure, no attributes remain, or information gain is non-positive. Missing values and numeric attributes are not handled — the dataset must be discretized first. ID3 also introduced *windowing*: learning from a subsample and validating against the rest, iterating over misclassified examples.
+
+**C4.5**. Quinlan's successor repairs each limitation. (i) *Numeric attributes* enter as binary thresholds $x^{(j)} \le s$; candidate thresholds are the midpoints between consecutive distinct values of $x^{(j)}$ — and Fayyad and Irani showed it suffices to consider only midpoints whose neighbors carry different labels. (ii) *Criterion bias*: information gain favors attributes with many values, so C4.5 selects by **gain ratio** (the split-information correction detailed in the splitting-criteria node). (iii) *Missing values*: an example with unknown $x^{(j)}$ is sent to *every* child with fractional weight, proportional to the training frequency of each branch; the same fractional bookkeeping lets C4.5 classify inputs with missing features. (iv) *Stopping*: C4.5 grows deliberately large and relies on **post-pruning** — error-based pruning, the subject of the pruning node — rather than trusting any stopping rule. (v) *Output options*: the tree can be compiled into an IF-THEN rule set (C4.5rules), the bridge to the rule-induction node.
+
+**CART** (Classification And Regression Trees). The statistical twin is stricter and more austere. (i) *Binary only*: every test has exactly two outcomes, even for nominal attributes (a value *subset* goes left, its complement right), so no attribute is ever exhausted and every question can recur in refined form. (ii) *Criteria*: the Gini index for classification (with the "twoing" alternative for many-class problems), and — CART's decisive extension — variance reduction for **regression trees**, fitting piecewise-constant functions to real-valued labels. (iii) *Missing values*: handled by **surrogate splits** — for each split, CART ranks alternative tests by how often they send the same examples the same way, and a case missing the primary attribute follows the best available surrogate. (iv) *Class priors and misclassification costs* enter through the criterion and the resubstitution error, making CART cost-sensitive natively. (v) *Overfitting control*: grow a large tree, then apply **minimal cost-complexity pruning** — the weakest-link sequence of the pruning node — selecting the complexity parameter by cross-validation.
+
+**Cost.** For $d$ features, one induction pass over $n$ examples costs the candidate thresholds: for each numeric attribute a sort is $O(n \log n)$, so a full induction is roughly $O(d\, n \log n)$ at the root and shrinks with the recursion — cheap compared to almost every nonlinear competitor, and a major reason tree ensembles scale.
+
+**Beyond the classics.** Utgoff's ID5R made induction *incremental*: as new examples stream in, each node's split is re-evaluated locally and restructured in place, without rebuilding the tree. The axis-aligned restriction itself was later relaxed — CART already allowed linear combinations of features as tests, and oblique induction (OC1, multivariate decision trees, GUIDE) searches for tilted split planes; that line is the child node here. Statistical descendants (CHAID's chi-square stopping, conditional-inference trees that decouple split selection from selection bias) are treated with the pruning and splitting-criteria discussions.
+
+## In context
+
+These algorithms are the subject the whole decision-trees group orbits: the splitting-criteria node supplies the $\Delta$ they maximize, and the pruning node supplies the restraint they delegate to. Historically they mark the moment the symbolic tradition's "learning as induction" (Michalski's rule-guided inference, Hunt's experiments) met the statistical one's recursive partitioning (Friedman's 1977 recursive partitioning rule; CHAID), producing the two lineages — Quinlan's and Breiman's — that converged on the same recursion with different dialects. Modern descendants are quiet ubiquity: C4.5's open reimplementation is the J48 learner of Weka, Quinlan's commercial successor is C5.0, and the reference implementation of CART's pruning sequence ships in every gradient-boosting library, whose base learners are these very trees grown shallow — the ensembles branch one over. The oblique refinement below stays within this node's family; the ensembles that consume these trees are out of the family only because they consume *many* models, not because they grow them differently.
+
+## Further reading
+
+The founding papers — Quinlan's ID3 article and the CART monograph — are filed with the classical-models family library; this node's own `_literature/` holds the C4.5 book, the NP-completeness proof that forces the greedy design, Friedman's 1977 statistical precursor, and the incremental-induction and discretization refinements.

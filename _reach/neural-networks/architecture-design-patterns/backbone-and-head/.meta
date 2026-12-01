@@ -1,0 +1,67 @@
+---
+id: backbone-and-head
+---
+# Backbone and Task Head
+
+## What it is
+
+Nearly every modern neural network is built in two stories. The **backbone** is the large, expensive part of the network that computes general-purpose features from raw data — pixels, waveforms, text. The **head** is the small, cheap part bolted on top that converts those features into the specific output one task needs: a class label, a set of bounding boxes, a segmentation mask, the next word. A vision backbone can carry a classifier today and a segmentation head tomorrow; a language model's stack of transformer layers can end in any number of task heads. This split is what makes pretrained networks reusable — and it is the architectural skeleton beneath transfer learning, multi-task learning, and the foundation-model era.
+
+## The idea
+
+The empirical discovery behind the pattern is a *feature hierarchy*: the first layers of a deep network learn generic, reusable structure — edges, textures, local shapes, or for text the rudiments of syntax and word meaning — while the last layers learn things specific to whatever the network was trained on. Most of the compute and most of the parameters buy the generic part; only a tiny last stretch is task-specific.
+
+So the design rule writes itself: pay once for the generic part, amortize it over many tasks. Train a backbone hard on a large, cheap source of supervision (a huge labeled dataset like ImageNet, or a self-supervised pretext task with no labels at all), then reuse it. A head is often just one linear layer — almost no parameters — so equipping a pretrained backbone for a new task costs almost nothing to set up, and needs far less labeled data to fit. Freeze the backbone and fit only the head, and the new task's small dataset has to estimate only a handful of parameters, not millions.
+
+## Formally
+
+A backbone-and-head model factors the model $f_\theta$ into a composition,
+
+$$
+f_\theta = h_\phi \circ g_\psi, \qquad \theta = (\psi, \phi),
+$$
+
+where $g_\psi$ is the backbone and $h_\phi$ the head. (A second stated departure: the project table reserves $g$ for graphs; here $g_\psi$ follows the transfer-learning literature's symbol for a feature extractor, and no graph appears in this node.) The backbone maps an input $x$ to a feature representation
+
+$$
+u = g_\psi(x),
+$$
+
+(a departure from the notation table's $z, a$ — $u$ is defined here as the feature the head consumes; where the head input is a network activation we still write it as the activation $a$).
+
+**Head types.** The vocabulary of heads is small:
+
+- *Classification head:* pool the feature to a vector $u \in \mathbb{R}^{k}$ (global average pooling, or a special class token as in the Vision Transformer), then apply a linear layer and softmax, $\hat{y} = \mathrm{softmax}(W u + b)$ with weights $W$ and bias $b$. This is the entire "classifier" of a modern vision model — a single matrix.
+- *Dense prediction head:* a $1{\times}1$ convolution applied at every pixel of the final feature map (Long et al., 2015), or multi-scale heads on a feature pyramid (Lin et al., 2017), producing a spatial output like a segmentation map.
+- *Detection head:* region-of-interest pooling crops backbone features for each candidate box and classifies them (Girshick, 2015; Ren et al., 2015).
+- *Language modeling head:* at each position $t$, a linear projection of the final activation $a_t$ to a score for every vocabulary entry, $\hat{y}_t = \mathrm{softmax}(W_{\text{out}} a_t + b_{\text{out}})$.
+
+**Pretraining transfer, formally.** Let the backbone first be trained on a source task with dataset $D_{\text{src}}$ (or a self-supervised objective) by minimizing
+
+$$
+\psi^* \approx \arg\min_\psi \; \mathcal{L}_{\text{src}}(\psi).
+$$
+
+Given a target task with few labeled pairs $D_{\text{tgt}} = \{(x_i, y_i)\}_{i=1}^m$, transfer proceeds in one of two regimes. **Freezing (linear probing)** keeps $\psi^*$ fixed and fits only the head,
+
+$$
+\phi^* = \arg\min_\phi \; \sum_{i=1}^m \mathcal{L}\big(h_\phi(g_{\psi^*}(x_i)),\, y_i\big),
+$$
+
+which constrains the search to the hypothesis space $\mathcal{H}_\phi = \{h_\phi \circ g_{\psi^*}\}$ — a tiny slice of all architectures, so the small sample $m$ can suffice. **Fine-tuning** reopens the whole parameter vector, minimizing $\mathcal{L}(\phi, \psi)$ jointly with the pretrained $\psi^*$ as initialization (the strategies and their trade-offs have their home in @fine-tuning-strategies). Parameter-efficient amendments keep the backbone frozen and insert small trainable modules between its layers (@adapter-methods). The pattern's guarantee has limits worth stating: with enough target data and training, training from scratch can match pretrained backbones — pretraining buys its edge mainly in the small-data regime (He et al., 2017; Yosinski et al., 2014 measure layer by layer how transferable features are).
+
+**Multi-task sharing, formally.** Hard parameter sharing instantiates the pattern with several heads: one backbone $g_\psi$, one head $h_{\phi_k}$ per task $k$, predictions $\hat{y}_k = h_{\phi_k}(g_\psi(x))$, and a joint objective
+
+$$
+\mathcal{L}(\psi, \phi_1, \dots, \phi_K) = \sum_{k=1}^{K} \lambda_k \, \mathcal{L}_k,
+$$
+
+with weights $\lambda_k$ balancing the tasks — the architectural default of @multi-task-learning.
+
+## In context
+
+The backbone zoo is the convolutional lineage's middle act — AlexNet, VGG, and above all ResNet, which became the default vision backbone for a decade (@alexnet, @resnet, within @cnn-lineage) — and then the Vision Transformer moved the role to attention (@vision-transformer). Heads tell the same story across families: classification heads on every benchmark, dense heads for segmentation (@dense-prediction-networks), detection heads culminating in @detection-transformer. In language, BERT's pretraining heads were swapped for fine-tuning heads per task (@bert), while the decoder-only LLMs simply keep the language-modeling head forever (@language-modeling, @the-gpt-lineage) — the "task head" and the model fused into one. Self-supervised architectures train backbones with heads designed to be thrown away (@masked-modeling-architectures), and the foundation-backbone era is this pattern at its largest — for example Segment Anything, a heavyweight image encoder paired with a deliberately lightweight promptable decoder (@vision-foundation-backbones, @masked-autoencoders). The sibling patterns under @architecture-design-patterns complete the picture: the encoder–decoder split (@encoder-decoder-pattern) organizes information flow between two halves, and weight sharing (@weight-sharing-and-tying) — including tying the language-modeling head to the input embedding — governs where the parameters live.
+
+## Further reading
+
+The defining works live in `_literature/`.

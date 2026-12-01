@@ -1,0 +1,54 @@
+---
+id: margins-and-hinge-loss
+---
+# Margins and Hinge Loss
+
+## What it is
+
+When a classifier has to draw a boundary between two classes, every training example that lies close to that boundary is a liability: a little noise in such a point, and a new example near it gets the wrong answer. The **margin** is the distance between the boundary and the closest training point — the width of the empty street the classifier can put between the classes. **Margin maximization** is the design rule of the support vector machine: among all boundaries that classify the training data correctly, choose the one with the widest street. The **hinge loss** is the same rule written as a loss function: a per-example penalty that is zero while an example sits comfortably on the correct side (distance at least the full margin), grows linearly as the example's confidence shrinks, and keeps growing after a mistake. The two formulations — maximize a geometric margin, minimize an averaged hinge loss plus a weight penalty — produce the same learned model, and this equivalence is what lets a purely geometric idea be trained by ordinary convex optimization, with all the guarantees that brings.
+
+## The idea
+
+**Any separator works on the training set; only some work on new data.** Suppose points must be split by a straight line. If the classes can be separated at all, infinitely many lines succeed, and all of them score 100% on the training data — training accuracy cannot choose among them. But the line that threads the middle of the two clouds, with the widest no-man's-land around it, is the one whose predictions are least hostage to the exact positions of the examples. If each cloud jitters by a small amount, points near the middle line of the widest street stay on the right side. The margin is a measure of how much perturbation the boundary can absorb, and demanding a large margin is a form of insurance purchased before ever seeing a test point.
+
+**Why this is not just aesthetics: capacity control.** A boundary with a wide street is, in a precise sense, a *simple* boundary: fewer distinctions among regions of space can be expressed near it, and statistical learning theory bounds the generalization error of such boundaries by quantities that shrink as the margin grows, at no cost in training accuracy. Maximizing margin is thus regularization in geometric clothing — the same instinct that penalizes large weights in ridge regression, arrived at from the geometry side.
+
+**The hinge: paying only for proximity and errors.** To train by optimization, the rule "keep every point at least one margin-length on the correct side" must become arithmetic on each example. Score each example by $y \cdot f_\theta(x) \in \mathbb{R}$ — positive when the class label matches the sign of the prediction, with larger meaning more confident. The 0–1 loss (the thing one actually cares about) charges 1 when the score is negative and 0 otherwise; but it is flat almost everywhere, so "improve the score" never decreases it — optimization is blind. The hinge loss $\max(0,\, 1 - y f_\theta(x))$ repairs this: still exactly zero for confident correct answers ($y f_\theta(x) \ge 1$), it rises linearly as the score falls below 1 — through the margin band, across the boundary, and on into confident error. Now every point too close to the boundary, or misclassified, communicates a gradient pointing away. The SVM is the minimizer of the average hinge loss under a weight penalty; the width of the street and the strength of the penalty are two views of the same dial.
+
+## Formally
+
+A note on notation: the SVM literature writes the separating hyperplane's weight vector as $w$ and its bias as $b$, departing from the encyclopedia's default $W, b$ for network weights; we follow the subfield convention throughout this branch, with parameters $\theta = (w, b)$.
+
+**Setting.** A binary classification dataset $D = \{(x_i, y_i)\}_{i=1}^n$ with $x_i \in \mathbb{R}^d$ and labels $y_i \in \{-1, +1\}$. The model is a *linear score* $f_\theta(x) = \langle w, x \rangle + b$, with prediction $\hat{y} = \operatorname{sign}(f_\theta(x))$, and $\|w\|$ denotes the Euclidean norm of $w$.
+
+**Margin geometry.** The hyperplane $\{x : \langle w, x\rangle + b = 0\}$ divides $\mathbb{R}^d$ into two half-spaces. The distance from a point $x_i$ to the hyperplane is
+$$\frac{|\langle w, x_i \rangle + b|}{\|w\|},$$
+and the **geometric margin** of example $i$ is its signed distance on the correct side,
+$$\gamma_i \;=\; \frac{y_i\,(\langle w, x_i\rangle + b)}{\|w\|}.$$
+The margin of the hyperplane on the dataset is $\gamma = \min_i \gamma_i$ — the width of the empty street. Because scaling $(w, b) \mapsto (c\,w, c\,b)$ for $c > 0$ leaves the hyperplane and all distances untouched, the scale is free; the canonical choice fixes the *functional* margin $\min_i y_i(\langle w, x_i\rangle + b) = 1$. Under this normalization, every constraint reads
+$$y_i\,(\langle w, x_i\rangle + b) \;\ge\; 1, \qquad i = 1, \dots, n,$$
+and the geometric margin becomes exactly $1/\|w\|$.
+
+**The maximum-margin problem.** Maximizing $1/\|w\|$ under the constraints above is the same as minimizing $\tfrac{1}{2}\|w\|^2$ — and that makes the hard-margin SVM a **convex quadratic program**:
+$$\min_{w,\,b} \;\; \tfrac{1}{2}\|w\|^2 \qquad \text{subject to} \qquad y_i(\langle w, x_i \rangle + b) \ge 1 \;\; \text{for all } i.$$
+The objective is strictly convex, so the optimal $w$ is unique, and every local minimum is the global one — there is no initialization luck in an SVM. The examples for which the constraint holds with equality ($y_i f_\theta(x_i) = 1$) are the **support vectors**: they sit exactly on the edges of the street, and they alone determine the solution; remove all other examples and the answer is unchanged.
+
+**When the data is not separable, the margin is still geometric.** The perceptron convergence analysis of Novikoff (1962) already contained the margin as a *quantity*: the perceptron makes at most $(R/\gamma)^2$ mistakes, where $R = \max_i \|x_i\|$ is the data radius and $\gamma$ the best achievable margin. Large margins make learning easy for even the humblest algorithm; the max-margin QP directly constructs the geometry that such bounds credit.
+
+**The hinge loss.** Define the hinge loss of a score $t = f_\theta(x)$ against label $y \in \{-1,+1\}$:
+$$\ell_{\mathrm{hinge}}(y, t) \;=\; \max\bigl(0,\; 1 - y\,t\bigr).$$
+It is convex in $t$ (a maximum of affine functions), and it upper-bounds the 0–1 loss pointwise: at $y\,t \le 0$ the hinge is $\ge 1$ while the 0–1 loss is 1; in the margin band $0 < y\,t < 1$ the hinge $1 - y\,t \in (0,1)$ covers the 0–1 loss's value 0; at $y\,t \ge 1$ both are 0. The hinge is exactly the convex surrogate that charges *nothing* once an example clears the margin — logistic regression's loss, by contrast, never reaches zero, which is why every example is "support-relevant" there and the solution is dense.
+
+**Equivalence of the two programs.** The hinge form of the SVM is the regularized empirical risk
+$$\min_{w,\,b} \;\; \tfrac{1}{2}\|w\|^2 \;+\; C \sum_{i=1}^n \max\bigl(0,\, 1 - y_i(\langle w, x_i\rangle + b)\bigr),$$
+with a price $C > 0$ on accumulated margin violations. Introducing one slack variable per example, $\xi_i \ge \max(0, 1 - y_i f_\theta(x_i))$, turns this into the constrained quadratic program of the *soft margin* (its slack, duality, and solution algorithms are the next node's subject) — and conversely, eliminating the slack from that program returns the unconstrained hinge objective. The dial has two readings: $C$ small means "a wide street is worth many violations" (strong margin, strong regularization), $C$ large means "violations are expensive" (weak regularization). The width of the street and the size of the weights are inverse to each other, so margin maximization *is* weight-norm regularization under the unit-functional-margin scaling.
+
+**Statistical legitimacy: calibration of the hinge.** A convex surrogate is only safe to minimize if its optimum induces the right classifier. For the hinge, take a fresh point $x$ whose positive-class probability is $\eta = P(y = +1 \mid x)$, and minimize the conditional hinge risk $R(t) = \eta \max(0, 1-t) + (1-\eta)\max(0, 1+t)$ over the score $t$: for $t \in (-1, 1)$ the derivative is $(1 - \eta) - \eta = 1 - 2\eta$, so the minimizer lies at $t \ge 1$ exactly when $\eta > \tfrac{1}{2}$ and at $t \le -1$ otherwise. The sign of the hinge-optimal score is therefore the Bayes classifier's answer, whatever $\eta$ — the hinge is *classification-calibrated*. This is the content proved in general for convex margin losses by Zhang (2004) and Bartlett, Jordan and McAuliffe (2006): minimizing the hinge risk drives the 0–1 risk to its minimum, so nothing is lost in trading the true loss for the trainable one. The **squared hinge** $\max(0, 1-yt)^2$ — differentiable, and the loss behind LIBLINEAR's L2-loss SVM — is calibrated in the same sense; the comparison of hinge, squared hinge, logistic, exponential and 0–1 losses as statistical estimators is systematized by Rosasco, De Vito, Caponnetto, Piana and Verri (2004).
+
+## In context
+
+This node is the objective of the whole *Support Vector Machines* family: the sibling node on the soft margin and the dual solves the program this node derives, and *Support Vector Regression* transplants the same flat-then-linear penalty into a regression tube. Historically the pieces assemble from the *perceptron era*'s separating hyperplane and Novikoff margin bound; the maximum-margin QP with kernels first appears in Boser, Guyon and Vapnik (1992) — filed with *The Kernel Trick*, where the kernel contribution of that paper belongs — and the full hinge view with statistical guarantees is consolidated in Vapnik's *The Nature of Statistical Learning Theory* (1995, filed with the learning-theory family library) and *Statistical Learning Theory* (1998). Within the encyclopedia, the hinge is one member of the general family of surrogate losses treated under *Loss Functions* (the branch node *Hinge Losses* is the loss-theoretic view of this same function); its calibration analysis generalizes to the frameworks of *Empirical Risk Minimization* and *Margin Theory*, which turn margin size into generalization bounds; and its sister surrogate in *Logistic Regression* is the same construction with the log loss in place of the hinge — the two differ chiefly in sparsity and in whether probabilities come out.
+
+## Further reading
+
+The defining works live in `_literature/`: the convex-surrogate calibration analyses (Zhang 2004; Bartlett, Jordan and McAuliffe 2006) and the loss-family comparison (Rosasco et al. 2004); the founding geometric paper (Boser, Guyon and Vapnik 1992) is filed with *The Kernel Trick*.

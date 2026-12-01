@@ -1,0 +1,38 @@
+---
+id: two-stage-detectors
+---
+# Two-Stage Detectors: R-CNN to Mask R-CNN
+
+## What it is
+
+Two-stage detection is the lineage that solved "find objects" by splitting it into two questions, asked in sequence: first *where might something be?* — generate a shortlist of region proposals — then *what is it, exactly?* — classify each proposal and tighten its box. From R-CNN (2014) through Fast R-CNN, Faster R-CNN, and Mask R-CNN, this cascade held the accuracy crown for a decade, and along the way it produced one of deep learning's most consequential discoveries: that features learned on ImageNet classification *transfer* to a completely different task. This node tells the lineage as an applied story — each step removed a bottleneck that its predecessor made visible — and ends at Mask R-CNN, where a detector grew a segmentation head and gave birth to instance segmentation.
+
+## The idea
+
+**R-CNN** (Girshick et al., 2014): run a classical region proposer (selective search) to get ~2000 candidate regions per image, warp each to 224×224, classify each with a fine-tuned AlexNet, then refine boxes with class-specific linear regressors. It was slow (~50 s/image), an incoherent pipeline of separately trained parts — and it beat the field by 30% relative on VOC, announcing that transfer learning, not better features, was the way. **SPPnet** (he-2015-sppnet) removed the warping: compute the CNN once per image, then pool variable-sized regions into fixed-length vectors with a spatial pyramid pooling layer — twenty-fold speedup, same accuracy. **Fast R-CNN** (Girshick et al., 2015) simplified SPPnet into a single clean multi-task loss (classification + box regression on shared region features, RoI pooling), solving SPPnet's awkward multi-stage training.
+
+**Faster R-CNN** (Ren et al., 2015) removed the last non-learned component: selective search itself. A small fully convolutional network — the **Region Proposal Network** — slides over the CNN feature map and, with the anchor machinery of @detection-components, proposes candidate regions directly from the same features that the second stage will classify. Detection became, for the first time, a single trainable system; the @backbone-and-head pattern (ImageNet backbone + task heads) that this crystallized organized the next ten years of applied vision. **FPN** (Lin et al., 2017, filed with the **backbone-and-head** library) added the top-down feature pyramid so small objects get high-resolution features and large objects get semantic ones. **Mask R-CNN** (he-2017-maskrcnn) added a third head — a small per-region mask predictor — and, critically, replaced RoI pooling with **RoI Align**, bilinear sampling at continuous coordinates, because quantized pooling destroys the sub-pixel alignment that masks need. **Cascade R-CNN** (cai-2018-cascade) closed the quality gap: training successive heads at increasing IoU thresholds fixes the mismatch between the low-IoU regime detectors are trained in and the high-IoU regime the benchmark demands.
+
+The honest note: two-stage means *serial* — proposals must be gathered before they are classified — and that serialism, not any accuracy ceiling, is what eventually pushed deployment toward @one-stage-detectors and @transformer-detectors.
+
+## Formally
+
+*Notation: backbone features $F \in \mathbb{R}^{C \times h \times w}$; anchors from @detection-components; a region of interest (RoI) $r$; $K$ classes.*
+
+**RPN.** At each feature position and each of $A$ anchors, a $3\times3$ convolution outputs an objectness logit $o$ and offsets $(t_x, t_y, t_w, t_h)$; positives are anchors with IoU > 0.7 with some ground-truth box, negatives IoU < 0.3. The proposal loss is
+
+$$\mathcal{L}_{\mathrm{RPN}} = \tfrac{1}{N_{\mathrm{cls}}}\sum_i \ell_{\mathrm{BCE}}(o_i, o_i^*) \; + \; \lambda\, \tfrac{1}{N_{\mathrm{reg}}}\sum_{i:\, o_i^* = 1} \mathrm{smooth}_{\ell_1}(z_i - t_i^*),$$
+
+a fully convolutional classification-plus-regression on a dense grid — the same shape the one-stage detectors made their *whole* model. **RoI Align.** RoI pooling's original version snapped each RoI to the feature grid and divided it into cells whose boundaries were again snapped, accumulating quantization error; for boxes that tolerable error is invisible, for masks it is fatal. RoI Align instead samples $k \times k$ points per cell at *continuous* RoI coordinates, bilinearly interpolating the feature at each:
+
+$$F_{\mathrm{align}}(r)[u, v] \;=\; \tfrac{1}{4}\sum_{p \in \mathcal{B}(u, v)} F(p),$$
+
+where $\mathcal{B}(u,v)$ are the four grid neighbors around sampled point $(u, v)$ — no rounding anywhere, so gradient flows to every affected feature pixel. **The Mask R-CNN head.** Each RoI gets a $K$-way class, a refined box, and a mask logit map $m_r \in \mathbb{R}^{28 \times 28}$ predicted *per class* and trained with per-pixel binary cross-entropy only on the ground-truth class of the RoI (softmax across classes is deliberately avoided — masks of different classes should not compete), evaluated at the mask-AP of @dense-prediction-metrics' home. **Cascade R-CNN.** A sequence of heads trained at IoU thresholds $u_1 < u_2 < u_3$ (canonically 0.5, 0.6, 0.7), each stage re-proposing from the previous stage's refined boxes; a single detector trained at high $u$ is degenerate (positive samples vanish), while a cascade raises quality because each stage trains on boxes the previous stage already made good.
+
+## In context
+
+The lineage's first move — fine-tuned classification features reused for detection — is the canonical instance of @transfer-learning and @fine-tuning-strategies, and its anatomy is the definitive case of @backbone-and-head, where its FPN component lives in detail. It shares anchors, NMS, and mAP with @one-stage-detectors via @detection-components; it competes with them on the speed–accuracy frontier of @object-detection; and its final member is the hinge into @instance-and-panoptic-segmentation, whose whole field descends from Mask R-CNN's third head. DETR (@transformer-detectors) kept its GIoU-based box loss and set the rest of the cascade aside.
+
+## Further reading
+
+The defining works live in `_literature/`: SPPnet (he-2015-sppnet), Mask R-CNN (he-2017-maskrcnn), and Cascade R-CNN (cai-2018-cascade). R-CNN, Fast R-CNN, and Faster R-CNN are filed with the **fine-tuning-strategies**, **backbone-and-head**, and applications-family libraries respectively; FPN with the **backbone-and-head** library — all discussed in prose above.

@@ -1,0 +1,82 @@
+---
+id: multimodal-foundation-models
+---
+# Multimodal Foundation Models
+
+## What it is
+
+The foundation-model paradigm — pretrain one giant model broadly, adapt it cheaply, never train per task — extended beyond text: single systems that see images and read text, answer questions about screenshots, and increasingly act on what they see. Architecturally the field converged on two acts. First, **align**: train encoders of different modalities into one shared embedding space, so that an image and its description land close together — CLIP's dual encoder is the canonical substrate. Second, **generate**: give a language model (or one big backbone) the ability to consume or produce other modalities, either by attaching a perception module to it or by training a single model natively over interleaved multimodal token streams. Text-to-image generation is the mirror direction of the same alignment trick, run through diffusion models. This node is the paradigm-level view — the architecture of cross-modal foundation models, what transfers, and where it honestly fails; the task-level accounts (captioning, VQA, retrieval, fusion, the applied multimodal LLMs) live in the applications family.
+
+## The idea
+
+**Cross-modal transfer: vision tokens as a foreign language.** The bet underneath the whole field is that a language model's next-token machinery does not care what the tokens mean — it models *sequences*, and a sequence of image patches or image codes is just another vocabulary. Feed a pretrained LLM visual inputs translated into its embedding space and its world knowledge, grammar and reasoning carry over ("cross-modal transfer" — the Kosmos-1 paper's own framing: knowledge flows from language into multimodal tasks and back). What does *not* transfer for free is grounding: knowing what the pixels actually show, rather than what the caption said they show.
+
+**The aligner/generator split.** Two families of recipes build on that bet. **Aligners** keep the components frozen and train only a connector that translates vision features into the LLM's token space: Flamingo's Perceiver Resampler with gated cross-attention, BLIP-2's Q-Former with learned queries, and LLaVA's reductio — a single learned linear projection from a frozen CLIP ViT into a frozen LLM, instruction-tuned on GPT-4-written image conversations. The economics are the point: two foundation models already exist; the new thing is a thin translation layer plus data. **Generators (native / early fusion)** instead train one transformer from scratch (or near-scratch) over interleaved text and image tokens drawn from a shared vocabulary — Chameleon's mixed-modal sequences, Fuyu's raw patches fed straight into a decoder, Kosmos-1's from-scratch training on interleaved web corpora — so "which modality is this token" carries no architectural distinction at all. The applied consequences (few-shot prompting with interleaved images, instruction-following assistants that look at photos) are the applications family's multimodal-LLM account.
+
+**Text-to-image is the mirror.** The same aligned text space supplies the *condition* for image generation: latent diffusion denoises a compressed image code, and classifier-free guidance steers the denoiser along the conditional-minus-unconditional score difference to make outputs scream the prompt. Both mechanisms live in the neural-networks family (the declared edges point there); what belongs to this node is that the whole image-generation stack stands on the cross-modal alignment CLIP created — the condition encoder is the aligned text tower, and CLIPScore-style similarity grades what it produces.
+
+**The document era.** The frontier moved from 224×224 photos to the objects knowledge work actually lives in: PDFs, slides, screenshots, scanned forms — where text, layout, tables and figures are one multimodal object. Donut showed a plain transformer encoder-decoder reading document images OCR-free; Nougat mapped academic PDFs directly to markup (mathematics included); Kosmos-1 and successors ate interleaved image–text corpora so that "reading a document" becomes just more tokens. This is the practical payoff of the foreign-language view: no bespoke OCR-plus-layout pipeline, one pretrained reader.
+
+**The honest notes.** Two failures are structural. The **modality gap**: in CLIP-style spaces, image embeddings and text embeddings each live in a narrow cone, and the two cones sit at arm's length — contrastive training pulls matched pairs toward each other but never interleaves the manifolds (Liang and colleagues show the gap comes from initialization cones plus the contrastive objective, that the temperature influences it, and that intervening on it changes downstream behavior). A shared space it is; a *mixed* space it is not. **Brittle compositionality**: the dual-encoder similarity behaves like a bag of words — models score "the mug on top of the dog" and "the dog on top of the mug" nearly identically, fail ARO's relation and order probes, and barely beat chance on Winoground's word-swap pairs; counting and spatial relations are exactly where a global single-vector representation loses. Both caveats propagate into every aligner-style model that inherits CLIP as its eyes.
+
+Beyond images, the same recipe extends to **action**: RT-2 (filed with the applications family) shows robot actions becoming just more tokens in a vision-language model — the paradigm's current outer edge.
+
+## Formally
+
+**Dual-encoder contrastive pretraining.** An image encoder $g_v$ and a text encoder $g_l$ map into a shared space; for a batch of $N$ image–text pairs $\{(v_i, u_i)\}$, let $z_i = g_v(v_i)$ and $t_i = g_l(u_i)$, $\ell_2$-normalized, with cosine similarity $s(z, t) = z^\top t$. CLIP minimizes the symmetric InfoNCE objective
+
+$$
+\mathcal{L}(\theta)
+\;=\;
+-\frac{1}{2N}\sum_{i=1}^{N}
+\left[
+\log \frac{\exp\big(s(z_i, t_i)/\tau\big)}{\sum_{j=1}^{N} \exp\big(s(z_i, t_j)/\tau\big)}
+\;+\;
+\log \frac{\exp\big(s(z_i, t_i)/\tau\big)}{\sum_{j=1}^{N} \exp\big(s(z_j, t_i)/\tau\big)}
+\right],
+$$
+
+with learnable temperature $\tau$: the first term classifies each image among the $N$ texts, the second each text among the $N$ images, and the negatives are the in-batch pairings — which is why batch size (thousands) is part of the method, and why this is exactly the contrastive-loss family's InfoNCE applied across modalities. The CLIP paper itself (Radford and colleagues) is filed with the applications family's shared library (radford-2021-clip); the full task-level account, fine-grained variants and the zero-shot classification rule live in the *vision-language-pretraining* node this branch reuses.
+
+**The aligner (projection tuning a frozen LLM to a vision encoder).** Keep the vision encoder $g_v$ and the LLM $f_\theta$ *frozen*; patch features $P = (p_1, \dots, p_K) \in \mathbb{R}^{K \times d_v}$ come from $g_v$'s patch grid. A connector $C_\phi$ (a departure from the notation table — its parameters $\phi$ are the only trainable ones in stage one) maps
+
+$$
+H \;=\; C_\phi(P) \;\in\; \mathbb{R}^{K \times d_{\mathrm{LLM}}},
+$$
+
+for LLaVA a single linear map $C_\phi(P) = P W + b$; for Flamingo a Perceiver Resampler with $m$ learned latent queries attending over $P$ (fixed budget $m \ll K$); for BLIP-2 a Q-Former whose queries both compress and select. Training is the standard causal cross-entropy over instruction–response pairs $(u, r)$, masked to the response tokens, with the image tokens as prefix:
+
+$$
+\min_{\phi}\;
+-\sum_{i} \log p_\theta\big(r_i \mid C_\phi(P),\, u,\, r_{<i}\big),
+$$
+
+then a second stage may unfreeze $\theta$ and fine-tune everything on visual instruction data. That so small a $\phi$ suffices is the quantitative content of the "foreign language" bet: the LLM's own machinery absorbs the new vocabulary.
+
+**Early fusion (one token stream).** Quantize images into discrete codes with a VQ tokenizer (a learned codebook — the VQ-VAE lineage), take the shared vocabulary $V = V_{\text{text}} \cup V_{\text{image}}$, and train one autoregressive model on interleaved sequences $u = (u_1, \dots, u_T)$ of text and image tokens:
+
+$$
+\mathcal{L}(\theta)
+\;=\;
+-\sum_{t=1}^{T} \log p_\theta\big(u_t \mid u_{<t}\big),
+$$
+
+with no term or parameter caring which vocabulary a token came from (Chameleon's recipe; Fuyu is the limit case of skipping the tokenizer and feeding linearly projected raw patches). Generation alternates modalities by construction, because the model has never been told they differ.
+
+**The modality gap.** After training, the normalized embeddings occupy two cones: $\mathcal{Z} = \{z / \|z\|\} \subset \mathbb{S}^{d-1}$ for images, $\mathcal{T}$ for text, each concentrated around a direction, with an empty slab between them. Define the gap as
+
+$$
+\Delta
+\;=\;
+\min_{z \in \mathcal{Z}} \min_{t \in \mathcal{T}} \|z - t\| \;>\; 0,
+$$
+
+empirically *constant* regardless of which image–text pair produced the embeddings — matched pairs do not sit at the origin-facing edge of the space but remain separated by $\Delta$ (Liang and colleagues). Mechanistically: random deep-network initializations already confine each encoder's outputs to a narrow cone, and the contrastive objective — with its temperature-controlled separation of positive from negative similarities — maintains the slab rather than closing it. The gap biases every downstream use of the space: retrieval thresholds, zero-shot classification margins, and fairness measurements all shift with it, which is why it is a finding about the substrate, not a curiosity.
+
+## In context
+
+This node reuses, per its declared edges: the branch's own **foundation-model-paradigm** frame (adapt, don't retrain — here applied to components assembled rather than one monolith); the applications family's **vision-language-pretraining** account, which owns the CLIP story and the zero-shot machinery this node treats as substrate; the **contrastive-and-triplet-losses** family, whose InfoNCE is the dual-encoder objective; the **multimodal-learning** family, whose children own captioning, VQA, retrieval, fusion and the applied **multimodal-llm-applications** node (where Flamingo, BLIP-2 and LLaVA's papers are filed, and where the connector design space is analyzed at task level); and the neural-networks family's **latent-diffusion** and **classifier-free-guidance** nodes, which own the text-to-image generation stack whose condition encoder is this node's aligned space. The honest caveats give the node its limits: the modality gap and the bag-of-words compositionality failures (Liang, Yuksekgonul, Thrush and colleagues, all filed here) say that "shared embedding space" is weaker than "joint understanding" — the single-vector bottleneck that document-era and early-fusion models are, in part, attempts to escape.
+
+## Further reading
+
+The defining works live in `_literature/`: Liang, Zhang, Kwon, Yeung and Zou's *Mind the Gap* (liang-2022-modalitygap), the modality-gap finding and its mechanism; Yuksekgonul and colleagues' *When and why vision-language models behave like bags-of-words* (yuksekgonul-2023-aro), the compositionality failure benchmarks and the hard-negative fix; Thrush and colleagues' *Winoground* (thrush-2022-winoground), the word-swap evaluation that state-of-the-art models barely beat; the Chameleon Team's *Mixed-Modal Early-Fusion Foundation Models* (chameleon-team-2024-chameleon), the native interleaved recipe; Huang and colleagues' *Language Is Not All You Need* (huang-2023-kosmos), Kosmos-1's from-scratch interleaved training and the cross-modal-transfer framing; Kim and colleagues' *OCR-free Document Understanding Transformer* (kim-2022-donut), the document-era opening move; and Blecher and colleagues' *Nougat* (blecher-2023-nougat), PDFs to markup, mathematics included.

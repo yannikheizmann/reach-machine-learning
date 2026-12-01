@@ -1,0 +1,67 @@
+---
+id: the-elbo
+---
+# The ELBO
+
+## What it is
+
+The **evidence lower bound (ELBO)** is the single inequality on which all of variational inference rests. It says: take the log-probability your model assigns the observed data — the *log-evidence* $\log p(x)$, a number you cannot compute — and it splits exactly into two parts, a quantity you *can* compute, called the ELBO, plus the KL divergence from your chosen approximation $q$ to the true posterior. Maximizing the computable part therefore squeezes the incomputable gap. The ELBO is simultaneously (i) the best-fitting-approximation objective of Bayesian inference, (ii) a lower bound on model evidence for scoring models, and (iii) the quantity the EM algorithm has been secretly ascending all along.
+
+## The idea
+
+The true posterior $p(z \mid x)$ is unknowable largely because its normalizing constant — the evidence $p(x)$ — is an intractable integral over the latent variables $z$. But suppose you have a candidate distribution $q(z)$ from a family you *can* compute with. You want $q$ to match the posterior, and the natural measure of mismatch is the KL divergence $\mathrm{KL}(q \,\|\, p(z \mid x))$ — which again contains the unknown posterior, so it cannot be evaluated either.
+
+The ELBO is the way out of this loop, and it works by a shift of view. The divergence to the posterior equals, up to the constant $\log p(x)$, the negative of a *different* quantity — one built only from the joint $p(x, z)$, which the model gives you in closed form, and the candidate $q$:
+
+$$\mathrm{ELBO}(q) \;=\; \mathbb{E}_q[\log p(x, z)] \;-\; \mathbb{E}_q[\log q(z)].$$
+
+The first term asks: how much probability mass does the model place on explanations of the data, as averaged under your candidate? The second is the entropy of the candidate — a reward for spreading mass rather than committing rashly. Since the KL divergence to the posterior is $\log p(x) - \mathrm{ELBO}(q)$, and the KL divergence is never negative and zero only at exact equality, the ELBO is a lower bound on the log-evidence that is *tight exactly when the approximation is exact*. Maximizing it does two jobs with one knob: finds the best approximation in your family, and at its maximum tells you what the evidence itself is (from below).
+
+## Formally
+
+**Setup and notation.** Let $x$ be observed data (for a dataset $D = \{(x_i, y_i)\}_{i=1}^n$ the same equations apply with $x$ replaced by $D$) and let $z$ collect *all* unobserved quantities — latent variables, and, in the fully Bayesian setting, the model parameters $\theta$ as well. The model specifies the joint density $p(x, z) = p(x \mid z)\, p(z)$. Let $\mathcal{Q}$ be a tractable family of distributions over $z$, with member $q \in \mathcal{Q}$ (when the family is parameterized, write $q_\lambda$ with variational parameters $\lambda$). This $z$-for-latents convention is the established notation of the variational literature (Blei, Kucukelbir & McAuliffe, 2017) and deliberately departs from this project's $z$-for-pre-activation convention for networks.
+
+**The decomposition.** For any $q$ absolutely continuous with respect to the posterior, define
+
+$$\mathrm{ELBO}(q) \;=\; \mathbb{E}_q[\log p(x, z)] \;+\; H(q),$$
+
+where $H(q) = -\mathbb{E}_q[\log q(z)]$ is the entropy of $q$. Then:
+
+$$\boxed{\;\log p(x) \;=\; \mathrm{ELBO}(q) \;+\; \mathrm{KL}\!\left(q \,\|\, p(z \mid x)\right).\;}$$
+
+**Derivation (Jensen's inequality).** Introduce an arbitrary $q(z)$ over the latent space and write the evidence as an expectation under it:
+
+$$
+\log p(x) \;=\; \log \int p(x, z)\, dz
+\;=\; \log \int q(z)\, \frac{p(x, z)}{q(z)}\, dz
+\;=\; \log \mathbb{E}_q\!\left[ \frac{p(x, z)}{q(z)} \right]
+\;\ge\; \mathbb{E}_q\!\left[ \log \frac{p(x, z)}{q(z)} \right] \;=\; \mathrm{ELBO}(q),
+$$
+
+where the inequality is Jensen's (log is concave). Equality holds iff $p(x,z)/q(z)$ is constant in $z$ almost surely under $q$ — that is, iff $q$ *is* the posterior. To see that the gap is exactly the posterior KL, expand it directly:
+
+$$
+\mathrm{KL}\big(q \,\|\, p(\cdot \mid x)\big)
+\;=\; \mathbb{E}_q[\log q(z)] - \mathbb{E}_q[\log p(x, z)] + \log p(x),
+$$
+
+using $\log p(z \mid x) = \log p(x,z) - \log p(x)$, and rearrange. Two useful alternative forms follow: expanding the joint,
+
+$$\mathrm{ELBO}(q) \;=\; \mathbb{E}_q[\log p(x \mid z)] \;-\; \mathrm{KL}\big(q(z) \,\|\, p(z)\big),$$
+
+the *expected-likelihood minus prior-regularization* reading — which shows the ELBO trades data fit against staying close to the prior — and the physics reading: $-\mathrm{ELBO}$ is the *variational free energy* (the Gibbs–Bogoliubov–Feynman bound of statistical mechanics), which is where both the name "variational" and the entropy term come from. Hinton & van Camp (1993) introduced the same quantity to neural networks as a *description length*: $\mathbb{E}_q[\log p(x,z)]$ is the code length for the data under the model with the latent code chosen, and $-H(q)$ the code length for specifying that code — minimizing total description length *is* maximizing the ELBO.
+
+**The two readings, and why they matter.**
+
+1. *Best exact approximation.* $\max_{q \in \mathcal{Q}} \mathrm{ELBO}(q) = \log p(x) - \min_{q \in \mathcal{Q}} \mathrm{KL}(q \,\|\, p(z \mid x))$: maximizing the ELBO performs an *information projection* of the true posterior into the family $\mathcal{Q}$. The result is the best posterior stand-in the family contains — this is the reading behind every use of $q$ for uncertainty estimates.
+2. *Bound maximization.* Since $\mathrm{ELBO}(q) \le \log p(x)$ always, the optimized value is a lower bound on the log-evidence, usable for comparing models (the same role the marginal likelihood plays in Bayesian model selection) — and for lower-bounding the fit of latent-variable models, which is exactly the role it plays inside EM.
+
+**Mode-seeking versus mode-covering — the honest geometry.** Which "closest" the ELBO computes depends on the *direction* of its KL, and the direction is not symmetric. $\mathrm{KL}(q \,\|\, p)$ — the exclusive, or M-projection, divergence that the ELBO minimizes — is *zero-forcing*: any place $q$ puts mass where the posterior has (near-)none costs infinite penalty, so the optimum avoids covering the posterior's tails and concentrates on whichever mode is easiest to fit. It is therefore **mode-seeking**: with a limited-capacity $q$ the fit collapses to a single mode, typically the sharpest, and *underestimates posterior variance*. The reverse divergence $\mathrm{KL}(p \,\|\, q)$ — the inclusive, or I-projection, minimized by expectation propagation — is *mass-covering*: the fit must spread over every region where the posterior has mass, so it averages modes at the price of placing mass where the posterior has little. Neither is "right"; they are different approximations with different failure modes, and every application inherits one of them by choice of method. The honest consequences of mode-seeking: variational posteriors report uncertainty that is too small; model-selection scores built from the ELBO are lower bounds that can rank a worse-but-easier-family model above the truth; and multimodal posteriors (mixtures, phylogenies, deep networks) are systematically over-concentrated. The practical remedies — richer families (normalizing flows, mixtures), the mass-covering direction (EP), or honest reporting of the family's limits — are exactly the escape routes developed in the sibling nodes and the expectations set by the *Expectation Propagation* sibling.
+
+## In context
+
+The ELBO is the objective of the entire variational line: *Mean-Field and Coordinate Ascent* maximizes it by closed-form updates under the strongest factorization; *Stochastic and Black-Box VI* maximizes it by gradient ascent on Monte Carlo estimates; *The Reparameterization Trick* exists to make those gradients low-variance. Outside the family, it is the bridge to two older relatives: the EM algorithm is coordinate ascent on the ELBO with $q$ fixed to the exact posterior — the Neal–Hinton (1998) view that retroactively explains EM's incremental, sparse, and online variants — and the marginal-likelihood machinery of Bayesian model comparison is precisely what the bound lower-bounds. Its entropy and KL components are the quantities of *Information Theory*; Beal's thesis is the reference that generalized the ELBO-based EM view to fully Bayesian latent-variable models.
+
+## Further reading
+
+The bound's two classic sources live in `_literature/`: Hinton & van Camp's description-length introduction of the bound, and Beal's thesis, the reference treatment of the variational-Bayesian generalization. Neal & Hinton's EM-as-free-energy view — the third classic — is filed with the EM algorithm's own library under the latent-variable-models family; the modern review in the family library one level up is the standard modern derivation.

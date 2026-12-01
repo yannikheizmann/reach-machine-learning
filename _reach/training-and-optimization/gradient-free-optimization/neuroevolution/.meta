@@ -1,0 +1,194 @@
+---
+id: neuroevolution
+---
+# Neuroevolution
+
+## What it is
+
+Neuroevolution is the practice of building neural networks by
+*evolution* instead of by hand or by gradient: a population of
+networks — their weights, and often their very wiring diagram — is
+mutated, recombined, evaluated on the task, and selectively bred,
+generation after generation. It is the oldest idea in this branch
+(attempts to evolve neural networks date to the 1980s–90s), and it
+remains the only general mechanism for optimizing the part of a
+network that gradient descent cannot touch at all: the *topology* —
+which neurons connect to which. Its most famous contribution, NEAT
+(Stanley and Miikkulainen, 2002), solved the problem of how two
+networks with *different shapes* can meaningfully have offspring —
+a question of broad importance, since it is the crossover question
+for any evolvable, open-ended structure. In the deep-learning era,
+backpropagation decisively won the training of large networks'
+weights; neuroevolution survives — and occasionally shines — in the
+niches where the fitness signal is a scalar verdict, the architecture
+itself is the search target, or the objective refuses to be
+differentiated.
+
+## The idea
+
+A gradient can only be taken *within* a fixed parameter space: to
+train a network by backprop you must first fix its architecture, and
+the gradient then tells you how to adjust the weights of *those*
+connections. Deciding *how many* neurons, *where the connections
+go*, or *whether to add a skip link* is a discrete, combinatorial
+choice — no derivative exists to follow, and "gradient descent
+through architecture space" is not a well-defined operation at all.
+Evolution needs no such continuity: mutation may add a neuron or
+delete a connection because mutation is just a random edit whose only
+justification is whether the result survives selection. So
+neuroevolution splits into two regimes by what the genome carries:
+
+**Weight-only evolution** (fixed architecture): the genome is just
+the parameter vector $\theta$, and evolution strategies or genetic
+algorithms search weight space directly. This regime is where
+neuroevolution meets the evolutionary-strategies sibling head-on: the
+population perturbs weights and the fitness (return, validation
+score) ranks them — the "deep genetic algorithm" baseline of Such et
+al. (2017) showed this simple loop is competitive for
+reinforcement-learning control tasks, purely from scalar episode
+returns.
+
+**Topology evolution** (the genome also encodes wiring): here lies the
+field's distinctive contribution. The naive obstacle is *crossover*:
+classical recombination assumes the two parents' genomes align — gene
+for gene. Two evolved networks generally have different numbers of
+neurons and connections, so what does it even *mean* to cross a
+3-neuron network with a 7-neuron one? NEAT's answer — assign every
+structural novelty a permanent, globally shared *innovation number*,
+and align genes by that number — is the crossover-of-different-
+topologies mechanism derived in the formal section below.
+
+The deep reason both regimes work is the one this whole branch
+shares: only a scalar fitness and its *ranking* are ever needed, so
+nothing has to be differentiable. The deep reason both regimes *lose*
+to backprop in the mainstream regime is equally shared: estimating a
+search direction from $m$ scalar comparisons carries enormously less
+information than an exact gradient through every layer.
+
+## Formally
+
+**The general setup.** A genome $G$ encodes a network; in a direct
+encoding, $G = (T, W)$ where $T$ is the set of *topology genes* and
+$W$ the *weight genes*. Fitness is a black-box score
+$F(G)$ — cumulative reward over evaluation episodes, or validation
+performance. Selection is the standard evolutionary loop of the
+branch: sample mutations of the fitter genomes, recombine, evaluate,
+repeat. (Notation note: $F$ plays the role of the negative loss,
+$F \propto -\mathcal{L}$.)
+
+**NEAT's genome and innovation numbers.** A NEAT genome is a list of
+*node genes* (each giving a neuron its identity) and *connection
+genes*, each carrying: an input node, an output node, a real-valued
+weight $w$, an enabled/disabled flag, and an **innovation number**
+$\iota$ — a global, permanent identifier. The registry works like a
+patent office with a single global counter: when mutation adds a
+connection between nodes $i$ and $j$, the algorithm consults the
+registry; if a connection $i \to j$ was ever created anywhere in the
+population's history, it reuses that innovation number, otherwise it
+mints a new one. Two genes with the same innovation number are
+*homologous* — descendants of the same ancestral mutation — no matter
+which of today's very differently shaped genomes they sit in.
+
+**Crossover of different topologies.** To cross parent genomes $A$
+and $B$: align their genes by innovation number. *Matching* genes
+(present in both, same $\iota$): the child inherits the weight from
+either parent at random, or their average. *Disjoint* genes (the
+innovation number appears in only one parent, within the range of the
+other's numbers) and *excess* genes (beyond that range): the child
+inherits them from the fitter parent (or, between equals, at random).
+The result is a well-defined child of any two parents: homologous
+parts are blended as in any sexual recombination, and each parent's
+genuine structural innovations survive intact. Without innovation
+numbers, structural crossover is meaningless — an arbitrary
+shuffling of connection lists — which is why the innovation registry
+*is* the mechanism.
+
+**Speciation.** Raw selection kills novelty prematurely: a newly
+added neuron usually *hurts* at first (its weights are random), so a
+young topology is eliminated before its weights can be tuned. NEAT
+protects innovation by grouping the population into species and
+letting competition happen mostly *within* each. A genome is assigned
+to a species by a compatibility distance to that species'
+representative:
+
+$$\delta(g_1, g_2) \;=\; \frac{c_1\, E + c_2\, D}{N} + c_3\, \bar{W},$$
+
+where $E$ and $D$ count the *excess* and *disjoint* genes between the
+two genomes, $N$ normalizes by the larger genome's gene count (so
+distance is size-fair), $\bar{W}$ is the mean absolute weight
+difference of the matching genes, and $c_1, c_2, c_3$ tune the
+balance of structural versus numerical divergence. A genome breeds in
+a species while $\delta < \delta_{\mathrm{th}}$; fitness is shared
+within a species (an individual's *effective* fitness is its raw
+fitness divided by species size), and each species receives offspring
+in proportion to the summed effective fitness of its members — so a
+small, weird, not-yet-optimized species keeps a protected niche while
+its new topology's weights adapt. Populations begin *minimal* (inputs
+connected directly to outputs) and grow structure only when selection
+rewards it, which keeps early genomes searchable — the inverse of the
+modern recipe of starting overparameterized and pruning.
+
+**Indirect encodings and weight-agnostic networks.** Direct encoding
+cannot scale the genome with the network's regularities (repetition,
+symmetry, locality); NEAT's successors (HyperNEAT) encode the network
+*as a pattern generator* — a small network (a CPPN) whose output,
+evaluated at pairs of coordinates, defines the connection pattern of
+the large one — so a few evolvable genes specify millions of
+organized connections. At the other extreme, weight-agnostic neural
+networks (Gaier and Ha, 2019) delete the weight problem outright:
+search topology only, with every connection's weight *fixed and
+shared* by construction, showing that a good architecture alone —
+found by evolution, with no weight training at all — can already
+perform surprisingly well; the architecture, not the weights, carried
+much of the solution.
+
+## In context
+
+Three honest uses define the modern map. First, **reinforcement
+learning with scalar, non-differentiable fitness**: the
+evolutionary-strategies sibling carries the theory (weight-only
+evolution *is* ES on network parameters), and the population is
+what makes training through an uncooperative simulator possible;
+the modern survivors are cases like curiosity-style exploration,
+where the fitness is an intrinsic-reward budget no one can
+differentiate through, and post-training alignment or preference
+tuning, where the objective is a human or model verdict — a scalar
+with no gradient, precisely the regime where the ranking-based
+machinery of this branch applies. Second, **architecture search**:
+neuroevolution is the direct ancestor of neural-architecture search
+— declared here as an "informs" edge to that node — where early
+systems (Real et al.'s regularized evolution, and the field's
+benchmark phase generally) were literally neuroevolution with the
+task switched from weights to wiring, later outcompeted there by
+gradient-based and weight-sharing methods in the practice branch's
+account. Third, **the evolution of training configurations**:
+population-based training (filed under hyperparameter optimization
+in the practice branch) hybrids the two worlds — each population
+member trains its weights by gradient descent while selection and
+mutation act on its hyperparameters concurrently, so the population
+*discovers schedules* (learning-rate programs, etc.) that no fixed
+search would have found; it is evolution applied to the one part of
+the training loop where gradients never applied, with backprop kept
+for the part where they excel. Against gradient descent itself the
+field's own assessment is unusually candid: for ordinary
+supervised training, evolution lost — weight vectors of size
+$10^6$–$10^9$ are exactly the high-dimensional regime where
+population-based direction estimates are exponentially wasteful
+relative to backprop — and the survivor niches are those where the
+fitness is a scalar verdict, the structure is the target, or
+differentiability fails. The branch reuses the evolutionary loop of
+the evolutionary-strategies node (declared), and shares its
+no-free-lunch boundary: every generality bought here is paid for in
+function evaluations.
+
+## Further reading
+
+The defining works live in `_literature/`: Xin Yao's Proceedings of
+the IEEE survey, the classic map of the field's first era; Stanley
+and Miikkulainen's NEAT paper (Evolutionary Computation, 2002) — the
+genome, innovation-number crossover, and speciation, in full; Such,
+Madhavan, Conti, Lehman, Stanley and Clune's deep-neuroevolution
+paper (2017), the genetic-algorithm baseline for deep RL; Gaier and
+Ha's weight-agnostic networks (NeurIPS 2019); and Stanley, Clune,
+Lehman and Miikkulainen's Nature Machine Intelligence review (2019),
+the field's own honest account of where it stands.

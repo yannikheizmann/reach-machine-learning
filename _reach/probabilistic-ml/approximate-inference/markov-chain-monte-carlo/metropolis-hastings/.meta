@@ -1,0 +1,171 @@
+---
+id: metropolis-hastings
+---
+# Metropolis-Hastings
+
+## What it is
+
+The **Metropolis-Hastings algorithm** is the master recipe of Markov Chain
+Monte Carlo: a way to turn *any* mechanism that proposes the next state —
+however ignorant, however badly matched to the target — into a provably
+correct sampler for a distribution that cannot be sampled directly. One
+step is: stand somewhere, propose a move, accept the move with one specific
+probability, otherwise stay put. Run that step forever and the sequence of
+visited states spends time in each region exactly in proportion to the
+target's probability there. Every other sampler in this subtree — Gibbs
+sampling, Hamiltonian Monte Carlo, NUTS, particle MCMC — is a
+Metropolis-Hastings algorithm wearing a well-chosen proposal.
+
+## The idea
+
+The problem MCMC always faces: a posterior density $p(z \mid x)$ that can be
+*evaluated* up to a constant but not *sampled* — the constant being the
+intractable evidence. If we could propose moves from the posterior itself,
+the walk would be perfect — but proposing from the posterior is the whole
+unsolved problem. So propose from something cheap instead: a local random
+jitter, a conditional distribution, whatever is at hand. These proposals
+will systematically over- and under-visit regions. The Metropolis-Hastings
+insight is that a single, elegant *correction* repairs any proposal: accept
+a move with a probability that compares the target density at the two ends,
+*weighted by how readily the proposal would have gone the other way*. Moves
+that propose "uphill" — toward higher posterior density, or against the
+proposal's own bias — are accepted often; moves "downhill" are accepted
+rarely, just rarely enough that the long-run flow of the walk between any
+two regions is perfectly balanced in both directions. Staying put when a
+move is rejected is not wasted computation — it is the mechanism: those
+stays are visits to the current region, exactly as the accounting requires.
+Because the acceptance ratio only ever compares two unnormalized densities,
+the unknown normalizing constant cancels and never needs to be computed.
+
+## Formally
+
+**Setup.** Let the target be a density $\pi$ on a state space of unknowns
+$z$, known only through an unnormalized version $\gamma$ with
+$\pi(z) = \gamma(z) / Z$ and $Z = \int \gamma(z)\, dz$ unknown. In Bayesian
+inference, $\gamma(z) = p(x \mid z)\, p(z)$ is the joint density of data $x$
+and unknowns $z$, and $\pi = p(z \mid x)$ is the posterior. The eventual
+goal is expectations $\mathbb{E}_\pi[h] = \int h(z)\, \pi(z)\, dz$.
+
+**The algorithm.** Fix a *proposal density* $q(z' \mid z)$, from which the
+next candidate state can be drawn exactly. From current state $z$:
+
+1. Draw a proposal $z' \sim q(z' \mid z)$.
+2. Compute the acceptance probability
+   $$\alpha(z, z') = \min\!\left\{1,\;
+   \frac{\pi(z')\, q(z \mid z')}{\pi(z)\, q(z' \mid z)}\right\}
+   = \min\!\left\{1,\;
+   \frac{\gamma(z')\, q(z \mid z')}{\gamma(z)\, q(z' \mid z)}\right\},$$
+   where the two forms coincide because $Z$ cancels.
+3. With probability $\alpha(z, z')$ move to $z'$; otherwise stay at $z$.
+
+**Stationarity via detailed balance.** The resulting process is a Markov
+chain with transition kernel
+$P(z' \mid z) = q(z' \mid z)\, \alpha(z, z')$ for $z' \neq z$ (plus a point
+mass at staying, $P(z \mid z) = 1 - \int q(z' \mid z)\,\alpha(z, z')\, dz'$).
+The safety argument is the *detailed balance* condition: $\pi$ is stationary
+if for every pair of states
+$$\pi(z)\, P(z' \mid z) \;=\; \pi(z')\, P(z \mid z'),$$
+i.e. the probability flow from $z$ to $z'$ equals the reverse flow. The
+condition implies stationarity immediately: integrating both sides over $z$,
+$$\int \pi(z)\, P(z' \mid z)\, dz
+= \int \pi(z')\, P(z \mid z')\, dz
+= \pi(z') \int P(z \mid z')\, dz
+= \pi(z'),$$
+so one step of the chain re-creates $\pi$ exactly. The Metropolis-Hastings
+acceptance probability is *designed* to make detailed balance hold. To see
+it, fix $z \neq z'$ and let
+$r = \frac{\pi(z')\, q(z \mid z')}{\pi(z)\, q(z' \mid z)}$. Either $r \le 1$
+or $1/r \le 1$. In the first case $\alpha(z, z') = r$ and
+$\alpha(z', z) = 1$, and
+$$\pi(z)\, q(z' \mid z)\, \alpha(z, z')
+= \pi(z)\, q(z' \mid z)\, \frac{\pi(z')\, q(z \mid z')}{\pi(z)\, q(z' \mid z)}
+= \pi(z')\, q(z \mid z')\, \alpha(z', z);$$
+in the second case the roles swap and the same identity holds. The diagonal
+terms $P(z \mid z)$ balance trivially. Note *where* the design earns its
+keep: if $\gamma(z') > \gamma(z)$ but the proposal is reluctant to travel
+backwards ($q(z \mid z')$ small), the ratio compensates by accepting *less*
+often — the acceptance probability is exactly the tariff that makes the
+proposal's bias disappear.
+
+**Convergence and what it yields.** Detailed balance makes $\pi$ stationary;
+if additionally the proposal makes every set of positive $\pi$-probability
+reachable from anywhere (the chain is $\pi$-irreducible) and the chain is
+aperiodic (automatic whenever rejection is possible), the Markov chain
+convergence theorem gives $z^{(t)} \Rightarrow \pi$ from any starting
+state, and the ergodic theorem gives
+$$\frac{1}{T}\sum_{t=1}^{T} h\!\left(z^{(t)}\right)
+\;\xrightarrow[T \to \infty]{}\; \mathbb{E}_\pi[h].$$
+The estimator is *consistent* — asymptotically exact — but its finite-sample
+error is inflated by autocorrelation: consecutive states are dependent, so
+the effective number of independent observations is smaller than $T$ (the
+measurement of this is the subject of the MCMC Diagnostics node).
+
+**Special cases by choice of proposal.** The algorithm is a template; the
+proposal is the design decision.
+
+- *Symmetric proposal* (the original Metropolis algorithm, 1953): if
+  $q(z' \mid z) = q(z \mid z')$, the ratio collapses to
+  $\alpha = \min\{1, \pi(z')/\pi(z)\}$ — accept in proportion to how much
+  better the new state is. This is the physics original: a symmetric random
+  jitter of the molecule's state.
+- *Random-walk Metropolis*: $z' = z + \varepsilon$ with
+  $\varepsilon \sim \mathcal{N}(0, \Sigma)$ (any symmetric jitter works).
+  Simple, gradient-free, applicable with only a density evaluation — but
+  purely diffusive: after $L$ accepted steps of typical size $\delta$ the
+  walk has traveled only about $\sqrt{L}\,\delta$.
+- *Independence Metropolis-Hastings*: $q(z' \mid z) = q(z')$ ignores the
+  current state. The ratio becomes an importance-weight ratio
+  $w(z')/w(z)$ with $w = \pi/q$; the sampler degenerates exactly when
+  importance sampling does — heavy-tailed mismatch makes the chain latch
+  onto rare high-weight states for very long times.
+- *Reversible jump* (Green, 1995): the proposal may change dimension —
+  move between models with different numbers of parameters — with a
+  dimension-matching Jacobian appearing in the acceptance ratio; the
+  standard tool for trans-dimensional model exploration.
+
+**The proposal-scaling tradeoff, and the 0.234 result.** For random-walk
+Metropolis the scale of the jitter is a genuine tradeoff, not a free
+parameter. Too small: nearly every proposal is accepted, but the walk
+crawls — high acceptance is the *symptom* of futility. Too large: proposals
+mostly leave the high-density region and are rejected, and the chain stalls
+in place for long stretches. The acceptance rate therefore controls the
+speed of exploration, and there is an optimum in between. The classical
+asymptotic result of Roberts, Gelman & Gilks (1997) locates it: for
+random-walk Metropolis on high-dimensional product-form targets, the
+optimal proposal scale shrinks like $d^{-1/2}$ in dimension $d$, and the
+asymptotically optimal *acceptance rate is 0.234* under quite general
+conditions — the famous number used as a rule of thumb for tuning
+diffusive samplers. Peskun (1973) supplies the companion principle: among
+reversible kernels with the same stationary distribution, the one that
+moves more (larger off-diagonal transition probabilities) has smaller
+asymptotic variance — the formal statement that the goal is not to accept
+often but to travel far.
+
+## In context
+
+Metropolis-Hastings is the constructive core of the entire subtree: it is
+the algorithm that first proved MCMC possible (Metropolis and colleagues,
+1953, in the family library's history), the generalization that made it
+universal (Hastings, 1970), and the safety net that every descendant still
+carries. Gibbs sampling is the special case where the proposal is the
+exact full conditional and acceptance is always one. Hamiltonian Monte
+Carlo keeps the same accept/reject step but replaces the jitter with a long
+deterministic, gradient-informed trajectory — and its Metropolis-Hastings
+correction is what makes the discretization of that trajectory exact.
+Outside the family, the acceptance step reappears in *simulated annealing*
+(the Metropolis criterion at a temperature, for optimization rather than
+sampling) and, with an SMC inner loop, in particle MCMC. The proposal
+literature defines the whole arc of the field, from the founding papers
+here to the scaling theory that revealed how sharply the naive random walk
+pays for dimension — the price that Hamiltonian Monte Carlo was built to
+stop paying. Andrieu and colleagues' survey (in the parent's library) and
+Chib & Greenberg's tutorial exposition (in this node's library) are the
+standard entries into the algorithm itself.
+
+## Further reading
+
+The defining works live in `_literature/`: the 1953 Los Alamos origin, the
+1970 generalization, Peskun's ordering theorem, the 0.234 scaling result,
+Chib & Greenberg's tutorial, and Green's reversible-jump extension. The
+comparative surveys live one level up and in the probabilistic-ml family
+library.

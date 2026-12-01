@@ -1,0 +1,139 @@
+---
+id: world-models
+---
+# World Models
+
+## What it is
+
+A world model is a learned, compressed simulator of the environment —
+an agent's private "dream" of the world — in which it can act and
+practice before touching reality. The program is: encode the stream of
+observations into a compact latent state, learn how that latent state
+evolves under the agent's actions, and then do everything else *inside
+the model* — train the policy in imagination, evaluate candidate plans
+by imagined rollouts, transfer only the finished policy back to the
+real environment. The name and the manifesto come from Ha and
+Schmidhuber's 2018 "World Models"; the realized lineage is Hafner's
+PlaNet, Dreamer and DreamerV3, the systems that made
+learning-inside-your-own-dream the standard recipe for sample-efficient
+reinforcement learning — DreamerV3 becoming the first agent to collect
+diamonds in Minecraft from scratch, and Dreamer-based controllers the
+first to teach real robots to walk in an hour of experience.
+
+## The idea
+
+Two observations drive the design. First, a raw high-dimensional
+observation stream is mostly irrelevant to action: the part of the
+frame that matters for control is a tiny, structured sliver, so a
+model that predicts *pixels* wastes almost all its capacity
+reconstructing clouds and noise — and inherits the learned-dynamics
+node's compounding problem at full strength. Second, biological agents
+plainly do not act on sensors directly: they act on a learned
+representation, and they *rehearse* — plan, and even dream, in an
+internal model of their world. Ha and Schmidhuber's agent made the
+analogy concrete in three parts, the **V-M-C decomposition**: a
+**V**ariational autoencoder compresses each frame to a compact latent
+vector; an **M**DN-RNN — a recurrent network with mixture-density
+outputs, the sequence-modeling tool that lets one latent state stand
+for many possible futures — predicts the latent state (and reward)
+one step ahead; and a small linear **C**ontroller maps latent state
+plus RNN hidden state to action. The striking demonstration: train the
+controller *entirely inside the VAE+RNN dream*, on imagined rollouts,
+and it still drives a real racing car and dodges real enemies when
+transferred — the dream was faithful where it mattered.
+
+The Dreamer line industrializes the recipe and removes its floors.
+Ha–Schmidhuber's controller was a tiny policy optimized by evolution
+inside a frozen, open-loop dream — the dream drifts if you query it
+too long, and it cannot represent what the *policy* would change.
+PlaNet replaces the frozen pipeline with a learned latent dynamics
+model trained end-to-end for planning — the recurrent state-space
+model, mixing a deterministic recurrent path with a stochastic latent,
+giving the model both long memory and honest uncertainty — and plans
+by cross-entropy method over imagined action sequences. Dreamer
+(DreamerV1) replaces planning-over-actions with
+**actor-critic in imagination**: roll the world model out for
+imagined trajectories, and train a policy and value function on those
+latents, entirely off-real-world. DreamerV2 switches the latent to
+categorical variables and becomes the first world-model agent to
+outperform model-free baselines on Atari. DreamerV3 simplifies until
+nothing needs tuning per task, and masters a diverse range of domains
+— 150+ games across benchmarks, culminating in the Minecraft diamond,
+a long-horizon task famous for needing human priors, achieved with
+no human data. The latent-space move is also what connects this node
+to MuZero across the branch: both plan in learned representations,
+one by value-equivalent search, one by full imagined rollouts.
+
+## Formally
+
+**The V-M-C decomposition.** The V component is a variational
+autoencoder: an encoder $q(z \mid x)$ compresses each frame $x$ to a
+latent $z$; a decoder reconstructs it, trained with the standard VAE
+objective — reconstruction plus KL regularizer toward the prior (the
+machinery of the variational-autoencoders node, the declared `reuses`
+edge). The M component is a mixture-density RNN predicting the next
+latent:
+$$p(z_{t+1} \mid z_t, a_t, h_t) = \sum_{j=1}^{J} \pi_j\, \mathcal{N}\bigl(z_{t+1};\, \mu_j, \sigma_j^2\bigr),$$
+with $\pi_j, \mu_j, \sigma_j$ linear functions of the RNN state and
+inputs — a mixture letting a small Gaussian family express the
+multimodality of stochastic futures (one latent per mode of what could
+happen next). The C component is deliberately tiny:
+$$a_t = W_c \, [\, z_t; h_t \,] + b_c,$$
+a single linear map from concatenated latent and RNN state, whose
+parameters are optimized by CMA-ES to maximize cumulative reward —
+but *measured entirely inside the model*, by rolling the
+VAE+MDN-RNN forward from encoded real states and summing imagined
+rewards. Only the converged controller is ever run in reality.
+
+**Latent state-space models (PlaNet and Dreamer).** The RSSM splits
+the latent state into a deterministic recurrent part $h_t$ and a
+stochastic part $z_t$:
+$$h_t = f_\theta(h_{t-1}, z_{t-1}, a_{t-1}), \qquad
+z_t \sim p_\theta(z_t \mid h_t),$$
+with the world model trained by variational inference — a posterior
+encoder $q_\theta(z_t \mid h_t, x_t)$ uses the *current* observation
+for filtering during training, and the model must predict its own
+filtered belief from the past alone; the loss is reconstruction of
+observations and rewards plus the KL between posterior and prior.
+Dreamer then performs **actor-critic entirely in imagination**: from a
+real state, sample imagined trajectories $(\hat{s}_1, a_1, \hat{r}_1,
+\dots, \hat{s}_H)$ from the current policy up to horizon $H$, compute
+$\lambda$-returns on imagined rewards and bootstrapped values
+$$R^\lambda_t = \hat{r}_t + \gamma (1-\lambda) v(\hat{s}_{t+1}) + \lambda R^\lambda_{t+1},$$
+train the critic by regression onto $R^\lambda$ and the actor by
+reparameterized gradient ascent on $\mathbb{E}[R^\lambda_1]$ — every
+gradient computed without a single further real transition. The
+dream's residual errors are kept from compounding by the same
+short-horizon logic as in the learned-dynamics node: $H$ stays
+modest, and the value bootstrap finishes what the model should not.
+
+## In context
+
+Within the model-based branch, world models are the latent-space
+descendants of the learned-dynamics program — the same
+model-then-plan loop with the regression moved into representation
+space, which is why they compound slower and scale visually — and the
+sibling-pole of MuZero, which also plans in latents but asks the model
+to predict only value-relevant quantities. Their Dyna credentials are
+genuine: imagination-based training *is* planning-as-learning, with
+actor-critic updates on simulated experience. Outside the branch,
+world models have become one of the umbrella terms of the generative-
+AI era: interactive-video "world models" (Genie, in `_literature/`,
+learns to generate *playable* environments) extend the dream outward —
+from a model good enough to train one agent's policy to a model good
+enough to inhabit. On robots, DayDreamer showed the recipe's economics
+in the physical world: a quadruped learning to walk in about one hour,
+gait after gait, entirely on real-world data but trained in its own
+learned dream. The founding papers of the line — Ha and Schmidhuber's
+"World Models" (2018) and the original Dreamer (Hafner et al., 2020) —
+are filed in the reinforcement-learning family library, one level up;
+the PlaNet, DreamerV2, DreamerV3, DayDreamer and Genie papers live in
+this node's `_literature/`.
+
+## Further reading
+
+The line's five landmark papers — PlaNet, DreamerV2, DreamerV3,
+DayDreamer and Genie — live in `_literature/`; the two founding works
+(Ha and Schmidhuber's "World Models"; Hafner et al.'s "Dream to
+Control") are filed in the reinforcement-learning family library, one
+level up, and are cited throughout this node.

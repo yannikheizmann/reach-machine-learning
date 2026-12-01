@@ -1,0 +1,46 @@
+---
+id: gradient-clipping
+---
+# Gradient Clipping
+
+## What it is
+
+A one-line guard placed between backpropagation and the optimizer: before the update is applied, the gradient is capped — either coordinate by coordinate (element-wise clipping, the early form) or, in the modern default, by rescaling the whole gradient vector so that its norm does not exceed a threshold (global-norm clipping). When the backward signal is well behaved, the cap never binds and nothing changes; when the chain of Jacobians has produced an exploded gradient, the cap turns a potentially run-destroying step into an ordinary-sized one. Every serious training pipeline — from recurrent models of the 2010s to every large language-model pretraining run — clips, typically at a global norm threshold of $1.0$.
+
+## The idea
+
+Gradient descent is a *local* method: it is justified only where the loss still resembles the linear (or quadratic) model fitted at the current parameters, i.e. within some trust region around them. An exploded gradient demands a step thousands of times larger than that region, and inside such a step the local model is fiction — following it faithfully increases the loss. Clipping is the promise that the step never leaves the trusted ball: if the gradient points the right way but shouts, keep its direction at a conversational volume. Pascanu, Mikolov & Bengio — the paper that made clipping standard practice, filed in the backpropagation-through-time entry — justified the rescaling exactly this way: among all updates inside the trust region, the one that maximizes the predicted second-order improvement is the projection of the gradient direction onto the region's boundary. Clipping the gradient norm to $c$ with step size $\eta$ is precisely that projection with a ball of radius $\eta c$.
+
+Two design choices split the practice. Element-wise clipping caps each coordinate independently; it changes the gradient's *direction* whenever more than one coordinate exceeds the cap. Global-norm clipping rescales the entire vector by one factor $\min(1, c/\|g\|)$ and therefore never changes the direction, only the magnitude. The modern default is global: with adaptive optimizers rescaling every coordinate anyway, per-coordinate caps are at best redundant and at worst a distortion, and a single global threshold is robust across model scales.
+
+## Formally
+
+Write $g = \nabla_\theta \mathcal{L}(\theta)$ for the gradient (the optimization-standard use of $g$, not the graph-learning symbol of the project's notation table).
+
+**Element-wise clipping.** For a threshold $c > 0$,
+
+$$\tilde{g}_i = \operatorname{clip}(g_i) = \max(-c, \min(g_i, c)) \qquad \text{for each coordinate } i.$$
+
+Early recurrent language-model practice clipped per coordinate precisely because coordinates with different scales need different caps — but the price is a distorted direction.
+
+**Global-norm clipping.** With $\|g\|_2$ the Euclidean norm of the full gradient (summed over all parameters),
+
+$$\tilde{g} = \min\!\left(1, \frac{c}{\|g\|_2}\right) g.$$
+
+The direction $g/\|g\|_2$ is preserved exactly; only the step's length is capped at $\eta c$. In distributed training the norm is computed exactly with one reduction: each worker contributes its local sum of squares, the square root of the total is broadcast, and every shard rescales by the same factor.
+
+**The trust-region justification (Pascanu et al., 2013).** Model the loss locally to second order, $\mathcal{L}(\theta + \Delta\theta) \approx \mathcal{L}(\theta) + g^{\top}\Delta\theta + \tfrac{1}{2}\Delta\theta^{\top} H \Delta\theta$, and admit only updates with $\|\Delta\theta\| \le \nu$ — the region where this model can be trusted. If the unconstrained gradient step $\eta g$ already fits inside the ball, clipping does nothing. If it does not, the improvement-maximizing admissible update is the projection of the gradient direction onto the ball's boundary; taking $\Delta\theta = -\eta\,\tilde{g}$ with $c = \nu/\eta$ implements it. Clipping is thus not a hack but the projection onto a trust region — the size cap the analysis says the local model requires.
+
+**Why it also accelerates: adaptivity.** Zhang, He, Sra & Jadbabaie (2020, filed here) observed that the loss curvature along real training trajectories grows with the gradient norm — the standard fixed-Lipschitz assumption fails exactly where gradients are large — and formalized a relaxed $(L_0, L_1)$ smoothness condition under which clipped (and normalized) gradient descent provably converges arbitrarily faster than fixed-step gradient descent. Clipping implements a per-step *effective learning rate* $\eta \cdot \min(1, c/\|g\|)$: automatically gentle where gradients spike, full-strength everywhere else.
+
+**The cost: bias.** The clipped gradient is a biased estimator of the true gradient whenever the cap binds — in the stochastic setting, Koloskova, Hendrikx & Stich (2023, filed here) give tight matching upper and lower bounds: deterministic clipped gradient descent loses only higher-order convergence terms, but stochastic clipped SGD cannot converge to the exact optimum under the standard noise assumption, at any fixed threshold. The practice answers: clip thresholds are set far above the typical gradient norm, so the bias floor sits below the noise floor. On the benefit side, Gorbunov, Danilova & Gasnikov (2020, filed here) show that under heavy-tailed gradient noise — the realistic model for the spiky gradients this entry guards against — clipping restores high-probability convergence guarantees that ordinary SGD loses.
+
+**Why global-norm became the LLM default.** Modern pretraining (the pretraining family in foundation-models, and the pipeline entries of this family) clips the global norm at $c \approx 1$ while running an adaptive optimizer — the recipe of T5 (Raffel et al., 2020) and GPT-3 (Brown et al., 2020), both filed in their home entries. Four forces converged: (i) with AdamW rescaling coordinates by their moment-averaged magnitudes, element-wise caps lose meaning while one global factor composes cleanly with the per-coordinate scaling; (ii) normalized architectures keep typical gradient norms of order $1$, so $c = 1$ almost never binds in steady state — yet still catches the rare spike; (iii) the moment estimates are the real asset: a single contaminated batch (a data outlier, a hardware fault) would otherwise poison the second-moment running average and distort thousands of subsequent steps, and a clipped spike is absorbed harmlessly; (iv) the global-norm computation doubles as the overflow detector in half-precision training — dynamic loss scaling multiplies the loss so small gradients stay representable in fp16, detects `inf`/`NaN` in exactly this norm, skips the step and halves the scale (the mixed-precision-training entry owns that machinery). The same norm bookkeeping serves both purposes in one reduction. The frontier has since moved to *adaptive* clipping — e.g. per-tensor thresholds tracked by exponential moving averages of past clipped norms (Wang et al., 2025, filed here) — because a single global factor can over-clip one quiet parameter group while under-cliping a volatile one.
+
+## In context
+
+This entry is the first-aid kit of the gradient-pathologies group: it exists for the exploding-gradients sibling, whose analysis it reuses — the threshold is calibrated against the norm statistics that the explosion analysis says matter, and the declared edge records both directions of that relationship (the exploding entry informs this one; this one reuses that one's analysis to set its machinery). The BPTT entry declares the reuses-edge from the recurrent side, where clipping entered standard practice. The trust-region reasoning connects forward to the optimizer family — it is the same locality principle that learning-rate schedules manage proactively — and the precision interaction ties it to mixed-precision training, where the clipper's norm reduction is the overflow detector. What clipping deliberately does *not* solve is silence: no cap restores a vanished or zero gradient, which is why the vanishing and dead-unit entries are treated architecturally instead.
+
+## Further reading
+
+The founding practical analysis (Pascanu, Mikolov & Bengio, 2013) is filed in the backpropagation-through-time entry; the acceleration theory (Zhang et al., 2020), the tight bias analysis (Koloskova et al., 2023), the heavy-tail guarantees (Gorbunov et al., 2020) and the adaptive per-tensor practice of the LLM era (Wang et al., 2025) live in `_literature/` here.

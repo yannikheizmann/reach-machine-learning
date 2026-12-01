@@ -1,0 +1,224 @@
+---
+id: metapaths-and-heterogeneity
+---
+# Metapaths and Semantic Composition
+
+## What it is
+
+On a graph whose vertices and edges carry types, the phrase "these two
+vertices are connected" stops meaning anything on its own. Two papers
+are connected *by a shared author* — or by a shared venue, keyword, or
+citation; the two connections are different facts with different
+consequences. A **metapath** is the machine for saying which kind of
+connection you mean: a fixed sequence of node types and edge types,
+such as Paper–Author–Institution, that prescribes the shape of every
+path counted as an instance of one composite relation. This node is
+about the semantics that metapaths give a heterogeneous graph — the
+typed similarity measures, the typed random walks, and the attention
+mechanisms that let a model learn *which* composite relations matter
+for a task instead of being told.
+
+## The idea
+
+The observation underneath everything here is that **connection
+semantics compose**. Single edges are atomic facts (an author wrote a
+paper); chaining them through typed nodes produces new, meaningful
+relations (Paper–Author–Institution = "the institutions behind this
+paper"; Movie–Actor–Movie = "these two films share a star"). The
+metapath is the *type signature* of such a chain: it discards which
+specific authors or institutions were traversed and keeps only the
+pattern. Every classic heterogeneous-graph question becomes a
+metapath question — similarity search (are these two authors similar
+*as co-authors*, or *as people publishing at the same venues*?),
+embedding (which typed strolls should train the skip-gram?), and
+classification (which composite relation actually predicts the
+label?).
+
+Three generations use the idea. The data-mining generation measured
+similarity directly along metapaths — PathSim counts the number of
+path instances between two objects and normalizes it — and clustered
+networks by choosing the right path. The shallow-learning generation
+(metapath2vec, filed under Random-Walk Embeddings) constrained random
+walks to follow a metapath's type sequence, so that the
+DeepWalk–node2vec pipeline could run on typed graphs at all. The
+GNN generation, which this node develops formally, made the choice of
+metapaths *learned*: HAN turns each metapath into its own
+neighborhood, runs attention within it (which neighbors matter?) and
+attention across metapaths (which semantics matter?); MAGNN
+aggregates along whole path instances rather than only between their
+endpoints; and Graph Transformer Networks make the metapath choice
+differentiable, learning soft weighted compositions of the typed
+adjacency matrices instead of committing to hand-picked paths. A
+parallel architectural line — HGT's type-pair-indexed attention,
+RSHN's heterogeneous line graph — reaches typed semantics by
+parameterizing the network per type instead of per path; that line is
+the sibling node, Relational GNN Architectures.
+
+## Formally
+
+**The typed graph and its schema.** (Departure from the generic $g =
+(v, E)$ notation: the subfield's established symbols for typed graphs
+are used throughout, as at the parent node.) A heterogeneous graph is
+$\mathcal{G} = (\mathcal{V}, \mathcal{E}, \tau, \phi)$ with node-type
+map $\tau: \mathcal{V} \to \mathcal{A}$ and edge-type map
+$\phi: \mathcal{E} \to \mathcal{R}$, $|\mathcal{A}| + |\mathcal{R}| >
+2$. The **network schema** $T_\mathcal{G} = (\mathcal{A},
+\mathcal{R})$ is the directed meta-graph on node types whose edge
+$r \in \mathcal{R}$ runs between the node types it is permitted to
+connect — the **relation constraint** $\tau(\text{source}) \xrightarrow{\;r\;}
+\tau(\text{target})$.
+
+**Metapaths.** A metapath $\rho$ of length $\ell$ is a sequence of
+relation constraints
+$$
+\rho: \quad A_1 \xrightarrow{\;R_1\;} A_2 \xrightarrow{\;R_2\;} \cdots
+\xrightarrow{\;R_\ell\;} A_{\ell+1}, \qquad A_i \in \mathcal{A},\ R_i
+\in \mathcal{R},
+$$
+defining the **composite relation** $R = R_1 \circ R_2 \circ \cdots
+\circ R_\ell$ connecting type $A_1$ to type $A_{\ell+1}$ ($\circ$ is
+relation composition, so the composite acts by traversing $R_1$
+first). A **metapath instance** $p = (v_1, e_1, v_2, \ldots,
+e_\ell, v_{\ell+1})$ is a concrete path obeying $\rho$ type by type.
+Two vertices $u, w$ are **metapath-based neighbors under $\rho$**
+(written $\mathcal{N}_u^\rho$, the convention including $u$ itself) if
+some instance of $\rho$ runs between them; the adjacency of $\rho$ is
+obtained as a product of the typed adjacency matrices,
+$A_\rho = A_{R_1} A_{R_2} \cdots A_{R_\ell}$ — metapaths are matrix
+products with types attached. The canonical measure of typed
+similarity, PathSim (Sun et al., VLDB 2011), is the instance count
+between two objects, symmetrically normalized by the objects' counts
+of self-connecting instances:
+$$
+s(x, y) \;=\; \frac{2\,\big|\{p : x \rightsquigarrow_\rho y\}\big|}
+{\big|\{p : x \rightsquigarrow_\rho x\}\big| + \big|\{p : y
+\rightsquigarrow_\rho y\}\big|}.
+$$
+
+**Metapath-guided random walks.** metapath2vec (Dong, Chawla and
+Swami, KDD 2017, filed under Random-Walk Embeddings) keeps the
+DeepWalk pipeline and types the walk: given the repeating type
+sequence $\rho = A_1 A_2 \cdots A_\ell A_1 A_2 \cdots$, a walker
+standing at $v$ of type $A_{t \bmod \ell}$ hops to
+$$
+p(v' \mid v, \rho) \;=\; \frac{\mathbb{1}\,[\,v' \in \mathcal{N}(v)
+\ \wedge\ \tau(v') = A_{(t+1) \bmod \ell}\,]}
+{\big|\{\,v'' \in \mathcal{N}(v) : \tau(v'') = A_{(t+1) \bmod
+\ell}\}\big|},
+$$
+so each walk alternates types on schedule (Paper, Author, Paper,
+Author, …); the corpus is then consumed by the unchanged skip-gram,
+with a type-aware negative-sampling variant (metapath2vec++) that
+corrupts contexts only with same-type vertices.
+
+**HAN: two-level attention.** The Heterogeneous Graph Attention
+Network (Wang et al., WWW 2019) is the defining metapath-based GNN,
+and its whole architecture is two stacked attentions. Write $h_i \in
+\mathbb{R}^d$ for vertex $i$'s input feature and fix a set of $P$
+metapaths $\{\rho_1, \ldots, \rho_P\}$.
+
+*Step 0 — type-specific projection.* Node types have incomparable
+feature spaces, so each vertex type gets its own matrix into a
+shared space:
+$$
+h_i' = M_{\tau(i)}\, h_i ,
+$$
+(HAN's paper writes $M_{\phi_i}$ with $\phi$ the node-type map; this
+node uses $\tau$ for that role throughout).
+
+*Step 1 — node-level attention (within a metapath).* For a fixed
+$\rho$, the importance of metapath-neighbor $j$ for vertex $i$ is
+scored by a shared attention vector $a_\rho$ applied to the projected
+pair,
+$$
+e_{ij}^{\rho} = \mathrm{LeakyReLU}\big(a_\rho^{\top}\, [h_i' \,\Vert\,
+h_j']\big),
+\qquad
+\alpha_{ij}^{\rho} = \frac{\exp\big(e_{ij}^{\rho}\big)}
+{\sum_{k \in \mathcal{N}_i^\rho} \exp\big(e_{ik}^{\rho}\big)},
+$$
+a masked softmax over the metapath neighborhood only. Note the
+per-metapath parameters: $a_\rho$ (and the neighborhood itself) change
+with $\rho$ — this is GAT's edge attention (velickovic-2018-gat,
+filed in the family library) specialized to one composite relation.
+The **semantic-specific embedding** of $i$ under $\rho$ is the
+attention-weighted sum, run with $K$ heads and concatenated:
+$$
+z_i^{\rho} \;=\; \Big\Vert_{k=1}^{K}\;
+\sigma\Big(\sum_{j \in \mathcal{N}_i^\rho} \alpha_{ij}^{\rho}\,
+h_j'\Big).
+$$
+
+*Step 2 — semantic-level attention (across metapaths).* Each metapath
+has now produced its own embedding table $Z_{\rho_p}$. A single shared
+scorer (weight $W$, bias $b$, query vector $q$) ranks how informative
+each metapath's table is, averaged over all vertices, then a softmax
+over metapaths turns the scores into weights:
+$$
+w_{\rho_p} \;=\; \frac{1}{|\mathcal{V}|} \sum_{i \in \mathcal{V}}
+q^{\top} \tanh\big(W\, z_i^{\rho_p} + b\big),
+\qquad
+\beta_{\rho_p} \;=\; \frac{\exp(w_{\rho_p})}{\sum_{p'=1}^{P}
+\exp(w_{\rho_{p'}})},
+$$
+and the final embedding fuses the semantics:
+$$
+z_i \;=\; \sum_{p=1}^{P} \beta_{\rho_p}\; z_i^{\rho_p}.
+$$
+A linear classifier on $z_i$ is trained with cross-entropy on the
+labeled vertices only — the standard semi-supervised node-classification
+loss — and everything above, including both attention levels, is
+learned end to end by backpropagation. The interpretability is a
+feature, not a by-product: the learned $\beta$ says which composite
+relation the task actually runs on (Movie–Actor–Movie dominates
+Movie–Year–Movie for predicting genre).
+
+**From fixed metapaths to learned ones.** MAGNN (Fu et al., WWW 2020)
+repairs HAN's information loss — HAN only reads the *endpoints* of
+path instances — by encoding every instance of every metapath
+(node-type-specific encoders plus attention over the instances) and
+aggregating all of them into the endpoint. Graph Transformer Networks
+(Yun et al., NeurIPS 2019) abandon hand-picked paths: starting from
+the typed adjacency matrices, they learn soft metapaths as convex
+combinations produced by repeated convolution-like compositions of
+candidate matrices, constructing new graph structures (hence "graph
+transformer": transforming the graph, not attending over it). The
+complementary, path-free strategy — parameterizing the *network* by
+type, as in HGT's attention whose projections and biases are indexed
+by node-type pairs, or RSHN's heterogeneous line graph, in which
+relations themselves become vertices so node and relation
+representations co-evolve — is developed at the sibling node.
+
+## In context
+
+This node is the semantic half of heterogeneous graph learning; the
+declared relations say what it reuses. It **reuses** Random-Walk
+Embeddings: metapath2vec is the DeepWalk–node2vec pipeline verbatim
+with one change — walks constrained to the metapath's type sequence —
+and the NetMF-style factorization story transfers along with it. It
+**reuses** GAT: HAN's node-level attention is GAT's
+transform-concatenate-score-softmax-aggregate over metapath
+neighborhoods, with the attention vector unshared across metapaths.
+The sibling, Relational GNN Architectures, makes the same graph
+learnable without paths by indexing parameters on types instead — and
+the two lines converge (HGT is type-indexed attention; HAN is
+metapath-indexed attention). What builds on all of it: the
+applications of heterogeneous graphs — recommendation over
+user–item–item paths, biomedical prediction over drug–gene–disease
+schemas — and the pretraining pipelines that use typed contrastive
+tasks. The vocabulary it stands on (schema, metapath, PathSim) was
+fixed by the heterogeneous-information-network tradition surveyed at
+the parent node.
+
+## Further reading
+
+The defining works live in `_literature/`: the HAN paper
+(wang-2019-han), which introduced hierarchical attention to
+heterogeneous graphs; PathSim (sun-2011-pathsim), which fixed both
+the word "metapath" and the similarity measure; its KDD-2009
+predecessor where the idea first appeared (sun-2009-ranking); MAGNN
+(fu-2020-magnn), the instance-level generalization; and Graph
+Transformer Networks (yun-2019-gtn), the differentiable-metapath
+line. metapath2vec is already filed under Random-Walk Embeddings
+(in the node2vec library, where the walk machinery lives); GAT at
+its own node.

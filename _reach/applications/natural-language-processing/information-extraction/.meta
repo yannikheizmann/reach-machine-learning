@@ -1,0 +1,58 @@
+---
+id: information-extraction
+---
+# Information Extraction
+
+## What it is
+
+Information extraction (IE) turns unstructured text into structured facts: not *classify* this document, not *translate* it — *read it and fill in a table*. The canonical outputs are typed entity mentions (the sequence-labeling sibling node's job), **relations** between them ("(Bulgakov, was born in, Kyiv)"), **events** with arguments (a merger announcement: who bought whom, for how much, closing when), and — at the far end of the pipeline — whole **knowledge bases**: YAGO, NELL, Google's Knowledge Vault are IE products, each a machine-assembled graph of facts harvested from corpora, with a probability attached. IE is where NLP meets databases: the input is this encyclopedia's raw material (text), the output is the graph-learning family's raw material ($g$ with vertex set $v$).
+
+## The idea
+
+The structured-prediction heart of classical IE: entities are typed by a sequence labeler; candidate entity pairs are then judged for holding a relation of interest. The bottleneck is *supervision* — labeling enough (sentence, entity pair, relation) examples by hand is hopeless at web scale — and IE produced two of the field's most influential answers to label scarcity. **Distant supervision** (the Freebase era) labels automatically: for each (entity pair, relation) in an existing KB, treat *every sentence containing the pair* as a positive example of the relation. It scales with zero annotation and it is wrong in a known way: some of those sentences mention "Jobs" and "Apple" without asserting the relation (the founder relation does not live in the sentence about the quarterly earnings) — so the labels are a *mixture*, and the field learned to model the latent alignment rather than trust the labels. **Open IE** goes the opposite direction: no predefined relation inventory at all — extract every (subject, relation phrase, object) triple the text asserts, so the schema is discovered, not specified; the Web-scale systems of the 2000s (TextRunner, ReVerb) showed a shallow extractor reading the entire web outperforms a deep extractor reading one domain, an early statement of the scale-over-depth trade the foundation-models era made canonical. **Never-ending learning** (NELL) added bootstrapping: a system that runs for years, promoting its own high-confidence extractions into its KB, using them to re-train its extractors, with coupled constraints to slow drift — the ambitious 2010 answer to "where do the labels come from?" that eerily previews pretraining-then-adapt loops. The probabilistic KB fusion endpoint (Knowledge Vault) attaches a confidence to every extracted triple by combining noisy evidence — because a web-harvested knowledge base is a *statistical* object, not a curated one; its edges carry probabilities precisely so downstream consumers can discount them.
+
+The modern era inverted the pipeline: prompt an LLM with the schema and the text, and extraction becomes few-shot generation (the foundation-models branch's adaptation story) — with the same distant-supervision noise problems resurfacing as hallucination, and the classical IE lesson (schema, confidence, evidence) surviving as the evaluation discipline.
+
+## Formally
+
+Let a sentence $x = x_{1:T}$ contain typed entity mentions $m_1, \dots, m_M$ (from the sequence-labeling node's BIO machinery), and let $\mathcal{R}$ be a relation inventory.
+
+**Relation extraction as pair classification.** For a candidate pair $(m_i, m_j)$ and sentence $x$, learn
+
+$$
+p_\theta\big(r \mid m_i, m_j, x\big), \qquad r \in \mathcal{R} \cup \{\mathrm{NONE}\},
+$$
+
+trained with cross-entropy; the NONE class carries most of the probability mass in practice (most pairs relate in no inventoried way). Features/encodings evolved exactly along the family's arc — engineered paths between the two mentions in the parse tree, then the path in a dependency graph, then a Transformer encoding with the pair marked. **Relation vs entity-boundary coupling:** predicted mentions induce candidate pairs, so mention errors propagate — IE's honest pipeline error analysis.
+
+**Distant supervision, formalized.** With a KB of (pair, relation) facts $\mathcal{K}$, label all sentences containing the pair: $\tilde y_i = r$ iff $\exists (m_i, m_j, r) \in \mathcal{K}$ — a noisy oracle. The latent-variable repair models *which sentences actually express the relation*: with a binary alignment $z_i$ per sentence,
+
+$$
+\Pr(\text{at least one expressed instance}) \;=\; 1 - \prod_{i :\, \text{pair in } x_i} \big(1 - p_\theta(r \mid x_i)\big),
+$$
+
+the noisy-OR form: training maximizes the probability that *some* aligned sentence expresses the relation, letting the model learn (via the latent $z_i$) which of the distant labels to ignore — EM, the probabilistic-ml family's machinery, doing label-noise surgery.
+
+**Open IE.** Fix no $\mathcal{R}$: extract argument triples
+
+$$
+\big( \text{ent}_1(x),\; \text{rel-phrase}(x),\; \text{ent}_2(x) \big)
+$$
+
+where $\text{rel-phrase}$ is a learned or syntactic span (a path in the dependency parse between the arguments, in the classical systems), scored by extraction confidence — the schema is the output, and evaluation is by held-out *precision of sampled tuples* (there is no recall denominator over an open hypothesis space, a metric asymmetry worth knowing).
+
+**Knowledge-base construction and fusion.** NELL's loop: promote $\text{extract}(x)$ into the KB when coupled beliefs (the extractor, the pattern library, and competing relations under mutual-exclusion constraints) exceed a promotion threshold, then re-train extractors with the enlarged KB — belief propagation over a coupled factor graph, with the known failure mode being *semantic drift* (a promoted "plays instrument" pattern eagerly learning that people "play" games). Knowledge Vault's final scoring: for a candidate triple, combine per-source evidence features (extractions from text, from HTML tables, from existing KBs) into a calibrated confidence
+
+$$
+p_\theta\big( r \,\big|\, \mathbf{e}(r) \big) \;=\; \sigma\!\big( w^{\!\top} \mathbf{e}(r) \big),
+$$
+
+trained against held-out true/false triples — logistic regression as the last honest step of a huge noisy pipeline, so that the KB's edges are usable probabilities.
+
+## In context
+
+IE consumes the sequence-labeling sibling (entity mentions are its raw material — the declared edge) and produces what other families consume: knowledge graphs are among the graph-learning family's canonical datasets (YAGO, born here, is one of the standard benchmarks of that branch), and structured facts are the grounding layer for retrieval-augmented systems (a KB lookup is the deterministic middle ground between vector search and free generation — the foundation-models branch's RAG treats KB and passage retrieval as interchangeable sources). The supervision history places IE at the origin of several encyclopedia-wide ideas: distant supervision is label noise handled by latent structure (the trustworthy-ml family's label-noise taxonomy treats the general case), bootstrapping is self-training with structure (the learning-paradigms family's), and never-ending learning is the pretrain-then-adapt loop run as a lifelong system. The honest modern status: LLM-prompted extraction matches curated extractors on common relations while hallucinating on rare ones — schema-guided prompting with confidence and evidence, the classical IE virtues, is what separates a demo from a database.
+
+## Further reading
+
+The defining works live in `_literature/`: Sarawagi's survey of the classical field, open IE's founding paper, YAGO, NELL, and Knowledge Vault.

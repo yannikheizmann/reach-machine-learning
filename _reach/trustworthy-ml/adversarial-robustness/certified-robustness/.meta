@@ -1,0 +1,26 @@
+---
+id: certified-robustness
+---
+# Certified Robustness
+
+## What it is
+
+Empirical robustness asks a modest question — "did the defense survive the attacks we tried?" — and the attack node's history shows why that question is treacherous: what survives today's attack dies to tomorrow's. Certified robustness asks the immodest, final question: *can any perturbation inside the threat ball change this prediction?* — and answers it with a mathematical guarantee. A model is *certifiably robust at radius $\epsilon$ on input $x$* when one can prove that every input within the $\ell_p$ ball of radius $\epsilon$ around $x$ receives the same prediction. The certificate is computed per input, so the field's benchmarks report the fraction of test points that carry certificates and the radii certified. Guarantees are strictly weaker than practice — certified radii are far smaller than the radii at which empirical defenses work — but they cannot be broken by a cleverer attacker, and they are the only robustness claims that transfer out of the laboratory.
+
+## The idea
+
+Three families of methods convert "prove it" into mathematics a computer can check:
+
+- **Complete verification** — treat the network as an arithmetic object and search its reachable set exactly. Reluplex (Katz and colleagues) runs a simplex-like procedure over the piecewise-linear constraints (ReLUs) of the network, deciding robustness *exactly* for networks small enough to finish. Exponential in the worst case, it is the field's ground truth and its proof-of-concept that the question is decidable.
+- **Convex relaxations** — bound, don't search. The prediction of every point in the ball is a set of nonlinear compositions; relax the ReLUs to convex envelopes and the reachable logits to linear programs over polytopes, and if the worst-case logit gap stays positive, every point in the ball is certified. Wong and colleagues' convex outer adversarial polytope and Raghunathan and colleagues' semidefinite relaxation are the canonical instances — and crucially their bounds are differentiable, so they can be *trained against*, turning certificates into a training signal.
+- **Randomized smoothing** — the child node and the only scalable method: randomize the input with noise, define a new *smoothed classifier* by majority vote over the noise, and prove a certified radius from the vote's statistical margin. It certifies any model, at any scale, at the price of certifying the smoothed version rather than the deployed one.
+
+What unites them: the threat model is exactly the attacks' threat model (the $\ell_p$ ball at radius $\epsilon$), but the quantity bounded is the *worst case over the ball*, a continuous object — the same gap between "tested" and "proved" that the conformal-prediction branch of the uncertainty sibling closes for coverage. The graph-learning family has produced the first discrete-domain certificates (message-passing stability, margin conditions on propagation operators), a case its attack node documents in detail.
+
+## In context
+
+This node is the guarantee arm of the **Adversarial Robustness** family: it stands to *Adversarial Training* as proof stands to experiment, and its training signal is the attack's max-problem replaced by an upper bound; its tools are borrowed from optimization (relaxations, duality), which is why it reads like a chapter of the **Training and Optimization** family applied to worst-case inputs. The trade it forces is the field's cleanest statement of the cost of trust: certified radii are conservative, certified accuracy is far below empirical robust accuracy, and closing that gap — the difference between "no attacker has fooled us yet" and "no attacker can" — is the open problem of the branch. The scalable member of the family, randomized smoothing, is the child node; the defining works of the exact and convex lines live in `_literature/` (katz-2017-reluplex, wong-2018-provable, raghunathan-2018-sdp), and the smoothed member's in the child's.
+
+## Further reading
+
+The defining works live in `_literature/` and with the child node: complete verification by Reluplex (Katz and colleagues, katz-2017-reluplex); the convex-outer-polytope relaxation of Wong and Kolter (wong-2018-provable); the semidefinite program of Raghunathan, Steinhardt and Liang (raghunathan-2018-sdp); and randomized smoothing (Cohen and colleagues), filed with the child node.

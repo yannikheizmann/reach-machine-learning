@@ -1,0 +1,154 @@
+---
+id: lion
+---
+# Lion
+
+## What it is
+
+Lion (EvoLved Sign Momentum, Chen et al., 2023) is an optimizer discovered by
+an evolutionary program search rather than designed by hand. It looks almost
+embarrassingly simple: keep one momentum buffer (as SGD-momentum does), take
+the *sign* of an interpolation between that momentum and the current gradient,
+and move every parameter by exactly the same small amount in that direction —
+plus decoupled weight decay. That single sentence is the whole algorithm, and
+it is the answer the search kept returning when asked "beat AdamW": no second
+moment, no per-coordinate scaling, no $\epsilon$. The practical consequences
+are a halved optimizer state (one buffer instead of Adam's two), a 2–15%
+runtime speedup, a uniform update magnitude whose norm is larger than Adam's —
+so the learning rate must be set several times smaller and the decoupled
+weight decay several times larger — and an advantage that grows with the
+training batch size. Deployed in production at Google's search ads CTR model,
+it is the strongest demonstration that optimizer discovery can be automated —
+and, read honestly, also evidence of how narrow the gap between simple sign
+methods and Adam really is.
+
+## The idea
+
+Adam's update factors into a direction and a magnitude: the sign direction
+times a variance-adaptive size (the Balles–Hennig decomposition, discussed at
+the Adam and AdamW node). The sign-descent view of the adaptive family —
+developed at the adaptive-optimizers node — says that much of what Adam does
+is move each coordinate in the sign direction of an averaged gradient. Lion
+takes this observation literally: keep only a momentum, take a sign, delete
+everything else. The momentum is also *used* differently — the update is the
+sign of an interpolation between the momentum and the fresh gradient, a
+Nesterov-flavored move that weights current information more than the plain
+momentum does — and the momentum buffer itself remembers a much longer past
+($\beta_2 = 0.99$, versus Adam's $\beta_1 = 0.9$).
+
+The other half of the story is where the algorithm came from. The search
+mutated Python-like programs over tensors (inserting, deleting and editing
+statements), started its population from AdamW, evaluated candidate programs
+on small proxy tasks, and pushed the survivors through progressively larger
+"meta-validation" tasks — funnel selection — to weed out programs that only
+fit the proxy. Redundant and useless statements were stripped, and the
+winning program collapsed to the sign rule. What the search found is thus a
+statement about the design space: within a space inspired by first-order
+optimizers, the fittest member is a simple sign method, not a more elaborate
+adaptive one.
+
+## Formally
+
+Let $g_t \in \mathbb{R}^d$ be the stochastic (minibatch) gradient of the loss
+$\mathcal{L}(\theta)$ at step $t$, with momentum buffer $m_t$ and per-step
+learning rate $\eta_t$ and decoupled weight decay $\lambda_t$. Lion computes
+an *interpolation*
+$$c_t = \beta_1\, m_{t-1} + (1 - \beta_1)\, g_t,$$
+applies the update
+$$\theta_t = \theta_{t-1} - \eta_t \bigl(\operatorname{sign}(c_t) + \lambda_t\, \theta_{t-1}\bigr),$$
+where $\operatorname{sign}$ acts elementwise, and then updates the momentum
+with the *interpolated* direction:
+$$m_t = \beta_2\, m_{t-1} + (1 - \beta_2)\, c_t.$$
+Defaults: $\beta_1 = 0.9$, $\beta_2 = 0.99$. Note the role swap against
+Adam's notation — Lion's $\beta_2$ is the *momentum* averaging coefficient,
+set ten times longer than Adam's first-moment default, and $\beta_1$ weights
+the fresh gradient inside the update.
+
+**Against Adam's per-coordinate scaling.** (Notation, as at the Adam node:
+$v$ denotes Adam's second-moment estimate, not a vertex set.) Adam moves
+coordinate $j$ by
+$\eta_t\, \hat m_{t,j}/\sqrt{\hat v_{t,j}}$ — sign direction times a
+magnitude that tracks that coordinate's gradient scale; Lion moves it by
+exactly $\eta_t$. Two consequences follow. First, *scale invariance comes
+free*: the sign, like Adam's ratio, is unchanged by rescaling any
+coordinate's gradients — but so does the raw gradient noise, since small,
+unreliable coordinates are moved just as far as large, reliable ones; the
+$\beta_2 = 0.99$ averaging is what keeps that noise survivable. Second, the
+*update norm*: each coordinate moves $\eta_t$ per step, so the update vector
+has norm $\eta_t\sqrt{d}$ — larger than the typical Adam or SGD step. A
+back-of-envelope RMS matching makes the comparison precise. Suppose one
+coordinate's gradients are independent, zero-mean, with variance $\sigma^2$.
+Adam's bias-corrected first moment satisfies
+$\operatorname{Var}(\hat m_t) = \sigma^2 \frac{1-\beta_1}{1+\beta_1}
+\approx 0.053\,\sigma^2$ at $\beta_1 = 0.9$ (the EMA of independent terms
+contracts variance by $\tfrac{1-\beta_1}{1+\beta_1}$), while $\hat v_t
+\approx \sigma^2$; so Adam's per-coordinate step has RMS
+$\eta_A\sqrt{(1-\beta_1)/(1+\beta_1)} \approx 0.23\,\eta_A$, while Lion's is
+exactly $\eta_L$. Matching magnitudes,
+$$\eta_L \;\approx\; \eta_A \sqrt{\frac{1-\beta_1}{1+\beta_1}} \;\approx\; \frac{\eta_A}{4.4},$$
+which is the square-root factor behind the paper's operative tuning rule:
+**Lion's learning rate should be 3–10× smaller than AdamW's** (initial,
+peak and end values of the schedule scaled together), and since the
+*effective* weight decay of decoupled decay is the product
+$\eta_t \lambda_t$, **Lion's $\lambda$ should be 3–10× larger** to keep the
+decay strength unchanged — e.g. $\eta = 10^{-4}, \lambda = 10$ for Lion
+against $\eta = 10^{-3}, \lambda = 1$ for AdamW on ViT-B/16. Real gradient
+streams are correlated and nonzero-mean, which raises Adam's effective
+magnitude above the 0.23 floor and widens the empirical factor; the
+back-of-envelope explains its direction and order, the rule of thumb its
+practice.
+
+**Memory and runtime.** One buffer instead of two halves the optimizer
+state; stored in bfloat16, it let ViT-B/16 (batch 4,096, resolution 224)
+train on 8 TPU V4 chips where AdamW needed 16 — and since no second moment
+must be maintained, Lion runs 2–15% faster in steps/second. On language
+tasks the authors additionally recommend tuning $\beta_1, \beta_2$ down
+(to 0.95, 0.98) for stability.
+
+**The honest results picture.** Where it wins: ViT on ImageNet (+2% at the
+top end, larger gains on bigger models), up to 5× pre-training compute
+savings on JFT (a Lion-trained ViT-L/16 matching an AdamW-trained ViT-H/14),
+the BASIC-L contrastive model (88.3% zero-shot ImageNet, 2% over the previous
+best), diffusion models (better FID at up to 2.3× fewer steps), and small/medium
+language modeling (1.5–2× perplexity speedups on Wiki-40B and PG-19). Where
+it doesn't: ResNets (small gaps — ConvNets are easier to optimize), strong
+augmentation, small batches ($<64$, where it is likely no better than
+AdamW), and — notably — *large-scale* language modeling: on a 1.6-trillion-
+token dataset the perplexity curves of Lion and Adafactor are
+indistinguishable, with Lion ahead only on downstream averages. The gain
+grows with batch size (optimal 4,096 vs AdamW's 256 on ViT-B/16; +2.5% at
+batch 32K). An independent, equally tuned comparison for language modeling
+(Zhao et al., 2025, filed with the parent group) found Adafactor, Adam, Lion
+and Sophia comparable — and a bare sign-momentum (Signum) recovering Adam's
+performance — which places Lion's edge over well-tuned baselines within
+the noise of careful practice, and its memory and runtime savings as the
+robust part of the claim.
+
+## In context
+
+Lion reuses the momentum velocity of the momentum-methods node, applied
+Nesterov-style through the interpolation; it reuses the sign view of the
+adaptive-optimizers node while dropping that family's second-moment
+machinery; its decoupled weight decay is the one formalized at
+weight-decay-vs-L2, with the $\eta\lambda$ accounting defining its tuning
+recipe; and its large-batch preference ties it to the large-batch-training
+story — the regime where its uniform, noisy sign steps cost least. It
+follows Adam and AdamW directly: the search that produced it was warm-started
+at AdamW and every benchmark, recipe and limitation is stated against it.
+Its sibling Muon attacks the same default from the opposite side — matrix
+structure instead of per-coordinate signs — and the two split the post-Adam
+world between them: Lion the memory- and batch-bound vision/multimodal
+regime, Muon the matrix-shaped pretraining regime. The defining paper (Chen
+et al., 2023) is filed in the training-and-optimization family library;
+Adafactor — the memory-saving baseline Lion is measured against — and
+AutoML-Zero — the evolutionary program-search lineage — live in
+`_literature/`; signSGD's analysis (Bernstein et al., 2018) is filed with
+the adaptive-optimizers node and the sign–magnitude decomposition (Balles
+and Hennig, 2018) with the Adam and AdamW node.
+
+## Further reading
+
+Adafactor's factored memory (Shazeer and Stern, 2018) and the
+AutoML-Zero program-search ancestor of Lion's discovery (Real, Liang, So
+and Le, 2020) live in `_literature/`. The discovery paper itself (Chen et
+al., 2023) is filed in the training-and-optimization family library.

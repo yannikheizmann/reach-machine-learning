@@ -1,0 +1,46 @@
+---
+id: superposition
+---
+# Superposition and Polysemanticity
+
+## What it is
+
+A neuron in a trained network often fires for things that have nothing to do with each other — one unit responds to cat faces *and* cars *and* the texture of romance-novel covers. This is **polysemanticity**, and it is not an accident of sloppy training: networks genuinely represent *more features than they have neurons*. **Superposition** is the name for how: features are stored as overlapping, almost-orthogonal directions in an activation space, so that a single neuron participates in many features and a single feature is spread over many neurons. The definitive study is the Anthropic *Toy Models of Superposition* paper (Elhage et al., 2022, filed at the trustworthy-ml family level, cited here in prose), which built the minimal setting where the phenomenon can be watched in isolation.
+
+## The idea
+
+Why would a network corrupt its own features like this? Because it pays. If a network has $n$ neurons and the world has $m > n$ useful features, it can either represent $n$ features cleanly or *all* $m$ features imperfectly. When features are sparse — rarely active at the same time — the interference between two stored features costs little, while having the feature at all helps every time it occurs. The toy-model study showed the network takes the deal, and takes it in a highly structured way: as the sparsity of features grows, the model passes through sharp **phase transitions** between clean storage, fully-mixed superposition, and deletion of the least important features. Polysemanticity is the visible symptom; superposition is the underlying bookkeeping.
+
+The practical consequence drives the whole branch: if features are directions and directions overlap, then **single neurons are not interpretable units** — the branch's sparse-autoencoder program exists precisely to untangle the mixture (declared as an *answers* edge to that sibling).
+
+## Formally
+
+**The toy model.** Elhage et al. study a linear autoencoder-like network with $n$ hidden neurons and $m$ input features $x = (x_1, \dots, x_m)$, each active with probability $1 - S_i$ (sparsity $S_i$) and carrying an importance weight $I_i$. The network is
+
+$$
+h \;=\; \mathrm{ReLU}\big(W x\big), \qquad \hat{x} \;=\; \mathrm{ReLU}\big(W^\top h + b\big),
+$$
+
+with $W \in \mathbb{R}^{n \times m}$, and is trained to minimize the importance-weighted reconstruction loss
+
+$$
+\mathcal{L} \;=\; \sum_{i=1}^{m} I_i \;\mathbb{E}\Big[\big(x_i - \hat{x}_i\big)^2\Big] .
+$$
+
+Feature $i$ corresponds to the column $w_i = W_{:,i}$ — its *direction* in the $n$-dimensional hidden space.
+
+**Interference and the Gram matrix.** The geometry of the solution is the Gram matrix $G = W^\top W \in \mathbb{R}^{m \times m}$: $G_{ii} = \lVert w_i \rVert^2$ is the stored magnitude of feature $i$, and $G_{ij} = w_i^\top w_j$ its interference with feature $j$. Clean orthogonal storage means $G = I$ (as many features as dimensions); superposition means $m > n$ with a $G$ that is *almost* diagonal — the off-diagonal interference is nonzero, and the ReLU nonlinearity acts as the cleanup that lets overlapping features be read back. A key finding: in the superposition regime the stored magnitudes $\lVert w_i \rVert$ grow *above* the value a clean solution would use, buying tolerance against interference; the notion of **feature dimensionality** formalizes how many dimensions a feature effectively occupies (e.g. antipodal pairs store one feature per neuron-and-a-half; triangular arrangements in 2D store three features in two dimensions).
+
+**Phase transitions.** With importance decaying across features and sparsity increasing, the learned $G$ jumps between discrete regimes: important features are represented monosemantically, middling features enter superposition in geometric arrangements, and the least important are dropped. The transitions are sharp — qualitative change in representation from small quantitative changes in sparsity — which is why polysemanticity appears *systematically* rather than as noise.
+
+**Capacity.** Scherlis et al. (filed below) reframe the phenomenon: each feature consumes a fractional *capacity* of the embedding space, and the optimal allocation is what determines what is stored monosemantically, what is merged, and what is ignored — polysemanticity as optimal packing under capacity constraints.
+
+**Beyond one dimension per feature.** Engels et al. (filed below) exhibit features that are irreducibly *multi-dimensional*: days of the week are not one direction but a circle of directions in activation space, used by the model to solve modular-arithmetic problems — a genuine limit of the "one feature, one direction" idealization. The survey of Lee et al. (filed below) reviews the linear-representation hypothesis that all of this refines.
+
+## In context
+
+Superposition is the branch's central *negative* result — the reason the naive picture "one neuron, one concept" fails — and its positive program (extract clean features from the mixture) is the **Sparse Autoencoders** sibling, declared with an *answers* edge from there. It sharpens the **Circuits Program** child: circuits connect features, and if features are overlapping directions, no circuit analysis at neuron granularity can be clean in general. The finding is also the mechanistic branch's answer to why the interpretability branch's **probing** results are delicate: a linear probe can read a feature's presence from a superposed representation without the model using it. The linear-algebra vocabulary (directions, projections) is the circuits program's own formalism, restated for the storage problem. Honest notes: the toy-model results are for an idealized autoencoder — real networks' features are not uniformly sparse, importance distributions are unknown, and the empirical extrapolation from the toy to production models is a research bet the SAE program is testing.
+
+## Further reading
+
+The founding paper (elhage-2022-superposition) is filed at the trustworthy-ml family level. The bundle holds the capacity refinement (scherlis-2022-polysemanticity), the multi-dimensional-feature limit (engels-2024-multidimensional), and the linear-representation-hypothesis survey (lee-2026-lirh).

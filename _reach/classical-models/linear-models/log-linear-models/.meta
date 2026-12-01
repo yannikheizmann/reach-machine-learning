@@ -1,0 +1,146 @@
+---
+id: log-linear-models
+---
+# Log-Linear Models
+
+## What it is
+
+A log-linear model is a probability model in which the *logarithm* of a
+probability is a weighted sum of features: the probability of a label $y$
+given an input $x$ is proportional to $\exp(w \cdot f(x, y))$, where $f$ maps
+the pair (input, label) to a vector of feature values and $w$ are the learned
+weights. The normalizer — the sum of the exponentials over all candidate
+labels — turns the scores into a probability distribution: this is the
+softmax, applied to learned feature scores. It looks like a small step, but it
+is one of the load-bearing abstractions of machine learning: logistic
+regression is the binary, raw-input special case; the multinomial classifier
+that natural-language processing built a decade of systems on is the general
+form with arbitrary hand-designed features; conditional random fields are
+the same model with a sequence of labels and one global normalizer; and the
+output layer of every modern classifier — including the head of a large
+language model — is a log-linear model over learned features. Its second
+name, the *maximum-entropy classifier*, records its other face: it is the
+unique solution of the principle-of-maximum-entropy program "choose the
+least-committed distribution consistent with the observed feature
+statistics," which is proved at the maximum-entropy node.
+
+## The idea
+
+Logistic regression weighs each *input coordinate*; a log-linear model
+weighs each *feature*, and a feature can be anything with a defined value on
+an (input, label) pair — an indicator for "label = CITY and the next word
+is 'in'", or "the word ending in '-ed' appears in the window". That single
+generalization solved the central annoyance of 1990s text processing:
+generative models such as naive Bayes require features to be (nominally)
+independent, so an informative feature that overlaps another gets
+double-counted, and engineers had to choose between correlated features by
+hand. A discriminative log-linear model simply doesn't care: features may
+overlap, repeat, and interact freely, because the model never generates the
+input — it only scores labels given it.
+
+The maximum-entropy connection is what made the framework famous.
+Constraining a conditional distribution to match the data's feature
+statistics while otherwise committing to nothing ("maximize conditional
+entropy") has exactly one solution, and it has this exponential form; the
+weights $w$ are the Lagrange multipliers of the constraints. So "fit the
+weights by maximum likelihood" and "be maximally uncertain given the
+feature statistics" are the same instruction — the duality stated in full
+at the maximum-entropy node — and for a decade the NLP literature called
+these classifiers "maxent models" for the principle rather than the
+algebra. In deep learning the same algebra reappears with the features
+themselves learned, not designed: a softmax layer *is* a log-linear model
+whose $f$ is the network's penultimate representation.
+
+## Formally
+
+Let $D = \{(x_i, y_i)\}_{i=1}^n$ with $y_i \in \mathcal{Y}$, and let
+$f : \mathcal{X} \times \mathcal{Y} \to \mathbb{R}^d$ be a feature map. The
+model is
+$$p_w(y \mid x) \;=\; \frac{\exp\!\bigl(w \cdot f(x, y)\bigr)}{Z_w(x)},
+\qquad
+Z_w(x) \;=\; \sum_{y' \in \mathcal{Y}} \exp\!\bigl(w \cdot f(x, y')\bigr),$$
+with feature weights $w \in \mathbb{R}^d$ — the Lagrange multipliers
+$\lambda$ of the maximum-entropy derivation and the $\beta$ of the
+logistic-regression sibling under one name. Training by maximum
+conditional likelihood minimizes the negative log-likelihood
+$$\mathcal{L}(w) \;=\; \sum_{i=1}^n \Bigl[ \log Z_w(x_i) - w \cdot f(x_i, y_i) \Bigr],$$
+which is convex in $w$ (a sum of log-sum-exp terms minus linear terms), so
+every stationary point is the global optimum. The gradient has the shape
+that defines the whole family — *model-expected counts minus empirical
+counts*:
+$$\nabla \mathcal{L} \;=\; \sum_{i=1}^n \Bigl[\, \mathbb{E}_{p_w(\,\cdot \mid x_i\,)}\bigl[f(x_i, \cdot)\bigr] \;-\; f(x_i, y_i) \Bigr],$$
+the same empirical-minus-model form that drives the conditional-random-
+fields node's learning section. At the optimum, the model's feature
+expectations match the data's — which is precisely the maximum-entropy
+constraint set, one face of the duality. *Notation departure:* $\mathcal{L}$
+is minimized here (the negative log-likelihood), consistent with the
+loss-function convention.
+
+**The family ladder.** Fix $\mathcal{Y} = \{0,1\}$ and $f(x, y) = x\,
+\mathbb{1}[y{=}1]$: the model becomes logistic regression exactly — the
+logistic sigmoid is the two-outcome case of the softmax. Let $f$ be
+arbitrary and $\mathcal{Y}$ a set of classes: the multinomial maxent
+classifier of NLP. Let $\mathcal{Y}$ range over *labelings of a sequence*
+and the sum in $Z_w$ run over exponentially many of them, computed by
+dynamic programming: the conditional random field. Replace $x$ by a source
+sentence and $y$ by a translation, and let $f$ collect translation-model,
+language-model and other scores: the discriminative log-linear framework of
+statistical machine translation, with the weights set by Och and Ney (2002)
+and tuned by minimum-error-rate training (Och, 2004 — both filed with the
+statistical-machine-translation node). Each rung changes only what is
+normalized over; the exponential form is invariant.
+
+**Fitting.** The classical algorithms were purpose-built iterative
+scalings: generalized iterative scaling (Darroch and Ratcliff, 1972) and its
+improved successor (Della Pietra, Della Pietra and Lafferty, 1997) update
+one weight at a time to close each feature-count gap. Malouf (2002)
+benchmarking showed that general-purpose optimizers — quasi-Newton
+L-BFGS on the convex objective — beat the specialized scalings decisively,
+and modern practice simply runs stochastic gradient descent or Adam on
+$\mathcal{L}$; the objective is the same. Nigam, Lafferty and McCallum
+(1999) established the text-classification case, comparing maxent against
+naive Bayes on standard corpora.
+
+**A namesake to distinguish.** In the statistical tradition, "log-linear
+model" also names the Poisson-GLM for *contingency tables* — a model of the
+joint distribution of several categorical variables, fitted by the
+generalized-linear-models machinery. The mathematics is the same
+exponential-family form; the modeling direction is opposite (joint vs.
+conditional), and the two live on different branches of this encyclopedia —
+the sibling here is the conditional, classifier-side reading.
+
+## In context
+
+Within the linear-models family this node is the output dial at its most
+general: it keeps the linear predictor and swaps raw input coordinates for
+arbitrary features of (input, label). It follows logistic regression — of
+which it is the direct generalization — and reuses the maximum-entropy
+node's duality as its defining certificate. Downstream it informs the
+conditional random field, which is this model over structured label spaces,
+and statistical machine translation, whose phrase-based systems were
+log-linear feature combinations; it is same-family with the generalized
+linear models node, whose contingency-table "log-linear" is the same
+algebra pointed at the joint. Historically the framework was carried into
+NLP by Berger, Della Pietra and Della Pietra (1996, filed with the
+conditional-random-fields node) on tasks like prepositional-phrase
+attachment; Ratnaparkhi's part-of-speech tagger (1996, filed with the
+sequence-labeling-tasks node) was its flagship application; the
+conditional-random-fields node tells how its per-position normalization was
+generalized to sequences. The softmax node holds the normalizing function
+itself; the discriminative-versus-generative comparison (naive Bayes
+against logistic regression) is developed at the logistic-regression node
+and transfers verbatim to the maxent-versus-naive-Bayes comparison of
+Nigam, Lafferty and McCallum.
+
+## Further reading
+
+The iterative-scaling classics (Darroch and Ratcliff, 1972; Della Pietra,
+Della Pietra and Lafferty, 1997), the fitting-algorithm comparison (Malouf,
+2002), the text-classification study (Nigam, Lafferty and McCallum, 1999)
+and the statistical-machine-translation formulation (Och and Ney, 2002)
+live in `_literature/`. The framework's defining papers are filed elsewhere
+by the project's one-key-one-bib rule: Berger et al. (1996) with the
+conditional-random-fields node, Lafferty et al.'s CRF paper (2001) in the
+probabilistic-ML family library, Ratnaparkhi (1996) with the
+sequence-labeling-tasks node, and Och's minimum error rate training (2004)
+with the statistical-machine-translation node.

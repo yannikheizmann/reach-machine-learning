@@ -1,0 +1,61 @@
+---
+id: distant-supervision
+---
+# Distant Supervision
+
+## What it is
+
+Suppose you want to train a system to read text and extract facts — who founded which company, who was born where. Hand-labeling enough sentences to learn thousands of relations is hopeless; but a knowledge base like Freebase already contains millions of facts. **Distant supervision** (Mintz et al., 2009, in the family library) is the move of aligning the two: whenever a sentence mentions two entities that the knowledge base says are related, label that sentence as an example of the relation — *all* such sentences, automatically, millions of them. The labels are free, abundant, and systematically wrong some unknown fraction of the time, and everything interesting in this literature is about surviving that noise. The idea predates the name: Craven and Kumlien (1999) learned to extract protein-localization facts from biology abstracts by treating entries of a curated database as "weakly labeled" examples, and the decade after Mintz developed an entire modeling apparatus around the alignment's failure modes.
+
+## The idea
+
+The distant-supervision **assumption** — that any sentence mentioning a related pair expresses the relation — is optimistic in a specific, structural way. A sentence may mention Steve Jobs and Apple while being about neither's founding or CEO-ship ("Jobs visited Apple's new campus in 2012"); it may express a *different* relation of the same pair (born-in versus died-in, when both are in the database); and the knowledge base itself is incomplete, so unlabeled sentences are not truly negative. Mintz et al. showed the assumption is good *on average*: aggregate features across many labeled sentences, train a multiclass logistic extractor, and the noise cancels enough to beat hand-built patterns. The decade that followed is a ladder of relaxations, each one adding a latent variable for exactly the thing the assumption wrongly asserted:
+
+- **At-least-once** (Riedel et al., 2010): among all sentences mentioning a pair known to be related, *at least one* expresses the relation — not all of them. This converts the problem into **multi-instance learning**: labels attach to *bags* of sentences, the individual sentence labels are latent, and a graphical model infers both.
+- **Overlapping relations** (Hoffmann et al., 2011): a pair can hold several relations at once, expressed by different sentences; the model learns sentence-level extractions jointly with corpus-level facts.
+- **Modeling the labeling process itself** (Takamatsu et al., 2012): rather than assume, *generate* — a generative model with a hidden variable for "does this pattern express the relation" that predicts which automatic labels are wrong and removes them.
+- **Multi-instance multi-label** (Surdeanu et al., 2012): bags *and* several relations per pair, jointly, with EM at corpus scale.
+- **Adding a little direct supervision** (Angeli et al., 2014): distant supervision gives coverage, a few thousand *well-chosen* human annotations give reliability, and the two are combined — choosing the annotation targets with active-learning-style criteria.
+
+The through-line is the same as the parent's: the noise is not random, it has a known generating process, and the process itself can be modeled — with the true sentence-level labels as latent variables recovered by expectation-maximization from the knowledge-base alignments.
+
+## Formally
+
+**Setup.** Let $\mathcal{R}$ be a set of binary relations, $\mathcal{K}$ a knowledge base of known facts $(e_1, r, e_2)$ with $r \in \mathcal{R}$, and a corpus in which entity pairs are mentioned in sentences. For an entity pair $(e_1, e_2)$ let the **bag** $B = (x_1, \dots, x_k)$ collect all sentences mentioning both entities. The learner observes $\mathcal{K}$ but never the sentence-level truth; the output is an extractor $f_\theta$ scoring each (sentence, relation) pair.
+
+**The labeling heuristic.** The distant-supervisor labels each bag with the set of relations the knowledge base asserts:
+
+$$
+y_B \;=\; \{\, r \in \mathcal{R} : (e_1, r, e_2) \in \mathcal{K} \,\}.
+$$
+
+The **Mintz assumption** asserts that every $x_j \in B$ expresses every $r \in y_B$; that is, it copies the bag-level label down to every sentence. Two things go wrong. Sentences that express nothing about the pair get positive labels (false positives); and since $\mathcal{K}$ is incomplete, a bag with $y_B = \varnothing$ is treated as all-negative although some of its sentences may express relations unknown to $\mathcal{K}$ (false negatives — a problem with the *same* logical shape as *Positive-Unlabeled Learning*: absence of a label is not a negative label).
+
+**At-least-once as multi-instance learning** (Riedel et al., 2010). Introduce latent sentence-level variables $z_j \in \mathcal{R} \cup \{\varnothing\}$: the sentence-labels we actually want. The relaxed assumption becomes a constraint tying the latent labels to the observed bag label:
+
+$$
+y_B = \{r\} \quad \Longrightarrow \quad \exists\, j : z_j = r
+\qquad\text{and}\qquad z_j \in y_B \cup \{\varnothing\} \;\; \text{for all } j,
+$$
+
+i.e. at least one mention of the pair expresses the relation, and no mention expresses a relation the bag doesn't have. The pair-relation decision and the mention decisions are modeled jointly in an undirected factor graph; the sentence-labels $z_j$ are latent, and the parameters are trained by constraint-driven learning (SampleRank — parameter updates driven by satisfying the at-least-once constraint rather than by fitting target labels), with the latent variables marginalized out when scoring candidate mentions.
+
+**Overlapping relations** (Hoffmann et al., 2011). MultiR drops the constraint that a pair holds one relation: it introduces one binary variable $Y_r$ per relation (is $r(e_1,e_2)$ true?) and one latent $Z_j$ per sentence, tied by OR-factors
+
+$$
+\Phi_{\text{join}}(y_r, z) \;=\; \mathbb{1}\bigl[\, y_r = \text{true} \iff \exists j : z_j = r \,\bigr],
+$$
+
+and trains a perceptron-style objective with latent-variable inference; the joint sentence + corpus-level model both extracts sentence facts and justifies each corpus-level extraction with the sentences that express it.
+
+**A generative model of the wrong labels** (Takamatsu et al., 2012). The cleanest conceptual move: model the *labeling process*. Define a **pattern** $s$ as the dependency path between the two entities ("[Person] was born in [Location]"). Each (relation $r$, pattern $s$) pair carries a hidden variable $z_{rs} = 1$ iff pattern $s$ actually expresses relation $r$. A sentence mentioning a pair with label $r$ and pattern $s$ is generated by a Bernoulli depending on $z_{rs}$: with high probability the label is correct when $z_{rs}=1$; when $z_{rs}=0$ the label is a wrong label, arriving at rate $\lambda$. Variational EM estimates $z_{rs}$ from the data and yields a **negative pattern list**: patterns the model predicts do not express $r$, whose automatic labels are removed before training the extractor. The point is that the heuristic's noise is now *reversed*: instead of tolerating wrong labels downstream, the model predicts which labels are wrong and deletes them upstream — a distant-supervision analogue of what *Learning with Noisy Labels* does generically.
+
+**Combining distant and partial supervision** (Angeli et al., 2014). Distant supervision offers millions of noisy labels; a budget affords a few thousand direct annotations. Given both, the combined trainer (built on the MIML-RE model of Surdeanu et al., 2012) selects annotation targets by how *uncertain yet representative* they are — sampling proportional to the committee disagreement (a Jensen–Shannon divergence between committee members' predicted label distributions) rather than picking the top-uncertain, which concentrates on outliers. Annotating 10,000 examples chosen this way improved end-to-end F1 by 3.9 points over distant supervision alone, while annotating 10,000 examples chosen uniformly at random helped not at all: cheap labels give *coverage*, and a small amount of well-targeted ground truth gives *reliability* — the division of labor of the whole *Learning with Fewer Labels* branch in one experiment.
+
+## In context
+
+Distant supervision is the *Weak Supervision* family's second child, the one whose labeling program is a database alignment rather than written code — Mintz et al.'s framing ("distant" supervision, from a knowledge base at a distance from the text) made the alignment the program. Its home application is *Information Extraction*, where it is not a niche technique but the standard way the field's models get trained: the canonical relation-extraction benchmarks are knowledge-base-aligned corpora (NYT–Freebase). Its mirror twin in the neighboring branch is *Knowledge Graph Completion* — the same text–KB axis traversed in the opposite direction (text fills the knowledge base's gaps rather than the knowledge base labeling the text), with the same incompleteness problem surfacing as one-sided noise; the evaluation pathology it shares with PU learning is that held-out KB comparison under-counts true extractions. Within this branch, the noise it creates downstream is the raw material of *Learning with Noisy Labels* (the mislabeled-mention problem is label noise with a known generating process, and its relaxations — loss-side corrections, latent-label EM, small-loss filtering — all reappear in generalized form there), and its machinery (latent truth + noisy channel + expectation-maximization, per the parent node) is shared with the label models of *Data Programming*. The field's own retrospective is Smirnova and Cudré-Mauroux's 2018 ACM Computing Surveys survey, which systematizes exactly this ladder of assumptions.
+
+## Further reading
+
+The prehistory (Craven & Kumlien, 1999), the ladder of relaxations (Riedel et al., 2010; Hoffmann et al., 2011; Takamatsu et al., 2012; Surdeanu et al., 2012), the distant-plus-partial combination (Angeli et al., 2014), and the field's survey (Smirnova & Cudré-Mauroux, 2018) live in `_literature/`; the founding paper (Mintz et al., 2009) lives in the family library one level up.

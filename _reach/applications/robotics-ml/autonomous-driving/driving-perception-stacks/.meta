@@ -1,0 +1,53 @@
+---
+id: driving-perception-stacks
+---
+# Perception Stacks
+
+## What it is
+
+The part of an autonomous driving system that answers, dozens of times per second, "what is around the car and where, exactly?" A production perception stack is a pipeline of learned and geometric components: object detection on camera and LiDAR, cross-sensor fusion into one world model, multi-object tracking that turns per-frame detections into persistent identities with velocities, and — increasingly — learned occupancy and freespace estimates that say where the car may move. This node is the applied account: the architectures that actually ship (BEV-style fusion, pillar-based LiDAR encoders, center-based detection heads), the benchmarks that discipline them (Waymo Open Dataset, nuScenes — both in this node's library, with the metrics below), and the end-to-end unification attempt (UniAD) that turned "perception for its own sake" into "perception for planning".
+
+## The idea
+
+**From per-sensor detection to fused bird's-eye view.** The naive pipeline detects objects per sensor and merges lists late — and inherits each sensor's failure modes. The industrial pattern instead fuses *early*: lift every camera and LiDAR observation into a common overhead grid — the bird's-eye-view (BEV) representation — where detection, tracking and prediction all operate in the metric space the planner actually needs. LiDAR arrived first: PointPillars (lang-2019-pointpillars) showed pillars (vertical columns) are enough to sparsize the cloud into a pseudo-image a 2D network can eat at real-time rates; CenterPoint (yin-2021-centerpoint) reframed 3D detection as *center keypoint estimation* in BEV — no anchors, just heatmaps — which made tracking nearly free: a detection that moves smoothly is the same object, and velocity becomes a regression head. Cameras followed with learned geometry: unprojecting image features into 3D (the lift-splat line of work, cited in prose as the family's representative) to put cameras on the same BEV grid as LiDAR.
+
+**Benchmarks with governance.** The Waymo Open Dataset (sun-2020-waymo) and nuScenes (caesar-2020-nuscenes) — the domain's two defining benchmarks — established something rare: perception evaluated at industrial scale, on real fleets, with metrics that penalize the things planners actually care about (velocity error, orientation error — not just box overlap). The dataset papers are honest systematizations: how much data a perception stack needs, how labels age, how the long tail is mined.
+
+**Perception for planning.** The stack's KPI is not mAP; it is whether the *downstream planner* makes safe decisions. UniAD (hu-2023-uniad) is the research program that took this seriously: perception, prediction and planning trained jointly with planner-useful losses, showing that "each module optimized in isolation" leaves planner-critical errors in the interfaces. The result is the domain's clearest articulation of the perception-node's real objective — and its limits: joint training without modular evaluation is as unauditable as it is elegant, which is why production retains the module boundaries even as research erases them.
+
+## Formally
+
+**1. BEV detection.** The stack maintains a bird's-eye grid over the region around the ego vehicle; each cell $\mathbf{c} \in \mathbb{R}^{H \times W}$ carries features from every sensor. For LiDAR: the point cloud $\mathcal{P} = \{p_i\}$ with $p_i \in \mathbb{R}^{3+d}$ is discretized into pillars or voxels; a shared per-point network $\phi$ aggregates within each occupied cell (max-pooling — the PointNet algebra the point-clouds node owns, cited in prose), yielding a sparse pseudo-image; a fully-convolutional detector runs on it. CenterPoint's head replaces anchor boxes with per-class center heatmaps:
+
+$$
+\hat{Y}(\mathbf{c}) \;=\; \text{heatmap of } P(\text{object center at } \mathbf{c}),
+$$
+
+plus per-center regression heads for size, orientation (as a two-component sine/cosine encoding, since angles wrap), and velocity $\hat{v} \in \mathbb{R}^2$ — trained with a focal-style classification loss on the heatmap and $L_1$ regression on the heads.
+
+**2. The tracking step.** A detection $d_t^{(j)}$ must be associated to a track (or spawn one) — an assignment problem under uncertainty, run as filtering: each track maintains a state estimate $(\mu, \Sigma)$ of position and velocity, predicted forward with a constant-velocity motion model and corrected by new detections via the Kalman update (the state-space-models-and-kalman node owns the algebra):
+
+$$
+\mu_{t} = \mu_{t-1} + \hat{v}\,\Delta t, \qquad
+\mu_t \leftarrow \mu_t + K\,(d_t - H\mu_t),
+$$
+
+with Hungarian matching on distance (center-based tracking exploits that centers move simply). This is robot-perception's fusion mathematics, deployed at 10–20 Hz with hard real-time budgets.
+
+**3. The nuScenes detection score.** The benchmark metric shows the discipline's flavor: raw average precision (at BEV center-distance thresholds) is averaged with four planner-relevant errors — translation (mATE, in meters), scale (mASE), orientation (mAOE, in radians) and velocity (mAVE, in m/s) — into
+
+$$
+\text{NDS} \;=\; \frac{1}{10}\Big[\,5 \cdot \text{mAP} \;+\; \sum_{e \in \{\text{TE, SE, OE, VE}\}} \big(1 - \text{m}e\big)\Big],
+$$
+
+a weighted blend of detection quality and geometric/kinematic fidelity. A stack can win mAP and lose NDS by having sloppy velocity estimates — which is exactly the point: the metric encodes that the *planner* is the customer.
+
+**4. Camera–LiDAR fusion geometry.** Fusing requires calibration: the rigid transform $T_{\text{cam} \leftarrow \text{lidar}} \in SE(3)$ and camera intrinsics $K$ that map a 3D detection to its image projection — with time synchronization the hidden villain: a 50 ms timestamp offset at 80 km/h is a meter of position error, so stacks interpolate motion (ego-compensation) before fusing, and every learned fusion module implicitly relies on the extrinsics being right to sub-degree accuracy.
+
+## In context
+
+The node is the computer-vision family's 3D branch deployed: **point-clouds** supplies the set-processing architectures pillar-based encoders inherit (PointNet and VoxelNet are that node's account, cited in prose), **object-detection** supplies the anchor/assignment/loss machinery the BEV heads reshape, and the **state-space-models-and-kalman** node supplies the tracking filter — the declared `reuses` edges record all three. Within this family, the stack is the feed for the trajectory-prediction sibling (whose inputs are precisely these tracked agents) and inherits robot-perception's fusion theory at industrial latency budgets. KITTI, the founding driving benchmark, is filed at the depth-estimation node of the vision family and cited in prose.
+
+## Further reading
+
+The defining works live in `_literature/`: the Waymo Open Dataset (sun-2020-waymo) and nuScenes (caesar-2020-nuscenes), the two governance-grade benchmarks; PointPillars (lang-2019-pointpillars) and CenterPoint (yin-2021-centerpoint), the LiDAR-stack architectures that ship; and UniAD (hu-2023-uniad), the planning-oriented unification. The point-set machinery underneath is filed with the vision family's point-clouds node and the KITTI benchmark with its depth-estimation node, cited in prose above.

@@ -1,0 +1,48 @@
+---
+id: graphsage
+---
+# GraphSAGE
+
+## What it is
+
+GraphSAGE — Hamilton, Ying and Leskovec's 2017 inductive GNN, named for **S**ample and **AGG**gregat**E** — is the spatial convolutional model that made graph neural networks work on graphs that *change*: instead of learning one embedding vector per vertex (as DeepWalk and node2vec do), it learns an **aggregation function** — sample a fixed number of neighbors, combine their features, concatenate with the vertex's own representation, transform. A trained GraphSAGE embeds a vertex it has never seen, on a graph it has never seen, by just running the function. The paper's second gift was the sampling itself: bounding each vertex's neighborhood to a fixed fanout decouples per-batch cost from graph size, the trick every large-scale GNN trainer since has built on.
+
+## The idea
+
+The shallow-embedding models of the time (DeepWalk, node2vec) learned a lookup table: one embedding row per vertex, produced by matrix factorization of co-occurrence statistics. That is **transductive** — the model *is* the table; a new vertex has no row, and adding a few edges to the graph invalidates the statistics the table was built from. For the motivating applications (Reddit posts arriving by the minute, protein interactions newly measured), that is disqualifying. GraphSAGE's shift is the generalization: define the embedding *operationally* — "a vertex is represented by the aggregation of its neighbors' features, plus itself, transformed by learned weights" — and the same operation applies to any vertex the graph grows. The model stores a *function*, not a table.
+
+Neighborhoods, however, are unbounded — a social hub has a million neighbors — so the function cannot literally gather all of them. GraphSAGE **samples**: fix a fanout $s_k$ per hop; each vertex aggregates over $s_k$ uniformly drawn neighbors at hop $k$; a two-layer model then touches at most $s_1 s_2$ vertices per target. This simultaneously (a) caps memory and time per vertex, (b) provides stochastic variety across training epochs (an implicit regularizer), and (c) yields mini-batches of *independent* training examples — the graph's dependencies are broken by the sampling, and SGD can finally run on graphs, node-style.
+
+The aggregation itself was offered in three variants — mean, an LSTM run over a randomly permuted neighborhood (the recurrent net's permutation flexibility pressed into service), and a max-pool over individually transformed neighbor features — with the concatenation structure $h_v' = \sigma(W\,[h_v \,\|\, \mathrm{AGG}(\text{neighbors})])$ keeping the vertex's own state from being diluted by whatever the aggregate brings in. GIN's later analysis ranked these choices: the mean and max aggregations are *not* injective, so GraphSAGE sits below the 1-WL ceiling — a price knowingly paid for the sampling and scalability.
+
+## Formally
+
+**Setting.** Graph $g = (v, E)$ with features $x_u \in \mathbb{R}^d$; $\mathcal{N}(u)$ the full neighborhood of $u$. Depth $K$ (hops), per-hop fanouts $s_1, \dots, s_K \in \mathbb{N}$; per-layer weights $W^{(k)}$; activation $\sigma$ (ReLU by default); parameters $\theta$ of the whole aggregation function.
+
+**Sampled neighborhood.** At hop $k$, draw uniformly without replacement:
+$$\mathcal{S}_k(u) \subset \mathcal{N}(u), \qquad |\mathcal{S}_k(u)| = \min(s_k,\, |\mathcal{N}(u)|).$$
+
+**The forward pass.** Layer $k$ for vertex $v$:
+1. **Aggregate** the (already-sampled, already-computed) hop-$(k{-}1)$ representations of the sampled neighbors:
+$$\mathfrak{h}^{(k)}_{\mathcal{S}(v)} = \mathrm{AGGREGATE}_k\bigl(\{\, h_u^{(k-1)} : u \in \mathcal{S}_k(v) \,\}\bigr),$$
+where the three instantiations are
+$$\mathrm{mean}: \frac{1}{|\mathcal{S}|} \sum_{u \in \mathcal{S}} h_u, \qquad \mathrm{LSTM}: \mathrm{LSTM}\bigl(\mathrm{shuffle}(\{h_u\}_{u \in \mathcal{S}})\bigr), \qquad \mathrm{pool}: \max_{u \in \mathcal{S}} \bigl(\mathrm{ReLU}(W_{\mathrm{pool}} h_u + b)\bigr).$$
+2. **Concatenate and update**, the self-representation first so it is never averaged away:
+$$h_v^{(k)} = \sigma\Bigl(W^{(k)} \cdot \bigl[h_v^{(k-1)} \,\big\Vert\, \mathfrak{h}^{(k)}_{\mathcal{S}(v)}\bigr]\Bigr), \qquad h_v^{(0)} = x_v.$$
+3. **Normalize** (by default): $h_v^{(k)} \leftarrow h_v^{(k)} / \lVert h_v^{(k)} \rVert_2$.
+
+**The batch-of-nodes trick.** To train, sample a mini-batch $B \subset v$ of target vertices, materialize their sampled $K$-hop subgraphs, and run the pass above: each output depends on at most $\prod_{k=1}^{K} s_k$ sampled ancestors, so a batch costs $O(|B| \prod_k s_k)$ — **independent of $|v|$ and $|E|$** — and batches are independent, so ordinary SGD applies. This is the move that broke full-batch training's monopoly; its costs are sampling *variance* (fanouts are small, e.g. $s_k = 25$ was typical) and the truncation of receptive fields.
+
+**Objectives.** Supervised: standard cross-entropy on the batch outputs. Unsupervised — the paper's headline loss — keeps embeddings *graph-aligned* using random walks: for a vertex $u$ and a vertex $v$ that co-occurs with it on a short random walk, push $z_u^\top z_v$ up; for negative samples $v_n \sim P_n$ drawn by popularity, push it down:
+$$\mathcal{L}(\theta) = -\sum_{u}\Bigl[\log \sigma\bigl(z_u^\top z_v\bigr) + Q\, \mathbb{E}_{v_n \sim P_n}\, \log \sigma\bigl(-z_u^\top z_{v_n}\bigr)\Bigr],$$
+with $Q$ the number of negatives and $z_u = h_u^{(K)}$. Structure supervises itself: nearby vertices get similar embeddings, distant ones do not — no labels needed.
+
+**Inductivity, precisely.** All learned quantities ($W^{(k)}$, the aggregator's internals) are *functions of features, not vertex identity*: no parameter is indexed by $v$. Therefore for an unseen vertex $w$ with features $x_w$ on a new or evolved graph, $h_w = f_\theta(\text{sampled neighborhood of } w)$ is well-defined and immediately computable — the transductive wall of the embedding-table models is gone by construction.
+
+## In context
+
+GraphSAGE is the pivot from transductive to inductive graph learning — the distinction the *Transductive vs Inductive* node draws — and the structural edges mark both debts; its sampling scheme is the founding instance of the *Neighbor Sampling* node's literature, which generalized it (importance sampling to cut variance, layer-wise sampling to cut overlap). Within this family it is the spatial answer to GCN's two operational weaknesses — the full-neighborhood gather and the one-fixed-graph training — while GIN's theorem prices its aggregator: sampled mean/max pooling is not injective, trading expressive power for tractability. Its industrial lineage proved the concept at web scale: PinSage (Ying and colleagues, KDD 2018 — filed in this node's `_literature/`) deployed walk-based importance sampling over 3-billion-node graphs at Pinterest, and the follow-up scaling literature (FastGCN, Cluster-GCN, GraphSAINT) is surveyed under *Scaling GCN Beyond Full Graphs*, which generalizes the batch-of-nodes trick. The defining paper (Hamilton, Ying and Leskovec, NeurIPS 2017) lives in the graph-learning family's shared `_literature/`.
+
+## Further reading
+
+The defining paper (Hamilton, Ying and Leskovec, 2017) lives in the family `_literature/`; PinSage, its billion-scale industrial descendant, lives in this node's `_literature/`.

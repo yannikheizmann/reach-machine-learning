@@ -1,0 +1,174 @@
+---
+id: kfac
+---
+# K-FAC
+
+## What it is
+
+K-FAC (Kronecker-Factored Approximate Curvature, Martens and Grosse,
+2015) is the approximation that made natural-gradient descent run on
+neural networks with millions of parameters. The natural gradient
+wants to precondition every update with the inverse of the Fisher
+information matrix — a matrix with one entry per *pair* of
+parameters, hopeless to store or invert. K-FAC observes that the
+parameters come in layers, that each layer's block of the Fisher
+approximately factorizes into a Kronecker product of two much smaller
+matrices — one describing how the layer's *input activations* are
+spread out, one describing how its *error signals* are spread out —
+and that a Kronecker product of two small matrices is inverted by
+inverting the two small matrices. The result is an optimizer with
+the stochastic-minibatch loop of SGD and a layer-adaptive,
+curvature-aware direction, several times cheaper per step than it
+sounds and much faster to converge in iterations than tuned SGD.
+
+## The idea
+
+A weight matrix $W$ has two sides, and so does its gradient. In a
+layer computing $z = Wa$ (input activations $a$, pre-activations
+$z$), backpropagation hands back the sensitivity
+$\delta = \partial \log p / \partial z$, and the layer's gradient is
+the outer product $\delta a^{\top}$: rows indexed by *outputs*,
+columns by *inputs*. The statistics of that gradient therefore
+split naturally into two second-moment matrices: how the inputs
+covary with each other ($\mathbb{E}[aa^{\top}]$) and how the error
+signals covary ($\mathbb{E}[\delta\delta^{\top}]$). The full layer
+block of the Fisher is a matrix over input–output *pairs*; K-FAC's
+one structural assumption is that input statistics and error
+statistics are independent, and under that assumption the big block
+is exactly the Kronecker product of the two small ones. The
+Kronecker product is the matrix algebra of "every row times every
+column": $(A \otimes B)^{-1} = A^{-1} \otimes B^{-1}$, so inverting
+the layer's curvature goes from $O((mn)^3)$ — the weight matrix
+having $m \times n$ entries — to $O(m^3 + n^3)$. Storage likewise
+drops from the square of the layer size to the squares of its two
+side lengths.
+
+A second, quieter design win explains why K-FAC survived where
+earlier high-quality curvature methods did not: the cost of storing
+and inverting the preconditioner does not depend on how much data
+was used to *estimate* it. Hessian-free-style methods need many
+samples before their curvature estimate is trustworthy, so they are
+at their best on full-batch problems; K-FAC's factors are the same
+two small matrices whether estimated on a minibatch of 128 or a
+dataset of millions, so it works in the high-noise regime where deep
+networks are actually trained.
+
+## Formally
+
+Consider one layer of an MLP computing $z = Wa + \text{(bias)}$, with
+$W \in \mathbb{R}^{m \times n}$, input activations $a \in
+\mathbb{R}^n$ from the previous layer, pre-activations $z \in
+\mathbb{R}^m$, and model likelihood $p = p_\theta(y \mid x)$. Write
+$\delta = \nabla_z \log p \in \mathbb{R}^m$ for the backpropagated
+derivative (the sensitivity) of the log-likelihood with respect to
+this layer's pre-activations.
+
+**The layer's Fisher block.** The Fisher of the layer (the natural-
+gradient node's matrix $G(\theta)$, restricted to $W$'s coordinates)
+is the expected outer product of the score with itself,
+vectorized. Since $\nabla_W \log p = \delta a^{\top}$ per sample, and
+the column-major vectorization satisfies $\operatorname{vec}(\delta
+a^{\top}) = a \otimes \delta$ (so that $(A \otimes B)
+\operatorname{vec}(X) = \operatorname{vec}(B X A^{\top})$),
+
+$$F_W \;=\; \mathbb{E}\Big[\operatorname{vec}(\delta a^{\top})
+\operatorname{vec}(\delta a^{\top})^{\top}\Big]
+\;=\; \mathbb{E}\big[(a \otimes \delta)(a \otimes \delta)^{\top}\big].$$
+
+**The K-FAC assumption.** If the input activations $a$ and the
+sensitivities $\delta$ are statistically independent (their joint
+second moments factorize), the expectation splits:
+
+$$F_W \;\approx\; \mathbb{E}[a a^{\top}] \otimes
+\mathbb{E}[\delta \delta^{\top}]
+\;=:\; A \otimes B, \qquad A \in \mathbb{R}^{n \times n},\;
+B \in \mathbb{R}^{m \times m},$$
+
+with the statistics taken over the data distribution and the model's
+own predictive distribution (the *true* Fisher of the
+natural-gradient node; the paper formalizes the independence as a
+structured probabilistic model over backpropagated derivatives).
+Globally, the full network's Fisher is approximated as
+block-diagonal — one $A \otimes B$ block per layer, no cross-layer
+curvature — with bias coordinates handled by their own (much
+smaller, essentially diagonal) blocks.
+
+**The update.** Because $(A \otimes B)^{-1} = A^{-1} \otimes
+B^{-1}$, the natural-gradient step for the layer un-vectorizes to a
+two-sided whitening of the ordinary gradient $G_W = \nabla_W
+\mathcal{L}$:
+
+$$\Delta W \;=\; -\eta\; B^{-1}\, G_W\, A^{-1},$$
+
+at $O(n^2 + m^2)$ storage and $O(n^3 + m^3)$ inversion per layer —
+the dimension whose cube appears is now the *side length* of the
+weight matrix, not its entry count.
+
+**Statistics and damping.** The factors are estimated online:
+minibatch estimates of $aa^{\top}$ and $\delta\delta^{\top}$ are
+accumulated into running (exponentially weighted) averages $A_t$,
+$B_t$. Inverting $A \otimes B$ exactly would still be a poor idea
+where factors are near-singular, so K-FAC solves with the *damped*
+system $(A \otimes B + \lambda I)$, related by the
+matrix-inversion (Woodbury) lemma to the un-damped inverse plus
+low-rank corrections — which means the factors are inverted once
+per update no matter how the damping $\lambda$ is chosen, and
+$\lambda$ can be adapted *per step*: the paper's adaptive damping
+picks $\lambda$ so the update respects a trust-region-style
+quadratic constraint $q^{\top} F q \le \text{const}$ (a KL-type
+trust region on the model, reusing the natural gradient's
+distributional yardstick), plus momentum applied to the
+preconditioned updates. These robustness devices — not the raw
+factorization — are what make the method stable in the stochastic
+regime.
+
+**Convolutional layers.** The MLP derivation does not transfer
+directly, because a convolution layer's parameters are shared across
+spatial positions. Grosse and Martens (2016) derive the
+convolutional analogue ("KFC"): model the backpropagated derivatives
+as having a structured covariance over space, and the layer's
+Fisher block again becomes a Kronecker product of small factors —
+sized by channels and receptive fields rather than by parameters —
+with the update invariant to standard reparameterizations of the
+layer (such as activation centering). The same two-factor picture
+survives: one input-side statistic, one error-side statistic.
+
+## In context
+
+K-FAC directly extends the natural gradient: it is the answer to
+that node's open question — how to afford $G(\theta)^{-1}$ when $d$
+is in the millions — and it inherits the Fisher's virtues
+(positive semidefinite, reparameterization-tolerant, equal to the
+Gauss–Newton matrix on the standard losses). Its factor statistics
+are byproducts of the forward pass (activations) and
+backpropagation (sensitivities), so it costs a constant multiple of
+SGD per step.
+
+Its own extensions point outward across the encyclopedia. At scale,
+Osawa and colleagues (2019) made K-FAC the first second-order method
+to train ResNet-50 on ImageNet at industrial batch sizes (131,072
+images), where its flat iteration count beats tuned first-order
+baselines. In reinforcement learning, Wu and colleagues' ACKTR
+(2018) runs the policy update as a K-FAC-preconditioned trust-region
+step — the natural policy gradient made scalable. In Bayesian
+inference the same factors appear with the roles reversed: the
+Kronecker-factored Laplace approximation (Ritter, Botev and Barber,
+2018, filed with the regularization-based-continual node) uses K-FAC
+blocks as the *covariance* of a Gaussian posterior over network
+weights, and the structured-penalty continual-learning variants
+(EWC's structured upgrade) import them as importance weights. The
+Shampoo sibling is the closest kin — the same two-sided,
+per-layer factorization, but built from raw gradient moments rather
+than model-sampled Fisher statistics, and with matrix roots instead
+of damped inverses; the comparison between the two is the clearest
+way to see what "curvature from the model" versus "curvature from
+the gradient stream" buys.
+
+## Further reading
+
+The defining paper (Martens and Grosse, 2015) is filed in the
+training-and-optimization family library. This node's
+`_literature/` holds the convolutional extension (Grosse and
+Martens, 2016), the large-scale distributed implementation (Osawa
+et al., 2019), and the reinforcement-learning application (Wu et
+al., 2018).

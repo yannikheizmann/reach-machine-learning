@@ -1,0 +1,163 @@
+---
+id: gail
+---
+# Generative Adversarial Imitation Learning
+
+## What it is
+
+**Generative Adversarial Imitation Learning** (GAIL, Ho and Ermon,
+2016) imitates by making behavior *look indistinguishable* from the
+expert's rather than by copying actions or recovering a reward. A
+**discriminator** — a learned classifier — is trained to tell apart
+state–action pairs sampled from the expert's demonstrations from
+pairs sampled from the learner's own trajectories; the learner's
+policy is trained, by reinforcement learning with the discriminator's
+judgment as its only reward, to make the two indistinguishable. At
+convergence no reward function was ever written down and no expert
+was ever queried: the learner matches the expert's *distribution of
+visited states and chosen actions* — its occupancy measure — wholesale.
+GAIL is the adversarial branch of imitation learning: a generative
+adversarial network in which the generator is a policy and the data
+is behavior.
+
+## The idea
+
+Behavior cloning asks, state by state, "what would the expert do
+here?" — and fails off the expert's distribution. Inverse
+reinforcement learning asks "what reward was the expert optimizing?"
+— an underdetermined inference problem. GAIL asks the weakest
+question that still constrains behavior: "is this trajectory the
+kind the expert produces?" A judge that answers that question is a
+binary classifier, trainable by ordinary supervised learning from
+labeled examples (expert pairs positive, learner pairs negative).
+And a policy that maximizes the judge's approval is trained by
+ordinary reinforcement learning, with the judge's output as the reward.
+The two learners are locked against each other: better judges force
+the policy toward genuinely expert-like distributions of states and
+actions, and better policies force the judge to look at finer
+evidence. This is the GAN min-max, transplanted from generating
+images to generating behavior — and it works precisely because
+"indistinguishable state–action pairs" is a *complete* criterion:
+two policies that visit the same states and take the same actions
+there are behaviorally identical, so matching the full distribution
+is everything.
+
+## Formally
+
+**Setup and notation.** A discounted Markov decision process with
+states $\mathcal S$, actions $\mathcal A$, transitions $P(s' \mid s,
+a)$, initial distribution $\mu_0$, discount $\gamma$ (a stated
+departure: RL-branch notation). The expert $\pi^*$ is known only
+through demonstrations. The **occupancy measure** of a policy is its
+discounted state–action visitation distribution,
+
+$$\rho_\pi(s, a) \;=\; (1 - \gamma) \sum_{t=0}^{\infty} \gamma^t\,
+\Pr\bigl(s_t = s,\, a_t = a \mid \pi\bigr),$$
+
+a proper distribution over $\mathcal S \times \mathcal A$; $\rho^*
+= \rho_{\pi^*}$ is the expert's. Two policies with equal occupancy
+measures induce the same distribution over trajectories, so
+$\rho_\pi = \rho^*$ is a complete notion of "imitates perfectly" —
+matching *distributions*, not labels, is the objective. Here $D$
+denotes the discriminator (a stated departure from the project's
+table, where $D$ is a dataset); the demonstration data enters only
+through samples from $\rho^*$.
+
+**The objective.** GAIL's min-max is
+
+$$\min_{\pi \in \Pi} \;\; \max_{D \in (0,1)^{\mathcal S \times
+\mathcal A}} \;\; \mathbb E_{(s,a) \sim \rho^*}\bigl[\log
+D(s,a)\bigr] \;-\; \mathbb E_{(s,a) \sim \rho_\pi}\bigl[\log\bigl(1 -
+D(s,a)\bigr)\bigr],$$
+
+the binary cross-entropy of a discriminator that sees expert pairs
+as positives and policy pairs as negatives, minimized over policies.
+**Where it comes from.** The inverse-reinforcement-learning view
+derives it: IRL seeks $\hat r = \arg\max_r \mathbb E_{\rho^*}[r] -
+\psi(r)$ and then $\hat\pi = \arg\max_\pi \mathbb E_{\rho_\pi}[\hat
+r]$; taking the inner maximization over policies first — the
+occupancy-measure duality — folds the pair into a single convex
+penalty on the occupancy difference, $\hat\pi = \arg\min_\pi
+\psi^*(\rho^* - \rho_\pi)$. GAIL is the case where the regularizer
+$\psi$ is chosen adversarially, so that the conjugate penalty is
+exactly the discriminator's cross-entropy above: imitation without
+reward recovery, by taking the IRL dual and never stepping back to
+$r$.
+
+**The Jensen–Shannon reading.** For a fixed policy, the inner
+maximization over discriminators is logistic regression, solved in
+closed form:
+
+$$D^*(s,a) \;=\; \frac{\rho^*(s,a)}{\rho^*(s,a) + \rho_\pi(s,a)}.$$
+
+Substituting $D^*$ back, the min-max value becomes
+
+$$\mathbb E_{\rho^*}\bigl[\log 2 D^*\bigr] + \mathbb E_{\rho_\pi}
+\bigl[\log 2 (1 - D^*)\bigr] \;=\; 2\,
+\mathrm{JS}\bigl(\rho^* \,\big\|\, \rho_\pi\bigr) \;-\; 2\log 2,$$
+
+with $\mathrm{JS}(\rho^* \| \rho_\pi) = \tfrac{1}{2}\,
+\mathrm{KL}\bigl(\rho^* \,\big\|\, \tfrac{\rho^*+\rho_\pi}{2}\bigr)
++ \tfrac{1}{2}\, \mathrm{KL}\bigl(\rho_\pi \,\big\|\,
+\tfrac{\rho^*+\rho_\pi}{2}\bigr)$ the Jensen–Shannon divergence —
+the same divergence the original GAN objective optimizes. So GAIL is
+gradient descent on the JS divergence between occupancy measures,
+computed *without ever estimating either occupancy measure*: the
+discriminator's hidden layer does the density-ratio estimation that
+explicit divergence minimization would require. At the optimum
+$\rho_\pi = \rho^*$ and the discriminator saturates at $\tfrac{1}{2}$
+everywhere, able to tell nothing apart.
+
+**The algorithm.** The implementation alternates the two learners:
+1. *Discriminator step.* Sample state–action batches from the expert
+   demonstrations and from fresh trajectories of the current policy
+   $\pi_\phi$; ascend the cross-entropy above (stochastic gradient
+   ascent on $D$'s parameters).
+2. *Policy step.* Treat $r(s,a) = \log D(s,a)$ as the reward and
+   update the policy by a policy-gradient method. The original
+   implementation uses **TRPO** — trust-region policy optimization
+   on the reward $\log D$ — with a small entropy bonus for
+   exploration; each policy update consumes fresh on-policy
+   trajectories, since $\rho_\pi$ itself must be sampled.
+
+Convergence follows the alternating-scheme analysis familiar from
+GANs: with enough discriminator capacity, the policy's expected
+update direction is a descent direction on
+$\mathrm{JS}(\rho^*\|\rho_\pi)$, and the process converges to
+occupancy matching. In practice GAIL inherits GAN training's
+temperament — a nonstationary reward, discriminator overfitting to
+small demonstration sets, oscillation — and its cost profile: being
+fully on-policy, it is *sample-inefficient* (millions of environment
+interactions), which motivated the descendants: adversarial inverse
+RL (Fu, Luo and Levine, 2018) recovers rewards robust to changes in
+the environment's dynamics; the discriminator-actor-critic
+(Kostrikov et al., 2019) makes the loop off-policy, stabilizing the
+reward with replay and unbiasing corrections; and InfoGAIL (Li, Song
+and Ermon, 2017) extends the objective with a latent code, exposing
+the behavioral modes hidden in multi-modal demonstrations.
+
+## In context
+
+GAIL `reuses` generative adversarial networks for its entire engine —
+the discriminator-vs-generator min-max, the JS-divergence geometry,
+the alternating training scheme and its instabilities — replacing
+the generator network with an RL-trained policy and the data with
+trajectories. To `inverse reinforcement learning`, its sibling, it is
+the implicit pole: the same dual derivation that IRL runs explicitly,
+collapsed so that the reward is never materialized — matching the
+expert's occupancy measure *is* the objective instead of the
+by-product of a recovered $r$. Against behavior cloning and DAgger it
+needs no expert actions as labels and no queryable expert at
+training time — only a fixed demonstration dataset — at the price of
+reinforcement learning's sample hunger and the discriminator's
+fragility. The defining paper (Ho and Ermon, 2016) is filed with the
+reinforcement-learning branch library; this node's library holds the
+descendants — the sample-efficient and robust variants and the
+latent-structure extension.
+
+## Further reading
+
+The defining paper lives in the branch library; `_literature/` here
+holds the line after it: adversarial inverse RL, the
+discriminator-actor-critic repair, and the latent-structure extension
+InfoGAIL.

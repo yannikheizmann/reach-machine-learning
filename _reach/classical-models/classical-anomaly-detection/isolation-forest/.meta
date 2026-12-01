@@ -1,0 +1,53 @@
+---
+id: isolation-forest
+---
+# Isolation Forest
+
+## What it is
+
+The **Isolation Forest** (iForest, Liu, Ting and Zhou 2008) detects anomalies by a route that uses neither distances, nor densities, nor kernels: it measures how *easy a point is to isolate*. Cut the data repeatedly with random splits and count how many cuts it takes before a given point sits alone in its own cell. Anomalies are "few and different" — rare, and far from the crowd — so random cuts tend to isolate them almost immediately, while normal points buried in dense clouds take many cuts to dig out. Grow a forest of such random trees over random subsamples, average the path lengths, and short average paths mean anomalies. The method is deliberately cheap — linear time, tiny memory, no pairwise distances, no Gram matrix — and that combination made it the workhorse anomaly detector for large tabular data.
+
+## The idea
+
+**Isolation before scoring.** Every other classical detector first builds a model of the data's geometry (a boundary, a density) and then asks where a point falls relative to it. iForest skips the model: the *mechanism of detection is the mechanism of isolation itself*. A point that a uniformly random partitioning process separates from the crowd in two or three cuts must sit alone in a large empty region — which is what "anomalous" means. The expected path length is a sufficient statistic; no training objective, no density estimate.
+
+**Random trees, deliberately random.** Each tree is grown by the dumbest possible rule: pick a feature uniformly at random, pick a split value uniformly at random inside that feature's observed range, recurse. There is no label, no gain criterion, no pruning — the randomness is the point, because it samples the *separability* of each region. A single random tree is noisy, so a forest averages over hundreds of independently grown trees, exactly as in *Random Forests* — but with label-free random splits in place of information-gain induction, and with the ensemble outputting average *path length* rather than a vote.
+
+**Subsampling is a feature, not a compromise.** Each tree sees only $\psi = 256$ points, no matter how large the dataset is. This is not for speed alone: anomalies that arrive in small clumps *mask* each other when grown among huge normal data (dense enough to look like a small cluster), and crowded neighborhoods *swamp* normal points into looking anomalous. Small subsamples keep the normal crowd thin, so anomalies stand out crisply — the defining paper's most-cited practical insight.
+
+**From path length to score.** A path of 5 splits in a 256-point sample is not the same evidence as 5 splits among a million points, so path lengths are normalized by $c(n)$ — the expected path length of a random search in a random binary tree of $n$ points — turning the average path into a score in $(0, 1]$ where $1$ means "isolated instantly" and $0.5$ means "typical".
+
+## Formally
+
+*Notation:* the dataset is unlabeled, $D = \{x_i\}_{i=1}^n$ with $x_i \in \mathbb{R}^d$ — a departure from the project's labeled-dataset convention, as in the rest of this family. Parameters: number of trees $t$ (default $t = 100$), subsample size $\psi$ (default $\psi = 256$).
+
+**Isolation trees.** An *isolation tree* (iTree) is grown on a subsample $X' \subset D$ of size $\psi$. Starting from the root holding all of $X'$, each internal node picks an attribute $q$ uniformly from $\{1, \dots, d\}$ and a split value $p$ uniformly from the interval $\bigl[\min_{x \in X'} x_q,\; \max_{x \in X'} x_q\bigr]$ of that attribute's observed values, sending points with $x_q < p$ left and the rest right. Recursion stops at a node when it holds a single point, or when the tree reaches the height limit $\ell = \lceil \log_2 \psi \rceil$ — the limit is safe because the interesting (short) paths never get near it: by height $\ell$, an iTree has already isolated everything isolable, and the remaining deep cells are by construction normal regions.
+
+**Path length.** The path length $h(x)$ of a point $x$ is the number of edges it traverses from the root to its terminating external node. When termination is forced by the height limit, the external node still holds $m > 1$ training points, and the traversal is extended by the *expected further cost* of isolating $x$ from that residue: $h(x) = e + c(m)$, where $e$ is the number of edges actually traversed.
+
+**The $c(n)$ correction.** The normalizer is the expected path length of an *unsuccessful search* in a binary search tree built from $n$ points:
+$$c(n) \;=\; 2H(n-1) \;-\; \frac{2(n-1)}{n}, \qquad H(i) = \sum_{j=1}^{i}\frac{1}{j} \;\approx\; \ln i + \gamma_E,$$
+where $\gamma_E \approx 0.5772156649$ is the Euler–Mascheroni constant. $c(n)$ is exactly what the average path length of a *normal* point looks like in a tree of $n$ points: random partitioning of $n$ points behaves like a random binary search tree, whose expected unsuccessful-search depth is $2\ln n$ plus a small constant — hence $c(n)$ grows only logarithmically, and a path of 8–10 levels is already "typical" even for large $n$.
+
+**The anomaly score.** Let $E[h(x)]$ denote the average of $h(x)$ over the $t$ trees. The score is
+$$s(x, n) \;=\; 2^{-\,E[h(x)]\,/\,c(n)} \;\in\; (0, 1].$$
+The exponent makes $s$ a calibrated-in-the-small measure of separability:
+- $s \to 1$ as $E[h(x)] \to 0$: the point is isolated at (or near) the root of every tree — a definite anomaly;
+- $s = 0.5$ when $E[h(x)] = c(n)$: the point is exactly as hard to isolate as a random point — no anomaly-like structure at all (and if *all* scores sit near $0.5$, the dataset contains no distinct anomalies);
+- $s \to 2^{-(n-1)/c(n)} \approx 0$ when $E[h(x)] \to n - 1$: the point is buried so deep that every tree must split nearly the whole sample to reach it — utterly normal.
+
+Ranking by $s$ descending is the detector's output; the threshold for a hard decision is again an operating-point choice (the contamination assumption), not a learned quantity.
+
+**Cost.** Training each tree recursively partitions $\psi$ points with expected depth $O(\log \psi)$, so building the forest costs $O(t\,\psi \log \psi)$ — and since $t$ and $\psi$ are *constants* (not functions of $n$), training time and memory are effectively constant in the dataset size: the forest never needs to look at most of the data. Scoring one point traverses $t$ trees of height at most $\ell = O(\log \psi)$, costing $O(t \log \psi)$ — a few hundred comparisons per point. This is the source of iForest's practical dominance over the quadratic-cost One-Class SVM and LOF on large data.
+
+**Known bias, and its fix.** The axis-parallel splits (random attribute, random threshold) are the same restriction as in classical decision trees: the score field in input space inherits axis-aligned artifacts — points equidistant from the crowd but differently oriented with respect to the axes can receive different scores. Extended Isolation Forest (Hariri, Carrasco Kind and Brunner 2021) replaces axis-parallel cuts with random *hyperplanes* of arbitrary orientation (draw a normal vector from $\mathcal{N}(0, I)^d$, an intercept uniform over the data range), which erases the artifacts; setting the extension level to zero recovers standard iForest exactly — the same relationship oblique trees bear to axis-parallel ones.
+
+**Streaming.** Because trees are built from tiny subsamples, the isolation idea extends to evolving streams: Streaming Half-Space Trees (Tan, Ting and Liu 2011) pre-builds the tree structure by bisecting the data space, tracks the *mass* landing in each node over a sliding reference window, and scores new arrivals by the emptiness of the subspaces they fall in — constant amortized time, constant memory, adapting to drift by window rotation rather than restructuring.
+
+## In context
+
+iForest is the anomaly-detection child of the ensemble tradition: it reuses the random-forest recipe — many decorrelated trees over subsamples, averaged to kill individual-tree noise — but replaces supervised induction with uniformly random splits and reads off path lengths instead of votes; its splits are the same axis-parallel recursive partitions as the *Decision Trees* branch, deployed without labels or gain criteria. Against its siblings in this family it defines the practical axis: versus the *One-Class SVM* it gives up the kernel's smooth geometry and its bandwidth burdens for linear cost; versus the *Local Outlier Factor* it gives up explicit locality for scale — LOF wins when anomalies hide in density contrast, iForest when they simply need to be separated fast. Its extensions (oblique cuts in Extended iForest, mass-based streaming in Half-Space Trees) push toward the same territory. In deployment it is the default detector in the applied anomaly family — fraud, intrusion, inspection, AIOps — wherever data is large, tabular, and labels are absent.
+
+## Further reading
+
+The defining ICDM paper (Liu, Ting and Zhou 2008, *Isolation Forest*) is filed in the family library one level up; the comprehensive journal version with the score interpretation, subsampling analysis, and mass-based framing (Liu, Ting and Zhou 2012), the streaming descendant (Tan, Ting and Liu 2011), and the oblique-split correction (Hariri, Carrasco Kind and Brunner 2021) live in `_literature/`.

@@ -1,0 +1,57 @@
+---
+id: robot-perception
+---
+# Robot Perception
+
+## What it is
+
+Turning what a robot's sensors say into what the robot can act on: a map of where it is, what obstacles and objects surround it, and how confident it should be about any of that. A robot does not get a dataset handed to it — it gets streams: cameras at 30 frames per second, wheel odometry that slips, inertial units that drift, LiDAR sweeps that arrive a few milliseconds after the image they should match. Robot perception is the discipline of fusing those streams into a consistent, *calibrated* picture of the world fast enough for control — and it is where machine learning met one of its oldest non-learning predecessors: the estimation-theory stack of Kalman filters, SLAM and factor graphs that robots ran on for decades before deep networks were involved.
+
+## The idea
+
+**Perception is state estimation.** Strip the marketing and a robot's world model is a posterior over states: where am I (pose), where are things (map), where are they going (dynamics of other agents). The classical solution is the recursive Bayesian filter — predict from the motion model, correct with the measurement, carry a covariance that says how much to trust each. The Kalman filter is the linear-Gaussian instantiation, its descendants (EKF, UKF, particle filters) handle the nonlinear reality, and the probabilistic-ml family owns that mathematics — this node's job is what robotics does with it: **sensor fusion** under disagreement, latency and dropout.
+
+**SLAM: the chicken-and-egg problem.** Localizing needs a map; mapping needs a location. Simultaneous localization and mapping solves both jointly — and turned out to be the solvable core of mobile robotics, moving from laboratory elegance (the SLAM survey of Cadena and colleagues frames this history: cadena-2016-slam, this node's library) to a commodity: ORB-SLAM (mur-artal-2015-orbslam) runs real-time monocular SLAM on a phone-class processor, tracking features, estimating pose and building a sparse map from one camera (the extended family covers stereo, visual-inertial, LiDAR variants).
+
+**Where learning enters — and where it doesn't (yet).** Deep learning conquered the *interpretation* half of robot perception: detecting and segmenting objects in images, the machinery the computer-vision family owns and this node borrows. But the *estimation* half resisted: SLAM pipelines still run largely classical geometry because their algebra (projective geometry, factor-graph optimization) is exact where learned models are approximate, and because a robot needs calibrated uncertainty, not softmax confidence. Sünderhauf and colleagues' survey (sunderhauf-2018-limits) is the field's honest self-assessment: deep learning delivers perception but not the calibrated covariances that downstream filters demand, it fails out-of-distribution without announcing it, and integrating it with the geometric stack remained (and remains) the open engineering problem. The current synthesis: learned *front-ends* (features, detection, place recognition) feeding classical *back-ends* (filters, optimizers) — with learned components slowly colonizing the back-end where data is abundant (the driving-perception-stacks node shows the same pattern at industrial scale).
+
+## Formally
+
+State-estimation notation (a stated departure from this encyclopedia's generic letters): state $x_t$, control $u_t$, measurement $z_t$.
+
+**1. The fusion problem.** A robot at time $t$ must estimate state $x_t$ (pose, velocity, landmark positions) from motion and measurement models
+
+$$
+x_t = f(x_{t-1}, u_t) + \varepsilon_t, \qquad z_t = h(x_t) + \nu_t,
+$$
+
+with process and measurement noise $\varepsilon_t \sim \mathcal{N}(0, R)$, $\nu_t \sim \mathcal{N}(0, Q)$. The Kalman recursion (the state-space-models-and-kalman node owns its derivation) is the optimal linear-Gaussian solution:
+
+$$
+\bar{\mu}_t = f(\mu_{t-1}, u_t), \quad \bar{\Sigma}_t = F_t \Sigma_{t-1} F_t^\top + R,
+$$
+$$
+K_t = \bar{\Sigma}_t H_t^\top (H_t \bar{\Sigma}_t H_t^\top + Q)^{-1}, \quad
+\mu_t = \bar{\mu}_t + K_t (z_t - h(\bar{\mu}_t)), \quad
+\Sigma_t = (I - K_t H_t) \bar{\Sigma}_t,
+$$
+
+with $F_t, H_t$ the Jacobians of $f, h$. **Fusion** is the same algebra with multiple measurement streams: each sensor contributes its own $z^{(i)}_t, h^{(i)}, Q^{(i)}$, and the update weights them by inverse covariance — an IMU (high rate, drifting) and camera (low rate, bounded error) interleave naturally, the one correcting the other's error exactly when the other is trustworthy. That weighting is *calibration made continuous*: $\Sigma_t$ is not decoration, it is the quantity every downstream consumer (planner, controller) needs.
+
+**2. SLAM as joint estimation.** SLAM stacks the state: $x_{1:t} = (\text{poses } x_1, \dots, x_t;\ \text{landmarks } m_1, \dots, m_L)$, and the target is the full posterior $p(x_{1:t}, m \mid z_{1:t}, u_{1:t})$. Filtering over the stacked state (EKF-SLAM) scales poorly — the covariance is over all landmark pairs — so modern systems solve it *offline-style, incrementally*: **pose-graph optimization**. Each loop closure or odometry edge contributes a constraint $e_{ij}(x_i, x_j) = z_{ij} - h(x_i, x_j)$ with information $\Omega_{ij}$, and the map is refined by nonlinear least squares,
+
+$$
+x^* \;=\; \arg\min_{x} \;\sum_{(i,j)} \; e_{ij}(x_i, x_j)^\top \; \Omega_{ij} \; e_{ij}(x_i, x_j),
+$$
+
+solved by Gauss-Newton or Levenberg–Marquardt over the sparse graph. Loop closure is the mechanism that makes this architecture powerful — revisiting a known place injects an edge connecting far-apart poses, and the optimizer redistributes the accumulated drift across the whole trajectory. The data-association question (which observed feature is which landmark) is SLAM's silent Achilles heel: a single wrong association poisons the posterior, which is why learned place recognition and geometry verification gate every closure.
+
+**3. The deep-learning interface.** Learned perception components slot in as $h$-approximators: a detector or feature network produces observations ($z_t$ = bounding boxes, keypoints, descriptors) with confidence that the estimation layer must *calibrate*: a detector announcing $0.9$ is not a statement about frequency in the sense a filter requires. The practical stack — learned detection → geometric association → Kalman or graph optimization — is the engineering pattern of this node, and its failure modes (out-of-distribution silence, miscalibrated covariances) are precisely the sünderhauf-2018-limits critique.
+
+## In context
+
+This node borrows two families and declares it: the **state-space-models-and-kalman** node of the probabilistic-ml family owns the filtering mathematics used throughout the Formally section (sensor fusion is that node applied under hardware deadlines), and the computer-vision family's **object-detection** and **point-clouds** nodes own the learned interpretation components (PointNet-style processing of LiDAR returns, detector architectures feeding the stack). Within robotics, every sibling consumes this node's output: locomotion needs footholds and terrain belief, manipulation needs object poses and geometry, autonomous-driving's perception stacks are this node's industrial-scale descendant. The frontier it sketches — learned components earning calibrated uncertainty — is the trustworthiness family's uncertainty-quantification agenda wearing a lab coat.
+
+## Further reading
+
+The anchors live in `_literature/`: the SLAM retrospective that named the robust-perception age (cadena-2016-slam), the ORB-SLAM system that made monocular SLAM a commodity (mur-artal-2015-orbslam), and the deep-learning-for-robotics limits survey (sunderhauf-2018-limits). The Kalman-filter mathematics is filed with the probabilistic-ml family's state-space node; the detection and point-cloud machinery with the computer-vision family — all cited in prose above.

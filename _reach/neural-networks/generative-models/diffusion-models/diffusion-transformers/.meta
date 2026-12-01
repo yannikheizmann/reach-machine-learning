@@ -1,0 +1,171 @@
+---
+id: diffusion-transformers
+---
+# Diffusion Transformers
+
+## What it is
+
+Diffusion transformers (DiT — Peebles and Xie, ICCV 2023) answer a
+simple question with big consequences: does the diffusion denoiser
+*need* to be a U-Net? Until 2022 every diffusion model ran its
+denoising inside a convolutional encoder-decoder with skip
+connections — powerful, but the one component in the stack that had
+stopped scaling like the rest of deep learning. Peebles and Xie
+replaced it outright with a plain Vision Transformer: chop the
+(noised) image into patches, embed them as a token sequence, and let
+stacked transformer blocks with self-attention predict the noise.
+Two ingredients make the swap work — *adaLN-Zero* conditioning, which
+injects the timestep (and class label) not as extra input tokens but
+by modulating every block's normalization statistics through a gate
+initialized to zero, and *patch size*, the knob that trades sequence
+length against model capacity. The finding: transformer denoisers
+follow the scaling laws transformers are famous for. Compute
+(GFLOPs) buys sample quality as smoothly as it does in language
+modeling, a U-Net-competitive DiT needs no convolutions at all, and
+the design opened the door to the largest image and video generators
+— which today are transformer denoisers.
+
+## The idea
+
+Why swap a proven backbone? Because the U-Net carried diffusion's
+success on the back of an architectural anachronism. The other three
+pillars of modern AI — language, vision recognition, multimodal
+encoders — had all converged on the transformer and its
+reliably-scalable training: grow the model and data together, and
+quality follows a law. Diffusion, meanwhile, was stuck optimizing a
+convolutional artifact by hand-tuning channel widths and skip
+topologies. The suspicion, confirmed by a parallel line (U-ViT, Bao
+et al., in `_literature/`: a ViT-style denoiser where *long skip
+connections* between shallow and deep layers are the crucial
+carry-over from the U-Net), was that diffusion's need was never
+*convolution* as such — it was (i) a fine-grained spatial token
+grid and (ii) a way to shuttle detail from input to output, which
+attention and a few skip connections can also do.
+
+The design question is then: what is the minimal, systematic design
+space for a transformer denoiser, and how does it behave under
+scale? DiT fixes the data flow (ViT patch embedding; $N$ pre-norm
+transformer blocks; final layer-norm plus a linear head to the
+patch) and *parameterizes the choice points*: patch size $p$ (how
+many patches the image is cut into — the sequence length), the block
+width/depth (model size family S/B/L/XL, from 33M to 675M
+parameters), and the *conditioning mechanism* — how the network
+learns which noise level $t$ and which class label $y$ it is
+denoising. That last axis turned out to matter more than the
+networks themselves: giving the model the timestep by simply
+concatenating it as a token, or by cross-attention, works — but
+modulating the blocks themselves (*adaptive layer normalization*:
+predict per-block scale and shift from the embedding of $t$ and $y$)
+works better, and adding a zero-initialized learned gate on the
+residual branch (*adaLN-Zero*) — so each block starts as the
+identity map — trains best of all. The zero-gate is the same
+trick as the zero-init residual paths elsewhere in the
+transformer literature: let optimization decide how much each block
+should matter, rather than assuming it.
+
+The scaling result closed the argument. Across all knobs, quality on
+ImageNet class-conditional generation is a smooth monotone function
+of total compute — larger models and smaller patches both help —
+with no sign of the saturation that plagued GAN scaling. DiT-XL/2
+(675M parameters, 2×2 patches on a 32×32 latent grid, i.e. 256
+tokens for latent diffusion, trained with
+@classifier-free-guidance) reached FID 2.27 on ImageNet
+256×256 — state of the art among diffusion models at the time, with
+a purely transformer pipeline.
+
+## Formally
+
+Notation is that of @ddpm: $\epsilon_\theta(x_t, t)$ is the noise
+predictor with parameters $\theta$; $x_t \in \mathbb{R}^{H \times W
+\times C}$ the noised input (a latent grid when DiT runs inside
+latent diffusion, @latent-diffusion); $y$ the conditioning label;
+$\epsilon \in \mathbb{R}^{d_\epsilon}$ the embedding of the timestep
+$t$ and label $y$ (sinusoidal for $t$, learned lookup for $y$).
+
+**Backbone.** A patchify layer maps the input to a sequence of $N$
+tokens: split $x_t$ into $\frac{H}{p} \times \frac{W}{p}$ patches of
+size $p$ (the design knob), flatten each to a vector, and apply a
+linear projection to width $d$; add learned positional embeddings.
+The sequence flows through $N_{\text{blocks}}$ transformer blocks;
+a final adaLN + linear head regresses each patch's noise. All
+operations are attention and MLPs — the encoder-decoder machinery
+of @vision-transformer, minus its class token, regressing instead
+of classifying (edge to @vision-transformer).
+
+**adaLN-Zero conditioning.** A single MLP $f_\theta^{\text{cond}}$:
+$\mathbb{R}^{d_\epsilon} \to \mathbb{R}^{6d}$ maps the conditioning
+embedding to six vectors per block, which scale and shift the
+block's two normalizations and gate its two residual branches:
+
+$$
+\tilde{a} = \mathrm{LN}(a)\,(1 + \gamma_1) + \gamma_2,
+\qquad
+a' = a + \gamma_3 \odot \mathrm{Attn}(\tilde{a}), \quad
+a'' = a' + \gamma_4 \odot \mathrm{MLP}\bigl(\mathrm{LN}(a')\,(1 +
+\gamma_5) + \gamma_6\bigr),
+$$
+
+where $a$ is the block input (an activation) and $(\gamma_1, \dots,
+\gamma_6) = f_\theta^{\text{cond}}(\epsilon)$ — shared parameters
+$\theta$ across the conditioning pathway, per-block heads. The
+zero-initialization of the $\gamma$ heads makes every block the
+identity at initialization; conditioning thereby rewrites the
+*entire* block's computation, rather than appending to it —
+the ablation in the paper: adaLN-Zero beats adaLN beats cross-
+attention beats in-context token concatenation, measured in FID.
+
+**Objective and sampling.** Identical to @ddpm (or to guidance-augmented
+DDPM, @classifier-free-guidance): the network regresses noise,
+
+$$
+\mathcal{L}_{\text{simple}}(\theta)
+  = \mathbb{E}_{t, x_0 \sim D, \epsilon}
+    \bigl\| \epsilon - \epsilon_\theta(x_t, t, y) \bigr\|^2,
+$$
+
+the only change being that $\epsilon_\theta$'s body is the
+transformer above. **The design space** is $(p, \text{model size})$:
+$p$ sets the sequence length $N = (H/p)(W/p)$; total compute per
+forward pass scales as $N d^2 + N^2 d$, so small $p$ buys quality at
+quadratic attention cost. Peebles and Xie swept the space and
+measured monotone improvement in both axes (FID falling with GFLOPs
+across two orders of magnitude), with the best fixed-compute
+configuration at $p = 2$.
+
+**Scaling behavior and successors.** After the win on ImageNet, the
+backbone became the field's default for large systems; the
+essential update since is MMDiT (Esser et al., 2024, Stable Diffusion
+3): in multimodal conditioning (text + image), stream the two
+modalities as *separate* token sequences with separate weights,
+fused only inside each attention operation — plus the replacement
+of the DDPM noising schedule by rectified-flow training
+(@flow-matching), which is where the backbone and the trajectory
+research converged.
+
+## In context
+
+Diffusion transformers are the diffusion recipe (edge to @ddpm —
+objective and sampler unchanged) wearing the vision-transformer
+backbone (edge to @vision-transformer — the same patchification,
+embeddings, and blocks, repurposed from recognition to denoising),
+normally inside the latent space of @latent-diffusion (the latent
+grid gives attention an affordable token count). The U-Net it
+displaced is recorded across the family (see @u-net, whose
+generative afterlife this node inherits and ends); the parallel
+U-ViT line, which showed the long-skip is the real U-Net legacy,
+is filed in `_literature/`. What the swap unlocked structurally is
+*scaling*: transformer denoisers inherit the grown-together model/
+data/compute regime of large language models, uniform architecture
+across modalities (text tokens and image patches in one model —
+MMDiT), and the absorption of the video-generation frontier.
+Against rivals: the same latent-space economics, the same
+guidance, the same samplers apply — so the competition is purely
+architectural, and the scaling curves settled it. The founding
+paper (Peebles and Xie, ICCV 2023), the U-ViT parallel, and the
+MMDiT/SD3 successor live in `_literature/`.
+
+## Further reading
+
+The defining works live in `_literature/`: the DiT paper, the
+U-ViT parallel discovery, and the MMDiT successor that made the
+transformer denoiser multimodal.

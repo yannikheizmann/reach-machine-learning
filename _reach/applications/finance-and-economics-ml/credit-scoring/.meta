@@ -1,0 +1,121 @@
+---
+id: credit-scoring
+---
+# Credit Scoring and Fair Lending
+
+## What it is
+
+Predicting the probability that a loan applicant will default, and turning
+that probability into a decision (approve or decline) and a price (interest
+rate). It is the oldest industrial application of machine learning — credit
+scorecards predate the term "machine learning" by decades — and the one
+where ML meets its hardest legal constraints: in most jurisdictions a lender
+must explain a decline, must not discriminate on protected attributes, and
+must be able to prove both. The field therefore lives at the intersection of
+calibration, interpretability, and fairness regulation.
+
+## The idea
+
+A lender's economics make this a pure probability problem: expected profit
+of a loan is (repayment probability × margin) − (default probability ×
+loss). So the industry never wanted a classifier; it wanted a *calibrated
+probability* per applicant — one that means what it says, because pricing
+and capital requirements are computed from it. The classical solution is
+the **scorecard**: bin every feature (age, income, debt ratios) into
+categories, give each category a small integer number of points, and sum
+them to a score where a fixed number of points corresponds to a fixed
+change in odds of default. The scorecard survives to this day not for
+nostalgia but because it is auditable: an applicant can be told exactly
+which bins cost them points, and a regulator can recompute the score.
+
+ML's entry into this world was gradual and evidence-based: the great
+benchmarking study (Lessmann et al. 2015) compared dozens of classifiers
+across credit datasets and found that sophisticated methods beat logistic
+regression by *small, mostly flat* margins — echoing Hand's (2006) famous
+point that most of a classifier's quality is decided by the data, and
+naive-but-tuned models routinely sit within a whisker of the state of the
+art. What changed recently is less the algorithms than the deployment
+surface: ML lenders operating on richer data raised both approval accuracy
+and disparity concerns at once (Fuster et al. 2021, on U.S. mortgage
+data).
+
+Three structural problems make the field distinctive:
+
+- **Reject inference.** You only observe outcomes for the loans you
+  approved. The defaulters you rejected are invisible — the training data
+  is censored by the very decision process the model is meant to improve.
+  This is a selection-bias problem in exactly the sampling-and-selection
+  sense, and it is unsolved in general; the honest answer ranges from
+  rejecting-the-selection framing to explicitly modeling the approval
+  decision.
+- **Calibration as a legal-adjacent requirement.** A risk band labeled
+  "5% default probability" that realizes 8% mis-prices capital and (in
+  regulated settings) misleads consumers. Calibration per band is the
+  industry's core metric, not an afterthought.
+- **Fair lending.** In the U.S., the Equal Credit Opportunity Act forbids
+  discrimination on protected attributes, directly or through proxies;
+  adverse-action notices require specific reasons for a decline; and the
+  fairness node's impossibility results land here with full legal force:
+  a scoring model *can* be well-calibrated across demographic groups and
+  still produce different error rates between them, and no choice escapes
+  that tradeoff. Graph-based financial *fraud* detection — anti-money-
+  laundering rings, synthetic identity — is a different problem family and
+  lives with the graph-learning applications.
+
+## Formally
+
+**The scorecard pipeline.** Features are categorical or binned. For feature
+$k$ and bin $j$, with $d_j$ defaults and $n_d$ total defaults,
+$nd_j$ non-defaults and $n_{nd}$ total non-defaults in the training data,
+the **weight of evidence** is
+$$\mathrm{woe}_j = \ln\!\frac{d_j / n_d}{nd_j / n_{nd}},$$
+the log-ratio of the default share to the non-default share falling in bin
+$j$ — positive bins are default-prone. Encoding features as their WOE and
+fitting a logistic regression
+$P(y=1\mid x) = \sigma(\beta_0 + \sum_k \beta_k\,\mathrm{woe}_k(x_k))$
+yields a model whose coefficients transfer WOE (a log-odds shift) into
+points. Feature screening uses the **information value**
+$$\mathrm{IV}_k = \sum_j \left(\frac{d_j}{n_d} - \frac{nd_j}{n_{nd}}\right)\mathrm{woe}_j,$$
+a per-feature divergence between the default and non-default
+distributions; values below ~0.02 are conventionally discarded.
+
+**Points-to-double-odds.** Industry scores obey a fixed linear relation to
+log-odds: score $= A - B\,\ln(\mathrm{odds})$ where odds
+$= (1-p)/p$ of default, with $B = \mathrm{PDO}/\ln 2$ chosen so that
+$\mathrm{PDO}$ (points-per-double-odds, often 20 or 40) extra points halve
+the default odds, and $A$ anchors a reference score $S_0$ at odds
+$O_0$ (e.g. 600 points at 19:1 good:bad). Inverting gives the calibrated
+probability the decision actually uses: $p = 1/(1 + e^{(S - A)/B})$.
+
+**Decision and calibration.** The lender approves if
+$\hat{p} \le \tau$ where $\tau$ is set by expected profit
+$\hat{p}\cdot m - (1-\hat{p})\cdot L$; pricing is $\hat{p}$-indexed, so any
+systematic bias in $\hat{p}$ (calibration error *per band and per
+population*) flows directly into mispriced risk. Calibration is checked per
+risk band: within the band scored "5%", the realized default rate must be
+5% — the machinery of the calibration-metrics node.
+
+**Fairness constraints, in the field's terms.** Given protected groups $a$,
+regulators measure **disparate impact** via ratios of approval rates
+(adverse-impact ratio) and of error rates; the modern formal impossibility —
+calibration within groups conflicts with equal error rates between groups
+(Chouldechova, Kleinberg et al.) — means the lender must *choose and
+document* which fairness notion the process satisfies. The entry
+`kleinberg-2017-impossibility` is filed with the trustworthy-ML family.
+
+## In context
+
+Credit scoring is the finance family's oldest member: it reuses the
+calibration machinery (as a pricing requirement, not a metric), the
+interpretability toolbox (because adverse-action notices demand
+reasons — scorecards are interpretable *by construction*), the
+selection-bias theory (reject inference), and the fairness literature (as
+law, not preference). It competes with itself more than with other fields —
+the benchmarking literature's own conclusion is that careful data work
+beats algorithmic novelty — and its future is the regulatory question:
+when the scorecard becomes a boosted tree or a large model, can the
+adverse-action letter still tell the truth?
+
+## Further reading
+
+The defining works live in `_literature/`.

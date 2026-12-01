@@ -1,0 +1,40 @@
+---
+id: alibi
+---
+# ALiBi
+
+## What it is
+
+ALiBi (Attention with Linear Biases) removes positional embeddings entirely and instead penalizes attention by distance: the attention score between positions $i$ and $j$ receives a negative bias proportional to $|i - j|$, with a different slope for each head. Because the penalty grows linearly and is defined for every distance, a model trained on short sequences keeps working — smoothly — on much longer ones: "train short, test long."
+
+## The idea
+
+Most schemes inject position as a *signal* — an added vector, a rotation — whose values are in-distribution only within the training window; past it, the model sees positional inputs it never learned. ALiBi's move is to inject position as a *penalty* that needs no learned representation at all: attention to far-away positions is simply charged a cost proportional to the distance. Nothing about the charge is tied to the training length, so no test-time position can be out of distribution — extrapolation is free. The inductive bias is recency: nearby tokens are usually more relevant, and the model can still attend far away whenever content justifies paying the price.
+
+## Formally
+
+*The notation continues that of the attention mechanism; $q_i, k_j \in \mathbb{R}^{d_k}$ are one head's query at position $i$ and key at position $j$.*
+
+ALiBi changes only the attention logit, adding a linear per-head penalty (for a causal model, $j \le i$):
+
+$$a_{ij} \;=\; \frac{q_i^\top k_j}{\sqrt{d_k}} \;-\; m \cdot (i - j),$$
+
+followed by the usual softmax over $j$ and value mixture. No positional embedding is added to the token representations at any layer — position enters the network *only* through this bias, never through the values.
+
+**Per-head slopes.** Each head $i$ of $h$ gets its own slope from a geometric sequence:
+
+$$m_i = 2^{-8i/h}, \qquad i = 1, \dots, h,$$
+
+so with $h = 8$ heads the slopes are $2^{-1}, 2^{-2}, \dots, 2^{-8}$: some heads attend very locally (a distant token must overcome a steep charge), others span much farther. The head-diversity replaces the frequency bank of sinusoidal schemes: locality is distributed across heads rather than across dimensions.
+
+**Extrapolation result.** A 1.3-billion-parameter causal model trained with ALiBi on inputs of length 1024 and evaluated at length 2048 achieves the same perplexity as a sinusoidal-position model *trained on* length 2048 — while training 11% faster and using 11% less memory (Press et al., 2022). On in-range language modeling (WikiText-103) the recency bias is itself an advantage over several stronger-looking position methods.
+
+**The bias family.** ALiBi instantiates a general recipe — distance-decaying additive attention biases — that was later systematized: KERPLE (Chi et al., 2022) kernelizes the positional difference and derives log-distance variants that extrapolate comparably or better, showing the linear penalty is one point in a family of conditionally positive definite distance kernels.
+
+## In context
+
+ALiBi answers the same question as its sibling schemes — how to give an order-blind attention stack a sense of order — by the second lever: instead of *representing* positions (sinusoidal vectors, learned tables, RoPE's rotations), it *prices* them. The contrast defines the modern choice: sinusoidal and learned absolute encodings cannot extrapolate at all; RoPE gives relative-position interactions with oscillating distance behavior but needs frequency rescaling to extend its window (the toolkit of the foundation-models branch's long-context entry); ALiBi extrapolates natively and trains faster, at the price of a recency bias that can make retrieval of distant information harder — a trade-off examined with the long-context evaluation literature there. The parent entry gives the taxonomy; Kazemnejad et al. (2023) place ALiBi among the schemes a no-position model can beat on some length-generalization benchmarks, a reminder that explicit position is not always necessary.
+
+## Further reading
+
+The defining works live in `_literature/`.

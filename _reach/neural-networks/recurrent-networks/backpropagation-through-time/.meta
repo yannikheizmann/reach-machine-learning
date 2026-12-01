@@ -1,0 +1,164 @@
+---
+id: backpropagation-through-time
+---
+# Backpropagation Through Time
+
+## What it is
+
+Backpropagation Through Time (BPTT) is the standard training
+algorithm for every recurrent network. The obstacle it removes:
+backpropagation needs a cycle-free network, but a recurrent
+network is a loop. The solution: "unroll" the loop across the
+sequence into a deep feedforward network whose layers share the
+same weights, and run ordinary backpropagation on that. BPTT is
+also where the recurrent family's central pathology was
+discovered: the gradient at step $t$ contains a product of state
+Jacobians stretching back over all earlier steps, and that product
+reliably either collapses to zero or blows up.
+
+## The idea
+
+A recurrent network applied to a sequence of length $T$ is,
+mathematically, a $T$-layer feedforward network — one layer per
+time step — in which every layer happens to use the same
+weights. To train it, you simply construct that deep network
+explicitly: copy the recurrence $T$ times, connect state to state,
+and backpropagate the error through the copies as you would
+through any deep stack. The gradient of the loss with respect to
+the weights is summed over all positions where the weights are
+used — which, with tying, is every step. Nothing about the
+recurrent net is special once it is unrolled; the training
+difficulty is that the unrolled depth equals the sequence length,
+and the error signal must traverse all of it.
+
+## Formally
+
+Consider the vanilla recurrence with inputs $x_t \in
+\mathbb{R}^d$, hidden state $h_t \in \mathbb{R}^m$,
+pre-activation $z_t = W_h h_{t-1} + W_x x_t + b$, and state
+$h_t = \tanh(z_t)$. Per-step losses
+$\ell_t(\hat y_t, y_t)$ sum to the total objective
+$\mathcal{L}(\theta) = \sum_{t=1}^{T} \ell_t$ over parameters
+$\theta$ (with $W, b$ the weight matrices and biases, as in the
+notation table; $W_h \in \mathbb{R}^{m \times m}$).
+
+**Unrolling.** Replace the loop by $T$ copies of the one-step
+map: state $h_{t-1}$ flows into copy $t$ together with input
+$x_t$, producing $h_t$. The result is a feedforward network of
+depth $T$ with tied weights. BPTT is ordinary backpropagation on
+this network:
+
+1. **Forward pass:** compute $h_1, \dots, h_T$ and store all
+   intermediate states (this makes BPTT's memory cost grow with
+   $T$).
+2. **Backward pass:** accumulate
+   $\partial \mathcal{L}/\partial \theta$ over all steps,
+   attributing to each copy's shared parameters.
+3. **Update** $\theta$ with the summed gradient.
+
+**The gradient as a product of Jacobians.** Fix a loss $\ell_t$
+at step $t$. Its gradient must reach the state $h_k$ at some
+earlier step $k < t$, and by the chain rule it passes through
+every intermediate state:
+
+$$\frac{\partial \ell_t}{\partial h_k} = \frac{\partial \ell_t}{\partial h_t} \prod_{j=k+1}^{t} \frac{\partial h_j}{\partial h_{j-1}}.$$
+
+Each factor is the Jacobian of one step,
+
+$$\frac{\partial h_j}{\partial h_{j-1}} = W_h^\top \mathrm{diag}\big(\tanh'(z_j)\big) \in \mathbb{R}^{m \times m},$$
+
+(the $\mathrm{diag}(\cdot)$ holding the elementwise derivative
+$\tanh'(z) = 1 - \tanh(z)^2 \in (0, 1]$; the convention for
+transposing the weight matrix depends on the layout of the
+vector–Jacobian product — either way the factors are
+$W_h$ contracted with the diagonal of activations). The
+essential point is the *product over many steps*: an influence
+from $t$ back to $k$ multiplies $t - k$ such factors, and each
+factor scales with both $W_h$ and how saturated the tanh is at
+that step.
+
+**The spectral-radius condition.** Let $\rho(W_h)$ be the
+spectral radius of $W_h$ — the largest absolute eigenvalue
+$\max_i |\lambda_i(W_h)|$. The product of Jacobians is
+controlled by the powers of $W_h$: along the linearized
+dynamics, error magnitudes propagate like
+$\|W_h\|^{t-k}$ locally governed by
+$\rho(W_h)^{t-k}$. The standard analysis (whose empirical study
+goes back to Bengio, Simard and Frasconi's 1994 work *Learning
+Long-Term Dependencies with Gradient Descent is Difficult*, and
+to Hochreiter's 1991 thesis before it) then splits into regimes:
+
+- **$\rho(W_h) < 1$** (contracting dynamics): the Jacobian
+  product decays exponentially in $t - k$, since
+  additionally every factor carries $\tanh'(z_j) < 1$ away from
+  the origin. Gradients from far-apart steps vanish: the network
+  cannot learn dependencies spanning more than the handful of
+  steps over which the product stays appreciable. This is the
+  *vanishing gradient* regime — practically guaranteed unless
+  the dynamics are tuned, because saturation
+  ($|\tanh(z)| \to 1$) makes $\tanh'(z) \to 0$ and shrinks the
+  factors even further.
+- **$\rho(W_h) > 1$** (expanding dynamics): the product grows
+  exponentially in $t - k$, and gradients explode. Bengio and
+  colleagues showed the fix must be applied locally and
+  incrementally, and that only a razor-thin, non-generic
+  parameter set keeps long-range gradients well-behaved —
+  plain gradient descent cannot find it.
+- **The boundary case** $\rho(W_h) \approx 1$ with unsaturated
+  activations is where information can, in principle, persist —
+  exactly the regime the LSTM's gated cell is engineered to
+  maintain by construction.
+
+Because sigmoid activations have derivative $\le 1/4$
+everywhere, the collapse is even faster than with tanh — the
+original vanishing-gradient results were stated for exactly
+such saturating units.
+
+**Truncated BPTT.** Full unrolling stores $T$ states and
+back-propagates through all $T$ steps — expensive and, for
+very long streams, impossible. *Truncated* BPTT
+(Williams and Peng, 1990) runs the forward pass over a sliding
+window of the last $k$ steps and truncates the backward sum
+there: the gradient is biased (dependencies longer than $k$ are
+simply not seen) but cheap and stable, and it is the default for
+streaming and online training. The exact but
+$O(m^2)$-to-$O(m^4)$-per-step alternative *real-time recurrent
+learning* (RTRL, Williams and Zipser, 1989) forward-propagates
+the full state–weight derivative at every step; it is
+prohibitively expensive for all but tiny networks, which is why
+BPTT — the algorithm Werbos laid out in his 1990
+*Backpropagation through time: what it does and how to do it* —
+is the universal choice.
+
+**Gradient clipping.** The exploding branch of the analysis has
+a one-line practical remedy: clip the gradient's norm to a
+ceiling (or clip each coordinate) before the update, so that
+rare huge products cannot derail the optimizer. Pascanu,
+Mikolov and Bengio formalized this in their 2013 study of RNN
+training difficulty; clipping is covered as its own topic and
+is the inseparable companion of every BPTT implementation. The
+vanishing branch has no such post-hoc fix — it motivated
+architectural change, namely the gated cells.
+
+## In context
+
+BPTT is literally backpropagation — nothing new happens once
+the network is unrolled — and it inherits everything known
+about deep-network training, only with a depth equal to the
+sequence length. Its Jacobian-product analysis is the shared
+mathematical core of this family's story: it is the standard
+derivation of the vanishing and exploding gradient phenomena
+(treated in *Gradient Pathologies* under Training and
+Optimization), it marks the boundary where the plain vanilla
+recurrence stops being trainable (hence the gated cells that
+follow), and its practical form — unroll, backprop, clip,
+truncate — is the training loop inside every LSTM, GRU,
+bidirectional, and sequence-to-sequence system of the 2010s.
+When the step count grows large, the serial unroll that BPTT
+performs is exactly the computation the transformer later
+removed, which is why BPTT's cost profile is a structural
+argument, not merely an engineering nuisance.
+
+## Further reading
+
+The defining works live in `_literature/`.

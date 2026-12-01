@@ -1,0 +1,58 @@
+---
+id: softmax
+---
+# Softmax
+
+## What it is
+
+Softmax is the function that turns a vector of real numbers into a probability distribution: exponentiate each score, then normalize by the sum. It is the standard output layer for multi-class classification — the map from a network's raw scores (logits) to "probability this class, probability that class" — and simultaneously a structural device that reappears wherever a network must make a *smooth choice*: attention weighs positions by softmax, language models sample next tokens from a softmax distribution, reinforcement-learning policies act by softmax over actions, and knowledge is distilled by matching softened softmaxes. Its name says the idea: it is a soft, differentiable version of argmax — of the hard winner-takes-all decision — and the knob that controls how soft (the temperature) is one of the most-used hyperparameters in the field.
+
+## The idea
+
+Exponentiation then normalization does two jobs at once. Because the exponential is always positive, the outputs are positive; because we divide by their sum, they add to exactly one — a legal probability distribution over any number of classes. Because the exponential grows fast, larger scores get disproportionately more probability: a gap of a few units between the top two logits already pushes the distribution nearly all the way onto the winner, smoothly, with no discontinuous jump — that is the "soft argmax". And because everything is smooth, gradients flow: the whole map can sit at the top of a network and be trained by ordinary backpropagation.
+
+The probabilistic reading is what makes it canonical for classification. Declaring "the network's output *is* a categorical distribution with probabilities given by softmax of the logits" turns the network into a statistical model, and fitting it by maximum likelihood — on a dataset of class labels — becomes minimizing a loss with a remarkably clean gradient: the derivative of the log-probability of the correct class with respect to every logit is just "indicator of the correct class minus predicted probability". Prediction minus target, at the top of the network — the sentence that makes classification training work.
+
+## Formally
+
+**Definition.** For a score vector $z \in \mathbb{R}^K$ (this project's pre-activation at the output layer),
+
+$$p \;=\; \operatorname{softmax}(z), \qquad p_k \;=\; \frac{e^{z_k}}{\sum_{j=1}^{K} e^{z_j}}, \qquad k = 1, \dots, K.$$
+
+Basic properties: $p_k > 0$ and $\sum_k p_k = 1$ always; *shift invariance*, $\operatorname{softmax}(z + c\mathbf{1}) = \operatorname{softmax}(z)$ for any $c$ — which is why implementations subtract $\max_j z_j$ before exponentiating (numerical stability, without which $e^{z_k}$ overflows for $z_k \gtrsim 700$); the map is order-preserving and smooth.
+
+**The multinomial log-likelihood connection.** Model the class label $y$ of an input $x$ as a categorical distribution whose natural parameters are the network's logits:
+
+$$P(y = k \mid x;\, \theta) \;=\; \operatorname{softmax}_k\big(z(x; \theta)\big),$$
+
+where $z(x;\theta)$ is the network's output layer and $\theta$ its parameters. For a dataset $D = \{(x_i, y_i)\}_{i=1}^n$, the log-likelihood is
+
+$$\sum_{i=1}^n \log P(y_i \mid x_i;\, \theta) \;=\; \sum_{i=1}^n \Big[ z_{y_i}(x_i) \;-\; \log \sum_{j} e^{z_j(x_i)} \Big],$$
+
+using $\log p_y = z_y - \operatorname{LSE}(z)$ with $\operatorname{LSE}(z) = \log\sum_j e^{z_j}$ the log-sum-exp. Maximizing this over $\theta$ is exactly minimizing the cross-entropy loss — softmax at the output plus cross-entropy as the loss is maximum-likelihood estimation of the conditional categorical distribution; the loss-functions branch develops this pairing, and the probabilistic-ML branch the estimation principle.
+
+**The gradient identity.** The result that carries classification networks:
+
+$$\nabla_z \log p_y \;=\; e_y - p, \qquad \text{i.e.} \qquad \frac{\partial \log p_y}{\partial z_k} \;=\; \mathbb{1}\{k = y\} - p_k,$$
+
+so for the cross-entropy $\ell = -\log p_y$, the error signal at the output pre-activations is
+
+$$\delta \;=\; \nabla_z \, \ell \;=\; p - e_y \;=\; \text{predicted distribution} - \text{target},$$
+
+with $e_y$ the one-hot target vector. *Derivation sketch:* $\log p_y = z_y - \operatorname{LSE}(z)$; the first term contributes $e_y$; the second contributes $-\nabla_z \operatorname{LSE}(z) = -\operatorname{softmax}(z) = -p$, since the gradient of log-sum-exp is itself the softmax (the identity that gives this node its double life: softmax is the gradient of the smooth maximum $\operatorname{LSE}$, which upper-bounds $\max_k z_k$ and tightens as the gap grows). This $\delta$ is exactly the quantity backpropagation initializes its backward pass from.
+
+**Temperature.** With a temperature $T > 0$,
+
+$$\operatorname{softmax}_T(z) \;=\; \operatorname{softmax}(z / T).$$
+
+As $T \to 0^+$ the distribution collapses onto the argmax (hard winner-takes-all); as $T \to \infty$ it flattens toward uniform; between, $T$ dials the entropy of the choice. Sharpness with small $T$, exploration and diversity with large $T$. Temperature-controlled softmaxes are the mechanism behind three distinct practices: knowledge distillation (matching a teacher's softened distribution, whose non-target probabilities carry the "dark knowledge" — Hinton et al., 2015, treated in the knowledge-distillation node); language-model decoding (sampling at temperature, in the temperature-and-sampling node); and reinforcement learning (softmax policies with entropy bonuses, in the policy-gradient entries).
+
+**Smooth choice inside architectures.** (i) *Attention:* the attention weights over $K$ positions are $\operatorname{softmax}(z / \sqrt{d})$ of the query–key scores — a differentiable weighted average where the network learns where to look (the attention-mechanism node). (ii) *Mixture-of-experts routing:* soft selection gates over experts. (iii) *Categorical sampling made differentiable:* adding Gumbel noise $G_k$ to logits and taking $\operatorname{softmax}((z_k + G_k)/T)$ both samples a categorical outcome (Gumbel-max trick) and, at moderate $T$, relaxes the sample into a differentiable one — the Gumbel-softmax / Concrete distribution of Jang et al. and Maddison et al., which lets backpropagation flow through discrete choices (the reparameterization-trick node treats that theory).
+
+## In context
+
+Softmax is the categorical member of the activation-functions family and the output activation of essentially every multi-class network; its gradient identity is the interface to the cross-entropy loss, and its maximum-likelihood reading — softmax as the natural parameterization of the categorical distribution — is the statistical statement of that interface, which this node declares as its relation to the loss and MLE entries. Its structural reappearances are declared relations too: attention (the attention-mechanism node is built on softmax weighting), temperature-controlled sampling in language models, and softmax policies in policy-gradient methods. The distillation and Gumbel-softmax applications are treated in their own homes; the defining papers — Bridle, who introduced softmax as a network output with this name, and the Gumbel-softmax pair — live in this node's library.
+
+## Further reading
+
+One line: Bridle (1990) named it and Jang et al. / Maddison et al. made it sampleable — the defining works live in `_literature/`.

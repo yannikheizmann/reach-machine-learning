@@ -1,0 +1,49 @@
+---
+id: support-vector-regression
+---
+# Support Vector Regression
+
+## What it is
+
+**Support vector regression (SVR)** is the SVM idea transplanted from classification to predicting numbers. Where the classifier draws the widest possible empty street between two classes, the regressor draws a tube of fixed half-width $\varepsilon$ around its fitted curve: errors of magnitude up to $\varepsilon$ are forgiven *completely* — they cost nothing — while deviations beyond the tube are charged linearly. This **$\varepsilon$-insensitive loss** yields three properties that define the method: the fitted curve ignores small noise entirely instead of chasing every wiggle (robustness), the final model depends only on the training points that lie *outside* the tube (sparsity — these are the support vectors), and, like the classifier, the training problem is a convex quadratic program with a single global optimum that can be kernelized to fit curved relationships. It is the regression arm of the support vector family, and the standard workhorse for small-to-medium regression problems where a nonlinear, outlier-tolerant, exactly-solvable model is wanted.
+
+## The idea
+
+**Regression usually punishes every deviation; that is a choice, not a necessity.** Ordinary least squares (and its kernelized cousin, kernel ridge regression) charges quadratically for the *distance* between prediction and truth, however small, and for every training point. Consequences: the fit is pulled by every point (the solution is dense), and outliers — wild labels that happen to sit far from the curve — exert enormous quadratic force. The SVR's question is: if the goal is a curve that captures the trend, why not simply declare all errors up to $\varepsilon$ *free*? Then points near the curve (the honest majority, including the noise) exert no pull at all; only the points that genuinely fall outside the tube have a stake in where the curve goes, and each of them pulls with constant force per unit of excess error, so a wild outlier cannot dominate the fit the way it does under squared loss.
+
+**It is the margin, relabeled.** The construction is the classification machine with two relabelings. The "margin street" of the classifier becomes the "tube": the band $[\,f_\theta(x) - \varepsilon,\; f_\theta(x) + \varepsilon\,]$ around the predicted value. The hinge — flat at zero while the example clears the margin, linear beyond — becomes the $\varepsilon$-insensitive loss: flat at zero while the label $y_i$ lies inside the tube, linear in the excess $|y_i - f_\theta(x_i)| - \varepsilon$ outside it. And the price dial is again $C$, trading tube violations against the flatness of the curve (the size of the weights). Everything from the sibling node carries over: the convex quadratic program, the dual with one variable per training example, the KKT-based partition of the data into ignored points (inside the tube), support vectors (on or outside the tube), and the fact that both training and prediction see the data only through inner products — so the kernel trick applies verbatim for nonlinear regression.
+
+## Formally
+
+**Setting.** A regression dataset $D = \{(x_i, y_i)\}_{i=1}^n$ with $x_i \in \mathbb{R}^d$ and real labels $y_i \in \mathbb{R}$; as throughout this branch, the model is the linear score $f_\theta(x) = \langle w, x \rangle + b$ with $\theta = (w, b)$ (SVM notation: $w$ the weight vector, $b$ the intercept), later kernelized.
+
+**The $\varepsilon$-insensitive loss.** For a tolerance $\varepsilon > 0$, the loss of predicting $t$ when the truth is $y$ is
+$$\ell_\varepsilon(y, t) \;=\; |y - t|_\varepsilon \;=\; \max\bigl(0,\; |y - t| - \varepsilon\bigr),$$
+the distance from the point $(x, y)$ to the tube, measured only outside it. It is convex in $t$ (a maximum of two affine functions), zero on the whole tube band $|y - t| \le \varepsilon$, and grows with slope 1 per unit of excess error.
+
+**The primal program.** Introducing two slack variables per example — $\xi_i$ for errors above the tube, $\xi_i^\ast$ for errors below it — the $\varepsilon$-SVR is the convex quadratic program
+$$\min_{w,\,b,\,\xi,\,\xi^\ast} \;\; \tfrac{1}{2}\|w\|^2 \;+\; C \sum_{i=1}^n \bigl(\xi_i + \xi_i^\ast\bigr)$$
+$$\text{subject to} \quad \begin{cases} y_i - \langle w, x_i \rangle - b \;\le\; \varepsilon + \xi_i^\ast \\[2pt] \langle w, x_i \rangle + b - y_i \;\le\; \varepsilon + \xi_i \\[2pt] \xi_i,\; \xi_i^\ast \;\ge\; 0 \end{cases} \qquad i = 1, \dots, n,$$
+with price $C > 0$. The objective's first term is the tube's *flatness*: minimizing $\|w\|^2$ keeps the fit from oscillating — the regression twin of the classifier's margin maximization, and again regularizing weight size. The hinge connects exactly: at the optimum $\xi_i + \xi_i^\ast$ equals the $\varepsilon$-insensitive loss of example $i$, so the program is the regularized empirical risk $\tfrac{1}{2}\|w\|^2 + C\sum_i \ell_\varepsilon(y_i, f_\theta(x_i))$.
+
+**The dual.** Attach multipliers $\alpha_i \ge 0$ to the upper-tube constraints and $\alpha_i^\ast \ge 0$ to the lower-tube constraints. Stationarity in $w$ and $b$ gives
+$$w = \sum_{i=1}^n (\alpha_i - \alpha_i^\ast)\, x_i, \qquad \sum_{i=1}^n (\alpha_i - \alpha_i^\ast) = 0,$$
+and the dual — maximize over $\alpha, \alpha^\ast \in [0, C]^n$:
+$$-\tfrac{1}{2}\sum_{i,j} (\alpha_i - \alpha_i^\ast)(\alpha_j - \alpha_j^\ast)\, \langle x_i, x_j \rangle \;-\; \varepsilon \sum_i (\alpha_i + \alpha_i^\ast) \;+\; \sum_i y_i (\alpha_i - \alpha_i^\ast),$$
+subject to $\sum_i (\alpha_i - \alpha_i^\ast) = 0$ and $0 \le \alpha_i, \alpha_i^\ast \le C$. Its Gram matrix is positive semidefinite and strong duality holds, exactly as in the classification dual, of which this is a close structural analogue: the $\alpha$'s price tube violations the way they priced margin violations.
+
+**The solution and its sparsity.** The fitted model is
+$$f_\theta(x) \;=\; \sum_{i : \alpha_i \ne \alpha_i^\ast} (\alpha_i - \alpha_i^\ast)\, \langle x_i, x \rangle \;+\; b.$$
+The KKT complementary-slackness conditions give the partition: for a point *strictly inside the tube* ($|y_i - f_\theta(x_i)| < \varepsilon$), both $\alpha_i = 0$ and $\alpha_i^\ast = 0$ — the point drops out entirely; a point *on* the tube wall has one multiplier free in $(0, C)$; a point *outside* saturates its multiplier at $C$, paying for its excess. Points with $\alpha_i \ne \alpha_i^\ast$ are the **support vectors** — precisely the examples on or beyond the tube walls — and the intercept $b$ is recovered from any free support vector at a tube wall. Note the automatic upper bound: $\alpha_i \le C$ caps each point's total pull at $C$, which is what defangs outliers. Because both the dual and $f_\theta$ use the data only through $\langle x_i, x_j \rangle$, replacing it with a kernel $K(x_i, x_j)$ yields nonlinear SVR without changing anything else — the same reuse of *The Kernel Trick* as in classification.
+
+**The $\nu$-variant.** As in classification, the dimensionless dial $C$ can be replaced by $\nu \in (0, 1]$, making $\varepsilon$ itself a variable of the program: $\nu$ then bounds the fraction of points outside the tube above and the fraction of support vectors below (Schölkopf, Smola, Williamson and Bartlett, 2000 — the $\nu$-SVM paper, filed with the soft-margin node; its regression half is $\nu$-SVR). This turns the tube width, the least intuitive hyperparameter, into a data-driven outcome.
+
+**Choosing the tube.** Three hyperparameters govern the fit: $C$ (price of violations), $\varepsilon$ (tube width), and the kernel and its parameters. The practical doctrine, systematized in Smola and Schölkopf's (2004) tutorial and Chang and Lin's LIBSVM software (2011, filed with the soft-margin node): standardize inputs; take $\varepsilon$ commensurate with label noise (Smola and Schölkopf give a rule of thumb from noise models); grid-search $(C, \varepsilon)$ and kernel parameters by cross-validation — the same *Model Selection and Capacity Control* workflow as for the classifier. Compared with kernel ridge regression, which minimizes *squared* loss for all points, SVR pays attention to fewer points and is insensitive to in-tube noise — sparse and robust versus dense and exact; the two are the sibling kernel regressors compared at *Kernel Ridge Regression*.
+
+## In context
+
+SVR is the third pillar of the *Support Vector Machines* family: it follows the soft-margin node's program (its dual is structurally the classification dual with a tube in place of a street) and reuses the same duality and kernel machinery. Its defining papers — Vapnik, Golowich and Smola (1997) introducing the support vector method for function approximation, and Drucker, Burges, Kaufman, Smola and Vapnik (1997) with the first extensive experiments — are both from NIPS 1996, the moment the SVM was shown to be a regression method as much as a classifier; Smola and Schölkopf's (2004) tutorial is the standard technical reference. Within the broader field, its flat-then-linear penalty is a robust loss in the sense of *Robust Regression*; its sparsity contrasts with the dense solution of *Ridge Regression* and *Kernel Ridge Regression*; and its convexity and kernelization make it the regression representative of *Kernel Methods*. It remains widely used in time-series forecasting, cheminformatics, and financial modeling — domains with moderate data sizes, nonlinear structure, and heavy-tailed label noise, which is precisely the regime the tube was built for.
+
+## Further reading
+
+The defining works live in `_literature/`: the two founding NIPS papers (Vapnik, Golowich and Smola; Drucker et al., both 1997) and Smola and Schölkopf's tutorial (2004). The $\nu$-SVR derivation (Schölkopf et al., 2000) is filed with the soft-margin node, and the solver (LIBSVM, Chang and Lin 2011) likewise.

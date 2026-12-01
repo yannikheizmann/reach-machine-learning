@@ -1,0 +1,97 @@
+---
+id: linear-algebra-essentials
+---
+# Linear Algebra Essentials
+
+## What it is
+
+Linear algebra is the mathematics of lists of numbers (vectors) and grids of numbers (matrices), and of the operations on them: adding, scaling, multiplying, projecting, inverting, decomposing. It is the language in which machine learning stores data and expresses models. An image, a word embedding, a weight matrix of a neural network layer — all are vectors or matrices; almost every computation a learning system performs is, at the bottom, a matrix multiplication. Fluency in this node makes the shape of everything else in the encyclopedia legible: what the objects are, what sizes they have, and what multiplying them means.
+
+## The idea
+
+Every object here has two readings at once. A vector is simultaneously "a list of numbers" (the features of one example: its pixels, its measurements) and "a point in space" (so data is a cloud of points, and "similar inputs" can literally mean "nearby points"). A matrix is simultaneously "a table of numbers" (the whole dataset, a layer's weights) and "a machine that transforms vectors" — feed a vector in, get a new vector out; a matrix multiplication is the algebra of composing such machines. Two questions about these machines drive everything:
+
+1. **Which directions does the machine merely stretch, never bending?** Those are the eigenvectors, and their stretch factors are the eigenvalues. For the covariance matrix of a dataset, the eigenvectors are exactly the directions along which the data varies most — which is *the* idea of Principal Component Analysis.
+2. **How much of the matrix is essential?** The rank counts the independent information in it; the singular value decomposition (SVD) peels a matrix into layers of decreasing importance, so that the few largest ones capture its meaningful core. This is the idea behind latent factors, data compression, and low-rank fine-tuning.
+
+## Formally
+
+### Vectors
+
+A vector $x \in \mathbb{R}^d$ is a column of $d$ real numbers, $x = (x_1, \dots, x_d)^\top$, where $x_j$ is the $j$-th component and $^\top$ denotes transpose. Vectors add componentwise and scale by a number $\alpha \in \mathbb{R}$; a **linear combination** of vectors $v_1, \dots, v_k$ is $\alpha_1 v_1 + \dots + \alpha_k v_k$. The set of all linear combinations of $v_1, \dots, v_k$ is their **span**; the vectors are **linearly independent** if none of them is a linear combination of the others, and a **basis** of $\mathbb{R}^d$ is any set of $d$ independent vectors, so that every $x$ is a unique combination of them.
+
+The **dot product** (inner product) of $x, y \in \mathbb{R}^d$ is
+
+$$x^\top y = \sum_{j=1}^{d} x_j y_j,$$
+
+a single number measuring how aligned the two vectors are. It is zero exactly when the vectors are **orthogonal** (perpendicular). In ML, an input $x_i$ of the dataset $D = \{(x_i, y_i)\}_{i=1}^n$ is such a vector of $d$ features; similarity scores and attention weights are built out of dot products; embeddings are points in a space whose dot products are treated as relatedness.
+
+### Matrices and their products
+
+A matrix $A \in \mathbb{R}^{m \times n}$ has entries $A_{ij}$ (row $i$, column $j$). It can be read columnwise as $n$ vectors $A_{:j} \in \mathbb{R}^m$ or rowwise as $m$ vectors. The **matrix–vector product** $Ax$ (defined when $A$ is $m \times n$ and $x \in \mathbb{R}^n$) has the two readings:
+
+$$Ax = \sum_{j=1}^{n} A_{:j}\, x_j \quad \text{(a combination of the columns)},$$
+
+and, equivalently, the $i$-th entry of $Ax$ is the dot product of the $i$-th row of $A$ with $x$. The **identity** matrix $I$ leaves every vector unchanged ($Ix = x$). The product of two matrices is defined so that applying $B$ then $A$ equals applying the product: $A(Bx) = (AB)x$, computed entrywise as dot products of rows of $A$ with columns of $B$. A matrix is **symmetric** when $A = A^\top$ — the case in which the best-behaved theory (and PCA's covariance matrix) lives.
+
+The canonical ML example: one layer of a neural network maps an input $x \in \mathbb{R}^d$ to a pre-activation $z \in \mathbb{R}^k$ by
+
+$$z = Wx + b,$$
+
+with weights $W \in \mathbb{R}^{k \times d}$ and biases $b \in \mathbb{R}^k$ — a linear map followed by a shift; the nonlinearity (applied to $z$ to give the activation $a$) is what makes stacking layers more than one big matrix. Stacking the $n$ inputs of a dataset as the rows of a **design matrix** $X \in \mathbb{R}^{n \times d}$, the same layer evaluates all examples at once: $Z = XW^\top$ (with $b$ added to every row).
+
+### Rank, linear systems, and the inverse
+
+A linear system $Ax = y$ asks: which input does the machine $A$ send to $y$? A unique solution exists exactly when the columns of $A$ are linearly independent; then $A$ is **invertible**, there is a matrix $A^{-1}$ with $A^{-1}A = I$, and $x = A^{-1}y$. The **rank** of $A$, written $\operatorname{rank}(A)$, is the number of independent columns (equivalently rows); $\operatorname{rank}(A) \le \min(m, n)$, and a square matrix is invertible iff it has full rank. The **determinant** $\det A$ measures the volume scaling factor of the map; $\det A = 0$ iff $A$ is singular (not invertible).
+
+ML systems are usually **overdetermined**: $n$ examples, $d \ll n$ unknowns, so $Xw = y$ has no exact solution. The least-squares answer minimizes $\|Xw - y\|_2^2$ and solves the **normal equations**
+
+$$X^\top X \, w = X^\top y.$$
+
+The catch: with correlated features, $X^\top X$ is singular — and the fix is famous: **ridge regression** adds $\lambda I$ ($\lambda > 0$), which is always invertible, trading a little bias for solvability. The **Moore–Penrose pseudo-inverse** $A^+$, defined below via the SVD, always exists and returns the least-squares solution of $Ax \approx y$ for any $A$.
+
+### Norms
+
+A **norm** measures length. For $p \ge 1$:
+
+$$\|x\|_p = \Big( \sum_{j=1}^{d} |x_j|^p \Big)^{1/p},$$
+
+giving the three that matter: the Euclidean norm $\|x\|_2$ (straight-line distance), the Manhattan norm $\|x\|_1$ (sum of absolute values), and the maximum norm $\|x\|_\infty$ (largest absolute entry). For matrices, the **Frobenius norm** $\|A\|_F = \sqrt{\sum_{i,j} A_{ij}^2}$ treats the matrix as one long vector. Norms do three jobs in ML: they define **distances** between examples (nearest neighbors, clustering — the sibling node develops this side); they measure **model size**, giving the regularizers — the $L^2$ penalty $\|W\|_F^2$ of weight decay, which prefers small diffuse weights, and the $L^1$ penalty $\sum_{ij} |W_{ij}|$, which prefers sparse weights (many exact zeros); and they support **feature normalization**, putting features on comparable scales.
+
+### Eigenvalues and eigenvectors
+
+For a square matrix $A \in \mathbb{R}^{d \times d}$, a nonzero vector $v$ is an **eigenvector** with **eigenvalue** $\lambda$ if
+
+$$Av = \lambda v.$$
+
+Geometrically: $v$ is a direction the transformation does not bend, only stretches by $\lambda$. The **spectral theorem** is the reason symmetric matrices are so central: for symmetric $A$, all eigenvalues are real and the eigenvectors can be chosen orthonormal, so
+
+$$A = Q \Lambda Q^\top,$$
+
+with $Q$ orthogonal (its columns are the eigenvectors) and $\Lambda$ diagonal (the eigenvalues). A symmetric matrix with all $\lambda \ge 0$ is **positive semidefinite** (PSD), i.e. $x^\top A x \ge 0$ for every $x$.
+
+The ML payoff: the **covariance matrix** of the data,
+
+$$\Sigma = \frac{1}{n} \sum_{i=1}^{n} (x_i - \mu)(x_i - \mu)^\top, \qquad \mu = \tfrac{1}{n}\sum_{i=1}^n x_i,$$
+
+is symmetric PSD. Its top eigenvector is the direction along which the data varies most; the top $k$ eigenvectors span the $k$-dimensional subspace that best preserves the data's variance — projecting onto it is exactly **Principal Component Analysis**, and reconstructing from the projection is its compression. For large matrices, eigenvalues are computed by **power iteration** (repeat $v \leftarrow Av$, normalize) rather than by solving the characteristic polynomial.
+
+### The singular value decomposition (SVD)
+
+Unlike eigendecomposition, the SVD exists for *every* matrix $A \in \mathbb{R}^{m \times n}$:
+
+$$A = U \Sigma V^\top,$$
+
+where $U \in \mathbb{R}^{m \times m}$ and $V \in \mathbb{R}^{n \times n}$ are orthogonal and $\Sigma$ is diagonal with the **singular values** $\sigma_1 \ge \sigma_2 \ge \dots \ge 0$. Read it as: *rotate, stretch along axes by the $\sigma_j$, rotate again*. The connection to eigenvalues is direct: the right singular vectors $v_j$ are eigenvectors of $A^\top A$ with eigenvalues $\sigma_j^2$. The SVD delivers the matrix's essential content in decreasing order of importance; the **Eckart–Young fact** makes this precise: the truncated sum
+
+$$A_k = \sum_{j=1}^{k} \sigma_j \, u_j v_j^\top$$
+
+is the best approximation of $A$ by any rank-$k$ matrix (smallest error in Frobenius norm). ML uses this everywhere: PCA (the SVD of the centered data matrix gives the principal components directly), **matrix factorization** for recommender systems (users and items as low-rank latent factors), data compression and whitening, and **low-rank adapters** such as LoRA, which fine-tune a large model by learning only a rank-$r$ correction $\Delta W = B A^\top$ with $r$ tiny. The pseudo-inverse, promised earlier, is $A^+ = V \Sigma^+ U^\top$, where $\Sigma^+$ inverts the nonzero singular values.
+
+## In context
+
+This node is the ground floor: it builds on nothing, and everything builds on it. One child carries its numerical conscience: **Conditioning and Curvature** — the condition number $\kappa = \sigma_{\max}/\sigma_{\min}$, the error amplification it prices, and the Hessian-eigenvalue geometry that decides how fast gradient descent converges. The declared relations say where the load is carried: it *informs* **principal component analysis**, whose whole machinery is the eigendecomposition of a covariance matrix; **linear regression**, whose least-squares solution runs through the normal equations and the pseudo-inverse; and the **attention mechanism**, whose scores are dot products between learned vectors. Within the family, norms continue into the sibling **Distances and Similarities**, gradients and Hessians (Calculus Essentials) are vectors and matrices governed by the rules above, and covariance matrices and multivariate Gaussians (Probability Essentials) are linear algebra in probability's clothing. Wherever a node in this encyclopedia writes a product $Wx$, a covariance $\Sigma$, or an orthonormal basis, this is the node it leans on.
+
+## Further reading
+
+One line: Strang (2016) is the classic ground-up introduction; Deisenroth, Faisal & Ong (2020) re-teach it specifically for ML; Horn & Johnson (2013) and Golub & Van Loan (2013) are the reference works for eigenvalue/SVD theory and its computation — the defining works live in `_literature/`.

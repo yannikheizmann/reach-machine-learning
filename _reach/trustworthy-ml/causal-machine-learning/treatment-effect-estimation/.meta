@@ -1,0 +1,52 @@
+---
+id: treatment-effect-estimation
+---
+# Treatment Effect Estimation
+
+## What it is
+
+The potential-outcomes framework says *what* a causal effect is; this node is the craft of *measuring one from data*. It is where causal inference stops being a philosophy problem and becomes a machine-learning problem — with one twist that changes everything: the target is never the prediction $f_\theta(x)$ but a contrast between two worlds, estimated from data in which one of the worlds is missing. The node covers the classical estimators built on that insight — outcome modeling, matching, propensity-score weighting with the Horvitz–Thompson estimator at its root — and the modern fusion in which the regressions and classifiers doing the heavy lifting are arbitrary ML models: causal trees and forests that estimate *who benefits*, meta-learners that orchestrate any black box, and the uplift-modeling practice of industry, which is heterogeneous effect estimation under a marketing name. Its child, **Double Machine Learning**, carries the deepest piece of the fusion: how to use flexible learners without contaminating the causal estimate with their bias.
+
+## The idea
+
+Identification (the parent nodes) licenses the adjustment formula; estimation makes it compute. Three families of strategy, each repairing the previous one's weakness:
+
+**Plug in the outcome model (G-computation).** Estimate $\mu_a(x) = \mathbb{E}[Y \mid A = a, X = x]$ with any regressor, then average the difference: $\hat\tau = \frac{1}{n}\sum_i [\hat\mu_1(x_i) - \hat\mu_0(x_i)]$. Simple, but everything rides on $\hat\mu$ being right: any misspecification of how covariates interact with treatment lands directly in the effect.
+
+**Rebalance the treated and control (matching and weighting).** Instead of modeling the outcome, fix the *sampling* — reweight or pair the data so treated and control look exchangeable, then compare raw outcomes. The sufficient statistic for that rebalancing is astonishingly small: Rosenbaum and Rubin (1983) proved that conditioning on the single number $\pi(x) = P(A{=}1 \mid X{=}x)$ — the **propensity score** — suffices to balance the *entire* covariate vector. Weighting by the inverse score turns the observational sample into a pseudo-population in which treatment is random: this is **inverse propensity weighting (IPW)**, and its statistical ancestor is the Horvitz–Thompson estimator from survey sampling, designed in 1952 to estimate totals from unequal-probability samples. IPW needs only the propensity model — but now *that* misspecification lands in the effect, and extreme scores (units that were almost never going to be treated) explode the variance: the **overlap/positivity** problem is an estimation crisis, not just an assumption.
+
+**Combine them (doubly robust / AIPW).** Model both, and only be wrong about one: the augmented-inverse-propensity estimator subtracts the model's prediction from the outcome before reweighting, so that if *either* $\hat\mu_a$ or $\hat\pi$ is consistent, the effect estimate is. This is the estimator the DML child builds its theory around, and the pattern that repeats across modern causal ML: protect the estimand from the nuisance learners' errors, because learners err.
+
+The **heterogeneity** turn is where ML enters decisively. The average effect $\tau$ is one number; policy needs $\tau(x)$ — *which* patients, *which* users. **Causal trees** (Athey and Imbens 2016) split the covariate space on *effect* differences, using honest sample splitting (train the tree on one half, estimate leaf effects on the other) so that the estimated effects are not the same data's noise recycled. **Causal forests** (Wager and Athey 2018) average many such trees into a $\hat\tau(x)$ with asymptotic normality and confidence intervals — the classical-models family's random-forest machinery, re-purposed for a contrast target; the **generalized random forests** follow-up is filed with the random-forests node in the classical-models family. **Meta-learners** (Künzel and colleagues 2019) get the same result from *any* base learner: the T-learner fits two outcome models and subtracts; the S-learner includes treatment as a feature and takes the model's own contrast; the X-learner imputes each group's missing outcomes from the other and regresses. Kennedy's **DR-learner** regresses the doubly robust pseudo-outcome on $x$, buying effect estimates that inherit the AIPW robustness.
+
+**Uplift modeling** is this entire story as deployed in industry, and worth naming because it is the same mathematics with different words: rather than predicting who will *buy* (a correlation — the people who would buy anyway), predict who will buy *because* of the email (a treatment effect), and target only them. The two-model approach is the T-learner; class-transformation and direct-uploss methods are further parametrizations; evaluation uses Qini curves (uplift against fraction targeted) because classification metrics measure the wrong world. Its lesson generalizes: every "who should we act on" system is an effect estimator wearing an operations-research costume.
+
+## Formally
+
+With the parent node's notation — covariates $X$, treatment $A \in \{0,1\}$, outcome $Y$, propensity $\pi(x) = P(A{=}1 \mid X=x)$, outcome models $\mu_a(x) = \mathbb{E}[Y \mid A{=}a, X=x]$, ignorability and positivity assumed — the estimators are:
+
+**Outcome modeling (plug-in):**
+$$\hat\tau_{\text{plug}} = \frac{1}{n}\sum_{i=1}^{n}\big[\hat\mu_1(x_i) - \hat\mu_0(x_i)\big] \;\;\longrightarrow\;\; \mathbb{E}\big[\mu_1(X) - \mu_0(X)\big] = \tau.$$
+
+**Horvitz–Thompson / IPW.** The survey-sampling identity: for a sample drawn with inclusion probabilities $p_i$, $\sum_i y_i / p_i$ is unbiased for the population total. Applied per arm, treated outcomes count with weights $1/\pi(x)$ and control with $1/(1-\pi(x))$:
+$$\hat\tau_{\text{HT}} = \frac{1}{n}\sum_{i=1}^{n}\left[\frac{a_i\, y_i}{\hat\pi(x_i)} - \frac{(1-a_i)\, y_i}{1 - \hat\pi(x_i)}\right],$$
+unbiased when $\hat\pi = \pi$; the **Hájek** (self-normalized) variant replaces the $1/n$ by the within-arm weight sums and is the practical favorite — lower variance at the price of asymptotic-only unbiasedness. Matching is the same idea nonparametrically: pair each treated unit to controls with similar $\hat\pi(x)$ (nearest-neighbor, caliper, or full matching) and difference within pairs.
+
+**Doubly robust / AIPW:**
+$$\hat\psi_i = \hat\mu_1(x_i) - \hat\mu_0(x_i) + \frac{a_i\,(y_i - \hat\mu_1(x_i))}{\hat\pi(x_i)} - \frac{(1-a_i)\,(y_i - \hat\mu_0(x_i))}{1-\hat\pi(x_i)}, \qquad \hat\tau_{\text{DR}} = \frac{1}{n}\sum_i \hat\psi_i.$$
+If either $\hat\mu_a \to \mu_a$ or $\hat\pi \to \pi$ (in the right norms), the error is second order — the pseudo-outcome construction this node's DML child explains and the DR-learner regresses on $x$ for heterogeneity:
+$$\hat\tau_{\text{DR}}(x) = \hat{\mathbb{E}}_n[\hat\psi \mid X = x].$$
+
+**Heterogeneous effects.** The CATE is $\tau(x) = \mu_1(x) - \mu_0(x)$. Honest causal trees choose splits maximizing between-leaf effect difference with sample splitting, and causal forests give
+$$\hat\tau_{\text{cf}}(x) = \sum_{i=1}^{n} \alpha_i(x)\,\hat\psi_i^{\text{simple}},$$
+adaptive weights $\alpha_i(x)$ from the forest's neighborhood structure — a locally weighted AIPW, which is why the forests inherit valid confidence intervals.
+
+**The evaluation discipline.** Effect models are judged on a target *neither arm can observe* — good practice fits nuisances on held-out folds, reports overlap diagnostics ($\hat\pi$ near 0/1 warn that some strata have no counterfactual twins), and, for uplift/Qini, measures incremental response on randomized holdouts rather than raw response. Everything inherits the parent node's caveat: ignorability is assumed, not tested, and the estimand is only as good as the covariates.
+
+## In context
+
+This node is the estimation half of the **Causal Machine Learning** branch's core: it executes the adjustment formulas derived in the **Potential Outcomes** and **causal-graphs** nodes, and its child **Double Machine Learning** supplies the theory that makes the ML-based nuisances used here statistically safe. Its declared edges record the two structural ties: it **reuses** the classical-models family's **random-forests** machinery (causal forests are random forests aimed at a contrast — the generalized-forests follow-up is filed with that node), and it **informs** the applications family's **econometrics-and-ml** node, where these estimators meet economic data at industrial scale (the A/B-testing world beyond it is the experimental ideal this node's observational methods approximate). In prose, its dependencies run wider: propensity and outcome models are ordinary supervised learning; the Horvitz–Thompson identity comes from survey statistics; the honest-splitting idea is the practice family's cross-validation discipline applied to a contrast; and uplift's Qini curves are ROC analysis on the effect scale. The **Fairness** sibling borrows the heterogeneity machinery whole — subgroup effect estimates are exactly the disparate-impact statistics that field debates — and the branch's invariance children answer the *robustness* of the estimates across environments, the question observational studies always end on.
+
+## Further reading
+
+The defining works live in `_literature/`: Rosenbaum and Rubin's propensity-score paper (rosenbaum-rubin-1983), the Horvitz–Thompson origin of the weighting estimator (horvitz-thompson-1952), Hirano, Imbens and Ridder's efficient-estimated-propensity analysis (hirano-2003-efficient), causal trees (athey-2016-causaltrees) and causal forests (wager-2018-causalforests), the meta-learner taxonomy (kunzel-2019-metalearners), the DR-learner (kennedy-2023-drlearner), and the uplift review that maps marketing practice onto the Rubin framework (gutierrez-2017-uplift). Chernozhukov and colleagues' Double/Debiased ML — the child node's foundation — is filed at the trustworthy-ML family level (chernozhukov-2018-dml).

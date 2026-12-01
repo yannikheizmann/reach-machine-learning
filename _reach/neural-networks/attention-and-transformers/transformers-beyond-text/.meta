@@ -1,0 +1,28 @@
+---
+id: transformers-beyond-text
+---
+# Transformers Beyond Text
+
+## What it is
+
+This group follows the transformer out of its birthplace. The architecture was invented to translate language, and for three years almost everything built with it consumed sentences. Then came the demonstration that its recipe is modality-agnostic: anything that can be turned into a sequence of vectors — patches of an image, positions in a feature map, slots in a set — can be fed to the same self-attention blocks that read words. The children of this group are the three works that proved this for vision, each answering one of the questions that pixels force upon a text machine: how to tokenize an image, how to handle resolution and density, and how to emit a *set* of outputs instead of a single one.
+
+## The idea
+
+What does a transformer actually require of its input? Almost nothing. It requires a sequence of vectors, each tagged with a position. Words come pre-cut into such a sequence; an image does not. An image is a 2D grid of pixels, arbitrarily large, with no vocabulary of "words" to embed. So the first question any vision transformer must answer is **tokenization**: the Vision Transformer (ViT) answers it the most direct way possible — cut the image into $16\times16$ patches and call each patch a word.
+
+The second question is **position and scale**. A sentence has one length; images come at many resolutions, and dense prediction tasks (segmenting every pixel, detecting every object) need to reason about the image at several scales at once, the way convolutional hierarchies do. ViT's flat, single-resolution design ignores this; the Swin Transformer answers it by re-introducing a CNN-style multi-resolution pyramid into the attention architecture — attention within small windows, window positions shifting from layer to layer so information can travel.
+
+The third question is **output structure**. A language model outputs one vector, or one token. Object detection must output a *set* — a variable-length collection of boxes, no duplicates, no order, no "slot 3 is the dog" convention. The DETR line answers it by treating detection as set prediction: a fixed number of learned query slots each produce one prediction, and a one-to-one optimal assignment (the Hungarian algorithm) between predictions and ground-truth objects trains the slots to divide the work — which quietly deletes the hand-crafted scaffolding (anchor boxes, non-maximum suppression) that detection had carried for a decade.
+
+Behind all three runs one theme: **inductive bias versus scale**. Convolutions *bake in* locality and translation equivariance; a transformer over patches bakes in nothing and must learn image-ness from data. ViT's famous finding — mediocre on small datasets, superior when pretrained on hundreds of millions of images — set the terms of debate for the whole branch, and is treated in full at the ViT child (with the application-side view at @image-classification-cv and the general concept at @inductive-bias).
+
+What belongs here, and why these children: the three children compare as the three structural questions above — tokenization (ViT), resolution and hierarchy (Swin), set-structured output (DETR). Each keeps the transformer's encoder recipe recognizable while changing what a token is, how positions and scales are organized, or what the model must output. Works applying attention further afield — speech (wav2vec 2.0), protein structure, audio spectrograms, time series — reuse the same recipe and are covered by the modality branches elsewhere; this group holds the vision core because that is where the beyond-text recipe was first fully worked out.
+
+## In context
+
+The group reuses, unchanged, the machinery of the transformer branch: the encoder block, multi-head self-attention, and positional encodings — the children differ from language models only in the front (tokenization) and the back (output heads). It stands opposite the convolutional lineage, whose built-in biases it trades away and then re-imports selectively (Swin's pyramid, DETR's CNN backbone) — and the exchange ran both ways: the transformer boom fed back into CNN design (ConvNeXt), a counterpoint filed with this group's library. Application-side, the children are the engine rooms of the computer-vision nodes: @image-classification-cv, @object-detection, @instance-and-panoptic-segmentation, and the modern @vision-foundation-backbones all rest on the vision-transformer designs introduced here, while @transformer-detectors in the detection branch is the application twin of this group's DETR child. The declared `.edges` record these relations.
+
+## Further reading
+
+The defining works live in `_literature/`: the two field surveys — Khan et al., *Transformers in Vision* (ACM Computing Surveys), and Han et al., *A Survey on Vision Transformers* (IEEE TPAMI) — plus ConvNeXt (Liu et al., CVPR 2022) as the CNN-side counterpoint. The three founding papers of the children — ViT (Dosovitskiy et al., ICLR 2021, filed with the neural-networks family library), Swin (Liu et al., ICCV 2021), and DETR (Carion et al., ECCV 2020, filed with the applications family library) — are discussed in the prose of their nodes.

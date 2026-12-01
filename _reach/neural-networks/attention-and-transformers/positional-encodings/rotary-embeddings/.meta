@@ -1,0 +1,40 @@
+---
+id: rotary-embeddings
+---
+# Rotary Embeddings (RoPE)
+
+## What it is
+
+RoPE injects position by *rotating*: each query and key vector of an attention layer is split into pairs, and each pair at position $m$ is rotated by an angle proportional to $m$ — high-frequency pairs turn fast, low-frequency pairs slowly, like the sinusoidal clock bank. Because inner products of rotated vectors depend only on the *difference* of their rotation angles, the attention score between two positions depends only on their distance, not on where they sit. RoPE is the positional scheme of most current large language models.
+
+## The idea
+
+Sinusoidal encodings hide relative position inside an additive vector and hope the training digs it out — the rotation-linearly-shifts-the-encoding property of the parent entry. RoPE makes the shift the whole mechanism: if the query at position $m$ and the key at position $n$ are both rotated, the query *toward* the key, then their dot product sees only the relative angle $n - m$. Absolute position never enters the values or the residuals; it exists only as phase in the query–key comparison. The result is a relative-position scheme implemented with absolute-style math: no learned positional table, no extra parameters, and — because rotation angles increase monotonically — a built-in, oscillating decay of attention strength with distance.
+
+## Formally
+
+*The notation continues that of the attention mechanism; $q, k \in \mathbb{R}^{d}$ denote one head's query and key at a given position.*
+
+View $q$ and $k$ as $d/2$ two-dimensional pairs. For position $m$, pair $j$ is rotated by angle $m\theta_j$ with the frequency progression
+
+$$\theta_j = 10000^{-2(j-1)/d}, \qquad j = 1, \dots, d/2,$$
+
+so frequencies run geometrically from $1$ down to $1/10000$ — wavelengths $2\pi$ to $10000 \cdot 2\pi$, exactly the sinusoidal bank. In matrix form, $\tilde{q}^{(m)} = R^d_{\Theta,m}\, q$ where $R^d_{\Theta,m}$ is the block-diagonal matrix whose $j$-th $2{\times}2$ block is the rotation through angle $m\theta_j$; likewise $\tilde{k}^{(n)} = R^d_{\Theta,n}\, k$. Attention uses $\tilde{q}^{(m)\top} \tilde{k}^{(n)}$ in place of $q^\top k$.
+
+**The relative-position property.** Since rotations are orthogonal, $R^d_{\Theta,m}$ and $R^d_{\Theta,n}$ compose as
+
+$$\big\langle R^d_{\Theta,m}\, q,\; R^d_{\Theta,n}\, k \big\rangle \;=\; \big\langle q,\; R^d_{\Theta,\,n-m}\, k \big\rangle,$$
+
+because $R^d_{\Theta,m\top} R^d_{\Theta,n} = R^d_{\Theta,n-m}$. The attention logit depends *only* on the offset $n - m$: absolute position cancels exactly. This is what the sinusoidal relative-shift property promised, here enforced by construction rather than left for learning to discover.
+
+**Distance behavior.** Su et al. (2024) show the inner product decomposes into a sum over pairs, and for the lowest-frequency pairs it decays with $|n-m|$ — a *long-term decay* of inter-token dependency: high-frequency pairs separate near tokens, the slow components fade gracefully for far ones. Other documented properties: no learned positional parameters; rotation applied only to queries and keys — values, residuals, and feed-forward paths untouched; and compatibility with linear-attention kernels, since the rotation acts before the attention computation.
+
+**Extrapolation and its repair.** Raw RoPE, like every absolute-parameterized scheme, extrapolates poorly beyond the trained context window: test-time rotations leave the angular range seen in training. Unlike ALiBi's monotone bias, the repair is *rescaling* the angles — position interpolation (compress positions to fit the window), NTK-aware frequency stretching, and YaRN — the context-extension toolkit of the foundation-models branch (see *long context*). Two further findings from the literature: rotating only some pairs can leave dimensions underused for long-distance retrieval (Chiang and Yogatama, 2025), and the scheme extends naturally to two dimensions for images (Heo et al., 2024, ECCV), where it yields strong resolution extrapolation for vision transformers.
+
+## In context
+
+RoPE follows the sinusoidal scheme directly — same frequency bank, different action (rotation of queries and keys instead of addition to embeddings) — and competes with ALiBi, the other dominant modern scheme: RoPE modifies the multiplicative query–key interaction while ALiBi adds a monotone additive penalty; RoPE needed rescaling research to extrapolate, ALiBi extrapolates natively but biases toward recent tokens. In practice RoPE won the adoption contest — LLaMA, GPT-NeoX, Qwen and most open models use it — largely because its rescaling family made the trained window extendable at all. The parent entry carries the full taxonomy and length-generalization contrast; the rescaling methods themselves live in the foundation-models branch.
+
+## Further reading
+
+The defining works live in `_literature/`.

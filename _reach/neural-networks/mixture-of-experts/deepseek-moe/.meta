@@ -1,0 +1,52 @@
+---
+id: deepseek-moe
+---
+# DeepSeekMoE
+
+## What it is
+
+DeepSeekMoE (Dai et al., 2024) is the mixture-of-experts architecture of the DeepSeek language models — the refinement that asks what the *experts themselves* should be, and answers: **many small ones plus a few always-on shared ones**. Instead of a handful of coarse experts, each a full-size feed-forward network, DeepSeekMoE segments the expert pool into *fine-grained* experts and activates more of them per token, and it isolates a few *shared* experts that every token consults. Together with a bias-based load balancing that replaces the usual auxiliary losses, this design became the recipe behind DeepSeek-V2 and DeepSeek-V3 — open-weight frontier models with hundreds of billions of total parameters but tens of billions active per token — and set the pattern for economical large-scale training.
+
+## The idea
+
+Conventional MoE (GShard, Switch, Mixtral) activates a *few* *large* experts — say top-1 or top-2 of 8–128 experts, each the size of a dense model's feed-forward layer. DeepSeek's authors observed that this coarse design undermines the very thing experts are for: **specialization**. With few large experts, each token's knowledge must be shoehorned into a couple of chunks, so each chunk accumulates overlapping, mixed knowledge; experts cannot carve the space cleanly. Two principles repair it:
+
+**Fine-grained expert segmentation.** Split each expert into $m$ smaller ones, giving $mN$ experts where the conventional design has $N$, and activate $mK$ of them — same *total* activated parameters, but a token can now combine many more, much more focused pieces. The number of possible combinations of activated experts grows combinatorially, and each small expert has a sharper job. A striking empirical signature: DeepSeekMoE reaches the quality of a conventional MoE while activating only about 3–4 routed experts, versus 8 for a GShard-style model — i.e., the same knowledge in *fewer, more specialized* pieces.
+
+**Shared expert isolation.** Route a few experts *always*: shared experts capture the common knowledge every token needs (the connective tissue of language), so the routed experts are freed from carrying redundant general knowledge and can specialize purely. Redundancy is moved out of the routed pool by construction.
+
+The other pillar is load balancing **without auxiliary losses**. The classic balancing losses of Shazeer et al. and Switch work by adding gradient terms that push the router toward uniform traffic — helpful, but they entangle two objectives, and the balance gradient competes with the language gradient (the balance term grows *with* the language loss's magnitude, so during high-loss phases the router is pulled hard toward uniformity, distorting routing exactly when routing decisions matter most). DeepSeek's alternative, introduced in the DeepSeekMath work and adopted in DeepSeek-V3, is to keep the router's objective purely the language objective and balance the load *directly*: add a per-expert bias to the routing scores at selection time only, and nudge each bias after every step toward whichever experts are overloaded. Balance becomes bookkeeping, not gradient.
+
+The results that made this the frontier's default: DeepSeekMoE 16B (2 shared + 64 routed experts, 64×0.25 of the conventional expert size) matches LLaMA-2 7B at about 40% of the computations; DeepSeek-V2 reaches 236B total / 21B active parameters and cuts training cost by 42.5% versus the dense DeepSeek 67B it outscores; DeepSeek-V3 — 671B total / 37B active — trains on 14.8 trillion tokens for about 2.788 million H800 GPU-hours, with the auxiliary-loss-free balancing keeping the entire run free of irrecoverable loss spikes. Mixtral 8x7B, the earlier open-weight MoE landmark, shows the conventional coarse design this replaced: 8 large experts, top-2, 47B total / 13B active — already outperforming a dense LLaMA-2 70B, but with visibly less specialization than the fine-grained design extracts from the same sparsity budget.
+
+## Formally
+
+**Fine-grained and shared experts.** Fix a routed-expert count, activation count, and number of shared experts $K_s$. For token $t$ with hidden state $h_t$, the DeepSeekMoE layer output is
+$$u_t \;=\; \sum_{i=1}^{K_s} \mathrm{FFN}_{s,i}(h_t) \;+\; \sum_{j=1}^{mK} g'_{t,j}\, \mathrm{FFN}_{r,j}(h_t),$$
+where the first sum is over the $K_s$ shared experts (always active, no gating) and the second over the $mK$ selected routed experts among the $mN$ available. The router scores routed experts with $z_{t} = W_r^\top h_t \in \mathbb{R}^{mN}$, selects the top-$mK$, and the **renormalized gate weights** are
+$$g'_{t,j} \;=\; \frac{g_{t,j}}{\sum_{j' \in \mathrm{TopK}_{mK}(z_t)} g_{t,j'}}, \qquad g_t = \mathrm{softmax}(z_t).$$
+A typical configuration: $mN = 64$ routed experts with $mK = 6$ activated and $K_s = 1$–2 shared — per-layer activated parameters comparable to a top-2-of-8 coarse design, but selected from a far finer grid.
+
+**Balance losses (V2-era).** DeepSeekMoE retains Switch-form auxiliary losses but applies them at two granularities. With $N_e$ the experts in the balance group, $f_i$ the fraction of tokens dispatched to expert $i$, and $P_i$ the mean router probability of expert $i$, each group carries
+$$\mathcal{L}_{\mathrm{balance}} \;=\; \alpha \, N_e \sum_{i=1}^{N_e} f_i P_i$$
+— an **expert-level** loss (as in Switch) and a **device-level** loss that balances load across the devices hosting the experts, since experts are sharded over hardware and a hot device is a bottleneck.
+
+**Device-limited routing.** When experts are sharded across $D$ devices, a token that consults experts on many devices pays all-to-all communication on each. V2 restricts each token's candidates to experts on at most $M$ devices: select top-$mK$ among the union of the top-$(mK/M)$ experts on each of a candidate set of devices. The device-level loss above keeps the candidate devices themselves balanced. V3 adds the analogous node-level restriction in a hierarchical communication topology.
+
+**Auxiliary-loss-free balancing (V3).** Keep the *selection* scores and the *combination* weights separate: for each routed expert $i$ and token $t$, define
+$$s_{t,i} \;=\; z_{t,i} + b_i, \qquad g'_{t,i} \;\text{ renormalized over } \operatorname{TopK}_{mK}(s_{\cdot,i} \text{ as scores}),$$
+where $b_i$ is a per-expert bias. Selection uses $s_{t,i}$; the output weights use the unbiased $g_{t,i}$; and $b_i$ receives **no gradient**. After each training step, update
+$$b_i \;\leftarrow\; b_i - u \cdot \operatorname{sign}(\bar{e}_i),$$
+where $u$ is a fixed update rate and $\bar{e}_i = c_i / \overline{c}$ is expert $i$'s mean *overload* — actual tokens received divided by the perfectly balanced share. Overloaded experts ($\bar{e}_i > 1$) get their bias lowered so future tokens prefer alternatives; idle experts get raised. The router trains on the language objective alone — no balancing term ever fights the task gradient — and the bias performs the integration.
+
+**Why specialization improves.** Two forces act. Finer granularity increases the granularity of the routing partition: the data splits into $mN$ regions instead of $N$, each fitted by a smaller, sharper expert, and a token's representation is a *sum* of more, more-specific pieces (the combinatorial flexibility of choosing $mK$ from $mN$). Shared experts decouple the two kinds of knowledge: the shared pool fits what is common to all tokens, so the gradient pressure on routed experts concentrates on the residual, distinctive knowledge — measured in the paper by fewer redundant activations and by a probing experiment showing routed experts carry more distinct, interpretable token groups than a GShard pool of the same size.
+
+**Inference economics: active vs. total.** A DeepSeekMoE model is described by two numbers — e.g. V2's 236B total / 21B active, V3's 671B total / 37B active. Per-token FLOPs scale with the *active* count (so decoding compute resembles a 37B model), while memory footprint scales with the *total* count; knowledge capacity tracks total parameters. This is the same active/total split every sparse model since Switch has, pushed to a much larger total capacity: pretraining FLOPs buy quality as if the model were huge, while the per-token bill stays modest. The costs appear where the bandwidth is: each generated token must *load* its selected experts' weights, so decoding throughput depends on weight-loading bandwidth and favors large serving batches; and the full parameter set must be resident in (distributed) memory. The serving, quantization, and distillation machinery of the compression-and-serving branch applies to sparse models much as to dense ones, with the load-imbalance and batching constraints above as the extra structure.
+
+## In context
+
+This node is the *refinement* child of the Mixture-of-Experts group: it amends the coarse Switch/GShard expert design (fine-grained segmentation plus shared experts) and amends the routing machinery it inherits from sparsely-gated routing (auxiliary-loss-free balancing, device- and node-limited routing). Its context is the open-weights story: Mixtral 8x7B proved a coarse sparse model could beat a much larger dense one and be released openly; DeepSeekMoE and the V2/V3 models built on it pushed open sparse models to the frontier and made fine-grained MoE the default architecture of the strong open releases that followed, with DeepSeek-R1 (filed with the foundation-models family) later training reasoning behavior on the same MoE base. The efficiency claims tie back to the scaling-laws branch: at the frontier, sparse expert models moved the compute-optimal frontier because capacity became cheap at fixed training FLOPs. The defining papers — the DeepSeekMoE architecture paper, the DeepSeekMath report that introduced the bias-based balancing, the V2 and V3 technical reports, and Mixtral for the coarse baseline — live in `_literature/`.
+
+## Further reading
+
+The defining works live in `_literature/`.

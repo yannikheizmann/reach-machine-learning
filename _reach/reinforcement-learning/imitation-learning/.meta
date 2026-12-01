@@ -1,0 +1,101 @@
+---
+id: imitation-learning
+---
+# Imitation Learning
+
+## What it is
+
+Imitation learning is the branch of machine learning that acquires
+behavior from **demonstrations instead of rewards**. Instead of being
+told, through a numerical reward signal, what counts as good and bad
+behavior and discovering successful behavior by trial and error — the
+reinforcement-learning contract — the learner is *shown* good
+behavior: recordings of an expert driver steering, a robot arm
+grasping, a human player navigating a game. The learner's task is to
+reproduce the demonstrated behavior, and the only supervision it
+receives is the demonstrations themselves. The paradigm matters
+wherever a reward is hard to write down but an expert is easy to
+watch: driving, robotic manipulation, legged locomotion, assistive
+devices — most tasks humans do well without being able to specify.
+
+## The idea
+
+Every method in this group starts from the same raw material: a set
+of **demonstrations**, typically trajectories of states the expert
+passed through and actions it took. The children of this node differ
+in one design question — **what do you do with that data?** — and the
+four answers organize the branch:
+
+- **Behavior cloning** treats the demonstrations as a labeled dataset
+  and learns the expert's action at each state by plain supervised
+  learning. It is the simplest and oldest answer (a 1989 neural
+  network drove a car this way) and it exposes, in its failures, the
+  central difficulty of the whole field.
+- **DAgger** keeps the supervised-learning core but makes the process
+  *interactive*: repeatedly roll out the learner, ask the expert
+  what it would have done at the states the learner actually visits,
+  and add those corrections to the dataset. It comes with the field's
+  cleanest theory — a reduction of imitation to no-regret online
+  learning.
+- **Inverse reinforcement learning** goes indirect: infer the reward
+  function the expert must have been optimizing, then re-optimize that
+  reward with any reinforcement-learning algorithm. The reward is
+  hoped to be a more compact and transferable summary of intent than
+  the policy itself.
+- **Generative adversarial imitation learning** is the implicit
+  extreme of that indirect route: match the expert's distribution of
+  visited state–action pairs *adversarially*, never writing down a
+  reward at all.
+
+The subtle point that gives the field its depth: **imitation learning
+both is and is not supervised learning.** A snapshot of
+demonstrations looks exactly like a supervised dataset — inputs
+(states), labels (expert actions) — and behavior cloning trains on it
+with ordinary supervised machinery. But deployed behavior is a
+*closed loop*: the learner's own actions determine which states it
+will see next. A supervised learner assumes its test inputs come from
+the same distribution as its training inputs; an imitator violates
+that assumption for itself, because every imperfection in its policy
+drags its future inputs away from the expert's. Small per-step
+mistakes therefore compound over time — behavior cloning's
+quadratic-in-horizon error growth is the canonical analysis — and the
+two younger children of this node exist precisely to close that gap
+between the training distribution and the distribution the learner
+itself induces.
+
+The field's other axis is **what is transferred**: the action at a
+state (cloning), the state distribution (DAgger, GAIL), or the intent
+as a reward (inverse reinforcement learning). The reward-centric view
+is the one that survived into modern practice: recovering or learning
+rewards from demonstrations and preferences is now the backbone of
+aligning models with human intentions.
+
+## In context
+
+Inside reinforcement learning, imitation is the branch for the regime
+where the reward is unknown but an expert is available — the mirror
+image of reward specification, and in its modern forms (learning
+rewards from humans) it feeds back into reward design. The declared
+edge to **supervised learning** records the kinship that defines the
+branch: the entire family is a sequence of attempts to keep the
+reliability of supervised learning while breaking its i.i.d.
+assumption in a controlled way. Behavior cloning is supervised
+learning outright; DAgger reduces imitation to no-regret online
+supervised learning; the adversarial branch replaces labels with a
+learned discriminator. What builds on this group: offline RL and
+demonstration-boosted deep RL use the same demonstration data but
+combine it with reward signals; the apprenticeship and
+maximum-entropy line of inverse reinforcement learning leads, through
+its maximum-entropy objective, to soft actor-critic's formulation; and
+the reward-learning reading leads directly to learning rewards from
+human feedback.
+
+## Further reading
+
+The surveys of the whole field live in this node's library: the
+robot-programming-by-demonstration chapter by Billard, Calinon,
+Dillmann and Schaal; Argall, Chernova, Veloso and Browning's survey
+of robot learning from demonstration; and the modern algorithmic
+survey by Osa and colleagues, which treats the covariate-shift
+theory in detail. The defining works of each child live in the
+child's own library.

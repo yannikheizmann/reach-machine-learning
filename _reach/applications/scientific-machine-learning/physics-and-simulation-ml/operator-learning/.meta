@@ -1,0 +1,57 @@
+---
+id: operator-learning
+---
+# Operator Learning: FNO and DeepONet
+
+## What it is
+
+A classical simulation answers one question at a time: given *this* initial condition or *this* material layout, solve the equations *this once*. **Operator learning** flips the contract: given a family of input–solution pairs, learn the **operator** — the map that takes *any* input function to *its* solution function — so that every future query is answered by one network evaluation instead of a fresh numerical solve. The two canonical architectures are the **DeepONet** (a universal-approximation argument realized as two coupled networks, one reading the input function, one reading the query location) and the **Fourier Neural Operator** (FNO), whose learned convolution is computed in Fourier space, giving it the striking property of **discretization invariance**: train on a coarse grid, evaluate on a fine one, with the *same* parameters. It is the sibling of physics-informed networks (same equations, different relationship: learned offline from data rather than enforced in the loss) and the engine under one of the most consequential applications in this encyclopedia — the neural weather-forecasting line, where FourCastNet is exactly this architecture in production dress.
+
+## The idea
+
+Why an *operator* and not just a bigger surrogate: engineering practice rarely needs one solution — it needs the solution *field over a design space*. Optimize a wing: thousands of geometries. Model a reservoir: every plausible permeability field. Forecast the weather: every initial condition the atmosphere might actually be in tomorrow. If a simulator must be run per query, cost scales with the number of decisions; if the map is *learned*, the cost is paid once, offline, and amortized forever.
+
+The learning problem is regression at the next level of abstraction. Ordinary regression maps vectors to vectors; here the data pairs are **functions**: $a \mapsto u$, where $a$ might be an initial condition $a(x)$ and $u$ the PDE solution $u(x, t)$ it generates. Two design questions follow, and each canonical architecture answers them differently:
+
+- **How to represent the input function?** DeepONet samples it at a fixed set of *sensor* points and feeds the vector $(a(x_1), \dots, a(x_m))$ to a "branch" network. FNO keeps the function on a grid and processes it *in place*, never collapsing it to a fixed-length vector — which is what makes it indifferent to grid resolution.
+- **How to represent the output function?** DeepONet evaluates $u$ *pointwise*: a second "trunk" network takes the query location $x$ and the two networks combine per output. FNO outputs the whole function on the grid in one pass.
+
+The FNO's specific trick is to do the network's linear operation in **Fourier space**: apply a learned filter to the function's frequency modes, transform back, add a local nonlinear term, and repeat for a few layers. Multiplying frequencies by learned weights *is* a convolution — a *global* one, since each frequency encodes information from the whole domain — so each FNO layer mixes information across the entire input, not just a local neighborhood, at near-linear cost via the FFT. Stacking a handful of such layers composes these global integral operations with local nonlinearities into an expressive operator. And because the parameters *are* the filter on modes (not weights on grid points), they mean the same thing at any resolution.
+
+The honest caveats: FNO's global Fourier mixing is most natural on rectangular domains (its convolution is really on the torus — periodic or padded boundaries), DeepONet's pointwise evaluation is slower for whole fields but handles awkward sensor geometries gracefully, and both need the training pairs to come from somewhere expensive (a trusted simulator or a physical experiment) — operator learning amortizes the physics, it does not replace it. Universal approximation theorems for operators guarantee the parameterization is not the bottleneck; the practice is.
+
+## Formally
+
+Let $a \in \mathcal{A}$ denote an input function (say, the initial condition or a coefficient field) and $u = \mathcal{G}^\dagger(a) \in \mathcal{U}$ the exact solution operator of a fixed PDE; $\mathcal{A}, \mathcal{U}$ are function spaces (e.g. $L^2(\Omega)$). The dataset is a departure from the global table's $D = \{(x_i, y_i)\}_{i=1}^n$: the pairs are *functions* sampled at points,
+
+$$D = \{(a_i, u_i)\}_{i=1}^n, \qquad u_i = \mathcal{G}^\dagger(a_i),$$
+
+observed on grids or sensor sets. Learning the operator means fitting $\mathcal{G}_\theta \approx \mathcal{G}^\dagger$ by minimizing the sampled $L^2$ risk
+
+$$\mathcal{L}(\theta) = \frac{1}{n} \sum_{i=1}^n \big\| \mathcal{G}_\theta(a_i) - u_i \big\|^2,$$
+
+with the norm evaluated at the observation points. The hypothesis space $\mathcal{H}$ is now a space of *operators* — networks whose inputs and outputs are functions.
+
+**DeepONet.** The universal approximation theorem for operators (Chen–Chen, 1995) says $u(x) \approx \sum_{k=1}^{p} b_k(a)\, t_k(x)$ suffices. DeepONet (lu-2021-deeponet) realizes this with two jointly trained networks: a **branch** net $b : \mathbb{R}^m \to \mathbb{R}^p$ reading the input at sensors, $b(a) = b_\phi(a(x_1), \dots, a(x_m))$, and a **trunk** net $t : \mathbb{R}^{d_x} \to \mathbb{R}^p$ reading the query location:
+
+$$\hat{u}(x) = \sum_{k=1}^{p} b_k(a)\, t_k(x).$$
+
+The output is genuinely a function: evaluate the trunk anywhere. Notably for this family, the same template can absorb the *physics-informed* trick — add the PDE residual of $\hat{u}$ to the loss and train with fewer or no solution pairs (a "physics-informed DeepONet" hybrid of the two sibling philosophies).
+
+**Fourier Neural Operator.** FNO (li-2021-fno) works with grid functions $v_t \in \mathbb{R}^{n}$ (the input $a$ discretized, or a latent state derived from it) and its layers compose a *global* kernel-integral operation with a *local* nonlinear one. One layer is
+
+$$v_{t+1}(x) \;=\; \sigma\Big( W\, v_t(x) \;+\; \mathcal{F}^{-1}\big(R \cdot \mathcal{F}(v_t)\big)(x) \Big),$$
+
+where $\mathcal{F}$ is the Fourier transform, $R \in \mathbb{C}^{K \times K}$ (block-diagonal across channels) is a learned filter acting on the retained frequencies — in practice the lowest $K$ modes, a hard low-pass — and $W$ a learned local linear map. The second term *is* a convolution with kernel $\kappa = \mathcal{F}^{-1}(R)$: a linear integral operator $(\mathcal{K}(v))(x) = \int \kappa(x - y) v(y)\, dy$ evaluated exactly, in $\mathcal{O}(n \log n)$, by the FFT instead of an $\mathcal{O}(n^2)$ sum. After $L$ such layers and a projection, $\mathcal{G}_\theta(a)$ is the discretized output function.
+
+**Discretization invariance.** The parameters $R$ act on *modes*, which are defined independently of any grid; the same $\theta$ can be evaluated at $n$ points or $16n$ points without retraining. Concretely, models trained at resolution $64 \times 64$ transfer zero-shot to $256 \times 256$ — the property that separates operator learning from resolution-bound pixel regressors (a plain convolutional network's weights are tied to the grid) and that makes FNO structurally suited to learning from cheap coarse simulations and serving fine ones.
+
+**Foundations.** The neural-operator framework (kovachki-2023-neural-operator) unifies DeepONet, FNO, and their relatives (graph-based, multipole, PCA-based variants) as approximations on function spaces and proves the two guarantees the field rests on: universal approximation of a broad class of operators by each parameterization, and error analysis that separates discretization error from approximation error — the formal statement of the transfer property above. FNO vs. DeepONet in practice: FNO for whole-field output on gridded/rectangular domains (fast, mode-efficient, resolution-transferable), DeepONet for pointwise queries on irregular domains or when inputs live at scattered sensors (e.g. from a monitoring network rather than a grid).
+
+## In context
+
+Structurally this node sits at the pure-method end of its group; its edges are prose because the natural target entries do not exist yet (there is no dedicated Fourier-analysis node): FNO's every layer is a convolution theorem in action, and the FFT is its complexity budget. The two strongest declared-relation *candidates* live in sibling nodes by design: physics-informed networks are the complementary philosophy for the same PDEs (constraints in the loss vs. offline solution data), and the **FourCastNet** weather system (pathak-2022-fourcastnet, filed with the *Weather and Climate* sibling) is this entry's most famous deployment — an FNO trained on ERA5 reanalysis producing operational-grade forecasts. Where the operator is learned on trusted simulator output, it is the rigorous version of the generic "surrogate model" idea, and the surrogate's trust question is the family's standing question for uncertainty quantification: a learned operator should ship with error bars. Defining works in `_literature/` below: the Fourier neural operator (li-2021-fno), DeepONet (lu-2021-deeponet), and the unifying theory and survey of the field (kovachki-2023-neural-operator).
+
+## Further reading
+
+Three anchors, all filed in `_literature/`: Li and colleagues' *Fourier Neural Operator for Parametric Partial Differential Equations* (li-2021-fno), the Fourier-space architecture that made learned operators discretization-invariant; Lu and colleagues' *Learning nonlinear operators via DeepONet based on the universal approximation theorem of operators* (lu-2021-deeponet), the branch–trunk realization of the 1995 operator-approximation theorem; and Kovachki and colleagues' *Neural Operator: Learning Maps Between Function Spaces with Applications to PDEs* (kovachki-2023-neural-operator), the unifying framework, error analysis and survey of the field.

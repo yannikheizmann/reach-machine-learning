@@ -1,0 +1,73 @@
+---
+id: hyperbolic-gnns
+---
+# Hyperbolic GNNs
+
+## What it is
+
+Every embedding a neural network learns — word vectors, node representations, latent codes — is a set of points in some space, and almost always that space is ordinary flat Euclidean space. **Hyperbolic GNNs** make a different choice: they learn to place graph vertices in *negatively curved* space, the geometry of the hyperbolic plane and its higher-dimensional relatives. The reason is hierarchy. Trees, taxonomies, ontologies, and other tree-like data have a property flat space cannot accommodate: the number of items grows exponentially with distance from the root, while Euclidean space only grows polynomially. Hyperbolic space grows exponentially — it is, in a precise sense, the geometry of a tree — so hierarchical structure embeds in it with almost no distortion. The line of work runs from Poincaré embeddings (which proved the concept on WordNet) through Hyperbolic Graph Convolutional Networks (which made the layers of GNNs themselves hyperbolic), and it comes with an honest warning label: the gains are real exactly when the data really is hierarchical, and the optimization is genuinely harder than in flat space.
+
+## The idea
+
+Why does curvature care about hierarchy? Measure a space by how much *room* it has at radius $r$ from a point. In the Euclidean plane, a circle of radius $r$ has circumference $2\pi r$ — room grows linearly, and in $d$ dimensions polynomially ($r^d$). In the hyperbolic plane the circumference is $2\pi \sinh r$: room grows *exponentially*. A balanced tree with branching factor $b$ has about $b^r$ descendants at depth $r$ — exponential growth. So the tree and hyperbolic space are matched: roughly, each level of the tree can claim a band of hyperbolic space of constant width, whereas Euclidean space of any *fixed* dimension runs out of room and forces levels to crowd, distorting distances badly. Sarkar proved the clean version: every tree can be embedded into the two-dimensional hyperbolic plane with distortion bounded by a small constant — dimension two suffices, where Euclidean embeddings of trees need growing dimension for comparable fidelity.
+
+The standard model of this geometry is the **Poincaré ball**: the open unit ball in $\mathbb{R}^d$ with a non-Euclidean distance. The picture to hold: the origin is the root of the hierarchy; the boundary sphere at radius 1 is infinitely far away; descending one level of the hierarchy moves points a fixed hyperbolic distance *outward*, so depth is encoded as distance from the origin, and an entire infinite tree fits inside the finite ball, each level occupying an exponentially larger share of the visible disk. Poincaré embeddings (Nickel and Kiela, 2017) trained exactly this: place hierarchy nodes in the ball, pull children toward parents, push negatives apart — using Riemannian optimization, i.e. gradients computed in tangent spaces and mapped back to the ball. On WordNet reconstruction, ten hyperbolic dimensions beat hundreds of Euclidean ones.
+
+Hyperbolic GNNs then ask the natural next question: if embeddings want hyperbolic geometry when the graph is hierarchical, shouldn't the *network layers* also live there? Hyperbolic GCN (HGCN; Chami and colleagues, 2019, filed in the family-level library) rebuilds the GCN layer so that hidden features are points on the manifold: aggregation over neighbors as a hyperbolic midpoint, linear layers and nonlinearities performed by round-tripping through the tangent space, and a learned curvature parameter per layer. The result is a GNN whose representations continuously obey the tree-shaped geometry rather than fighting it — with the trade-offs that follow (numerical care, slower layers, and honest mixed results outside hierarchical data).
+
+## Formally
+
+**The Poincaré ball model.** For curvature $-1$, the manifold is the open unit ball $\mathbb{B}^d = \{x \in \mathbb{R}^d : \lVert x \rVert < 1\}$ with distance
+$$
+d(x, y) \;=\; \operatorname{arcosh}\!\Bigl( 1 + \frac{2\,\lVert x - y \rVert^2}{(1 - \lVert x \rVert^2)(1 - \lVert y \rVert^2)} \Bigr).
+$$
+Distances to the boundary are infinite: $\lim_{\lVert y \rVert \to 1} d(x, y) = \infty$. All formulas below are for curvature $-1$; HGCN parameterizes curvature as $-c = -1/a^2$ and learns $a$ per layer.
+
+**Möbius addition.** The algebra that replaces vector addition is **Möbius addition** on the ball:
+$$
+x \oplus y \;=\; \frac{\bigl(1 + 2\langle x, y\rangle + \lVert y \rVert^2\bigr)\, x \;+\; \bigl(1 - \lVert x \rVert^2\bigr)\, y}{1 + 2\langle x, y\rangle + \lVert x \rVert^2 \lVert y \rVert^2}.
+$$
+It has an identity ($\oplus$ with $0$) and inverses ($\ominus x = -x$), but is *not* commutative and *not* associative: $x \oplus (y \oplus z) \neq (x \oplus y) \oplus z$. The defect is measured by the **gyration**
+$$
+\operatorname{gyr}[x, y]\, z \;=\; \ominus(x \oplus y) \oplus \bigl(x \oplus (y \oplus z)\bigr),
+$$
+a rotation of the ball that repairs associativity: $(x \oplus y) \oplus \operatorname{gyr}[x,y] z = x \oplus (y \oplus z)$. This noncommutativity is not a bug but the signature of curvature: the composition of two translations in hyperbolic space is a translation *plus a rotation*. Möbius scalar multiplication is defined for $x \neq 0$ by
+$$
+r \otimes x \;=\; \tanh\!\bigl( r \operatorname{artanh} \lVert x \rVert \bigr)\, \frac{x}{\lVert x \rVert},
+$$
+which pushes $x$ along its own ray by hyperbolic distance $r \cdot d(0, x)$ — the hyperbolic analogue of $r \cdot x$.
+
+**Exponential and logarithmic maps.** The bridge between the manifold and linear algebra runs through tangent spaces. At $x \in \mathbb{B}^d$ the conformal factor is $\lambda_x = \frac{2}{1 - \lVert x \rVert^2}$ (hyperbolic "speed" at $x$; it blows up at the boundary, which is the source of the model's numerical trouble). The **exponential map** sends a tangent vector $v$ at $x$ to the point reached by the geodesic of length $\lVert v \rVert$ in direction $v$, and the **logarithmic map** is its inverse:
+$$
+\exp_x(v) \;=\; x \oplus \tanh\!\Bigl( \frac{\lambda_x \lVert v \rVert}{2} \Bigr) \frac{v}{\lVert v \rVert},
+\qquad
+\log_x(y) \;=\; \frac{2}{\lambda_x}\, \operatorname{artanh}\bigl( \lVert \ominus x \oplus y \rVert \bigr)\, \frac{\ominus x \oplus y}{\lVert \ominus x \oplus y \rVert}.
+$$
+All Euclidean operations of a network layer are transplanted by conjugation: compute in the tangent space, map back.
+
+**The HGCN layer.** With these primitives the GCN layer becomes hyperbolic. The **Möbius linear layer** with weight $W$, bias $b \in \mathbb{R}^d$ is
+$$
+W^{\otimes} x \oplus b \;:=\; \exp_0\bigl( W \log_0(x) \bigr) \;\oplus\; \exp_0(b),
+$$
+i.e. pull the feature to the tangent space at the origin, apply the ordinary matrix, push back, and add the bias by Möbius addition. The **nonlinearity** is likewise transplanted: $\sigma^{\otimes}(x) = \exp_0(\sigma(\log_0 x))$ for a Euclidean activation $\sigma$. **Aggregation over neighbors** uses a hyperbolic midpoint; HGCN computes the Einstein midpoint in the Klein model because its closed form is cheaper than the Möbius gyromidpoint: map each Poincaré point $x_i$ to Klein coordinates $x_{K,i} = \frac{2 x_i}{1 + \lVert x_i \rVert^2}$, form the weight-Lorentz-factor average
+$$
+m_K \;=\; \frac{\sum_i \alpha_i\, \gamma_i\, x_{K,i}}{\sum_i \alpha_i\, \gamma_i},
+\qquad \gamma_i = \frac{1}{\sqrt{1 - \lVert x_{K,i} \rVert^2}},
+$$
+with attention-style weights $\alpha_i$, then map back: $m_P = \frac{m_K}{1 + \sqrt{1 - \lVert m_K \rVert^2}}$. One full layer aggregates neighbor features by this midpoint, applies the Möbius linear layer and nonlinearity, and finally performs a **manifold reparameterization**: the outputs are moved onto the next layer's manifold, whose curvature is a learnable parameter, via the exponential map between the two balls. Training uses **Riemannian Adam**: gradients are computed in tangent spaces and applied along geodesics, and the curvature parameters are updated on the fly. The volume-growth facts that make all this worthwhile: in the hyperbolic plane a disk of radius $r$ has circumference $2\pi\sinh r$ and area $2\pi(\cosh r - 1)$, and in $d$ dimensions the ball's volume grows as $e^{(d-1)r}$ — exponentially, matching the $b^r$ growth of trees, against the polynomial $r^d$ of Euclidean space.
+
+**Poincaré embeddings** (the shallow ancestor) train points $u, v \in \mathbb{B}^d$ with a softmax over hyperbolic distances,
+$$
+\mathcal{L}(\theta) \;=\; -\log \frac{\exp\bigl(-d(u, v)/s\bigr)}{\sum_{v' \in \mathcal{N}(u)} \exp\bigl(-d(u, v')/s\bigr)},
+$$
+with temperature $s$, drawing observed hierarchy pairs together and repelling negatives; depth-from-origin ($\lVert u \rVert$) emerges as a continuous encoding of tree level, which is what Poincaré GloVe exploits to give word embeddings an entailment-aware geometry. The Lorentz (hyperboloid) model (Nickel and Kiela, 2018) computes the same geometry with coordinates that avoid the boundary singularity — numerically the more stable parameterization, and the reason later systems often prefer it.
+
+**The honest notes.** Optimization on hyperbolic manifolds is genuinely delicate: the conformal factor $\lambda_x$ explodes near the boundary, so careless updates throw points out of the ball; float32 precision is often insufficient far from the origin; and gradients near the boundary are sharp enough to destabilize training — the Hyperbolic Neural Networks++ line exists mostly to fix such issues. Empirically, the results are mixed in the literal sense: HGCN's clearest wins are on strongly tree-like benchmarks (disease hierarchies, airport hierarchies), where the geometry matches the data; on generic node-classification datasets, Euclidean baselines with comparable tuning are often on par, and Constant Curvature GCN (Bachmann and colleagues, 2020) showed that the choice should be *data-driven* — their single model spans spherical (positive), Euclidean (zero), and hyperbolic (negative) geometry and learns which fits, and follow-up work (product-space embeddings) lets different regions of one dataset take different curvatures. The fair summary: hyperbolic geometry is a sharp tool, not a universal upgrade — it pays off exactly in proportion to how hierarchical the data is.
+
+## In context
+
+Within the graph-learning family, hyperbolic GNNs sit in direct conversation with the shallow-embedding branch — the declared `limits` edge to **Random-Walk Embeddings** is the sharp statement of the conversation: when the graph is tree-like, flat Euclidean space of any dimension distorts its distances, and the hyperbolic line quantifies that ceiling rather than merely outperforming it. The declared `reuses` edge to **Convolutional GNNs** records that HGCN is literally the GCN propagation rule rebuilt on the Poincaré ball — neighbor aggregation, linear layers, nonlinearities all survive, each conjugated through the tangent space — so nothing here makes sense without that chapter. To the shallow branch's own family: Poincaré embeddings are the shallow ancestor (this node files them), playing for hierarchies the role DeepWalk and node2vec play for proximity; Poincaré GloVe does the same for word embeddings; and the knowledge-graph embedding tradition (RotatE and kin, filed with the shallow-embeddings branch) is the flat-space counterpart. The engineering lineage runs Ganea's Möbius-layer algebra → HGCN → curvature-aware and Lorentz-model successors, surveyed end to end by Peng and colleagues (filed here); the founding geometric facts go back to Sarkar's tree embeddings (filed here). The group parent's library holds the topological-deep-learning survey; the relational-bias program it argues for is the broader frame in which a geometry choice is just one more structural inductive bias.
+
+## Further reading
+
+The defining works live in `_literature/`: Poincaré embeddings (nickel-2017-poincare), the concept proof on WordNet; the Lorentz-model successor (nickel-2018-lorentz) for stable numerics; Hyperbolic Neural Networks (ganea-2018-hyperbolic), which built the Möbius layer algebra; Poincaré GloVe (tifrea-2019-poincareglove) for hierarchical word embeddings; Constant Curvature GCN (bachmann-2020-constant), the data-driven geometry selector; Hyperbolic Neural Networks++ (shimizu-2021-hyperbolic) for the training fixes; Sarkar's tree-embedding theorem (sarkar-2011-trees), the geometric guarantee; and the survey of the field (peng-2022-hyperbolic-survey). The defining hyperbolic GNN itself — Chami and colleagues' Hyperbolic Graph Convolutional Neural Networks (chami-2019-hyperbolic) — is filed in the family-level library, alongside the GCN paper it generalizes.

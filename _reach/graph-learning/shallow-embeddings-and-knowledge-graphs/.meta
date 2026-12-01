@@ -1,0 +1,94 @@
+---
+id: shallow-embeddings-and-knowledge-graphs
+---
+# Shallow Embeddings and Knowledge Graphs
+
+## What it is
+
+Before graph neural networks existed, the standard way to make a graph
+usable by machine learning was brutally direct: **give every node its own
+learned vector**. The model is a lookup table $Z \in \mathbb{R}^{|v| \times d}$
+with one trainable row $z_u \in \mathbb{R}^d$ per node $u$ of the vertex set
+$v$ of a graph $g$. That table is trained on the graph alone — no node
+features, no labels, just structure — and then frozen and handed to any
+downstream model as if the vectors were input features. This is called a
+**shallow** embedding because the "model" is the table itself: there is no
+encoder computing a node's representation from its attributes and
+neighborhood, the vector simply *is* a free parameter tied to one node.
+
+Two families live under this umbrella, and they dominate everything that
+came before message-passing networks:
+
+- **Random-walk embeddings** (DeepWalk, node2vec, LINE, GraRep) for plain,
+  unlabeled graphs: nodes that co-occur on random walks get similar vectors.
+- **Knowledge-graph embeddings** (TransE, DistMult, ComplEx, RotatE) for
+  multi-relational graphs of typed facts $(h, r, t)$: entities and relation
+  types get vectors such that true triples score high under a scoring
+  function.
+
+## The idea
+
+Why learn a vector per node at all? Because almost no learning algorithm
+eats a graph directly: classifiers, clustering, and retrieval all want
+fixed-length numeric inputs. The embedding's job is to compress the
+structure around each node — its community, its role, its relations — into
+geometry, so that "similar in the graph" becomes "close in $\mathbb{R}^d$".
+
+The unifying secret of the whole family is that every one of these methods
+is, explicitly or implicitly, **factorizing a matrix of structural
+statistics**. The walk-based methods turn out to factorize a shifted,
+window-averaged pointwise mutual information matrix of node co-occurrences
+(the NetMF theory, explained under Random-Walk Embeddings); the
+knowledge-graph methods are low-rank factorizations of the three-way tensor
+of observed facts. In both cases a $|v| \times |v|$ (or larger) object is
+compressed into two skinny matrices whose product approximates it — which
+is also why these methods cannot handle a node they never saw: a new node
+has no row in the table. Shallow embeddings are **transductive** by
+construction.
+
+The shallow era is often told as a story that ended when graph neural
+networks arrived around 2017. That is only half true. GNNs did replace
+shallow embeddings wherever node features and inductive generalization
+matter. But the knowledge-graph half never died at all: TransE-style and
+ComplEx-style embeddings are still the workhorse machinery for link
+prediction over billions of facts in production systems, precisely because
+a lookup table scales to billions of rows while message passing over them
+does not. Even on the homogeneous side, shallow embeddings remain the
+standard transductive baseline and the tool of choice when only structure
+is available.
+
+An older, spectral ancestor precedes all of this: **Laplacian eigenmaps**
+and spectral clustering place nodes at coordinates given by eigenvectors of
+the graph Laplacian — a shallow embedding computed by an eigensolver rather
+than by stochastic gradient descent.
+
+## In context
+
+What belongs here and why: the two subfamilies share the one-vector-per-node
+design, the structural self-supervision, the implicit matrix factorization,
+and the transductive limitation — that is the comparable relation the
+children of this node share. Random-walk embeddings are grouped under
+Random-Walk Embeddings with DeepWalk and node2vec as their defining
+members; knowledge-graph embeddings are grouped under Knowledge-Graph
+Embeddings with TransE, DistMult and ComplEx, and RotatE.
+
+What the declared relations say: this family reuses Structure: Degree,
+Centrality, Communities — the statistics these embeddings must preserve are
+exactly the degree, centrality, and community structure described there; it
+reuses Laplacian Eigenmaps as the spectral ancestor; and it informs Link
+Prediction, the task for which much of it was built. It competes with, and
+in the feature-rich inductive setting was superseded by, the message-passing
+networks and contrastive graph learning covered elsewhere in this family;
+relational GNN architectures later married GNN encoders to
+knowledge-graph-embedding decoders, inheriting this node's scoring
+functions.
+
+## Further reading
+
+Survey-grade overviews of the whole shallow-embedding era live in
+`_literature/`: Cai, Zheng and Chang's comprehensive survey of graph
+embedding (2018) and Chami et al.'s unified taxonomy (2022), which places
+shallow embeddings, graph regularization, and GNNs into one
+encoder–decoder framework. Hamilton, Ying and Leskovec's *Representation
+Learning on Graphs* (2017) is filed in the message-passing family
+library.

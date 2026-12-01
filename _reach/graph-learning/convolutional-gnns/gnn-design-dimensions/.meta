@@ -1,0 +1,54 @@
+---
+id: gnn-design-dimensions
+---
+# GNN Design Dimensions
+
+## What it is
+
+Every convolutional GNN — GCN, GAT, GIN, GraphSAGE, and the hundreds since — is assembled from a small set of choices, and this node is the **checklist**: the axes along which graph architectures actually differ, and the consequences attached to each axis. Build a GNN and you must answer, at minimum: *what kind of layer* (spectral polynomial, attention, plain averaging)? *how to aggregate* neighbors (sum, mean, max — with what injectivity)? *how to normalize* activations (and why batch norm misbehaves on graphs)? *how deep* (and why the answer is almost never "very")? The design-space studies of the field (You, Ying and Leskovec's systematic exploration; Errica and colleagues' fair-comparison benchmark) show these knobs, not folklore, decide most of a GNN's measured performance — and that some popular choices matter far less than their fame suggests.
+
+## The idea
+
+The first four models of the family already span the design space, which is why they are worth reading as a set. GCN chooses a spectral-justified layer with mean-like averaging; GAT chooses content-adaptive weights; GIN chooses injective sum aggregation for maximal expressive power; GraphSAGE chooses sampled neighborhoods for scale and inductivity. Each is a point in the same space, and once that is visible, "which GNN should I use?" becomes "where should this node's dials sit?" The dials:
+
+- **Layer type.** Spectral/polynomial layers apply a *fixed or learnable filter over the graph's frequencies* — smooth operators with strong homophily priors, and (with modern polynomial bases) tunable to any frequency response. Spatial layers specify *how to mix a neighborhood directly*: uniform average, attention, sum. The two meet in the middle: a first-order polynomial *is* a spatial layer, which is exactly how GCN crossed over.
+- **Aggregation.** The family's sharpest theorem (GIN's): sum is injective on multisets of representations and hence maximally expressive; mean discards multiplicities (robust to noisy/duplicated neighbors — a feature for noisy graphs); max keeps only dominant elements. There is no universally best choice — injectivity pays for classification tasks, robustness pays for noisy-node tasks — and Principal Neighbourhood Aggregation showed that *using several aggregators at once* with degree-based scalers strictly dominates any single one.
+- **Normalization.** Where the network's normalization statistics come from is graph-awkward: batch norm's statistics are computed over a *mini-batch*, but on graphs the batch is a sample of a highly non-i.i.d. population (neighborhoods overlap, degree distributions are heavy-tailed), so the statistics drift between batches and between train and test. Layer norm — per-vertex statistics — sidesteps the population entirely and is the usual graph-safe choice; graph-level variants normalize per connected component or per whole graph. DeeperGCN's message normalization shows the axis has more than two settings.
+- **Depth.** The most graph-specific dimension: on images, depth buys abstraction; on graphs, each message-passing layer *smooths* the representations toward a common fixed point, so a few layers capture useful homophily and many layers erase the differences the model exists to learn (over-smoothing). The practical sweet spot for plain layers is 2–4; going deeper requires residual connections to the input features (initial residuals), identity-mapped weights, or norm tricks — GCNII showed the right combination trains tens of layers.
+
+None of these knobs is free of interactions: attention changes what depth does (dynamic weights slow the smoothing); sampling changes what aggregation sees (a sampled neighborhood's multiset is itself noisy); normalization interacts with both. Hence the checklist below, not a decision tree.
+
+## Formally
+
+**The generic layer.** A single message-passing layer over graph $g = (v, E)$ with vertex states $h_v \in \mathbb{R}^{d}$ is
+$$h_v' = \phi\Bigl(W_{\text{self}}\, h_v,\; \mathrm{AGG}_{w}\bigl(\{\, m_{uv} : u \in \mathcal{N}(v) \,\}\bigr)\Bigr), \qquad m_{uv} = \psi\bigl(W\, h_u;\, h_v\bigr),$$
+and every design dimension is a slot in this formula:
+
+| dimension | slot | canonical settings |
+|---|---|---|
+| layer type | how $m_{uv}$, $w$ are constrained | polynomial-in-$\mathcal{L}$ filter (ChebNet, BernNet); fixed average (GCN); attention weights (GAT); plain sum (GIN) |
+| aggregation | $\mathrm{AGG}$ | $\sum$ (injective); $\mathrm{mean}$ (multiplicity-blind); $\max$ (dominance-only); multiple + scalers (PNA) |
+| edge weighting | $w_{uv}$ | constants $1/\sqrt{\tilde d_u \tilde d_v}$ (GCN); learned $\alpha_{uv}$ (GAT); degree-scaled (PNA) |
+| normalization | post-$\phi$ statistics | batch norm (batch statistics); layer norm (per-vertex); graph/component norm; message norm (DeeperGCN) |
+| depth | number of stacked layers, residuals | $L \in \{2, \dots, 4\}$ plain; $10+$ with initial residual $\alpha$-blend + identity $\beta$ (GCNII): $H' = \sigma\bigl((1-\alpha)\tilde{A}H W + \alpha H\bigr)$, $W \leftarrow \beta I + (1-\beta) W$ |
+| sampling | $\mathcal{N}(v)$ vs $\mathcal{S}(v)$ | full neighborhood (GCN, GAT, GIN); fixed fanout (GraphSAGE) |
+
+**Aggregation, stated as injectivity.** Over multisets $\mathfrak{X}$ with a countable feature space: $\mathrm{sum}(\mathfrak{X})$ determines $\mathfrak{X}$; $\mathrm{mean}(\mathfrak{X})$ determines only the empirical distribution (so $\{\!\{a, a\}\!\} \equiv \{\!\{a\}\!\}$); $\max(\mathfrak{X})$ determines only the coordinate-wise support (so $\{\!\{a, b\}\!\} \equiv \{\!\{a, b, b\}\!\}$). Depth cannot repair a lossy aggregator: stacks of non-injective layers are still non-injective at every radius.
+
+**Depth, stated as smoothing.** Stacking $L$ GCN-like layers applies the operator $\tilde{D}^{-1/2}\tilde{A}\tilde{D}^{-1/2}$ $L$ times; on a connected, non-bipartite graph the iterates converge to a rank-one limit in which every vertex's representation is a function of its component alone — the formal statement of over-smoothing (developed in the *Over-smoothing* node). The two standard counter-forces in the depth column are exact mechanisms against this limit: the $\alpha$-term keeps a fixed fraction of the *input* features (the rank-one collapse cannot erase $H^{(0)}$'s rank), and the identity component of $W$ makes each layer's map close to the identity at initialization.
+
+**The design-decision checklist.** For a new task, in order:
+1. **What must the layer distinguish?** If neighborhoods must be distinguished as multisets (graph-level classification, structural tasks) → injective sum (GIN-style). If noise dominates and "what kind of neighbors" suffices (homophilic node classification) → mean/attention.
+2. **What frequency response does the task need?** Homophilic (neighbors agree) → low-pass (GCN suffices). Heterophilic or mixed → learnable polynomial filter (the spectral-revival models), not a fixed smoother.
+3. **Do edges matter unequally, with content?** → attention (GAT/GATv2). Is degree informative? → degree-aware scalers (PNA); if not → avoid degree-normalized weights.
+4. **Train and test on the same fixed graph, or new vertices/graphs?** Transductive → full-neighborhood layers are fine. Inductive → shared-function layers; if the graph is also huge → per-hop sampling (GraphSAGE) or subgraph batches (Cluster-GCN, GraphSAINT).
+5. **How deep, and with what protection?** Start at 2–3 layers; add depth only with initial residuals and identity mapping; add layer norm, not batch norm, if batches are sampled and non-i.i.d.
+6. **Validate against the null.** Compare against a degenerate baseline (logistic regression on features, or the smoothed-features-plus-linear SGC) — Errica and colleagues' fair-comparison result: with proper tuning and baselines, many celebrated architectural deltas shrink.
+
+## In context
+
+This node abstracts the family's four models into one design space: its checklist is distilled from GCN, GAT, GIN and GraphSAGE, and its aggregation column is GIN's injectivity theorem operationalized (the structural edge ties it to *Aggregation and Update Functions*). The depth column raises the question the *Over-smoothing* node answers. The design-space evidence base — You, Ying and Leskovec's NeurIPS 2020 systematic exploration, Errica and colleagues' ICLR 2020 fair-comparison study, and DeeperGCN's depth engineering — is filed in this node's `_literature/`, with PNA (Corso and colleagues 2020) in the message-passing family's shared library; the sibling nodes carry the architectures the checklist selects among, and *Scaling GCN Beyond Full Graphs* develops the sampling column.
+
+## Further reading
+
+The design-space studies (You, Ying and Leskovec 2020; Errica and colleagues 2020) and the deep-GCN engineering of DeeperGCN (Li and colleagues 2020) live in this node's `_literature/`; PNA's multi-aggregator architecture (Corso and colleagues 2020) is filed in the *Message Passing Neural Networks* family's `_literature/`.

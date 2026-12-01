@@ -1,0 +1,116 @@
+---
+id: medical-imaging
+---
+# Medical Imaging
+
+## What it is
+
+Machine learning applied to medical pictures: X-rays, CT and MRI scans,
+ultrasound, retinal photographs, pathology slides. The model's job is to look
+at an image and answer the questions a specialist answers — is there a tumor,
+where exactly is it, how big is the lesion, is this cell malignant — often
+faster and sometimes as accurately as expert humans. This is the oldest and
+still the most successful face of clinical AI: it is where deep learning first
+matched specialists (diabetic retinopathy screening, skin-lesion
+classification) and where most regulated, deployed products live.
+
+## The idea
+
+A radiologist reading a chest X-ray performs object detection (find the
+nodule), segmentation (trace its boundary), classification (benign or
+malignant), and measurement (volume change since last scan). Machine learning
+automates this stack by learning from labeled archives — hospitals hold
+billions of images, and every image that was ever reported on carries a weak
+label in its text report. The difficulty is not architecture: a medical image
+is just an image, and the same convolutional and transformer encoders that
+work on natural photos work here. The difficulty is everything around the
+architecture:
+
+- **Labels are scarce and expensive.** A dermatologist-level label needs a
+  dermatologist. So models borrow weights from networks pretrained on natural
+  images and fine-tune on small clinical sets — the medical-imaging community
+  settled this "full training or fine-tuning?" question empirically years
+  before the broader transfer-learning literature did.
+- **Disease is rare.** Most patients in most scans are healthy, so the
+  interesting class is a small fraction of the data — a class-imbalance
+  problem that shapes both the loss and the metrics.
+- **The metric is a clinical decision, not a score.** A screening tool lives
+  or dies by its false-negative *rate at the operating point the clinic can
+  staff*, and by the positive predictive value at the local disease
+  prevalence — not by area under a ROC curve.
+- **Ground truth is a committee.** Labels come from expert readers who
+  disagree with each other; datasets like CheXpert institutionalize this by
+  labeling ambiguous findings as *uncertain*, forcing the learning pipeline to
+  handle soft labels.
+
+The emblematic results: an algorithm detecting diabetic retinopathy in retinal
+photographs at ophthalmologist-level specificity and sensitivity (Gulshan et
+al. 2016); dermatologist-level skin-cancer classification from natural
+photographs (Esteva et al. 2017); pneumonia detection on chest X-rays at
+radiologist level (CheXNet); and a two-tier referral system for retinal
+disease (De Fauw et al. 2018) that assigns each scan a recommendation and a
+confidence — the deployment-minded shape of a medical model.
+
+## Formally
+
+Let an image be $x \in \mathbb{R}^{H \times W \times C}$ (grayscale or
+multi-channel; 3D volumes add a depth axis) with label $y$. Three task
+families cover almost everything.
+
+**Classification (computer-aided detection).** An encoder $f_\theta$ maps $x$
+to a pre-activation $z \in \mathbb{R}^K$, and
+$\hat{y} = \sigma(z)$ (element-wise sigmoid for multi-label) is the predicted
+probability per finding. Because clinically interesting findings have low
+prevalence $\pi \ll 1/2$, the ordinary binary cross-entropy
+$\mathcal{L}(\theta) = -\frac{1}{n}\sum_{i=1}^n \big[y_i \log \hat{y}_i +
+(1-y_i)\log(1-\hat{y}_i)\big]$ lets the trivial "always healthy" solution win.
+The standard fix re-weights the positive term:
+$$\mathcal{L}(\theta) = -\frac{1}{n}\sum_{i=1}^n \big[\underbrace{\tfrac{1}{2\pi}}_{w_+} y_i \log \hat{y}_i + (1-y_i)\log(1-\hat{y}_i)\big],$$
+which restores the positive class to half the gradient mass (focal loss is
+the sharper, per-example alternative — see the class-imbalance node).
+
+**Segmentation.** The model outputs a per-pixel logit map, and the headline
+metric is the Dice similarity coefficient between predicted set $A$ and ground
+truth $B$: $\mathrm{DSC} = \frac{2\,|A \cap B|}{|A| + |B|}$, with the soft
+version $\frac{2\sum_t p_t y_t}{\sum_t p_t + \sum_t y_t}$ usable as a loss.
+The dominant architecture is the U-Net (Ronneberger et al. 2015 — the
+entry `ronneberger-2015-unet` is filed with the neural-networks family, and
+the self-configuring nnU-Net with the U-Net node), an encoder–decoder with
+skip connections that preserves fine spatial detail; the dense-prediction
+node carries the general machinery.
+
+**Metrics and the operating point.** With sensitivity
+$\mathrm{sens} = \mathrm{TP}/(\mathrm{TP}+\mathrm{FN})$, specificity
+$\mathrm{spec} = \mathrm{TN}/(\mathrm{TN}+\mathrm{FP})$, the number that
+matters to a screening program is the positive predictive value at prevalence
+$\pi$:
+$$\mathrm{PPV} = \frac{\pi \cdot \mathrm{sens}}{\pi \cdot \mathrm{sens} + (1-\pi)(1-\mathrm{spec})}.$$
+At $\pi = 0.01$, a test with $95\%$ sensitivity and $95\%$ specificity still
+yields $\mathrm{PPV} \approx 0.16$: sixteen percent of alarms are real. The
+threshold $\tau$ applied to $\hat{y}$ should therefore be chosen by expected
+clinical cost, $C(\tau) = c_{\mathrm{FN}}\,\mathrm{FN}(\tau) + c_{\mathrm{FP}}\,\mathrm{FP}(\tau)$
+with $c_{\mathrm{FN}}/c_{\mathrm{FP}}$ set by the clinical setting — not at the
+Youden index, and never "0.5". A deployed model is finally judged in a
+multi-reader multi-case study: radiologists read the same cases with and
+without the algorithm, and per-reader performance is compared; the Liu et
+al. (2019) meta-analysis of such studies found deep-learning systems
+statistically matched health-care professionals in these studies — but with
+pervasive methodological caveats (no prospective trials, poor external
+validation at the time), which is precisely why the validation node exists.
+
+## In context
+
+Medical imaging is dense prediction plus constraints: it reuses the
+segmentation-metric machinery (Dice, IoU) from dense-prediction-metrics, the
+ImageNet-pretrain-then-fine-tune recipe from transfer-learning, and the
+rebalancing toolbox from class-imbalance. It competes with two older
+traditions: classical computer-aided detection built from hand-crafted
+filters, and the unaided human expert (the comparison standard in every
+reader study). Its limits are set less by vision than by data: institutions
+hold small, shifted archives; labels are noisy committee opinions; and the
+products must clear the regulatory gate described in the validation node —
+retrospective performance is the beginning of the evidence, not the end.
+
+## Further reading
+
+The defining works live in `_literature/`.

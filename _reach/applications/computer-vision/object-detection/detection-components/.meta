@@ -1,0 +1,40 @@
+---
+id: detection-components
+---
+# Detection Mechanics: Anchors, NMS, mAP
+
+## What it is
+
+This node is the toolbox under every pre-transformer detector: the shared mechanics that turned "find objects" into trainable math. Four pieces, each answering one specific question: **anchors** — where do candidate boxes come from?; **box regression and IoU-based matching** — how is a candidate box scored and pulled toward a ground-truth box?; **non-maximum suppression (NMS)** — how are the dozens of overlapping detections for one physical object collapsed into one?; and **mean average precision (mAP)** — how is the whole system scored on a benchmark? Detectors disagree about architecture; they agree about nearly all of this — and the one place they disagreed, anchor-based vs. anchor-free, turned out (instructively) to barely matter.
+
+## The idea
+
+**Anchors** solve the "where do hypotheses come from" problem without sliding windows: instead of classifying every patch, a detector places, at every position of a feature map, a small fixed set of reference boxes ("anchors") of various sizes and aspect ratios. Each anchor then gets two predictions — objectness (is there anything here?) and offsets (how should this box be adjusted to fit?). The network never invents boxes from scratch; it *corrects* a dense grid of priors. This is the Region Proposal Network idea of Faster R-CNN (Ren et al., filed with the applications-family library) that SSD and YOLO generalized into fully dense prediction.
+
+**Regression and matching.** An anchor is labeled positive if it overlaps some ground-truth box enough (canonically IoU > 0.5), negative otherwise, and positive anchors additionally regress offsets toward the matched box. Smooth $\ell_1$ on offsets was the standard loss for years, until its blind spot was named: two boxes can have similar $\ell_1$ error with completely different overlap quality, and vice versa — $\ell_1$ is blind to *scale* (a 10-pixel error matters for a 20-pixel box, not a 300-pixel one). The fixes — directly optimizing IoU (UnitBox, IoU-Net) and then Generalized IoU (rezatofighi-2019-giou), which stays informative even when boxes do not overlap at all — are the standard modern choice.
+
+**NMS** is the cleanup that dense prediction forces: many anchors cover one object, all fire, and the raw output is a swarm. Greedy NMS sorts by score, keeps the top detection, deletes everything overlapping it beyond a threshold, repeats. It is hand-crafted, non-differentiable post-processing — the exact kind of thing DETR deleted — and its subtleties (Soft-NMS decays scores instead of deleting, bodla-2017-softnms) measurably move mAP in crowded scenes.
+
+**The anchor-free turn, and its deflation.** FCOS (tian-2019-fcos) removed anchors entirely: every feature-map position directly predicts the distances to the box's four sides, plus a "centerness" reweighting to kill low-quality far-from-center predictions. It looked like a paradigm shift, until ATSS (zhang-2020-atss) ran the controlled experiment: give an anchor-based detector the *same label-assignment rule* the anchor-free one uses, and the accuracy gap vanishes. The lesson — the real design axis was never anchors, it is *which training samples count as positive* — is one of applied ML's cleanest examples of an ablation overturning a narrative.
+
+## Formally
+
+**IoU.** For boxes $b$ and $b'$ (axis-aligned rectangles), $\mathrm{IoU}(b, b') = \frac{|b \cap b'|}{|b \cup b'|} \in [0, 1]$. **Anchor offsets.** With anchor $(a_x, a_y, a_w, a_h)$ and ground-truth box $(g_x, g_y, g_w, g_h)$ (centers and sizes), the regression targets are
+
+$$t_x^* = \frac{g_x - a_x}{a_w}, \quad t_y^* = \frac{g_y - a_y}{a_h}, \quad t_w^* = \log\frac{g_w}{a_w}, \quad t_h^* = \log\frac{g_h}{a_h},$$
+
+predicted by the network as $z = (t_x, t_y, t_w, t_h)$ and penalized with smooth $\ell_1$: $\mathcal{L}_{\mathrm{loc}} = \sum_i \mathrm{smooth}_{\ell_1}(z_i - t_i^*)$; the log-ratio parametrization is what makes box-scale errors comparable. **GIoU.** For non-overlapping boxes plain IoU is 0 with no gradient direction, so
+
+$$\mathcal{L}_{\mathrm{giou}} = 1 - \mathrm{IoU}(b, \hat{b}) + \frac{|C \setminus (b \cup \hat{b})|}{|C|},$$
+
+where $C$ is the smallest box enclosing both; the added term shrinks the enclosing box, giving a usable gradient exactly where IoU is blind. **FCOS's parametrization.** At feature-map position $(x, y)$ inside a ground-truth box, the network regresses $(l, t, r, b)$ = distances to the box's left, top, right, bottom edges, all positive via $\exp$, with classification on a per-level pyramid to handle scale; its centerness target is $c^* = \sqrt{\frac{\min(l, r)}{\max(l, r)} \cdot \frac{\min(t, b)}{\max(t, b)}} \in (0, 1]$, used to down-weight positions far from the center that produce low-quality boxes.
+
+**NMS.** Given scored detections $\{(s_i, b_i)\}$ and threshold $\tau$: sort by score descending, repeatedly output the top remaining detection $b$, and delete all $b'$ with $\mathrm{IoU}(b, b') > \tau$ (Soft-NMS replaces the delete with $s' \leftarrow s \cdot (1 - \mathrm{IoU}(b, b'))$). **mAP.** Per class, sort all detections by confidence across the whole test set, sweep the confidence threshold to trace a precision–recall curve, and compute AP as the area under it (VOC: 11-point interpolation; COCO: all-points interpolation) — the full derivation lives at @dense-prediction-metrics; COCO's headline "AP" then averages over classes *and* over IoU thresholds 0.5:0.05:0.95, plus size-broken-out AP$_S$, AP$_M$, AP$_L$, which is why "COCO AP" punishes sloppy boxes that the VOC-era single-threshold AP at IoU 0.5 forgave.
+
+## In context
+
+These mechanics are the inheritance of both classical children of @object-detection: @two-stage-detectors use anchors in their proposal stage, @one-stage-detectors scatter them densely, and both run NMS and are graded by mAP; @transformer-detectors is precisely the family that replaced anchors with query slots, NMS with one-to-one bipartite matching, and kept the GIoU part of the box loss — so this node is best read as "what DETR was reacting against." The losses at @focal-loss answer the same-family class-imbalance problem (thousands of negative anchors per positive); the metrics home is @dense-prediction-metrics. The ATSS result's moral generalizes far beyond detection: when two architecture families differ only in training-set construction, the *label assignment*, not the architecture, is the object of study.
+
+## Further reading
+
+The defining works live in `_literature/`: GIoU (rezatofighi-2019-giou), Soft-NMS (bodla-2017-softnms), the anchor-free FCOS (tian-2019-fcos), and the ATSS ablation that reframed the anchor debate (zhang-2020-atss). Faster R-CNN, the anchor's origin, is filed with the applications-family library; the VOC/COCO metrics papers with @dense-prediction-metrics' library.

@@ -1,0 +1,55 @@
+---
+id: overfitting-and-underfitting
+---
+# Overfitting and Underfitting
+
+## What it is
+
+Overfitting and underfitting are the two canonical ways a learning system fails. **Overfitting** is when a model performs well on the data it was trained on but poorly on new data — it has learned the training set's accidents rather than the underlying pattern, like a student who memorizes last year's answer key. **Underfitting** is when a model performs poorly even on the training data — it has not learned the pattern at all, like a student who did not study. Between the two lies the goal: a model whose training performance and future performance both track the true regularity of the problem.
+
+## The idea
+
+Training error and future error can be pulled apart, and the classic way to see it is a thought experiment. Give a learner a scatter of points sampled from a smooth relationship with a bit of noise. A very flexible model — a high-degree polynomial, a huge network — can pass exactly through every point, including the noise: training error zero. On new points from the same source it wobbles wildly, because it has committed to the noise. A very rigid model — a straight line for a curved relationship — cannot capture the trend even on the data it is given: training error large, future error large, and no amount of additional data will help, only more flexibility. The failure modes live at the two ends of a single dial: the **capacity** of the model relative to the amount of data. Overfitting is the rich-model failure; underfitting is the rigid-model failure; the craft of machine learning is landing in between, where the model is exactly as complicated as the data can support.
+
+The same story in the theory's vocabulary: what the learner controls is the empirical risk; what matters is the true risk; the wedge between them is the generalization gap. Overfitting is a large *negative* gap — small empirical risk, large true risk. Underfitting is large empirical risk in the first place. And the deeper content of the classical analysis is that overfitting is precisely **estimation error grown large**: the price of having to locate a good hypothesis from a finite sample, which blows up exactly when the family of candidates is too rich for the sample to discipline.
+
+A practical warning completes the picture: overfitting does not announce itself on the training data — on the training data the overfitted model looks *wonderful*. Detecting it requires honest held-out data, and fixing it is the whole discipline of capacity control, regularization, and model selection developed by the sibling nodes.
+
+## Formally
+
+Keep the encyclopedia's notation: data $D = \{(x_i, y_i)\}_{i=1}^n$ drawn i.i.d. from an unknown distribution $\mathcal{D}$, a hypothesis space $\mathcal{H}$, loss $\ell$, risk $R(\theta)$ and empirical risk $\hat{R}(\theta)$, and an ERM solution $\hat{\theta} = \arg\min_\theta \hat{R}(\theta)$.
+
+**The two failure modes, in formulas.** The **generalization gap** is $R(\hat{\theta}) - \hat{R}(\hat{\theta})$.
+
+- **Overfitting:** $\hat{R}(\hat{\theta})$ is small, $R(\hat{\theta})$ is large; equivalently the gap is large. The model performs well on data it has seen and poorly on data it has not.
+- **Underfitting:** $\hat{R}(\hat{\theta})$ is large (and $R(\hat{\theta})$ therefore typically large too). The model fails even the sample.
+
+**Overfitting as estimation error.** Recall the decomposition of the excess risk over the Bayes risk $R^{*}$ (the *Empirical Risk Minimization* node):
+$$R(\hat{\theta}) - R^{*} \;=\;
+\underbrace{\Bigl(\inf_{h \in \mathcal{H}} R(h) - R^{*}\Bigr)}_{\text{approximation error}}
+\;+\;
+\underbrace{\Bigl(R(\hat{\theta}) - \inf_{h \in \mathcal{H}} R(h)\Bigr)}_{\text{estimation error}}.$$
+Underfitting is an **approximation-error** pathology: even the best member of $\mathcal{H}$ is far from $R^{*}$, so nothing the learner does within $\mathcal{H}$ helps — the fix is a richer family (or better features), not more data. Overfitting is an **estimation-error** pathology: $\inf_{h \in \mathcal{H}} R(h)$ is small, but the finite sample steers ERM to a member far from that optimum. The two-step ERM bound shows exactly when: estimation error is at most $2\,\Delta(\mathcal{H})$ with $\Delta(\mathcal{H}) = \sup_{h \in \mathcal{H}} |\hat{R}(h) - R(h)|$, and $\Delta(\mathcal{H})$ shrinks like $\sqrt{\operatorname{capacity}(\mathcal{H})/n}$. Overfitting happens in the regime
+$$\operatorname{capacity}(\mathcal{H}) \;\gtrsim\; n,$$
+where the uniform law of large numbers is vacuous and low training error certifies nothing about true risk.
+
+**The memorization limit.** The extreme is instructive. Let $\mathcal{H}$ be *all* functions from inputs to labels, with 0–1 loss. ERM can return any function consistent with the sample: training risk identically zero, true risk the error rate of chance guessing on unseen inputs. The gap is maximal — pure memorization — and it shows that overfitting is not a bug of particular algorithms but the default behavior of unrestricted ERM. This is also the formal content of the statement "no free lunch": averaged over possible worlds, a perfect training fit is worthless (that theorem has its own node).
+
+**The classic U-curve.** Fix a nested family of increasing capacity — polynomials of growing degree, trees of growing depth, networks of growing width — and a fixed sample. Sweep capacity and measure training and held-out error:
+
+- Training error decreases monotonically with capacity (a richer family can always fit at least as well).
+- Held-out error decreases while capacity is still relieving underfitting, reaches a minimum, then *increases* as the family starts fitting noise — the empirical signature of overfitting.
+
+The same U-shape appears along training *time* (early stopping halts at the bottom before the optimizer interpolates the noise), along regularization strength, and along the number of features. The bias-variance decomposition (next node) is the squared-loss anatomy of this curve; its modern revisions are noted below.
+
+**How overfitting is detected and what causes it.** Since training error is blind to the failure, detection requires data the model has not influenced: a held-out validation set, and cross-validation in its home in the practice branch. The common causes are: (i) capacity too large relative to $n$; (ii) label noise, which a flexible model dutifully reproduces; (iii) a non-representative sample, so that "the distribution of training" and "the distribution of the future" quietly differ (the i.i.d. assumption broken — distribution shift, in the trustworthy-ML branch); (iv) leakage of information about the labels into the features, which inflates training performance dishonestly. The remedies all shrink the reachable family or grow the effective data: capacity control, regularization, early stopping, more or better data.
+
+**The modern wrinkles — an honest coda.** The classical story says interpolation (zero training error with capacity $\gg n$) must mean maximal overfitting. Deep learning contradicts it daily: modern networks are trained to zero training error — and will even fit *random* labels perfectly, as Zhang and colleagues showed — yet the *same* networks trained on real labels generalize well (the family library files Zhang's paper and its successors). Worse for the classical picture, Caruana, Lawrence and Giles found already in 2001 that oversized nets trained with plain backpropagation and early stopping often generalize *better* than optimally sized ones. The resolution under investigation is that the *effective* family actually reachable by the training procedure (given the architecture, the optimizer, early stopping, and implicit preferences of gradient descent) is far smaller than the nominal hypothesis space — the *Model Capacity* node develops this distinction, and the modern branch of this family (double descent, benign overfitting, grokking) works the interpolation regime through. The practical moral survives: trust held-out data, not training error; the classical moral is revised: capacity, not training error per se, is what needs control.
+
+## In context
+
+This node is the failure-modes chapter of the *Risk, ERM, and Generalization* branch: it takes the quantities defined there (risk, empirical risk, gap) and names the two ways their relation breaks. Dietterich's and Hawkins's overviews (filed below) map the practical territory; Geman, Bienenstock and Doursat's analysis of the bias/variance dilemma (filed with the foundations' inductive-bias library) is the classical statistical treatment; the deep-learning puzzle papers (Zhang; Belkin and colleagues; the grokking result — all in the family library) motivate the modern revision. The remedies are the sibling nodes: *Model Capacity* defines the dial, *Regularization as Capacity Control* turns it, *Model Selection and Structural Risk Minimization* sets it from data, and *The Bias-Variance Tradeoff* decomposes the U-curve statistically. On the practice side, every diagnostic plot of train-versus-validation error is this node made operational, and the leakage and shift pathologies extend into the trustworthy-ML branch.
+
+## Further reading
+
+The defining works live in `_literature/`: Dietterich's and Hawkins's classic overviews, and the Caruana–Lawrence–Gilles neural-net study. The interpolation-era papers are filed at the family level.

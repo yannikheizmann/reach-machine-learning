@@ -1,0 +1,64 @@
+---
+id: zero-and-few-shot-prompting
+---
+# Zero- and Few-Shot Prompting
+
+## What it is
+
+The two base modes of using a language model. **Zero-shot prompting** asks: write the request itself — "Translate this sentence to French:" — and let the model continue. **Few-shot prompting** (also called in-context demonstrations or $k$-shot prompting) first shows the model a handful of worked examples of the task in the prompt itself, then the query. No mode changes the model's weights; the difference is purely how much of the task description lives as instructions versus as examples. These two modes are the discovery interface of the foundation-model era: GPT-3 made its name on the few-shot column of its evaluation tables, and every prompting technique in this family's other children — chain-of-thought, decomposition, formats — is a refinement of one of these two base modes.
+
+## The idea
+
+**Zero-shot is the purest test of instruction following.** The model has only natural language to go on, so what it does next depends on how well pretraining internalized the *concept* of "obey the format shown above" — which is precisely why raw base models are erratic at it and why *Instruction Tuning* (training on millions of instruction–response pairs) exists: it is the supervised fix that turned this mode from a curiosity into the default chat interface.
+
+**Few-shot is task description by example, not by statement.** Showing three English–French pairs tells the model things an instruction easily omits: the exact output format, the register, the label vocabulary. It exploits in-context learning (the sibling group's phenomenon) at its simplest. But few-shot prompting has a fragility that this node's literature turned into one of the field's most cited empirical results: **which** examples you show, and even how you order and format them, changes accuracy dramatically — sometimes more than the choice of model. This is where prompting's reputation as "craft rather than science" comes from, and the honest reading of the evidence:
+
+- **Random labels barely hurt.** Min and colleagues (2022) found that replacing the demonstration labels with random ones costs almost nothing on many classification tasks: the examples mostly teach the label *space*, the input distribution, and the output *format*, not the input–label mapping.
+- **Order matters more than it should.** Zhao and colleagues (2021) showed that which *permutation* of a fixed example set you use shifts accuracy by double-digit margins, and that a large part of the effect is statistical, not semantic: with a left-to-right model, examples near the end dominate the final prediction, and majority-label biases in the prompt skew the distribution the model computes. Their fix — estimate the model's output distribution on a content-free test input and subtract it off ("calibrate before use") — recovers much of the loss.
+- **Format matters as much as content.** Sclar and colleagues (2024) built a grammar of semantically equivalent formats (spacing, separators, casing, enumeration) and measured spreads of dozens of accuracy points across them — spreads that do not shrink with model scale, few-shot count, or instruction tuning, and that correlate only weakly across models. Webson and Pavlick (2022) add the most uncomfortable result: models perform nearly as well with *meaningless or scrambled* prompts as with sensible ones, questioning how much "understanding" prompt wording itself contributes on simple tasks.
+
+## Formally
+
+Let $f_\theta$ be an autoregressive language model over token sequences and let $t$ be a task, i.e. a set of input–output pairs drawn from an unknown distribution $p_t(x, y)$.
+
+**Zero-shot.** The prompt is $p_\mathrm{instr} \cdot x_\mathrm{q}$, the concatenation of an instruction text and a query; the model's prediction is
+
+$$
+\hat{y} = f_\theta(p_\mathrm{instr} \cdot x_\mathrm{q}),
+$$
+
+with the instruction the *only* carrier of task information. Success is bounded by how well the notion "continue this text by obeying the instruction above it" is represented in $\theta$ — for a base model, by how often pretraining text exhibited exactly that local pattern.
+
+**Few-shot.** The prompt embeds demonstrations $D_k = \{(x_i, y_i)\}_{i=1}^{k} \sim p_t$ rendered through a format template $\phi$, giving
+
+$$
+\hat{y} = f_\theta\big(\phi(x_1,y_1) \cdot \phi(x_2,y_2) \cdots \phi(x_k,y_k) \cdot \phi_\mathrm{query}(x_\mathrm{q})\big).
+$$
+
+The template $\phi$ is a free parameter with no ground truth: $\phi(x,y) = $ "$x \rightarrow y$" vs. "$x$ = $y$" vs. a JSON record are all "correct", yet define different distributions the model conditions on. The empirical regularities above quantify $\phi$'s influence.
+
+**The majority-bias model of order sensitivity** (Zhao et al.). A verbalizer maps each class to a label string, so classification is scoring candidate continuations: with $s(y) = \log p_\theta(s_{1:k} \cdot x_\mathrm{q} \cdot \phi(y))$ the log-probability the model assigns the full sequence ending in label string $\phi(y)$, the predicted class is $\arg\max_y s(y)$. The skew is that $s(y)$ contains a large prompt-level term that has nothing to do with the query evidence: the same demonstrations, permuted differently, shift absolute scores by whole logits. The paper makes the tilt visible by scoring the model on a **content-free query** $x_\mathrm{cf}$ — a null input such as "N/A" — where no evidence exists, so the induced distribution $p_\theta(\,\cdot \mid s_{1:k}, x_\mathrm{cf})$ should be uniform but in fact tilts hard toward whichever label the prompt's format and majority statistics favor. The **calibration** correction estimates that tilt as $\hat{s}(y) = \log p_\theta(s_{1:k} \cdot x_\mathrm{cf} \cdot \phi(y))$, averaged over several content-free inputs, and debiases by
+
+$$
+s_\mathrm{calibrated}(y) \;=\; s(y) - \hat{s}(y),
+$$
+
+so the predicted class reflects the demonstrations' evidence about the *query* rather than the prompt's baseline lean.
+
+**The demonstration-ablation decomposition** (Min et al.). For each candidate "ingredient" of the demonstrations — the input distribution $\{x_i\}$, the label space $\mathcal{Y}$, the pairing $x_i \mapsto y_i$, the format $\phi$ — replace it with a corrupted version (random labels, shuffled pairings, removed labels) and measure $\Delta$ in task accuracy. The observed ordering of the deltas, with the *pairing* corruption nearly free and the *format/label-space* corruption expensive, is the formal content of the claim that few-shot prompting is substantially task *recognition* — conditioning on which pretrained behavior is wanted — rather than inference-time learning from the pairs.
+
+**The format-sensitivity measure** (Sclar et al.). Fix semantic content and let $\phi$ range over a grammar $\mathcal{G}$ of formats generated by applying meaning-preserving rewrites (separator choice, label casing, enumeration style, surrounding whitespace). The reported statistic is the **spread**
+
+$$
+\mathrm{FS}(t, f_\theta) = \max_{\phi \in \mathcal{G}} \mathrm{acc}(\phi; t, f_\theta) \; - \; \min_{\phi \in \mathcal{G}} \mathrm{acc}(\phi; t, f_\theta),
+$$
+
+measured over a sample of plausible $\phi$; observed spreads reach 76 accuracy points for LLaMA-2-13B on instruction-following tasks, with near-zero correlation of the best $\phi$ across model families. Because $\phi$ is unobserved at deployment and chosen by a human, format variance behaves like an uncontrolled nuisance parameter — the paper's remedy (FormatSpread) evaluates over a sampled format distribution and reports the range.
+
+## In context
+
+This node is the foundation mode that the other children of *Prompting* refine: chain-of-thought few-shot prompting is few-shot prompting with reasoning traces as the examples' content, and the instruction half of this node is what the *Instruction Tuning* branch makes reliable by training. The empirical laws collected here — order sensitivity, calibration, format spread — are simultaneously evidence *for* the sibling group's Bayesian and format-driven theories of in-context learning and a standing warning for the family's *Evaluating LLMs* branch: any benchmark number obtained under a single hand-picked prompt format is a sample from a wide, partly arbitrary distribution, not a property of the model alone. A declared edge records that this work informs evaluation practice; the retrieval-based variant of example selection (fetching demonstrations similar to the query) belongs to the *Retrieval-Augmented Generation* sibling. For the practitioner, the honest summary is the format-sensitivity paper's own conclusion: report performance *ranges* over plausible promptings, not point estimates.
+
+## Further reading
+
+The defining works live in `_literature/` here: the demonstration ablation (Min and colleagues), the order-sensitivity and calibration study (Zhao and colleagues), the format-sensitivity study (Sclar and colleagues), the scrambled-prompts study (Webson and Pavlick), and the example-order study of Lu and colleagues. GPT-3's few-shot discovery paper (brown-2020-gpt3) is filed at the foundation-models family level.

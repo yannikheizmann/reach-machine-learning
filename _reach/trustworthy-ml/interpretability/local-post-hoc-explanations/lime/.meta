@@ -1,0 +1,44 @@
+---
+id: lime
+---
+# LIME
+
+## What it is
+
+LIME — **L**ocal **I**nterpretable **M**odel-agnostic **E**xplanations — is the method that made "explain one prediction" a commodity task. Introduced by Ribeiro, Singh and Guestrin in 2016 (*"Why Should I Trust You?": Explaining the Predictions of Any Classifier*, filed at the trustworthy-ml family level), it answers a simple question: for *this one* input, what would a small, readable model that mimics the black box nearby look like? It explains the prediction by *building a local surrogate* — typically a sparse weighted linear model — fitted to the black box's answers on perturbed copies of the input.
+
+## The idea
+
+The insight behind LIME is that a deep network, however global and tangled, is approximately simple *in a small neighborhood* of any input. So instead of trying to understand the whole model, sample around one point, watch the black box respond, and fit an interpretable model to those responses. The surrogate's coefficients are the explanation: "these are the parts of this input that pushed the prediction this way."
+
+LIME deliberately requires only *query access*: it never looks at gradients, weights, or architecture. That makes it applicable to literally any classifier (the paper's second contribution, SP-LIME, uses these local explanations to decide which predictions a human reviewer should audit).
+
+## Formally
+
+Fix a trained model $f_\theta$ and an instance $x$ to explain. LIME draws perturbed samples $\{z_1, \dots, z_N\}$ by zeroing out or randomly varying parts of $x$ (e.g. hiding superpixels of an image, dropping words of a sentence). Each sample receives a proximity weight
+
+$$
+\pi_x(z) \;=\; \exp\!\big(-\mathrm{dist}(x, z)^2 / \sigma^2\big),
+$$
+
+where $\mathrm{dist}$ is a domain-appropriate distance and $\sigma$ a kernel width. The explanation is a sparse linear model $g_\theta \in \mathcal{G}$ (an interpretable family, e.g. weighted linear models with at most $K$ non-zero coefficients) found by solving
+
+$$
+\xi(x) \;=\; \arg\min_{g \in \mathcal{G}} \;\; \mathcal{L}\big(f_\theta, g, \pi_x\big) \;+\; \Omega(g),
+$$
+
+where the fidelity loss is the kernel-weighted error over the samples,
+
+$$
+\mathcal{L}\big(f_\theta, g, \pi_x\big) \;=\; \sum_{i=1}^{N} \pi_x(z_i)\,\big( f_\theta(z_i) - g(z_i) \big)^2,
+$$
+
+and $\Omega(g)$ penalizes explanation complexity (e.g. the number of non-zero coefficients). The output $\xi(x)$ is a vector of feature coefficients — the "explanation" shown to the user. Because the surrogate is a weighted linear regression, its machinery is exactly the classical linear model, with sample weights given by the proximity kernel instead of uniform weighting.
+
+## In context
+
+LIME's virtues — model-agnosticism and locality — are also its documented weaknesses. The perturbed samples $\{z_i\}$ are frequently *off the data manifold*: superpixels are dropped in ways no real image is built, and the surrogate's fidelity is measured on inputs where even the black box's behavior is meaningless. The kernel width $\sigma$ and the number of samples $N$ change the explanations substantially, and repeated runs on the same $x$ can give different answers; Alvarez-Melis and Jaakkola's robustness study (filed below) was among the first to quantify this instability. The successor method *Anchors* (Ribeiro et al., AAAI 2018) replaces the surrogate with a high-precision rule — a set of conditions under which the model's prediction is almost always the same — trading smoothness of scores for explicit precision guarantees. SLISEMAP (filed below) turns the same local-surrogate idea into a supervised dimensionality-reduction method: many local explanations, learned jointly, become a global map of the model. Within this branch, SHAP is LIME's closest sibling: Lundberg and Lee showed that their game-theoretic kernel can be seen as pinning down exactly the choice LIME leaves free (the sampling weights), which is why SHAP's `.edges` declares an *amends* relation toward this node.
+
+## Further reading
+
+The founding paper (ribeiro-2016-lime) is filed at the trustworthy-ml family level, as one of the branch's defining works. This node's own bundle holds the direct lineage: *Anchors: High-Precision Model-Agnostic Explanations* (ribeiro-2018-anchors), the robustness critique *On the Robustness of Interpretability Methods* (alvarezmelis-2018-robustness), and *SLISEMAP: Supervised dimensionality reduction through local explanations* (bjorklund-2022-slisemap).

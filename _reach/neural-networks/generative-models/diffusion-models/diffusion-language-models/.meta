@@ -1,0 +1,205 @@
+---
+id: diffusion-language-models
+---
+# Diffusion Language Models
+
+## What it is
+
+Diffusion language models apply the diffusion recipe to text — and
+immediately hit the field's oldest mismatch: diffusion lives on
+adding and removing Gaussian noise, but language is a sequence of
+*discrete tokens*. There is no "slightly noisy word". The solutions
+define the subfamily. *Discrete* diffusion (D3PM, Austin et al.,
+2021) replaces Gaussian corruption with a Markov chain over the
+vocabulary — each step randomly replaces tokens according to a
+transition matrix, the most successful choice being the *absorbing*
+or *masked* variant, where tokens are progressively blanked into a
+[MASK] state — so generation becomes iterated un-masking, a
+generalization of the masked-language-modeling objective that trains
+BERT. *Continuous* approaches (Diffusion-LM, Li et al., 2022)
+instead embed the tokens into $\mathbb{R}^d$, diffuse Gaussianly
+there, and round the trajectory back to tokens. What all variants
+buy is the property that separates them from every autoregressive
+model: **parallel decoding**. The reverse process refines *all*
+positions at once — tokens in the middle can be decided before
+tokens at the start — which promises faster generation, natural
+infilling, and freedom from left-to-right inductive bias at the cost
+of a persistent likelihood gap. Recent systems (MDLM; LLaDA, an 8B
+model trained from scratch with the full LLM playbook) have narrowed
+that gap enough to make diffusion a genuine rival architecture for
+language.
+
+## The idea
+
+The autoregressive stronghold — GPT-style models — generates text
+one token after another, each conditioned on everything to its
+left. The order is the inductive bias: it makes training a simple
+next-token problem and gives the model a natural causal chain to
+reason along. But it is also a bottleneck: the length of the output
+sets the number of sequential steps; you cannot fill the middle of a
+document without inventing its ends; and the model can never revise
+an earlier decision. Diffusion offers the opposite contract:
+generate a rough draft of *everything*, then refine everywhere. The
+"rough draft" is mostly masked tokens; the refinement reveals them
+in parallel, coarse-to-fine, with later steps free to re-decide
+earlier ones. Text becomes an image-like object: a field of slots
+filled in from noisy to clean — the trade being that tokens cannot
+be generated with the razor-sharp conditional probabilities of
+left-to-right factorization without paying for it in modeling
+difficulty elsewhere (a combinatorially many-term marginal, instead
+of a product of easy next-token distributions).
+
+The key conceptual step is choosing the corruption. Gaussian noise
+does not transfer to tokens, but the *mathematics* of diffusion —
+fixed forward Markov chain, ELBO with closed-form one-step
+posteriors, learned reverse transitions — transfers to any Markov
+corruption. Austin et al.'s D3PM frames the choice as a transition
+matrix $[Q_t]_{mn} = q(m_t = n \mid m_{t-1} = m)$ over the
+vocabulary: uniform noise spreads mass over all words, the
+*absorbing* variant drives every token toward [MASK], and
+discretized-Gaussian variants mimic the local structure of
+continuous noise over ordered vocabularies. The absorbing variant
+wins because of what it does to the reverse process: each reverse
+step is a masked language model deciding what a blank *should* be,
+conditioned on the blanks' context — a task with an enormous
+pretraining literature behind it (see @masked-modeling-paradigm).
+Diffusion for text, in its dominant form, is masked modeling
+iterated over noise levels.
+
+## Formally
+
+Notation: a sentence is a token sequence $x = (x^1, \dots, x^L)$
+with each $x^i \in \{1, \dots, V\}$ over vocabulary size $V$;
+$[{\rm MASK}] \in \{1, \dots, V\}$ is a dedicated absorbing state;
+$t \in \{1, \dots, T\}$ (discrete time) or $[0, 1]$ (continuous
+time); $D$ is the text dataset. Diffusion notation otherwise as in
+@ddpm.
+
+**Discrete-state diffusion (D3PM).** The forward process is a
+per-token Markov chain with transition matrices $Q_1, \dots, Q_T$:
+
+$$
+q(x_t \mid x_{t-1}) = \prod_{i=1}^{L}
+  \mathrm{Cat}\bigl(x_t^i;\; x_{t-1}^i Q_t\bigr),
+\qquad
+q(x_t \mid x_0) = \prod_i \mathrm{Cat}\bigl(x_t^i;\;
+  x_0^i \bar{Q}_t\bigr), \;\; \bar{Q}_t = \prod_{s \le t} Q_s,
+$$
+
+a closed-form marginal exactly as in Gaussian DDPM — the two facts
+(the independent-per-coordinate factorization and the matrix
+product) are the discrete analogues of the $\bar\alpha_t$ schedule.
+The *absorbing* choice:
+
+$$
+[Q_t]_{mn} =
+\begin{cases}
+1 - \beta_t & m = n \neq [{\rm MASK}]\\
+\beta_t & m \neq [{\rm MASK}],\; n = [{\rm MASK}]\\
+1 & m = n = [{\rm MASK}]
+\end{cases}
+$$
+
+blanking each non-mask token with probability $\beta_t$ per step
+(irreversibly — [MASK] never becomes anything else going forward).
+The reverse model $p_\theta(x_{t-1} \mid x_t)$ decomposes over
+positions and needs only predict, at each blank, the *unnormalized*
+distribution $x_t^i \bar{Q}_{t-1} \odot p_\theta(x_0 \mid x_t)$ of
+what the original token was. The training objective is the
+variational bound, decomposing term by term as in @ddpm:
+
+$$
+\mathcal{L}(\theta)
+ = \mathbb{E}_q \Bigl[
+     \sum_{t=2}^{T} D_{KL}\bigl(q(x_{t-1} \mid x_t, x_0)\,
+       \|\, p_\theta(x_{t-1} \mid x_t)\bigr)
+   - \log p_\theta(x_0 \mid x_1) \Bigr],
+$$
+
+each KL reducing to cross-entropies against the closed-form
+posterior. With uniform $Q_t$ this recovers *multinomial diffusion*
+(Hoogeboom et al., 2021); with absorbing $Q_t$ it recovers iterated
+masked modeling — and the reverse network is an ordinary
+transformer $f_\theta$ over tokens with timestep conditioning
+(sinusoidal embedding of $t$ added to the input), as everywhere in
+the family.
+
+**The modern simplification (MDLM).** Sahoo et al. (2024) strip the
+discrete ELBO to its load-bearing wall: keep only the absorbing
+chain and the $x_0$-prediction term, Rao-Blackwellize (marginalize
+out which positions corrupt, conditioning only on their number),
+and the objective collapses to a *mixture of masked-LM losses* —
+
+$$
+\mathcal{L}(\theta) =
+  \mathbb{E}_{t \sim \mathcal{U}[0,1],\, x \sim D}
+  \Bigl[ \frac{1}{t}\, \mathcal{L}_{\rm MLM}(\theta; x, t)
+  \Bigr],
+$$
+
+with $\mathcal{L}_{\rm MLM}$ the cross-entropy of predicting the
+masked tokens given the visible ones, mask rate $t$. This is the
+recipe that made diffusion language models *trainable like*
+LLMs: continuous time, ratio-of-uniforms noise schedule, standard
+transformer tooling. LLaDA (Nie et al., 2025) scales the same
+absorbing formulation to 8B parameters with LLM-style
+pretraining and SFT — showing in-context learning, instruction
+following, and capabilities autoregressive models lack (solving
+the *reversal curse*: poem-completion in both directions, since no
+causal direction is baked in).
+
+**The continuous detour (Diffusion-LM).** Li et al. (2022) keep
+Gaussian machinery by moving *off* the vocabulary: embed tokens
+into $\mathbb{R}^d$ (learned embedding plus a start embedding),
+diffuse the embedding sequence with the DDPM chain, and at
+inference round the trajectory back to the nearest vocabulary
+embedding at each step. The price is the rounding gap — the
+Gaussian path never promises to land exactly on a word — traded
+against flexibility (continuous interpolation, control via
+classifier guidance on embeddings); the discrete/absorbing line
+later dominated on both likelihood and simplicity.
+
+**The parallel-decoding tradeoff.** Sampling decides, at each
+reverse step, *all* still-masked positions simultaneously. A
+step budget $S$ means each token receives $S$ refinements
+regardless of position — versus $L$ sequential steps for an
+autoregressive model generating length $L$. Infilling and
+any-order generation fall out for free (unmask where prompted,
+in any order), but two costs are structural: (i) a likelihood gap
+— joint parallel denoising is a harder model than a product of
+next-token conditionals, and absorbing-diffusion perplexities have
+only approached autoregressive ones; and (ii) decoding dynamics —
+"which tokens to reveal when" becomes a design surface
+(confidence-based ordering, semi-autoregressive block decoding,
+remasking strategies), and quality depends on it as much as on the
+model.
+
+## In context
+
+Diffusion language models are the DDPM recipe carried across the
+data-type divide (edge to @ddpm — the forward chain/ELBO/reverse
+decomposition survives verbatim; only the state space changes),
+and, in their absorbing form, the masked-modeling objective of the
+self-supervised family reorganized as a generative process (edge
+to @masked-modeling-paradigm: BERT's corruption objective becomes
+the *forward* process, and its prediction head the *reverse*
+step). Within the diffusion family they inherit everything
+operational: guidance has a discrete analogue, samplers follow
+the DDIM/@flow-matching ODE thinking over corruption levels, and
+the backbone question is settled the same way
+(@diffusion-transformers — the denoiser is a transformer). Their
+standing against @autoregressive-generative-models is the live
+question: parallel decoding, bidirectionality, revision, and
+infilling on the diffusion side; likelihood sharpness, the
+left-to-right reasoning bias, and a decade of scaling know-how on
+the autoregressive side — with MDLM and LLaDA proving the gap is
+closable but not yet closed. The founding papers (D3PM and
+multinomial diffusion; Diffusion-LM), the MDLM simplification, and
+the LLaDA scaling study live in `_literature/`.
+
+## Further reading
+
+The defining works live in `_literature/`: D3PM, the multinomial
+and argmax-flow discrete diffusion, Diffusion-LM, the MDLM
+simplification, and LLaDA's 8B-scale validation of the absorbing
+recipe.

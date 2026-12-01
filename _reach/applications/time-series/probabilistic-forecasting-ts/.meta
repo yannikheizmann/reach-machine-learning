@@ -1,0 +1,187 @@
+---
+id: probabilistic-forecasting-ts
+---
+# Probabilistic and Hierarchical Forecasting
+
+## What it is
+
+The branch that refuses point forecasts: a prediction of the future
+is only as good as the *distribution* it comes from. This entry
+covers how forecasters emit full predictive distributions —
+parametric, quantile-based, or sampled — how such distributions
+are scored honestly (the CRPS and the pinball loss), and the
+hierarchical problem unique to forecasting: keeping thousands of
+predictions consistent with each other across the levels of a
+coherent hierarchy (item → store → region → total).
+
+## The idea
+
+A demand planner who receives "next week: 4,200 units" cannot
+order safety stock from it. What the decision needs is the spread:
+the 5th and 95th percentiles, or the full density of "next week."
+Point forecasting was always an average over this question, and
+the probabilistic branch simply stops averaging prematurely. All
+three output styles in the family are ways of carrying a
+distribution through an ordinary training pipeline: pick a
+parametric family (a Gaussian, or the negative binomial that
+skewed demand needs) and predict its parameters; predict a grid
+of quantiles directly, trained with the asymmetric pinball loss;
+or train a model whose forecasts are *samples* that can be
+summarized into any quantile afterwards. DeepAR's sampled
+trajectories, the Temporal Fusion Transformer's quantile heads,
+and the classical fan charts of state-space models are the same
+product in three wrappers.
+
+Scoring a distribution is its own science, with a criterion the
+point-forecast world lacks: a score should reward the model for
+*honesty*, not for confident hedging. A proper scoring rule is one
+whose expected score is uniquely minimized by the true
+conditional distribution — you cannot game it by predicting
+something other than what you believe. The CRPS (continuous
+ranked probability score) is the field's default: it generalizes
+absolute error to whole distributions, it reduces to MAE when the
+forecast is a point, and it decomposes into the pinball loss
+integrated over all quantile levels — one score connecting the
+mean-focused and the quantile-focused traditions.
+
+The hierarchical half exists because forecasts are requested at
+every level of an organization at once, and the levels *must
+sum*: a store's item forecasts must add to the store's forecast,
+the stores to the region, the regions to the company. Models
+that ignore this produce numbers that embarrass management
+reports. The reconciliation insight is that independent
+bottom-level forecasts contain, in their errors' correlation
+structure, enough information to correct *every* level at once —
+including the top, which no bottom model ever saw directly.
+
+## Formally
+
+A notation departure, standard in this subfield: the data is an
+ordered series $y_1, \dots, y_T$ indexed by time $t$ (in practice
+a panel, and below a hierarchy), not the encyclopedia's
+exchangeable table $D = \{(x_i, y_i)\}_{i=1}^n$.
+
+**Predictive distribution.** At origin $t$ for horizon $h$, the
+goal is the conditional distribution function
+
+$$
+F_{t+h}(u) \;=\; P\big(Y_{t+h} \le u \mid y_{1:t}\big),
+$$
+
+of which a point forecast is a functional (the mean, or the
+median). A parametric forecaster emits parameters
+$\mu_{t+h}, \sigma_{t+h} = g(f_\theta(y_{1:t}))$ for a chosen
+family; a quantile forecaster emits a grid
+$\hat{y}^{(\tau)}_{t+h}$, $\tau \in (0,1)$, each level trained
+with the pinball loss $\rho_\tau$ (defined, with its minimizer
+characterization, in the percentage-and-quantile-errors entry); a
+sampling forecaster emits draws, from which empirical quantiles
+are read.
+
+**Proper scoring: CRPS.** For predictive distribution $F$ with
+realized observation $y$,
+
+$$
+\mathrm{CRPS}(F, y) \;=\;
+\int_{-\infty}^{\infty}
+\big(F(u) - \mathbf{1}\{u \ge y\}\big)^2\, du
+\;=\;
+\mathbb{E}_{Y \sim F}|Y - y|
+\;-\; \tfrac{1}{2}\,\mathbb{E}_{Y, Y' \sim F}|Y - Y'|,
+$$
+
+with $Y'$ an independent draw from the same forecast. The
+integral form says: penalize, at every threshold $u$, the squared
+distance between the predicted exceedance probability $F(u)$ and
+the 0-or-1 truth of what happened. The sample form shows its
+ancestry: CRPS $=$ MAE between forecast draws and the
+observation, minus a spread correction that rewards calibrated
+width, so a point forecast pays no spread penalty but also
+gains no credit. Two structural facts make it the field's
+default: it reduces to the absolute error when $F$ collapses to a
+point (comparing probabilistic and point forecasts on one
+scale), and it equals the integral of the pinball loss over
+levels,
+
+$$
+\mathrm{CRPS}(F, y) \;=\;
+2 \int_0^1 \rho_\tau\big(y - F^{-1}(\tau)\big)\, d\tau,
+$$
+
+so a model scored well by CRPS is, level by level, a
+well-calibrated quantile forecaster. The theory of proper
+scoring rules — propriety as the honesty axiom, the CRPS as the
+quadratic score on distribution functions, and the
+log score as its sharpness-first rival — is developed in the
+loss-functions family (Gneiting and colleagues' proper-scoring
+work, filed with the losses-as-likelihoods entry), and the
+scoringRules software below made its computation routine:
+parametric closed forms where they exist, and the empirical
+sample approximation
+
+$$
+\widehat{\mathrm{CRPS}}(F, y) =
+\frac{1}{B}\sum_{b=1}^{B} |\tilde{y}^{(b)} - y|
+- \frac{1}{2 B^2} \sum_{b, b'} |\tilde{y}^{(b)} - \tilde{y}^{(b)}'|
+$$
+
+for sampled forecasts. Calibration is checked alongside the
+score: the probability integral transform histogram
+$\big(F_{t+h}(y_{t+h})\big)_{t}$ should be uniform — piled-up
+edges mean systematic over- or under-confidence that a mean
+score hides.
+
+**Hierarchical reconciliation.** A coherent hierarchy with $n$
+base series at the bottom and $n_{\text{all}}$ aggregate series
+in total is described by its *summing matrix* $S \in
+\{0,1\}^{n_{\text{all}} \times n}$: stacking all series into the
+vector $y \in \mathbb{R}^{n_{\text{all}}}$, coherence means $y =
+S\, y_{\text{base}}$. Base forecasts $\hat{y}$ made
+independently at all levels will not satisfy this. Reconciliation
+projects them onto the coherent subspace:
+
+$$
+\tilde{y} \;=\; S\, P\, \hat{y},
+\qquad
+P \;=\; (S^\top W^{-1} S)^{-1} S^\top W^{-1},
+$$
+
+a weighted least-squares projection whose $P$ minimizes the
+reconciled error's expected trace when $W$ is the covariance of
+the base forecast errors (the MinT estimator of
+Wickramasuriya and colleagues, filed below; its estimable
+variants shrink or structure $W$ when that covariance is hard to
+estimate). The surprise is that the projection improves *every*
+level — including the top series that no bottom forecaster
+modeled directly — because the error correlations between
+bottom series carry information about their sum; every "total"
+is a sum of errors too, and correlated errors partially cancel.
+
+## In context
+
+This branch is where the classical state-space tradition, the
+deep branch's likelihood heads, and the evaluation-metric
+branch's pinball loss converge: DeepAR's negative-binomial
+sampling, the Temporal Fusion Transformer's quantile grid, and
+the classical Kalman fan charts are all instances of the
+$F_{t+h}$ above, and the declared kinship with the state-space
+family records that lineage (the classical Gaussian models are
+the special case with exact filtering). It borrows its
+objective-side theory from the loss-functions family — proper
+scoring rules are exactly likelihood-adjacent losses read as
+evaluations — and its benchmark-relative discipline from the
+error-measures entry next door: MASE's "beat the naive baseline"
+logic carries over unchanged to CRPS skill scores against the
+naive distribution. Against the point-forecast world, the
+branch's standing argument is that the extra effort is not
+polish but the deliverable itself: inventory levels, grid
+reserves, and staffing are all quantile decisions, so a mean
+forecast is a summary of the answer, not the answer. The
+hierarchical half has no counterpart elsewhere in this
+encyclopedia — aggregation coherence is a structural property of
+time-ordered business data — which is why it lives here rather
+than in the general regression branch.
+
+## Further reading
+
+The defining works live in `_literature/`.

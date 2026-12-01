@@ -1,0 +1,61 @@
+---
+id: alexnet
+---
+# AlexNet
+
+## What it is
+
+AlexNet is the eight-layer convolutional network with which Krizhevsky, Sutskever and Hinton won the ImageNet Large Scale Visual Recognition Challenge of 2012 — 15.3% top-5 error against 26.2% for the runner-up, a margin so large that it reset the entire field's agenda overnight. Architecturally it is a scaled-up LeNet; the idea it contributed is **scale**: a rectified linear activation instead of tanh, GPUs to train on, and a million-image dataset, brought together so that depth finally had room to pay off. The lesson it fixed in the field's mind: the bottleneck for visual learning was never the architecture, it was the data, the nonlinearity, and the compute.
+
+## The idea
+
+Three ingredients came together, and the contribution was insisting that all three were needed at once.
+
+**The dataset.** Before 2012, models were trained on tens of thousands of images (CIFAR, Caltech, MNIST). The ImageNet database (Deng et al., 2009) provided 1.2 million labeled images across 1000 classes — orders of magnitude more variety — and the annual challenge made overfitting to it a public sport. A network with 60 million parameters needs exactly this kind of data; the 2011 winner, built on hand-engineered features with a small classifier, got nowhere near.
+
+**The nonlinearity.** LeNet used $\tanh$, which saturates: for large positive or negative pre-activations its derivative is near zero, and across many layers those near-zeros multiply into vanishing gradients. AlexNet replaced it with the **rectified linear unit** $a = \max(0, z)$ (see the ReLU family node), whose derivative is exactly 1 on the active side. On their CIFAR-10 control experiment the ReLU network reached the same training error about six times faster than the tanh network. Deep training runs that would have taken weeks became feasible.
+
+**The hardware.** The network was trained on two consumer GPUs (GTX 580, 3 GB each), with the model split down the middle of its channels — an engineering exercise that made 60 million parameters trainable in about a week. Scale became something you could buy, and training infrastructure became a research discipline.
+
+Everything else in the paper is regularization and recipe, defending the oversized network against overfitting: heavy **data augmentation** (random crops and horizontal reflections, plus PCA-based lighting jitter), **dropout** on the two big fully connected layers (Srivastava et al., 2014 — filed in the training family), weight decay, and momentum SGD. One curiosity, local response normalization — a cross-channel competition inspired by biological lateral inhibition — was abandoned by later designs almost immediately.
+
+The result was not just a competition win. The error dropped by more than ten points over the previous year, and the gap to human-level performance (a few percent) suddenly looked closable. Almost all research in vision for the next decade was downstream of this one result — including the two immediate answers to the question it posed: if depth and scale did this, how much more depth and what do we do with it? VGG and GoogLeNet answered it the following year.
+
+## Formally
+
+**The architecture.** Input images are rescaled to 256, then $224\times224$ crops are taken (with reflections, giving a $2048\times$ amplified dataset). The network:
+
+| layer | form | output size |
+|---|---|---|
+| conv1 | $96$ filters, $11\times11$, stride 4 | $55\times55\times96$ |
+| pool | max $3\times3$, stride 2 (after response-norm) | $27\times27\times96$ |
+| conv2 | $256$ filters, $5\times5$, pad 2 | $27\times27\times256$ |
+| pool | max $3\times3$, stride 2 (after response-norm) | $13\times13\times256$ |
+| conv3 | $384$ filters, $3\times3$, pad 1 | $13\times13\times384$ |
+| conv4 | $384$ filters, $3\times3$, pad 1 | $13\times13\times384$ |
+| conv5 | $256$ filters, $3\times3$, pad 1 | $13\times13\times256$ |
+| pool | max $3\times3$, stride 2 | $6\times6\times256$ |
+| fc6, fc7 | fully connected, $4096$, with dropout | $4096$ |
+| fc8 | fully connected | $1000$ |
+
+All convolutions and fully connected layers use ReLU; the output layer is softmax. The totals: about 650,000 neurons, 60 million parameters — the great majority in the fully connected layers. The two-GPU split halves the filters of each layer onto one GPU, restricting inter-GPU communication to certain layers (conv2, conv4, conv5 read only same-GPU channels) purely as a memory constraint.
+
+**ReLU.** With the network's pre-activations $z$ and activations $a = \max(0, z)$, the gradient through a layer is either the full incoming gradient or zero — never a vanishing product of saturating derivatives. The contrast with $\tanh$: its derivative $\tanh'(z) = 1 - \tanh^2(z)$ decays toward zero in both tails, so a chain of saturated layers multiplies small numbers.
+
+**Local response normalization.** After ReLU activations $a_{c,p,q}$, each channel is divided by a norm over its $n$ neighboring channels:
+$$b_{c,p,q} \;=\; \frac{a_{c,p,q}}{\big(k + \alpha \sum_{j=\max(0,\,c-\lfloor n/2\rfloor)}^{\min(C-1,\,c+\lfloor n/2\rfloor)} a_{j,p,q}^{2}\big)^{\beta}},$$
+with $k=2$, $n=5$, $\alpha = 10^{-4}$, $\beta = 0.75$ — later superseded by batch normalization (Ioffe & Szegedy, 2015, filed in the training family).
+
+**The objective.** Softmax over classes, $\hat{y}_c = \frac{\exp z_c}{\sum_{c'} \exp z_{c'}}$, trained with the cross-entropy loss
+$$\mathcal{L}(\theta) \;=\; -\frac{1}{n}\sum_{i=1}^{n} \log \hat{y}_{i,\,y_i},$$
+on the dataset $D = \{(x_i, y_i)\}_{i=1}^n$. The competition metric was top-5 error: a test image counts as correct if the true class is among the five highest-scoring classes.
+
+**Augmentation detail.** The PCA color jitter perturbs each image by $\tilde{x}_{p,q,r} = x_{p,q,r} + \sum_{j=1}^{3} \alpha_j \lambda_j E_{r,j}$ along the principal components of the color channels, with $\lambda_j$ the eigenvalues, $E$ the eigenvector matrix, and $\alpha_j$ drawn per image from a Gaussian — the first widely used example of label-preserving synthetic augmentation as a first-class training tool.
+
+## In context
+
+AlexNet follows LeNet directly — the paper describes the architecture as a convolutional net of the same type, made much bigger and trained with ReLU. It borrows the rectifier (treated in depth at the relu-family node) and its regularization lives in other families: dropout and augmentation are training-family topics, and the dataset and benchmark belong to the image-classification application node — the 2012 result is the pivotal event in that node's history. The immediate structural aftermath sits next to it in this lineage: VGG (uniform depth) and GoogLeNet (multi-scale modules) were both answers to AlexNet; and Zeiler & Fergus's deconvnet analysis (2014), which first visualized what the learned features were, is filed with the dense-prediction family, where the fully convolutional networks it inspired begin.
+
+## Further reading
+
+The defining paper, Krizhevsky, Sutskever & Hinton's *ImageNet Classification with Deep Convolutional Neural Networks* (NeurIPS 2012), is filed at the neural-networks family level. This node's `_literature/` holds Deng et al. (2009), the ImageNet database paper — the dataset that made the result possible. Zeiler & Fergus's deconvolutional study (2014) is filed with the dense-prediction family; dropout (Srivastava et al., 2014) and batch normalization (Ioffe & Szegedy, 2015) are filed in the training-and-optimization family.

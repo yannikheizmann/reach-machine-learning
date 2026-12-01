@@ -1,0 +1,94 @@
+---
+id: value-based-deep-rl
+---
+# Value-Based Deep RL
+
+## What it is
+
+The branch of reinforcement learning that scales *value-based*
+control — learning "how good is action $a$ in state $s$" and then
+simply picking the best-valued action — from small lookup tables to
+deep neural networks that read raw pixels. This is the family that
+produced deep reinforcement learning's first headline result: the
+deep Q-network (DQN), which in 2015 learned to play dozens of Atari
+2600 games at a level comparable to a professional human tester, from
+nothing but the screen image and the score. Everything in this group
+is, at its core, that one recipe: Q-learning's update, a deep network
+in place of the table, and the stabilizing tricks that keep the
+combination from blowing up.
+
+## The idea
+
+Q-learning, on its own, is a tiny idea: keep a table of how good each
+action is in each state, and nudge each entry toward the reward you
+got plus the best value you see one step later. The table is the
+bottleneck. Real problems do not hand you a small set of discrete
+states — a video game alone has more screen configurations than there
+are atoms in the universe, and every frame is one more. The only way
+to value an action in a never-before-seen state is to *generalize*:
+replace the table with a function approximator that shares knowledge
+across similar states. Deep neural networks are the approximators
+that generalize best — over images especially — and this group is what
+happens when you swap the table for a deep convolutional network.
+
+The swap is not free. Q-learning's convergence proof assumes a table
+and independent, repeatedly revisited updates; a deep network trained
+by stochastic gradient descent assumes roughly independent data and
+fixed regression targets. Deep RL breaks both assumptions at once —
+this is one face of the *deadly triad* of bootstrapping, function
+approximation, and off-policy learning, whose node in the function
+approximation family explains the instability. The chapter hanging
+below this one is organized around exactly that difficulty: the DQN
+node is the algorithm itself, and its two children — experience
+replay and target networks — are the two tricks that made it work,
+one repairing the data, one repairing the targets.
+
+DQN worked, but not because the underlying biases of Q-learning went
+away; they showed up at scale instead. The refinements group collects
+the repair shop: Double DQN removes the systematic overestimation
+that the $\max$ in the update builds in; dueling networks factor the
+value estimate so the network can learn *where* it is before it
+learns *what to do there*; and Rainbow is the inventory check — six
+published improvements to DQN combined into a single agent, with the
+ablations that say which ones actually mattered.
+
+The contrast that organizes the whole field: these methods *learn
+values and act greedily on them*, while the policy-gradient family —
+a sibling branch of reinforcement learning — parameterizes and
+improves the policy directly. Value-based deep RL is where deep RL
+began, and remains the natural home of replay-driven, data-hungry,
+off-policy learning.
+
+## In context
+
+Structurally, this group reuses two things, and both relations are
+declared as edges. It **reuses Q-learning**: every node below is
+built on the off-policy TD control update, and the `informs` edges
+from the Q-learning node to DQN and to experience replay record that
+lineage from the other side. And it **reuses function approximation
+in RL** (the `reuses` edge): the whole point of the family is that a
+learned $f_\theta$ replaces the tabular $Q$, with all the
+instabilities that the deadly-triad analysis predicts — which is
+precisely why replay and target networks exist. What builds on this
+group: the actor-critic methods of the policy-gradient family borrow
+its value machinery (a DQN-style critic, replay, and target networks
+appear throughout DDPG, TD3, and SAC, all filed with the
+reinforcement-learning branch library), and offline RL is, at heart,
+experience replay taken to its logical conclusion — a buffer the
+agent never leaves. What it competes with: on-policy policy-gradient
+methods, which gave up the buffer for stability, and the
+replay-free parallel-actor variants that followed.
+
+## Further reading
+
+Two overview works are filed here: Yuxi Li's long-form overview of
+deep RL (2017) and Shao, Tang, Zhu, Li and Zhao's survey of deep
+reinforcement learning in video games (2019) — the arena this whole
+family was forged in. Two more standard surveys of the field —
+Arulkumaran, Deisenroth, Brundage and Bharath's brief survey (2017)
+and the François-Lavet et al. introduction (2018) — are filed
+elsewhere in the project, and a note on their home is recorded with
+the unit manifest. The defining DQN paper — Mnih et al., *Human-level
+control through deep reinforcement learning*, Nature 2015 — is filed
+with the reinforcement-learning branch library, alongside the
+textbook treatment in Sutton and Barto (2018).

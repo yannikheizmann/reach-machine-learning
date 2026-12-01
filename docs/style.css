@@ -1,0 +1,1239 @@
+/* research-visualization — shell styles (layout only).
+   All colors/fonts come from Theme CSS vars (see stylepacks). */
+
+@font-face { font-family: "Abril Fatface"; src: url("fonts/abril-fatface.woff2") format("woff2"); font-weight: 400; font-display: block; }
+@font-face { font-family: "Archivo"; src: url("fonts/archivo-vf.woff2") format("woff2"); font-weight: 100 900; font-stretch: 62% 125%; font-display: block; }
+@font-face { font-family: "DM Mono"; src: url("fonts/dm-mono-400.woff2") format("woff2"); font-weight: 400; font-display: swap; }
+@font-face { font-family: "DM Mono"; src: url("fonts/dm-mono-500.woff2") format("woff2"); font-weight: 500; font-display: swap; }
+/* Latin Modern Roman — the standard LaTeX face (lmodern, the
+   maintained Computer Modern) */
+@font-face { font-family: "Latin Modern Roman"; src: url("fonts/lmroman10-regular.otf") format("opentype"); font-weight: 400; font-display: block; }
+@font-face { font-family: "Latin Modern Roman"; src: url("fonts/lmroman10-bold.otf") format("opentype"); font-weight: 700; font-display: block; }
+
+* { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; }
+
+body {
+  font-family: var(--font, system-ui, sans-serif);
+  background: var(--bg, #0d1117);
+  color: var(--fg, #e6edf3);
+  overflow: hidden;
+}
+
+/* the brand floats over the main view's top-left corner — no
+   bar. The reach mark + wordmark sit on a milk-glass chip:
+   the canvas blurs through a translucent panel behind them,
+   while the mark and the name speak at full strength. Pure
+   display — the chip never takes a pointer, the canvas keeps
+   every click beneath it */
+#app-header {
+  position: absolute;
+  top: 18px; left: 22px;
+  z-index: 3;
+  display: flex; align-items: center;
+  padding: 10px 18px 12px 14px;
+  border-radius: 16px;
+  background: color-mix(in srgb, var(--bg-panel) 55%, transparent);
+  backdrop-filter: blur(14px) saturate(1.35);
+  -webkit-backdrop-filter: blur(14px) saturate(1.35);
+  box-shadow: var(--shadow);
+  pointer-events: none;
+  /* the rail's opening slides the canvas right beneath the
+     chip; the chip rides the OTHER way — one .3s glide, the
+     same ease the grid itself animates with, ending over the
+     rail's own upper-left corner. Pure display: the glass
+     passes every click through to the strip underneath */
+  transition: left .3s ease;
+}
+/* the chip's left when the rail stands open: back over the
+   rail's corner — the rail's 340px column, less the chip's
+   own 22px inset, as one negative offset against the canvas */
+#app-main:not(.rail-closed) #app-header { left: -318px; }
+.hdr-brand { display: flex; align-items: center; gap: 14px; }
+/* the brand is pure display: no pointer, no hover — the root's
+   own story lives on the canvas hub, not on the chip */
+.hdr-logo { width: 32px; height: 32px; fill: var(--fg); }
+#app-header .wordmark {
+  font-family: var(--fat); font-size: 30px; line-height: 1;
+  letter-spacing: -0.012em; text-transform: lowercase;
+  padding-bottom: 4px; color: var(--fg);
+}
+/* the soft edge (as on resotec): no border — the section simply
+   ends. A slight shadow grounds it, and a staggered blur ramp
+   dissolves the canvas content close underneath: four strips, each
+   blurring less and fading out later, so the blur is strongest at
+   the edge and melts away over 16px. --edge-to picks the
+   direction: down from the header, right from the sidebar. */
+.edge-blur {
+  position: absolute; pointer-events: none;
+  top: 100%; left: 0; right: 0; height: 16px;
+  --edge-to: to bottom;
+}
+.edge-blur.v {
+  top: 0; bottom: 0; left: 100%; right: auto; width: 16px;
+  --edge-to: to right;
+}
+.edge-blur.l {
+  top: 0; bottom: 0; right: 100%; left: auto; width: 16px;
+  --edge-to: to left;
+}
+.edge-blur i { position: absolute; inset: 0;
+  mask-image: linear-gradient(var(--edge-to), #fff 0%, transparent var(--fade));
+  -webkit-mask-image: linear-gradient(var(--edge-to), #fff 0%, transparent var(--fade));
+}
+.edge-blur i:nth-child(1) { --fade: 15%;
+  backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px); }
+.edge-blur i:nth-child(2) { --fade: 35%;
+  backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); }
+.edge-blur i:nth-child(3) { --fade: 65%;
+  backdrop-filter: blur(3px); -webkit-backdrop-filter: blur(3px); }
+.edge-blur i:nth-child(4) { --fade: 100%;
+  backdrop-filter: blur(1px); -webkit-backdrop-filter: blur(1px); }
+
+/* state motion: active nodes blink like the website's run badge */
+@keyframes rv-blink { 50% { opacity: .15; } }
+@keyframes rv-stroke-blink { 50% { stroke-opacity: .15; } }
+.st-active { animation: rv-stroke-blink 1.6s steps(1) infinite; }
+
+/* legend: tracked small capitals — a sidebar section, pinned to
+   the bottom (the space above is future UI: navigation, filters) */
+.codex-legend {
+  margin-top: auto;
+  display: flex; gap: 26px; padding: 14px 16px;
+  background: var(--bg-inset);
+  border-radius: 10px;
+}
+.codex-legend h4 {
+  margin: 0 0 8px; font: 500 10px var(--ui, sans-serif); letter-spacing: .12em;
+  text-transform: uppercase; color: var(--fg-dim);
+}
+.codex-legend ul { list-style: none; margin: 0; padding: 0;
+  display: grid; gap: 7px; }
+.codex-legend li {
+  display: flex; align-items: center; gap: 8px;
+  font: 500 11px var(--ui, sans-serif); color: var(--fg);
+  letter-spacing: .02em;
+}
+
+#app-main {
+  display: grid;
+  height: 100%;
+  grid-template-columns: 340px 1fr 0px;
+  grid-template-rows: 100%;
+  transition: grid-template-columns .3s ease;
+  position: relative;
+}
+
+/* the rail starts collapsed; the handle at the canvas's left
+   edge opens it. Same track arithmetic as the hidden panel */
+#app-main.rail-closed { grid-template-columns: 0px 1fr 0px; }
+#app-main.rail-closed.detail-open { grid-template-columns: 0px 1fr 50vw; }
+#app-main.rail-closed #app-sidebar {
+  overflow: hidden;           /* clip the legend while it folds */
+  min-width: 0;
+  box-shadow: none;           /* nothing left to ground at x = 0 */
+  padding-left: 0; padding-right: 0;   /* the strip folds fully away */
+}
+#app-main.rail-closed #app-sidebar .edge-blur { display: none; }
+
+/* the fold speaks ONE language on both sides of the canvas:
+   a chevron at its edge OPENS the pane, an ✕ inside CLOSES
+   it — the chevrons point INWARD, toward the canvas and the
+   pane they raise, and hide once their pane stands open,
+   leaving the ✕ as the only way out. The card language:
+   white on its shadow, no edge */
+.rail-toggle, .pane-toggle {
+  position: absolute; z-index: 3;
+  top: 50%;
+  /* the cross-edge brown, a bit translucent — the same dark the
+     reference arcs speak, the graph showing through */
+  background: rgba(42, 0, 0, .3);
+  color: var(--bg-panel);
+  border: none;
+  border-radius: 99px;
+  width: 30px; height: 64px; padding: 0;
+  margin: 10px;
+  display: flex; align-items: center; justify-content: center;
+  cursor: pointer;
+  box-shadow: var(--shadow);
+  transition: background-color .15s ease;
+}
+/* the hover: the pill darkens a BEAT — never to the full edge
+   dark, just deeper into it — and the chevron swells IN PLACE:
+   the stroke thickens, never a scale (a scaled arrow reads as
+   sliding toward its own tip; a thicker one simply grows,
+   symmetrically, both edges of every line outward) */
+.rail-toggle:hover, .pane-toggle:hover {
+  background: rgba(42, 0, 0, .45);
+}
+.rail-toggle svg path, .pane-toggle svg path {
+  transition: stroke-width .2s ease;
+}
+.rail-toggle:hover svg path, .pane-toggle:hover svg path {
+  stroke-width: 2.1;
+}
+.rail-toggle { left: 0; transform: translateY(-50%); }
+.pane-toggle { right: 0; transform: translateY(-50%); }
+#app-main:not(.rail-closed) .rail-toggle { display: none; }
+#app-main.detail-open .pane-toggle { display: none; }
+
+/* the rail's ✕: the same close the right pane's chrome
+   carries, at the rail's own head — dim, dark on hover */
+.rail-close {
+  position: absolute; z-index: 3;
+  /* the rail's own head — the top band the brand chip floats
+     in at the rail's upper-left; the ✕ answers from the
+     upper-right, one row with the logo, however far down the
+     strip and tree sections are pushed beneath them */
+  top: 24px; right: 12px;
+  background: none; border: none; color: var(--fg-dim);
+  font-size: clamp(15px, 1.1vw, 22px); cursor: pointer;
+  padding: 6px; border-radius: 8px; line-height: 1;
+}
+.rail-close:hover { color: var(--fg); }
+
+/* explicit tracks: hidden regions vacate their column, never
+   shift the canvas into the wrong track */
+#app-sidebar { grid-column: 1; }
+/* the canvas is its popovers' positioning space — its menu
+   parks inside it, measured against it, zoom-proof */
+#app-canvas { grid-column: 2; position: relative; }
+#app-detail { grid-column: 3; }
+#app-main.detail-open { grid-template-columns: 340px 1fr 50vw; }
+
+#app-main.no-sidebar { grid-template-columns: 0px 1fr 0px; }
+#app-main.no-sidebar.detail-open { grid-template-columns: 0px 1fr 50vw; }
+
+#app-sidebar {
+  position: relative;
+  z-index: 2;
+  /* no bar to run up behind anymore — the rail owns its full
+     height from the window's very top, the same ground the
+     canvas stands on */
+  padding: 18px;
+  transition: padding .3s ease;   /* folds away with the rail */
+  background: var(--bg-panel);
+  box-shadow: var(--shadow-side, var(--shadow));
+  overflow: visible;
+  display: flex; flex-direction: column; gap: 10px;
+}
+/* the rail's content clears the brand chip that floats over
+   its upper-left while the rail stands open: the strip and the
+   tree begin BELOW the chip's glass (bottom 74 + gap 14),
+   pushed down accordingly — one .3s padding ride, the same
+   ease the grid itself folds with */
+#app-main:not(.rail-closed) #app-sidebar { padding-top: 88px; }
+#app-canvas {
+  position: relative;
+  background: var(--bg);
+  outline: none;
+}
+/* the hover spine moves with the same breath as the selection
+   glide — the same 460ms in-out cubic — so hover and click
+   speak one timing language; the baked opacities cut on
+   redraw (new elements, no transition to run) */
+#app-canvas svg g[data-id], #app-canvas svg path {
+  transition: opacity .46s cubic-bezier(.65, 0, .35, 1); }
+/* the literature badge: a superscript dot resting just above the
+   node's crown, in the node's own reading frame. Hovering the
+   node (or the dot) lifts and grows it. The circle sits at its
+   group's origin, so scaling about the fill-box center scales
+   it about its own center */
+#app-canvas .badge-dot {
+  transform: translateY(-12px);
+  transform-box: fill-box; transform-origin: center;
+  transition: transform .46s cubic-bezier(.65, 0, .35, 1); }
+#app-canvas g.badge.lift .badge-dot {
+  /* the lift must clear the node's edge by a real margin: the
+     halo's half is 9.5 x 2.15 = 20.4, so -40 leaves ~19.6 units
+     of air between the bar's bottom and the node's crown */
+  transform: translateY(-40px) scale(2.15); }
+#app-canvas .badge-stem {
+  /* the corridor between the crown and the halo: hit even
+     though it paints nothing — hover must never fall into
+     dead air between the node and its lifted badge */
+  fill: none; pointer-events: all; }
+/* the bar around the lifted dot — soft chrome, the strip the
+   dot sits on; invisible at rest, breathing in with the lift */
+#app-canvas .badge-bar {
+  opacity: 0; pointer-events: all;
+  fill: rgba(42, 0, 0, .07); stroke: rgba(42, 0, 0, .18);
+  stroke-width: .5;
+  transition: opacity .46s cubic-bezier(.65, 0, .35, 1); }
+#app-canvas g.badge.lift .badge-bar { opacity: 1; }
+#app-detail {
+  position: relative;
+  z-index: 2;
+  margin-top: -64px;      /* runs up behind the bar, as the rail */
+  padding: 82px 26px 0;
+  background: var(--bg-panel);
+  box-shadow: var(--shadow-side-l, var(--shadow));
+  overflow: visible;
+  display: none;
+}
+#app-detail.open { display: flex; flex-direction: column;
+  animation: rv-panel-in .22s ease; }
+@keyframes rv-panel-in { from { opacity: 0; } }
+/* the boot lands settled: on a refreshed deep link the pane
+   and the grid columns appear in place — no fade, no resize
+   ride; two frames in, the motion language returns */
+body.booting #app-main { transition: none; }
+body.booting #app-detail.open { animation: none; }
+
+/* panels & widgets */
+.panel {
+  background: var(--bg-inset);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 10px;
+}
+.panel h3 {
+  margin: 4px 0 8px; font-size: 11px; text-transform: uppercase;
+  letter-spacing: .08em; color: var(--fg-dim);
+}
+#rv-search {
+  width: 100%; padding: 7px 10px; border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--bg); color: var(--fg); font-size: 13px;
+}
+#rv-search:focus { outline: 1px solid var(--accent); }
+#rv-search-results .hit {
+  display: flex; flex-direction: column;
+  padding: 6px 8px; margin-top: 4px; cursor: pointer;
+  border-radius: 8px; border: 1px solid transparent;
+}
+#rv-search-results .hit:hover { background: var(--bg-panel);
+  border-color: var(--border); }
+.hit-title { font-size: 12.5px; }
+/* the tree explorer: the graph as a VSCode-style outline in
+   the sidebar — indent guides under every ancestor's caret
+   column, names in the node voice, a family-colored dot for
+   each row. The explorer floats bare on the page — no panel
+   box, no tint — and the selected row wears the same yellow
+   as the active tab: one highlight for "you are here",
+   wherever you are. The hover crosses surfaces: a row's
+   breath on the canvas mirrors here (.hov), and a canvas
+   hover breathes on its row — one hover language, both ways */
+/* the explorer's heading speaks the pane's section red — one
+   voice for every section head, left and right */
+.tree-panel h3 { color: var(--rose, var(--fg)); }
+.tree-panel { background: none; border: 0; border-radius: 0;
+  padding: 10px 8px; flex: 1; min-height: 0;
+  display: flex; flex-direction: column; }
+/* the tree owns the whole rail's height — no cap, no reserved
+   floor: it fills the column beneath its heading and simply
+   scrolls when the outline outgrows the rail */
+.tree {
+  flex: 1; min-height: 0; overflow-y: auto; scrollbar-width: thin;
+}
+/* the open graphs — the rail's strip of worlds, standing above
+   the tree. One world active at a time: its row wears the same
+   "you are here" wash as the picked tree row; the ✕ speaks the
+   pane tab's own language (dark until its row is hovered or
+   active). The home row never carries one. The names speak the
+   hub's own display face — every world's row names its center
+   node — and the dots are the literature section's own
+   enumeration */
+.graphs-panel {
+  background: none; border: 0; border-radius: 0;
+  padding: 10px 8px 0; flex: none;
+  display: flex; flex-direction: column; gap: 3px;
+}
+.graphs-panel h3 { color: var(--rose, var(--fg)); }
+.graph-tabs { display: flex; flex-direction: column; gap: 2px; }
+.graph-tab {
+  display: flex; align-items: center; gap: 6px;
+  padding: 3px 8px; border-radius: 6px; cursor: pointer;
+  background-color: transparent;
+}
+.graph-tab:hover { background-color:
+  color-mix(in srgb, var(--fg) 5%, transparent); }
+.graph-tab.sel { background-color: var(--bg-inset); }
+.graph-tab-name {
+  flex: 1; min-width: 0; overflow: hidden;
+  text-overflow: ellipsis; white-space: nowrap;
+  /* the center node's own face — the hub title's font, at the
+     rail's row size */
+  font-family: "Abril Fatface", var(--node-face, Georgia, serif);
+  font-weight: 400; font-size: 13.5px; line-height: 1.5;
+}
+/* the world's name carries the tabs' own gag: the empty block
+   after the clipped text keeps Safari's grey truncation box
+   silent here too */
+.graph-tab-name::after { content: ""; display: block; }
+.graph-tab:hover .graph-tab-x,
+.graph-tab.sel .graph-tab-x { opacity: 1; }
+.tree-row {
+  display: flex; align-items: center; gap: 6px;
+  position: relative; padding: 2px 6px 2px 0;
+  padding-left: calc(var(--d) * 14px + 18px);
+  border-radius: 6px; cursor: pointer;
+  /* the indent guides: one hairline per ancestor level, each
+     under its caret column, ending where this row's content
+     begins — a repeating gradient sized to the row's own
+     depth paints them all at once. They speak the caret's
+     own dim voice at rest — never the fainter border grey */
+  background-image: repeating-linear-gradient(to right,
+    transparent 0 6px, var(--fg-dim) 6px 7px, transparent 7px 14px);
+  background-size: calc(var(--d) * 14px) 100%;
+  background-repeat: no-repeat;
+}
+/* the line UNDER the picked node: the rail column its children
+   hang from goes fully dark — the branch you are in reads as
+   one connected line, from the node down. The rows beneath a
+   selection carry their branch's column in --lead; a second
+   gradient layer paints that one column solid over the dim
+   guides (image layers only — the color chips live on the
+   background-COLOR longhand, untouched) */
+.tree-row.lead {
+  background-image:
+    linear-gradient(to right,
+      transparent 0 calc(var(--lead) * 14px + 6px),
+      var(--fg) calc(var(--lead) * 14px + 6px)
+        calc(var(--lead) * 14px + 7px),
+      transparent calc(var(--lead) * 14px + 7px)),
+    repeating-linear-gradient(to right,
+      transparent 0 6px, var(--fg-dim) 6px 7px, transparent 7px 14px);
+  background-size: 100% 100%, calc(var(--d) * 14px) 100%;
+  background-repeat: no-repeat, no-repeat;
+}
+.tree-row:hover, .tree-row.hov { background-color:
+  color-mix(in srgb, var(--fg) 5%, transparent); }
+.tree-row.sel { background-color: var(--bg-inset); }
+/* a leaf reserves no caret column: no fold will ever open
+   there, so its dot and name step into the space a parent's
+   disclosure arrow would have taken */
+.tree-row.leaf {
+  padding-left: calc(var(--d) * 14px + 6px); }
+.tree-tw {
+  position: absolute; left: calc(var(--d) * 14px + 1px);
+  width: 14px; top: 0; bottom: 0; padding: 0;
+  border: 0; background: none; color: var(--fg-dim);
+  font-size: 9px; line-height: 1; cursor: pointer;
+  display: inline-flex; align-items: center;
+  justify-content: center;
+  transition: transform .15s ease;
+}
+.tree-tw:hover { color: var(--fg); }
+.tree-tw.open { transform: rotate(90deg); }
+.tree-dot {
+  width: 7px; height: 7px; border-radius: 50%; flex: none;
+}
+.tree-name {
+  font-family: var(--node-face, Georgia, serif);
+  font-weight: var(--node-weight, 700);
+  font-size: 14px; color: var(--fg); line-height: 1.5;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+/* the names' gag, the tabs' own: an empty block after the
+   clipped text — Safari's grey truncation box never speaks
+   here either */
+.tree-name::after { content: ""; display: block; }
+/* the Literature ENTRY carries no family dot — the green disc
+   with the book, the tabs' own baked mark, sits in front of
+   the name, centered on the text's body (the tab's nudge); a
+   PAPER within it carries the plain green dot like every other
+   node — the book marks the entry alone */
+.tree-name.t-lit::before { transform: translateY(-0.065em); }
+/* and a selected literature row shines the strip's green —
+   not the tab bar's yellow: the explorer and the tab strip
+   tell the two kinds of view apart alike. background-COLOR,
+   never the shorthand: the longhand leaves the indent guides
+   painting above the chip, exactly as the yellow row keeps
+   its layer lines */
+.tree-row.lit.sel { background-color: rgba(46, 107, 70, .22); }
+.hit-sub { font-size: 10.5px; color: var(--fg-dim); }
+
+.filter-chip {
+  display: flex; align-items: center; gap: 6px;
+  font-size: 12px; padding: 3px 4px; cursor: pointer;
+  border-radius: 6px; user-select: none;
+}
+.filter-chip:hover { background: var(--bg-panel); }
+.filter-chip input { accent-color: var(--accent); }
+.filter-chip .dot, .legend-row .dot {
+  width: 9px; height: 9px; border-radius: 50%; flex: none;
+}
+
+.legend-panel .legend-row {
+  font-size: 11px; color: var(--fg-dim);
+  padding: 3px 0; display: flex; gap: 8px; align-items: center;
+}
+
+.goal-btn, .focus-btn, .relayout-btn {
+  padding: 8px 12px; font-size: 12.5px; cursor: pointer;
+  border-radius: 8px; border: 1px solid var(--border);
+  background: var(--bg-inset); color: var(--fg);
+}
+.goal-btn:hover, .focus-btn:hover, .relayout-btn:hover {
+  border-color: var(--accent); }
+.focus-btn.active { border-color: var(--accent-2);
+  color: var(--accent-2); }
+
+/* detail panel — a reading surface: the node's title, its
+   abstract in a smaller line underneath, and the .summary text
+   in a collapsible section. Process-specific labels are gone;
+   text is set in the reading font, the title in the display one */
+.detail-inner {
+  flex: 1; min-height: 0; overflow-y: auto; position: relative;
+  /* the scrollbar's gutter is reserved from the start: a
+     fold opening past the pane's height would otherwise grow
+     the scrollbar into existence and shove the whole content
+     sideways — a small shift that reads as settling. With
+     the gutter stable the scrollbar appears in space that
+     was always its own */
+  scrollbar-gutter: stable;
+  /* a scrolling box clips its other axis too, and the pane's
+     content rides flush at that clip line — a sliver of
+     padding, pulled back with margins: every box keeps its
+     place, but the clip line sits 4px left of the content, so
+     the marks have room to grow symmetrically */
+  padding: 6px 4px 24px; margin: 0 -4px;
+}
+/* the chrome bar: browser-like navigation — back/forward
+   arrows leftmost, the open tabs beside them, close at the end */
+.detail-chrome {
+  display: flex; align-items: center; gap: 2px; flex: none;
+  margin: 0 -6px 10px;
+}
+.nav-btn {
+  background: none; border: none; color: var(--fg-dim);
+  cursor: pointer; padding: 6px 10px; border-radius: 8px;
+  font: 400 clamp(16px, 1.2vw, 24px)/1 var(--font, sans-serif);
+  flex: none;
+}
+.nav-btn[disabled] { opacity: .25; cursor: default; }
+.nav-btn:not([disabled]):hover { color: var(--fg); }
+/* the locate button — the connection's re-pair: it selects the
+   page the reader stands on and pans the camera onto it. Its
+   crosshair sits on the glyph's own line, the ‹ › pair's
+   companion; greyed wherever the graph has nothing to say */
+.detail-locate svg { display: block; }
+.tab-strip {
+  display: flex; gap: 4px; flex: 1; min-width: 0;
+  overflow-x: auto; scrollbar-width: none;
+}
+.tab-strip::-webkit-scrollbar { display: none; }
+/* a hairline separates each tab from its neighbour, in the gap
+   (not inside any tab's own background) — wearing the name's
+   own dim while its neighbours rest */
+.tab + .tab::before {
+  content: ""; position: absolute; left: -3px; top: 50%;
+  width: 2px; height: 16px; background: var(--fg-dim);
+  transform: translateY(-50%);
+}
+/* a hovered tab brings its neighbouring hairlines to the
+   name's full color; a chosen tab's separators still leave —
+   the selected tab stands alone, clear of grey */
+.tab:hover::before, .tab:hover + .tab::before {
+  background: var(--fg);
+}
+.tab.active::before, .tab.active + .tab::before {
+  content: none;
+}
+.tab {
+  position: relative;
+  display: flex; align-items: center; gap: 8px;
+  /* a tab fits its name plus its close x — short names wear
+     short tabs; the old fixed width stays as the cap long names
+     run into and cut off at */
+  flex: 0 1 auto; min-width: 0; max-width: 190px;
+  padding: 6px 10px; border-radius: 8px; cursor: pointer;
+  color: var(--fg-dim);
+  font: 400 clamp(13px, 1vw, 20px)/1.2 var(--ui, sans-serif);
+}
+.tab:hover:not(.active) { color: var(--fg); }
+.tab.active { background: var(--bg-inset); color: var(--fg); }
+/* a selected literature tab shines green — the same green that
+   backs the keywords in the paper graph — not the tab bar's
+   yellow: the strip tells the two kinds of view apart at a
+   glance */
+.tab.active.lit {
+  background: rgba(46, 107, 70, .22); }
+.tab-title { overflow: hidden; text-overflow: ellipsis;
+  white-space: nowrap; min-width: 0;
+  /* the x's room is always reserved, so the tab never changes
+     size — and at rest the name rides centered between its
+     separators, slid right by half the x's territory (1.4em at
+     the x's .8em face = 1.12em here, plus the 8px gap, halved).
+     A hover — or the chosen tab — walks it back left as the x
+     fades in */
+  transform: translateX(calc(.56em + 4px));
+  transition: transform .15s ease;
+}
+.tab:hover .tab-title, .tab.active .tab-title {
+  transform: none;
+}
+/* Safari reads ellipsis-truncated text aloud as a native hover
+   tooltip — the browser's own grey box, over our silent strip;
+   WebKit shows it for any text-overflow: ellipsis element with
+   no title, and Chrome never does. An empty block child ends
+   it: WebKit won't speak over a box that holds more than the
+   clipped text, and the ellipsis still renders */
+.tab-title::after { content: ""; display: block; }
+.tab-x {
+  flex: none; opacity: 0; border: none; background: none;
+  color: var(--fg-dim); cursor: pointer; padding: 2px 0;
+  /* a fixed em box: the tab reserves exactly this much room
+     for it, and the title's rest-slide centers against the
+     same number */
+  width: 1.4em; display: inline-flex; align-items: center;
+  justify-content: center;
+  font-size: .8em; border-radius: 5px;
+  transition: opacity .15s ease;
+}
+.tab:hover .tab-x, .tab.active .tab-x { opacity: 1; }
+.tab-x:hover { color: var(--fg); }
+/* the link context menu: right-click → open in new tab */
+/* the context menu floats on its shadow alone — no border,
+   the card's language: white, shadow, and nothing else */
+/* every popover rides its own container's space — the pane's
+   or the canvas's — never the window's: window-anchored fixed
+   placement drifts away from its mark under browser zoom and
+   Safari's pinch */
+.ctx-menu {
+  position: absolute; z-index: 200;
+  background: var(--bg-panel, var(--bg));
+  border-radius: 9px; padding: 5px; min-width: 170px;
+  box-shadow: var(--shadow, 0 8px 30px rgba(0,0,0,.3));
+}
+.ctx-menu button {
+  display: block; width: 100%; text-align: left;
+  background: none; border: none; cursor: pointer;
+  padding: 7px 10px; border-radius: 6px; color: var(--fg);
+  font: 400 clamp(14px, 1.05vw, 21px) var(--ui, sans-serif);
+}
+.ctx-menu button:hover { background: var(--bg-inset); }
+/* the paper hover card: the paper's whole self, told small —
+   the full name in the family serif, who wrote it and where
+   underneath. It floats on its shadow alone — no border — and
+   never takes the pointer: the lens keeps it */
+.lit-card {
+  position: fixed; z-index: 200; pointer-events: none;
+  max-width: 300px; padding: 10px 13px;
+  background: var(--bg-panel, var(--bg));
+  border-radius: 10px;
+  box-shadow: var(--shadow, 0 8px 30px rgba(0,0,0,.3));
+}
+.lit-card-t {
+  /* the card IS a paper node — it speaks the shared
+     node-name voice like every other rectangle */
+  font: var(--node-weight, 700) clamp(14px, 1.05vw, 21px)/1.3
+    var(--node-face, Georgia, serif); color: var(--fg);
+}
+/* the tab card hugs its name: the script measures the
+   tightest width its wrapped lines allow, and the name floats
+   centered in it — horizontally by the align, vertically by
+   the height riding the lines inside the symmetric padding.
+   The box never outshouts its text */
+.lit-tabname { text-align: center; }
+/* a special page's card wears its kind's tone: the literature
+   card carries the tab strip's green — the same 22% of
+   #2E6B46 a selected literature tab shines with, but
+   flattened over the card's own panel color: opaque, since the
+   card floats over the page's text and nothing may bleed
+   through. A tab's own card stays white; _nameCard tones by
+   the kind, ready for the special kinds to come */
+.lit-card.tone-literature {
+  background:
+    color-mix(in srgb, #2E6B46 22%, var(--bg-panel, var(--bg)));
+}
+.lit-card-a {
+  margin-top: 5px; color: var(--fg-2, var(--fg-dim, var(--fg)));
+  font: 400 clamp(11px, .86vw, 16px)/1.45 var(--ui, sans-serif);
+}
+/* the card's authors speak the page's voice: the literary
+   serif in cursive, exactly as a paper's own page sets them.
+   The find window's scope label borrows the class for its
+   color and size — it keeps the UI voice */
+.lit-card:not(.lit-findwin) > .lit-card-a {
+  font-family: var(--lmr, Georgia, serif);
+  font-style: italic;
+}
+/* the abstract as a hint: three lines small and dim, cut
+   clean by the clamp — never a wall of text on the card.
+   The clamp's height is not trusted to the arithmetic: the
+   script measures the real lines and sizes the clip, so the
+   last visible line never arrives half-cut */
+.lit-card-s {
+  margin-top: 6px; color: var(--fg-dim, var(--fg-2, var(--fg)));
+  font: 400 clamp(10px, .78vw, 14px)/1.5 var(--ui, sans-serif);
+  display: -webkit-box; -webkit-box-orient: vertical;
+  -webkit-line-clamp: 5; overflow: hidden;
+}
+/* the bundle search: the bar over the graph speaks the pdf
+   bar's dialect — the reader's reddish chrome, scope toggle,
+   query, count, the hit walk, and an x that ends it all */
+.lit-find { display: flex; align-items: center; gap: 6px;
+  padding: 6px 8px; margin: 0 0 14px;
+  border-radius: 9px; position: relative;
+  background: color-mix(in srgb, var(--fg) 14%, transparent); }
+.lit-find-q { position: absolute; left: 50%; top: 50%;
+  transform: translate(-50%, -50%);
+  width: clamp(130px, 12vw, 200px);
+  background: var(--bg); border: 1px solid transparent;
+  color: var(--fg); border-radius: 6px; padding: 1px 8px;
+  font: inherit; }
+.lit-find-q:focus { outline: none;
+  border-color: rgba(42, 0, 0, .45); }
+/* the field rides dead centre of the strip by absolute
+   placement — flow centering could never balance the scope
+   against the walk cluster — so its margins to the strip's
+   ends are the same whatever boxes are ticked; the scope
+   keeps its fixed width ("all but pdf" instead of long
+   chains) and the spacer keeps the walk cluster right */
+.lit-find-sp { flex: 1; }
+.lit-find-scope { text-transform: lowercase;
+  width: 10.5em; flex: none; }
+.lit-find-scope::after { content: " ▾"; }
+.lit-find-n { color: var(--fg-dim); min-width: 3.6em;
+  text-align: center; flex: none; }
+.lit-find-x { flex: none; }
+/* the search bars' buttons hover in the cross-edge brown —
+   the same dark the sidepane chevrons' hover speaks, with
+   the chevrons' own pairing: the glyph turns the pill's
+   light, never the tab strip's yellow. The scope dropdown
+   keeps its yellow: the menu's own voice, its checkboxes
+   and rows */
+.lit-find .pdf-btn:hover,
+.pdfview-find .pdf-btn:hover {
+  color: var(--bg-panel); background: rgba(42, 0, 0, .45);
+}
+/* the scope menu: the house context menu, sized to the bar —
+   on its shadow alone, no border — a checkbox list of the
+   paper's bodies, "all" ticks the lot. The checked box fills
+   with the tab bar's own yellow — the same the row hover
+   wears — and an unchecked box fills white under the cursor:
+   the tick it would take */
+.lit-find-menu { min-width: 0; padding: 4px; border: none; }
+.lit-find-menu button:hover .lit-find-cb:not(.on) {
+  background: #fff; }
+.lit-find-menu button { display: flex; align-items: center;
+  gap: 9px; width: 100%;
+  font: 400 clamp(12px, .95vw, 18px) var(--ui, sans-serif);
+  padding: 5px 10px; }
+.lit-find-cb { width: 12px; height: 12px; border-radius: 3px;
+  border: 1px solid var(--fg-dim); flex: none;
+  position: relative; }
+.lit-find-cb.on { background: var(--bg-inset); }
+/* the check is a drawn stroke, not a font glyph — fonts ride
+   their own metrics and never sit truly centred; this path's
+   stroke spans 1.75..10.25 on both axes: dead centre */
+.lit-find-cb.on::after { content: ""; position: absolute;
+  inset: 0; background: var(--fg-dim);
+  -webkit-mask: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'><path d='M2.6 6 5.1 8.4 9.4 3.6' fill='none' stroke='%23000' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'/></svg>") center / contain no-repeat;
+  mask: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'><path d='M2.6 6 5.1 8.4 9.4 3.6' fill='none' stroke='%23000' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'/></svg>") center / contain no-repeat; }
+/* the found papers wear a halo — a white barrier parts the
+   ring from the green dot — in the reader's own colours: the
+   finds cream, the walked hit rose, as the pdf search paints
+   its matches */
+.lit-graph .lit-found { pointer-events: none; }
+.lit-graph .lit-found .lit-gap { fill: #fff; }
+.lit-graph .lit-found .lit-ring { fill: none;
+  stroke: var(--cream, #FFEAA5); stroke-width: 2; }
+.lit-graph .lit-found.cur .lit-ring {
+  stroke: var(--rose, #DA8C8C); stroke-width: 3; r: 9.5; }
+/* the graph search: the lit find's strip colour, composited
+   the way the lit page wears it — the reddish tint OVER the
+   white of its pane, one PRACTICALLY SOLID bar. The graph's
+   content slips underneath it and is hidden cleanly, exactly
+   as papers slide behind the lit page's own bar. The canvas
+   is the popovers' space; the bar, its menu and its match
+   window all live inside it, so the pane and rail move them
+   with the canvas and never under it. The strip keeps its
+   fixed width — the spacer holds the dead-centre field clear
+   of the walk cluster, the bundle bar's own geometry. The
+   width reads the CANVAS's own box (the % of the absolutely
+   positioned bar), never the window's vw — and the rail's
+   state picks the headroom: the chip over the canvas's
+   corner (rail closed) keeps its clear ground; the chip
+   glided over the rail (rail open) frees the whole canvas */
+.graph-find { position: absolute; top: 12px; left: 50%;
+  transform: translateX(-50%); margin: 0; z-index: 150;
+  background-color: color-mix(in srgb, var(--fg) 14%, var(--bg));
+  width: min(clamp(520px, 46%, 680px), calc(100% - 24px));
+  container-type: inline-size; }
+/* the rail closed: the brand chip stands over the canvas's
+   top-left — the centered bar never crosses its right edge
+   (chip 156 + inset 22 + gap 14 = 192, doubled for the
+   centered geometry) */
+#app-main.rail-closed .graph-find {
+  width: min(clamp(520px, 46%, 680px), calc(100% - 384px)); }
+/* the input rides the BAR's own box too — the window's vw
+   would keep it fat on a squeezed canvas and bury the walk
+   cluster under its own middle */
+.graph-find .lit-find-q {
+  width: clamp(110px, 38%, 200px); }
+/* a squeezed bar (both panes standing, or the pane alone on a
+   narrow canvas): the scope button yields — its label clips to
+   an ellipsis (the ▾ stays), so the centered input keeps its
+   clear ground and the walk cluster stands free of it. The
+   bar's OWN width decides, never the panes' state — the lit
+   page's own find bar never matches this container */
+@container (max-width: 470px) {
+  .lit-find-scope { width: auto; max-width: 4.5em; min-width: 0;
+    flex: none; overflow: hidden; text-overflow: ellipsis;
+    white-space: nowrap; }
+}
+/* the search's own mark: every hit wears the lit find's ring —
+   cream, quiet — and the walked hit wears the rose, thicker.
+   Pointer-blind so the box beneath still takes the hover */
+.hit-ring { fill: none; pointer-events: none;
+  stroke: var(--cream, #FFEAA5); stroke-width: 2; }
+.hit-ring.cur { stroke: var(--rose, #DA8C8C); stroke-width: 3; }
+/* the window beside the walked dot: the field it was found
+   in with the paper's own tally at the top right, and the
+   word in its own sentence — the word wears the rose of the
+   pdf search's current match */
+/* the window stands between the pointer and the graph: it is
+   not a lens to see through but a thing to read and press,
+   so nothing it covers — node, keyword, strand — answers
+   hover while the cursor is on it */
+/* the find window rides the pane's space like the menus and
+   the cards — never the window's */
+.lit-findwin { position: absolute;
+  max-width: 340px; pointer-events: auto; }
+.lit-findwin-h { display: flex; align-items: baseline;
+  justify-content: space-between; gap: 14px; }
+.lit-findwin-c { color: var(--fg-dim); white-space: nowrap;
+  flex: none;
+  font: 400 clamp(10px, .78vw, 14px) var(--ui, sans-serif); }
+/* the way in rides the window's foot — the same quiet
+   dotted-underline link the reader's 'browser ↗' speaks */
+.lit-findwin-open { display: inline-block; margin-top: 6px;
+  color: var(--fg-dim); cursor: pointer;
+  text-decoration: underline dotted;
+  font: 400 clamp(10px, .78vw, 14px) var(--ui, sans-serif); }
+.lit-findwin-open:hover { color: var(--fg); }
+.lit-findwin-t { margin-top: 2px;
+  font: 400 clamp(12px, .92vw, 18px)/1.5
+    var(--ui, sans-serif); color: var(--fg); }
+.lit-findwin mark { background: var(--rose, #DA8C8C);
+  color: inherit; border-radius: 2px; padding: 0 1px; }
+
+.detail-close {
+  background: none; border: none; color: var(--fg-dim);
+  font-size: clamp(15px, 1.1vw, 22px); cursor: pointer; padding: 6px;
+  border-radius: 8px; flex: none; margin-left: 2px;
+}
+.detail-close:hover { color: var(--fg); }
+
+/* the pane's empty state: no tab open — the reach mark,
+   dimmed, and where a pick lands. The DetailPanel owns the
+   pane-empty class; this is its face */
+#app-detail.pane-empty .detail-inner { display: none; }
+.detail-empty { display: none; }
+#app-detail.pane-empty .detail-empty {
+  display: flex; flex-direction: column; align-items: center;
+  gap: clamp(10px, 1.2vh, 16px);
+  position: absolute; left: 26px; right: 26px; top: 38%;
+  transform: translateY(-50%);
+  text-align: center; pointer-events: none;
+}
+.empty-mark {
+  width: clamp(44px, 4.4vw, 88px); height: clamp(44px, 4.4vw, 88px);
+  fill: var(--fg); opacity: .26;
+}
+.empty-line {
+  font: 400 clamp(15px, 1.2vw, 22px)/1.4 var(--ui, sans-serif);
+  color: var(--fg-dim);
+}
+.empty-hint {
+  font: 400 clamp(11px, .85vw, 14px)/1.5 var(--ui, sans-serif);
+  color: var(--fg-dim); opacity: .6;
+}
+.detail-title {
+  margin: 0 0 10px;
+  font: 400 clamp(26px, 2.15vw, 48px)/1.12 var(--fat, var(--font));
+  letter-spacing: .01em; color: var(--fg);
+}
+/* a literature bundle's title carries its green — a green
+   disc riding centered in the title line, the book drawn
+   white within it */
+/* the green disc with the book: the mark of a literature view —
+   the detail title of a bundle wears it, and so does the tab
+   that carries it, in front of the owner's name */
+.t-lit::before {
+  content: ""; display: inline-block;
+  width: .78em; height: .78em;
+  vertical-align: middle; margin-right: .3em;
+  /* the disc and its book bake into ONE image: as two layers
+     — a colored disc with a glyph floating over it — the
+     engine rounds each to the device grid on its own, and at
+     the tab's small size the book could snap a half-pixel off
+     its circle, differently at every x the strip lands the
+     tab on (a not-first tab rides a different fraction than a
+     first). One image, one snap: the book holds the circle's
+     center wherever the tab rides. The book rides the same
+     58% of the disc it always drew at — a centered scale wraps
+     the glyph, so baking changed only WHERE the ink lives,
+     never how big it reads */
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Ccircle cx='12' cy='12' r='12' fill='%232E6B46'/%3E%3Cg transform='translate(12 12) scale(.58) translate(-12 -12)'%3E%3Cg transform='translate(-1.2 0)' fill='none' stroke='white' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4 19.5A2.5 2.5 0 0 1 6.5 17H20'/%3E%3Cpath d='M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z'/%3E%3C/g%3E%3C/g%3E%3C/svg%3E");
+  background-size: 100% 100%;
+  background-repeat: no-repeat;
+}
+/* the disc's center rides the middle of the text's BODY —
+   cap-top to baseline, descenders don't count: measured
+   against the rendered ink, vertical-align: middle aims at
+   the x-height's half. The pane title's line ("Literature",
+   no descenders) left its disc sagging 4px below the body;
+   the tab's line ("…phenomenology" has descenders) reads
+   against the body too — its disc rises .065em. Both nudges
+   are em, so the centering holds at every size.
+   Inside, the book rides 1.2 viewBox units left of its own
+   box: its mass — the cover's rectangle — centers right of
+   the glyph's bounds, and the eye follows the mass */
+.detail-title.t-lit::before { transform: translateY(-0.13em); }
+.tab-title.t-lit::before {
+  transform: translateY(-0.065em);
+  /* the disc recedes with its tab's name at rest, and speaks
+     at full color the moment the tab is hovered or chosen */
+  opacity: .6;
+}
+.tab:hover .tab-title.t-lit::before,
+.tab.active .tab-title.t-lit::before { opacity: 1; }
+/* a node's special pages ride beneath its title, side by
+   side: today the literature bundle's green book — tomorrow
+   every special page the node owns, each a door to its page.
+   A row below the name, not a spot inside it: a wrapped
+   title leaves the row exactly where it was */
+.title-badges {
+  display: flex; gap: .35em;
+  /* the row sits outside the title, so the title's voice
+     doesn't cascade down to it: speak the title's size here
+     (the same clamp .detail-title carries), so the mark
+     below matches the one the bundle's own title wears */
+  font-size: clamp(26px, 2.15vw, 48px);
+  margin: 0 0 12px;
+}
+.title-badge {
+  border: none; background: none; padding: 0;
+  display: inline-flex; align-items: center;
+  height: .78em; font: inherit; cursor: pointer;
+  transition: transform .15s ease;
+}
+.title-badge:hover { transform: scale(1.12); }
+.title-badge:focus-visible {
+  outline: 2px solid var(--fg); outline-offset: 2px;
+  border-radius: 50%;
+}
+/* the badge's disc needs no optical nudge down here — there is
+   no title line to center it against */
+.title-badge.t-lit::before { margin-right: 0; }
+.detail-summary {
+  margin: 0 0 20px;
+  font: 400 clamp(17px, 1.3vw, 26px)/1.5 var(--lmr, Georgia, serif);
+  color: var(--fg-2);
+}
+.detail-summary p { margin: 0 0 14px; }
+.detail-summary p:last-child { margin: 0; }
+/* the .md language, one rhythm on every surface that renders
+   it: lists keep their markers, quotes lean on a rule, images
+   never overflow their column */
+.detail-summary ul, .detail-summary ol,
+.detail-doc ul, .detail-doc ol { margin: 0 0 14px; padding-left: 1.4em; }
+.detail-summary li, .detail-doc li { margin: 4px 0; }
+.detail-summary img, .detail-doc img {
+  max-width: 100%; height: auto; border-radius: 6px;
+}
+.detail-summary blockquote, .detail-doc blockquote {
+  margin: 0 0 14px; padding: 2px 0 2px 14px;
+  border-left: 3px solid var(--border); color: var(--fg-2);
+}
+.detail-summary hr, .detail-doc hr {
+  border: none; border-top: 1px solid var(--border); margin: 16px 0;
+}
+.detail-summary code { font-family: var(--mono); font-size: .82em;
+  background: var(--bg-inset); padding: 2px 5px; border-radius: 5px; }
+.detail-summary pre { background: var(--bg-inset); padding: 10px 12px;
+  border-radius: 8px; overflow-x: auto; font-family: var(--mono);
+  font-size: clamp(13px, 1vw, 20px); }
+/* KaTeX settles into the text: inline math rides the line at
+   the text's own size, a display block centers under it */
+.detail-summary .katex, .detail-doc .katex { font-size: 1.04em; }
+.katex-display { margin: 10px 0; overflow-x: auto; }
+/* the cards' hints carry math without breaking their clamp */
+.lit-card-s .katex { font-size: .96em; }
+.lit-card-s .katex-display { margin: 0; }
+.detail-fold-head {
+  display: flex; align-items: center; gap: 8px;
+  width: 100%; border: none; background: none; cursor: pointer;
+  padding: 9px 0; margin: 0;
+  font: 500 clamp(11px, .86vw, 17px) var(--ui, sans-serif);
+  letter-spacing: .12em;
+  text-transform: uppercase; color: var(--rose, var(--fg));
+}
+.detail-fold-chv { transition: transform .2s ease; flex: none; }
+.detail-fold.open .detail-fold-chv { transform: rotate(90deg); }
+.detail-fold-body {
+  display: grid; grid-template-rows: 0fr;
+  transition: grid-template-rows .15s ease;
+}
+.detail-fold.open .detail-fold-body { grid-template-rows: 1fr; }
+/* the content never streams through the clip: it dissolves in
+   .12s on close — gone before the shrinking clip eats anything
+   — and fades straight back in on open, the exact mirror, no
+   dead time: click and something happens, both directions
+   settling with the same quick .15s breath */
+.detail-fold-body > * { overflow: hidden;
+  opacity: 0; transition: opacity .12s ease; }
+.detail-fold.open .detail-fold-body > * { opacity: 1; }
+.detail-fold .edge-row { padding: 5px 0 5px 4px; }
+.detail-doc {
+  font: 400 clamp(17px, 1.3vw, 26px)/1.6 var(--lmr, Georgia, serif);
+  color: var(--fg);
+}
+.detail-doc h1, .detail-doc h2, .detail-doc h3 {
+  font: 400 clamp(19px, 1.45vw, 32px)/1.3 var(--lmr, Georgia, serif);
+  margin: 20px 0 8px; color: var(--fg);
+}
+.detail-doc pre {
+  background: var(--bg-inset); padding: 10px 12px; border-radius: 8px;
+  overflow-x: auto; font-size: clamp(13px, 1vw, 20px);
+  font-family: var(--mono);
+}
+.detail-doc code { font-family: var(--mono);
+  font-size: clamp(13px, 1vw, 20px); }
+.detail-doc table { border-collapse: collapse;
+  font-size: clamp(14px, 1.1vw, 22px); }
+.detail-doc th, .detail-doc td {
+  border: 1px solid var(--border); padding: 5px 9px; }
+/* one rhythm for every fold: the same margin above the first
+   section as between the sections, whatever is open */
+.detail-sections { margin-top: 12px; }
+.detail-sections .detail-fold + .detail-fold { margin-top: 12px; }
+.detail-sections h3 {
+  font: 500 clamp(11px, .86vw, 17px) var(--ui, sans-serif); letter-spacing: .12em;
+  text-transform: uppercase; color: var(--rose, var(--fg));
+  margin: 18px 0 8px;
+}
+/* the connections overview: a dot for this node at the left —
+   its own graph color — the graph's own connector style fanning
+   to each connection's node, each strand wearing the color of
+   the node it reaches; left-aligned rows, names horizontal and
+   centered */
+.conn-viz { width: 100%; display: block; margin: 2px 0 18px; }
+.conn-viz .conn-root { fill: var(--own, var(--fg)); }
+.conn-viz .conn-strand { fill: none;
+  stroke: var(--strand, color-mix(in srgb, var(--fg) 28%, transparent));
+  stroke-width: 1.5; stroke-linecap: round;
+  stroke-linejoin: round; pointer-events: none; }
+/* semantic connections speak the canvas's cross grammar —
+   dashed like the graph's cross arcs; structure stays solid */
+.conn-viz .conn-cross { stroke-dasharray: 5 5; }
+.conn-viz text.edge-link { fill: var(--fg); cursor: pointer;
+  text-decoration: none;
+  /* the node-name voice: THE shared token, as everywhere a
+     rectangle IS a node */
+  font: var(--node-weight, 700) 13px
+    var(--node-face, Georgia, serif); }
+/* the hover is one thing only: the node's own color darkens —
+   and the whole node is the trigger, not just its text */
+.conn-viz g.conn-block { cursor: pointer; }
+.conn-viz .conn-frame { fill: var(--frame);
+  transition: fill .15s ease; }
+.conn-viz g:hover .conn-frame { fill: var(--hi, var(--frame)); }
+.conn-viz .conn-note { fill-opacity: .55;
+  font: 400 9.5px var(--ui, sans-serif); }
+.edge-row { font-size: clamp(14px, 1.1vw, 22px); padding: 5px 0;
+  display: flex;
+  gap: 7px; align-items: baseline; flex-wrap: wrap; }
+.edge-link { color: var(--accent); cursor: pointer;
+  text-decoration: underline dotted; }
+/* a paper's tab: who wrote it, where — set small under the
+   abstract; back returns to the selected node */
+.detail-authors {
+  margin: 0 0 14px;
+  font: 400 clamp(14px, 1.05vw, 21px)/1.5 var(--lmr, Georgia, serif);
+  font-style: italic; color: var(--fg-dim);
+}
+.detail-back {
+  font: 500 clamp(11px, .86vw, 17px) var(--ui, sans-serif);
+  letter-spacing: .12em; text-transform: uppercase;
+  color: var(--fg-dim); cursor: pointer;
+  padding: 4px 0; margin: 0 0 12px; width: fit-content;
+}
+.detail-back:hover { color: var(--rose, var(--fg)); }
+.lit-dot { color: var(--rose, var(--accent)); flex: none; }
+/* the literature subgraph: a bundle's papers orbit the research
+   node they belong to; the most-cited (the general research)
+   sit at the core, citations run dashed — statements, the same
+   grammar the canvas speaks */
+.lit-graph { width: 100%; display: block; }
+/* the graph is not a link list: nothing underlines inside the
+   svg — the chips and dots speak hover for themselves */
+.lit-graph .edge-link { text-decoration: none; }
+.lit-graph .lit-g { cursor: pointer; }
+.lit-graph .lit-g circle { fill: #2E6B46; }
+/* the paper's hover rides its whole self: dot, name, and the
+   corridor between — one region, no dead gap */
+.lit-graph .lit-hit { fill: none; pointer-events: all; }
+.lit-graph .lit-g text { fill: var(--fg); opacity: .8;
+  /* the node-name voice: the shared token, like everywhere */
+  font-family: var(--node-face, Georgia, serif);
+  font-weight: var(--node-weight, 700);
+  /* the label's size rides the camera: it counter-scales with
+     the zoom so its screen size holds while its title reveals */
+  font-size: var(--litz, 11.5px); }
+.lit-graph .lit-kwm { fill: rgba(46, 107, 70, .22); }
+.lit-graph .lit-kw { fill: #2E6B46;
+  font: 600 11px var(--ui, sans-serif); pointer-events: all; }
+/* the topic spine fades with the same breath as every other
+   motion — one timing language; on a redraw the new elements
+   carry no transition, so nothing ghosts in */
+.lit-graph g, .lit-graph path {
+  transition: opacity .46s cubic-bezier(.65, 0, .35, 1); }
+/* a view rising from the bundle's memory lands as it was
+   left: the ghosting and the rings take no slow fade — they
+   are the remembered state, not a search happening anew */
+.lit-graph.lit-instant g, .lit-graph.lit-instant path {
+  transition: none; }
+.lit-graph .lit-arc { fill: none; stroke: #2E6B46;
+  stroke-opacity: .45; stroke-width: 1.5;
+  stroke-linecap: round; }
+.lit-graph .lit-aff { fill: none; stroke: #2E6B46;
+  stroke-opacity: .55; stroke-width: 1.2;
+  stroke-dasharray: 1 4; stroke-linecap: round; }
+.lit-graph .lit-cite { fill: none; stroke: rgba(42, 0, 0, .28);
+  stroke-width: 1; stroke-dasharray: 4 5; stroke-linecap: round; }
+.lit-graph .lit-core { cursor: pointer; }
+/* the hover is the connections' one thing only: the node's own
+   color darkens — the whole chip is the trigger, not just its
+   text — riding the same .15s fill ease as the conn frames */
+.lit-graph .lit-coreb {
+  fill: var(--core-fill, #555);
+  transition: fill .15s ease; }
+.lit-graph .lit-core:hover .lit-coreb {
+  fill: var(--core-hi, color-mix(in srgb, var(--core-fill, #555) 82%, #000)); }
+.lit-graph .lit-core-t {
+  /* the owner's name speaks in the font node names always
+     speak — the shared token, the same voice as the graph */
+  font: var(--node-weight, 700) 13px
+    var(--node-face, Georgia, serif); text-decoration: none; }
+/* the bullet never sits alone: the title wraps inside its own
+   box, so long names flow under their first line (a hanging
+   indent) instead of dropping the dot to a line of its own */
+.lit-row { flex-wrap: nowrap; }
+.lit-row .edge-link { flex: 1; min-width: 0; }
+/* the literature list speaks hover for itself, as its graph
+   does: the papers rest clean, and only a hover draws the
+   dotted line — the link's promise, made when asked */
+.lit-row .edge-link { text-decoration: none; }
+.lit-row .edge-link:hover { text-decoration: underline dotted; }
+/* the pdf dropdown: the paper in our own reader; the fold head
+   carries the way out to the browser */
+.pdf-actions { margin-left: auto; display: flex; gap: 16px; }
+/* the dropdown waits greyed until the server confirms the pdf
+   is servable; unobtainable papers keep it greyed with the
+   'no pdf available' note */
+.pdf-wait .detail-fold-head { opacity: .45; pointer-events: none; }
+/* an unobtainable paper's head greys too, but its way out to
+   the paper's own page stays live */
+.pdf-none .detail-fold-head { pointer-events: none; }
+.pdf-none .detail-fold-head > :not(.pdf-actions) { opacity: .45; }
+.pdf-none .pdf-actions { pointer-events: auto; }
+.pdf-none-note { text-transform: none; letter-spacing: normal;
+  font-weight: 400; color: var(--fg-dim); margin-left: 10px; }
+.pdf-act { text-transform: none; letter-spacing: normal;
+  font-weight: 400; color: var(--fg-dim); cursor: pointer;
+  text-decoration: underline dotted; }
+.pdf-act:hover { color: var(--fg); }
+/* the viewer element carries both the slot class and .pdfview —
+   this asserts the size over .pdfview's height:100% */
+.pdfview.pdf-frame { height: clamp(320px, 60vh, 900px); }
+.pdf-frame { width: 100%;
+  border: 0; display: block; border-radius: 10px;
+  background: color-mix(in srgb, var(--fg) 14%, transparent);
+  overflow: hidden; }
+/* the in-app reader (PDF.js): a chrome bar with zoom and text
+   search, pages as canvases below, highlights over them */
+.pdfview { display: flex; flex-direction: column; height: 100%; }
+.pdfview-bar { display: flex; align-items: center; gap: 18px;
+  padding: 5px 10px; flex: none;
+  box-shadow: 0 3px 10px rgba(42, 0, 0, .12);
+  font: 500 clamp(11px, .86vw, 17px) var(--ui, sans-serif); }
+.pdfview-zoom, .pdfview-find { display: flex;
+  align-items: center; gap: 2px; }
+.pdfview-find { margin-left: auto; gap: 4px; }
+.pz-val { min-width: 3.2em; text-align: center;
+  color: var(--fg-dim); }
+.pf-q { background: var(--bg); border: 1px solid transparent;
+  color: var(--fg); border-radius: 6px; padding: 2px 8px;
+  width: clamp(110px, 11vw, 220px);
+  font: 400 clamp(11px, .86vw, 17px) var(--ui, sans-serif); }
+.pf-q:focus { outline: none;
+  border-color: rgba(42, 0, 0, .45); }
+.pf-count { min-width: 3em; text-align: center; color: var(--fg-dim); }
+.pdf-btn { background: none; border: none; color: var(--fg-dim);
+  cursor: pointer; padding: 1px 7px; border-radius: 6px;
+  font: 500 clamp(12px, .95vw, 18px) var(--ui, sans-serif); }
+.pdf-btn:hover { color: var(--fg); background: var(--bg-inset); }
+.pdfview-pages { flex: 1; min-height: 0; overflow-y: auto;
+  display: flex; flex-direction: column;
+  /* safe center: centered while the page fits, pinned to the
+     start once it is wider than the view — a plain center
+     would push the left overflow where no scroll can reach */
+  align-items: safe center;
+  gap: 14px; padding: 12px; }
+.pdfview-pg { position: relative; background: #fff;
+  box-shadow: 0 1px 5px rgba(0, 0, 0, .35); flex: none; }
+.pdfview-pg canvas { display: block; }
+/* the text layer: invisible glyph runs stretched to their true
+   pdf widths; a match is an inline wrap inside its run, so the
+   colour sits exactly behind the found words */
+.pdfview-tl { position: absolute; left: 0; top: 0;
+  /* the layer keeps a pdf-unit box: the zoom's transform
+     scales it to the page — an inset:0 box would shrink with
+     the div and clip the runs away below 100% */
+  overflow: hidden; pointer-events: none; transform-origin: 0 0; }
+.pdfview-tl span { position: absolute; color: transparent;
+  white-space: pre; line-height: 1; transform-origin: 0 0;
+  font-family: serif; }
+/* the marks are tints, not paints: the glyphs on the canvas
+   read through them — a found word is still a word */
+.pdfview-tl i { font-style: normal; border-radius: 1px;
+  background: color-mix(in srgb, var(--cream, #FFEAA5) 45%,
+    transparent); }
+/* a found word takes the pointer where it lies — clicking it
+   makes it the current hit; everything else in the layer
+   stays untouchable, the page scrolls as one piece */
+.pdfview-tl i.hl { pointer-events: auto; cursor: pointer; }
+.pdfview-tl i.cur { background: color-mix(in srgb,
+  var(--rose, #DA8C8C) 55%, transparent); }
+.pdfview-tl i.pulse { animation: pdfpulse .9s ease-out; }
+@keyframes pdfpulse {
+  0% { box-shadow: 0 0 0 3px
+    color-mix(in srgb, var(--rose, #DA8C8C) 90%, transparent); }
+  100% { box-shadow: 0 0 0 8px
+    color-mix(in srgb, var(--rose, #DA8C8C) 0%, transparent); } }
+.edge-type { font: 500 clamp(11px, .86vw, 17px) var(--ui, sans-serif);
+  border: 1px solid var(--border);
+  border-radius: 999px; padding: 1px 8px; color: var(--fg-dim); }
+.edge-note { color: var(--fg-dim); font-size: clamp(12px, .95vw, 18px); }
+
+/* tooltips, modals, errors */
+.rv-tooltip {
+  position: fixed; pointer-events: none; opacity: 0;
+  background: var(--bg-inset); border: 1px solid var(--border);
+  color: var(--fg); font-size: 12px; padding: 4px 9px;
+  border-radius: 6px; z-index: 50; transition: opacity .12s;
+  max-width: 320px;
+}
+.goal-modal {
+  display: none; position: fixed; inset: 0; z-index: 100;
+  background: rgba(0,0,0,.6); padding: 6vh 8vw;
+}
+.goal-modal.open { display: block; }
+.goal-box {
+  background: var(--bg-panel); border: 1px solid var(--border);
+  border-radius: 12px; max-width: 900px; margin: 0 auto;
+  max-height: 88vh; overflow-y: auto; padding: 24px 28px;
+  box-shadow: var(--shadow);
+}
+.goal-box h2 { margin-top: 0; }
+.goal-doc { font-size: 13px; line-height: 1.6; }
+.fatal {
+  margin: 20px; padding: 16px; border-radius: 10px;
+  border: 1px solid #f85149; color: #f85149;
+  font-family: var(--ui, sans-serif); font-size: 12px;
+}

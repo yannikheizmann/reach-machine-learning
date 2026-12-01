@@ -1,0 +1,74 @@
+---
+id: probabilistic-programming
+---
+# Probabilistic Programming
+
+## What it is
+
+Before probabilistic programming, using Bayes' rule on a new model meant weeks of bespoke mathematics: write down the joint distribution, derive a sampler or an optimization objective by hand, implement it, debug it — and throw it all away when the model changed. **Probabilistic programming** (PPL) removes that toil with a compiler's wager: let the user write the *model* — the generative story of how the data came to be — as an ordinary program with random choices in it, and let the *system* figure out the inference. A program with `sample` and `observe` statements *is* a probability distribution, the language's runtime can evaluate that distribution's density and draw from it, and general-purpose inference engines — Hamiltonian Monte Carlo, variational inference, sequential Monte Carlo — run against the program's interface without ever being specialized to it. The result changed the practice of Bayesian statistics and probabilistic ML: model specification became executable, shareable, and composable code, while inference became a reusable, swappable, benchmarkable component.
+
+## The idea
+
+Two moves define the field.
+
+*The program is the generative model.* Ordinary code says how to compute outputs from inputs. Add one construct — draw a value from a distribution — and a program *describes a stochastic process*: run it and it simulates data; read it and it states, in executable form, exactly which random choices produced that data and with what probabilities. Add a second construct — condition on observed values (`observe`) — and running the program *backwards* becomes meaningful: given that these choices happened, what must the earlier, latent choices have been? That inverse question is Bayesian inference, so a probabilistic program is a model expressed so that inference can be automated over it. And because programs have control flow, the model can have structure no fixed graph captures: a recursion that samples a variable number of latent states, a loop whose length itself is random.
+
+*Inference is decoupled from modeling.* The same program can be run against MCMC, VI, or SMC engines, because the engines need only two services — evaluate the (unnormalized) density of an execution, and propose new executions — which a generic runtime can supply for *any* program, using automatic differentiation where gradients are needed. Model and inference thereby become orthogonal axes: statisticians iterate on models without deriving new math; ML researchers iterate on inference engines against a fixed suite of models. This decoupling — more than any single algorithm — is what made "write the model, press the button" Bayesian analysis possible, and it is why the three inference traditions of this family's *Approximate Inference* branch (MCMC, VI, SMC) appear below not as topics but as *engines one selects*.
+
+## Formally
+
+**A minimal language.** Take an imperative or functional language and add two primitives:
+
+```
+x ~ p(·)          # sample: draw x from distribution p, record the choice
+observe(y; p(·))  # condition: assert y was drawn from p
+```
+
+**Trace semantics — the program as a joint density.** Every *execution* of a program is determined by the sequence of its random choices, the **trace** $v = (v_1, \dots, v_T)$: which values were drawn, in what order, under which distributions (the control flow between them is a deterministic function of earlier choices). The program therefore defines a density on traces,
+
+$$
+p(v) \;=\; \prod_{t=1}^{T} p_t\bigl(v_t \mid v_1, \dots, v_{t-1}\bigr),
+$$
+
+the product of the densities of each choice given the trace so far — and this holds even when $T$ itself is random (a recursion depth, a sampled count), which is precisely the expressive power beyond fixed graphical models. Observations enter as factors: with observed data $y$ at an `observe` site of density $q$, the program plus data defines the **unnormalized posterior**
+
+$$
+\tilde p(v \mid y) \;=\; p(v) \cdot q\bigl(y \mid v\bigr), \qquad
+p(v \mid y) \;=\; \frac{\tilde p(v \mid y)}{Z(y)},
+$$
+
+where $Z(y) = \int \tilde p(v \mid y)\, dv$ is the evidence — intractable in general, so the system targets the unnormalized density. Inference queries are then expectations under $p(v \mid y)$: the posterior mean of any program variable, a posterior predictive simulation (run the program forward from posterior samples), or the evidence itself for model comparison (the *Marginal Likelihood* node's role at the systems level — Stan, PyMC and Gen all expose it, exactly because the program form makes it a defined quantity).
+
+**The inference interface.** What an engine needs from a program, any program:
+
+1. evaluate $\log \tilde p(v \mid y)$ for a given trace (walk the trace, accumulate the log-densities — automatic differentiation supplies gradients of it where the densities are differentiable);
+2. generate traces (run the program, possibly with proposal hints from an inference program).
+
+Every algorithm of the *Approximate Inference* branch is then instantiated generically: **MCMC** — Metropolis–Hastings over traces, where proposals that change the *number* of choices need trans-dimensional moves (reversible-jump-style), and gradients turn the random walk into Hamiltonian Monte Carlo, the engine that made NUTS-based systems practical for differentiable models; **SMC** — run many partial traces, importance-weight each by its accumulated $\log \tilde p$, resample, extend — a natural fit because a program executes forward exactly the way a particle filter extends; **VI** — specify a *second* program (a "guide", "inference model", or "variational family") $q_\phi(v)$ with its own trainable parameters $\phi$, and maximize the ELBO
+
+$$
+\mathcal{L}(\phi) \;=\; \mathbb{E}_{q_\phi}\bigl[\log \tilde p(v \mid y)\bigr] + H\bigl(q_\phi\bigr)
+$$
+
+by gradient descent, amortizing inference: once trained, the guide answers new-conditioning queries instantly — the deep-learning merger, since the guide can itself be a neural network that consumes observations (Pyro's design).
+
+**A tiny example.** A Beta–Bernoulli model in pseudocode makes the semantics concrete:
+
+```
+θ ~ Beta(1, 1)                       # latent bias
+for i in 1..n:
+    observe(y_i; Bernoulli(θ))       # data conditioned on it
+predictive: ỹ ~ Bernoulli(θ)          # posterior predictive
+```
+
+The trace density is $\mathrm{Beta}(\theta)\prod_i \mathrm{Bern}(y_i \mid \theta)$; conditioning on the observed labels gives the posterior $p(\theta \mid y)$; and — the point — the identical engine that infers $\theta$ here infers a stochastic-recursion topic model or a changing-dimension mixture, because no step of the derivation was model-specific.
+
+**Programmable inference.** The systems frontier abandons the one-size engine entirely: Gen (Cusumano-Towner et al., 2019) exposes inference as a *user-programmable* library — custom proposals written as generative programs, combinators for conditional-independence structure, and mixtures of MCMC/SMC/VI steps — because different models admit wildly different effective inference strategies, and the language should let the expert encode them without forking the compiler. Its lineage runs from Venture (Mansinghka et al., 2014), which first made "programmable inference" the system's organizing principle.
+
+## In context
+
+Probabilistic programming sits in the probabilistic-ML family as the *systems realization* of everything around it: its declared `follows` edge names *Probabilistic Graphical Models*, which it directly extends — a first-order program over finitely many variables compiles exactly to a graphical model, and the higher-order programs go beyond what fixed graphs can express (unknown structure, unbounded numbers of variables) — and its three `reuses` edges name the *Markov Chain Monte Carlo*, *Variational Inference*, and *Sequential Monte Carlo* nodes, whose algorithms the engines implement behind the uniform program interface. Historically the arc runs: BUGS-style declarative model languages for statisticians (Gibbs-sampling engines) → Stan, which paired an imperative modeling language with gradient-based HMC/NUTS and automatic differentiation and thereby industrialized applied Bayesian statistics (Carpenter et al., 2017 — filed in the family library) → PyMC bringing the same into Python's scientific ecosystem (Salvatier et al., 2016) → the higher-order era: Venture, then Gen, for programmable inference over arbitrary programs, and Pyro for the deep-learning merger (Bingham et al., 2019) — models as PyTorch code, VI and amortized neural inference as engines. Gordon et al. (2014) is the field's compact self-portrait from the programming-languages side; van de Meent et al. (2018) is the graduate textbook unifying all of it. *Why PPLs changed the practice of Bayesian statistics*: they moved the entry cost of Bayes from "derive your own posterior mathematics" to "write down your assumptions" — so applied workers now routinely fit hierarchical, nonconjugate, model-comparison analyses that would once have been publications in themselves; they made models reproducible artifacts (a model is a file, inference settings are arguments); they made inference methods comparable on shared model suites; and they created the feedback loop in which a new sampler immediately serves every existing model. What the systems do *not* solve: inference for a badly misspecified or brutally multimodal model still fails silently — which is why the diagnostics of the MCMC branch and the model-criticism tools of *Bayesian Inference* (posterior predictive checks) remain inseparable companions of the practicing probabilistic programmer.
+
+## Further reading
+
+The field's self-description (Gordon et al., 2014), the unified textbook (van de Meent et al., 2018), and the systems that define the eras — Venture (Mansinghka et al., 2014), PyMC (Salvatier et al., 2016), Pyro (Bingham et al., 2019), Gen (Cusumano-Towner et al., 2019) — live in `_literature/`; the founding Stan paper (Carpenter et al., 2017) is filed in the family library one level up.

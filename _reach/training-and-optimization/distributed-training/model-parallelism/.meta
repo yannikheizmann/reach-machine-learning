@@ -1,0 +1,37 @@
+---
+id: model-parallelism
+---
+# Model and Tensor Parallelism
+
+## What it is
+
+**Model (tensor) parallelism** splits the *weights* of a layer across several devices: each device holds a slice of every weight matrix, all slices cooperate on every micro-batch, and the results are stitched together on the fly. It is the parallelism you reach for when the model — not the data — is what does not fit, or when a data-parallel replica of it could not even be built. Its price is communication on the critical path of *every* layer: tensor-parallel devices talk constantly, moving activation-sized tensors, so this is the axis that must live on the fastest links available.
+
+## The idea
+
+A neural network layer is, at its core, a matrix multiplication, and a matrix multiplication can be cut in two independent ways: split the weight's *output* columns and each device computes its own columns from the full input, or split the *input rows* and each device computes a partial sum toward the same output. The first split needs no communication until the results must meet; the second needs one addition. The entire engineering discipline is choosing, for each linear layer in a block, the split that lets devices work independently as long as possible and then communicates *once* where the mathematics forces it — and arranging the choices so that consecutive layers' splits cancel (a column split feeds a row split without any collective at all).
+
+The naive version is old (Mesh-TensorFlow, 2018, generalized arbitrary tensor sharding over a mesh of devices). The version that made tensor parallelism standard is Megatron-LM (Shoeybi et al., 2019), which derived the exact splits for the transformer block and showed that an 8.3-billion-parameter model trains with near-linear efficiency on a single high-bandwidth node. The reason Megatron stops at a node is the traffic: tensor parallelism's communication is proportional to the *activation* size (batch × sequence × width), repeated for every block, and beyond the intra-node fabric it collapses — the ZeRO authors measured a 40-billion-parameter model run with Megatron-style parallelism across two nodes at under 5% of hardware peak (that paper is filed with the training-and-optimization family library).
+
+## Formally
+
+**The two splits of a linear layer.** Let $X \in \mathbb{R}^{b \times h}$ be the input to a linear layer ($b$ = batch·sequence tokens, $h$ = hidden width) and $W \in \mathbb{R}^{h \times h'}$ the weight. With $q$ devices:
+
+- **Column parallelism** partitions the output dimension: $W = [W_1 \; \cdots \; W_q]$ with $W_j \in \mathbb{R}^{h \times h'/q}$, and device $j$ computes $Y_j = X W_j$ from the *full* input $X$. The outputs $Y_1, \dots, Y_q$ are disjoint slices of $Y = [Y_1 \; \cdots \; Y_q]$: no communication is needed to produce them.
+- **Row parallelism** partitions the input dimension: $W = \begin{bmatrix} W_1 \\ \vdots \\ W_q \end{bmatrix}$ with $W_j \in \mathbb{R}^{h/q \times h'}$, device $j$ receives only its slice $X_j \in \mathbb{R}^{b \times h/q}$, and the partial products $X_j W_j$ must be summed: $Y = \sum_{j=1}^q X_j W_j$ — one all-reduce of the $b \times h'$ result.
+
+**Megatron's transformer block.** Write the feed-forward block of a transformer (@the-transformer) as $Z = \operatorname{GeLU}(X A)\, B$ with $A \in \mathbb{R}^{h \times 4h}$, $B \in \mathbb{R}^{4h \times h}$. Megatron splits $A$ column-wise and $B$ row-wise:
+$$Y_j = \operatorname{GeLU}(X A_j), \qquad Z = \sum_{j=1}^q Y_j B_j,$$
+where $A_j \in \mathbb{R}^{h \times 4h/q}$ and $B_j \in \mathbb{R}^{4h/q \times h}$. The pairing is the point: the column split of $A$ produces exactly the slices $Y_j$ that the row split of $B$ consumes, and the elementwise GeLU is applied entirely locally — the two layers of the block communicate *once*, in the all-reduce that sums the partial products into $Z$. The attention block follows the same pattern: the query/key/value projection is column-parallel (the split lands cleanly along attention heads, which are independent), attention runs locally per head, and the output projection is row-parallel. Defining two communication wrappers makes the structure explicit: $f$ (identity in the forward pass, all-reduce in the backward) around the column-parallel layer, and $g$ (all-reduce in the forward, identity in the backward) around the row-parallel layer.
+
+**The activation-traffic cost.** Each all-reduce moves a tensor of size $b \times h$, and a tensor-parallel transformer block performs two of them per forward pass (attention output, FFN output) and two per backward pass — four collectives per block, each transmitting $\approx 2\,b h\,(q-1)/q$ bytes per device. The traffic is thus proportional to the *activation* size and to the *depth* of the model, independent of the parameter count — which is why tensor parallelism is bandwidth-hungry by construction: doubling width doubles both the useful compute and the traffic, so efficiency holds only where collective bandwidth and latency are nearly free, i.e., within a node.
+
+**Sequence parallelism.** The regions between the split linear layers — layer norm and dropout — are elementwise but *replicated* under the scheme above: every device holds the full $b \times h$ activations there. Korthikanti et al. (2023) shard those regions along the sequence dimension instead and partition the activation checkpoints with them, removing the replicated activations and pushing efficient tensor-parallel scale to much larger models; the same paper rewrote the activation-memory arithmetic for sharded checkpointing.
+
+## In context
+
+This node splits layers *within*; its sibling pipeline parallelism (@pipeline-parallelism) splits layers *between* stages — coarser, communicating only at stage boundaries, and therefore able to cross nodes, at the price of pipeline bubbles. Data parallelism (@data-parallelism) needs no model surgery at all; tensor parallelism rewrites the block (or is generated by a compiler such as Alpa, filed with the parent node). The division of labor at the frontier follows from the bandwidth analysis: tensor parallelism within a node, pipeline parallelism across nodes, data parallelism and ZeRO sharding (@zero-sharding) across replication groups — and since ZeRO-3 also shards parameters, its own paper's honest caveat applies: pure *memory* pressure is now ZeRO's job, and tensor parallelism is retained mostly where *activation* memory or very large per-device batches justify its traffic. A fourth split axis appears when the architecture itself is sparse: expert parallelism (@mixture-of-experts) shards the experts of a mixture-of-experts layer much as this node shards attention heads. The block being split is the transformer's (@the-transformer), and the activation-memory techniques it leans on are filed with @activation-checkpointing.
+
+## Further reading
+
+The defining paper — Megatron-LM, with the column/row factorization above — the generalization that preceded it (Mesh-TensorFlow), and the sequence-parallel extension (Korthikanti et al.) live in `_literature/`. The interleaved-schedule and cluster-scale combination papers are filed with the pipeline-parallelism node; the ZeRO measurements of tensor parallelism's cross-node collapse are in the family library above this group.

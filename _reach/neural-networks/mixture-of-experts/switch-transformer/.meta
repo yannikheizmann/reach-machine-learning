@@ -1,0 +1,46 @@
+---
+id: switch-transformer
+---
+# Switch Transformer
+
+## What it is
+
+The Switch Transformer (Fedus, Zoph, and Shazeer, 2022) is the architecture that turned mixture-of-experts (MoE) from a research curiosity into a practical recipe for training trillion-parameter language models: it replaced the top-$k$ routing of the sparsely-gated layer with the simplest possible choice — route each token to **exactly one expert** — and showed that this *simplification* scales better than the more elaborate original. A Switch layer takes a transformer block's single feed-forward network and replaces it with $N$ expert feed-forward networks; a small router sends every token to one of them; the block is otherwise a normal transformer block. The name comes from the analogy to a network switch: the router forwards packets (tokens) to exactly one port (expert).
+
+## The idea
+
+The sparsely-gated layer of Shazeer et al. (2017) routed each token to $k$ experts ($k$ chosen as 2, 4, or more, with tuned noise, tuned auxiliary losses, tuned batching). The Switch authors asked the counterintuitive question: what if *less* routing is more? Routing to one expert — *switch routing* — cuts the router's computation (one argmax instead of a top-$k$), halves the communication of a top-2 scheme, cuts the memory of expert activations, and turns out to train better at equal FLOPs: the strategy of *more, smaller-switched experts* won at every scale tested. The paper's central result is a scaling one: with the same compute per token, Switch models train to a given quality with a fraction of the steps of a dense T5 counterpart, and the gap *widens* as the sparse parameters grow — up through Switch-C, a 1.6-trillion-parameter model.
+
+Three design decisions carry the paper. First, **top-1 routing**: the token goes to its highest-scoring expert, with the gate weight renormalized over the single survivor (so effectively the expert output is used unweighted). Second, **simplified load balancing**: Shazeer's two auxiliary losses are replaced by one, plus a new one for numerical stability. The balancing loss pushes the *fraction of tokens dispatched to each expert* toward uniform; the new **router z-loss** penalizes large router logits, which — because the softmax does not care about adding a constant to all logits — can silently grow until bfloat16 arithmetic overflows and training explodes. Third, **selective precision**: the router runs in float32 even when the rest of the model uses bfloat16, because a single wrong argmax sends a token to a bad expert, while a slightly wrong matrix multiply does not.
+
+The token-level economics are inherited from the general routing machinery (capacity factor, token dropping) and are covered with the sibling node. Two further practices became standard far beyond this paper: **sparse upcycling** — initializing an MoE by *cloning* a dense model's feed-forward weights into $N$ experts and continuing training, so the sunk cost of dense pretraining is not wasted (Komatsuzaki et al.; the GLaM model family used this route) — and **sparse-to-dense fine-tuning**, where a trained Switch model is distilled into a small dense model for deployment.
+
+## Formally
+
+**The layer.** Consider a transformer block whose feed-forward sub-layer is replaced. Let $h_t \in \mathbb{R}^d$ be the hidden state of token $t$ at that sub-layer input. There are $N$ experts, each a feed-forward network
+$$E_i(h_t) \;=\; W_2^{(i)} \varphi\!\big(W_1^{(i)} h_t + b_1^{(i)}\big) + b_2^{(i)},$$
+and a router with weights $W_r \in \mathbb{R}^{d \times N}$ producing the pre-activation scores $z_t = W_r^\top h_t \in \mathbb{R}^N$ and probabilities $p_t = \mathrm{softmax}(z_t)$. **Switch routing** selects the single expert
+$$i^*(t) \;=\; \arg\max_{i \, \in \, \{1, \dots, N\}} \; z_{t,i}$$
+and the sub-layer output is
+$$y_t \;=\; E_{i^*(t)}\!\big(p_{t,i^*} \cdot h_t\big)$$
+— the gate probability multiplies the expert input, so the routing stays in the gradient path, and the residual stream adds $y_t$ to the block's other computations as usual. Because exactly one expert is selected, top-1 switching reduces the per-token expert cost by a factor of $k$ versus top-$k$, and the argmax makes the routing itself a single reduction over $N$.
+
+**The auxiliary losses.** With $T$ tokens in the batch, write $f_i$ for the fraction of tokens dispatched to expert $i$ (hard counts) and $P_i$ for the mean router probability assigned to expert $i$ (soft weights): $P_i = \frac{1}{T} \sum_t p_{t,i}$. The **load-balancing loss**
+$$\mathcal{L}_{\mathrm{aux}} \;=\; \alpha \, N \sum_{i=1}^{N} f_i P_i$$
+is minimized (at $\alpha$, since $\sum_i f_i = \sum_i P_i = 1$) exactly when $f_i = P_i = 1/N$: uniform dispatch and uniform preference. The soft $P_i$ factor carries gradient to the router even for tokens that did not choose expert $i$ — hard counts alone would leave the argmax with no useful gradient — while the $f_i$ factor targets the *actual* load. The **router z-loss**
+$$\mathcal{L}_z \;=\; \frac{1}{T} \sum_{t=1}^{T} \Big( \log \sum_{j=1}^{N} e^{z_{t,j}} \Big)^{2}$$
+penalizes the squared log-partition of the router logits: since $\mathrm{softmax}$ is shift-invariant, $\sum_j e^{z_j}$ can grow without bound while the routing distribution is unchanged, until exponentiation overflows in low precision and training diverges. $\mathcal{L}_z$ shrinks the logits toward zero without preferring any expert. Both enter the total objective $\mathcal{L}(\theta)$ with small weights ($\alpha = 10^{-2}$, $w_z = 10^{-3}$). The asymmetry is deliberate: routing errors (a token sent to the wrong expert) are much more harmful than multiplication errors, hence the float32 router.
+
+**Capacity.** With $T$ tokens per batch and $N$ experts, each expert reserves $C = \lceil (T/N) \, c_f \rceil$ slots, with capacity factor $c_f$ typically $1.0$–$1.25$ during training (higher at evaluation). Overflowing tokens are dropped and travel via the residual connection only. Token dropping is a training-time regularizer of sorts but a deployment hazard; raising $c_f$ trades memory for completeness.
+
+**Scaling and distillation.** The paper's measurements: at fixed training FLOPs, Switch-Base reaches the quality of the dense T5-Base with about $1/7$ the pretraining steps; the advantage grows with expert count (the paper's ablation of $N$ at fixed compute shows monotonic improvement — more, smaller experts win) and with model scale, up to Switch-C with $N = 2048$ experts and $1.6$ trillion parameters — the first published model past a trillion. The efficiency transfer works through the top-1 sparsity: a Switch model's *active* parameters (those touched per token) match its dense baseline's, while its *total* parameters — its capacity — grow with $N$. For deployment, the trained sparse model is distilled into a dense student: the paper reports over $80\%$ of the sparse quality retained by a student with $\sim 1/20$ of the parameters.
+
+**Upcycling.** *Sparse upcycling* initializes the $N$ experts from one dense model: copy the trained feed-forward weights $W_1, W_2$ into every expert $i$ (and copy all shared weights), then continue training with routing. The GLaM follow-up (Du et al.) trained a 1.2-trillion-parameter, 64-expert model this way — upcycled from a dense checkpoint — and showed it matches GPT-3 quality with roughly one-third of the training energy and half the inference FLOPs, one of the first clean efficiency wins for sparse experts at decoder scale.
+
+## In context
+
+This node is the *industrialization* child of the Mixture-of-Experts group: it directly extends the sparsely-gated layer of Shazeer et al. (2017) — simplifying top-$k$ to top-1 and hardening numerics — and is built on the T5 encoder-decoder codebase (Mesh-TensorFlow), so it inherits that architecture wholesale. Its balancing and z-losses became the default of the next generation: ST-MoE (Zoph et al.) diagnosed the remaining instabilities and pushed the same recipe to state-of-the-art transfer results, and the expert-choice, hash, and BASE alternatives (discussed in the sibling routing node) are best read as responses to the routing design Switch froze. Its scaling claims belong to the broader scaling-laws discussion: sparse parameters buy quality at constant compute, and the routed scaling study of Clark et al. quantifies how. In deployment, the active-vs-total split of a Switch-style model is the input to the serving-economics analyses of the compression-and-serving branch: memory for all parameters, bandwidth for the active ones, and dense distillation as the escape hatch. The defining papers — the Switch Transformer, the GLaM model, and the sparse-upcycling recipe — live in `_literature/`.
+
+## Further reading
+
+The defining works live in `_literature/`.

@@ -1,0 +1,40 @@
+---
+id: automatic-speech-recognition
+---
+# Automatic Speech Recognition
+
+## What it is
+
+Automatic speech recognition (ASR) is the task of converting a recording of spoken language into its sequence of words: audio in, text out. It is the oldest large-scale commercial success of machine learning — dictation, voice assistants, telephone-line transcription, and video subtitling are all ASR — and the domain whose error-rate curves (a 50%+ relative reduction when deep learning arrived) are the classic demonstration that representation learning beats hand-engineered pipelines.
+
+## The idea
+
+A recognizer must solve two problems at once: *acoustics* (which phonemes, in which order, are audible?) and *language* (which word sequences are plausible?). The classical architecture made this split explicit with Bayes' rule: a **language model** scores candidate word sequences, a **pronunciation lexicon** maps words to phoneme sequences, and an **acoustic model** scores how well the audio matches each phoneme. Speaking rate varies, so the acoustic model was a hidden Markov model — an unseen state sequence emitting one feature vector every 10 milliseconds — and the whole thing was decoded by a beam search through the HMM lattice. The deep-learning revolution did not immediately change this architecture: it replaced the Gaussian-mixture *emissions* of the HMM with deep neural networks (the "hybrid" DNN-HMM systems), training the network frame by frame to predict which HMM state the current 10 ms window belongs to.
+
+The end-to-end act, from about 2014 on, asked why the intermediate scaffolding — hand-labeled state alignments, pronunciations, tied state inventories — was needed at all. Given only pairs (audio, transcript), modern systems train one network to output the text directly, marginalizing over *when each character is spoken* instead of ever labeling it. Two solutions to that unlabeled-alignment problem define the field: **CTC** (sum over all alignments with a dynamic program) and **attention-based encoder–decoder models** (learn to point, like machine translation). Both live in this node's children, along with Whisper, which showed that the same recipes survive on hundreds of thousands of hours of noisy, only-approximately-correct web transcripts. The datasets are the other half of the story: Switchboard (1992) built the conversational-telephone evaluation culture; LibriSpeech (2015), 1,000 hours of read audiobooks, became the standard clean benchmark.
+
+## Formally
+
+Let $x = (x_1, \dots, x_T)$ be a sequence of acoustic frames (typically 80-dimensional log-mel filterbank vectors computed every 10 ms) and $y = (y_1, \dots, y_L)$ the token sequence (characters or word pieces), with $L \ll T$ — a recognizer must produce a *shorter* sequence from a *longer* one without knowing the correspondence.
+
+**Classical decomposition.** By Bayes' rule, the optimal transcription under a distributional model is
+$$\hat{y} = \arg\max_y \; p(y) \, p(x \mid y),$$
+where $p(y)$ is the language model and $p(x \mid y)$ the acoustic model. Writing the acoustic likelihood as an HMM over a hidden state sequence $s = (s_1, \dots, s_T)$ (one state per frame, states = context-dependent phones mapped through the lexicon to words):
+$$p(x \mid y) = \sum_{s \in \mathcal{S}(y)} \prod_{t=1}^{T} p(s_t \mid s_{t-1}) \, p(x_t \mid s_t),$$
+where $\mathcal{S}(y)$ is the set of state paths consistent with word sequence $y$. Deep hybrid systems train a network $f_\theta$ to estimate the *posterior* $p(s_t \mid x_t)$ of each state given a window of frames, with the frame-level cross-entropy loss (see the cross-entropy-loss node) on alignments produced by first training a Gaussian-mixture system; at decode time, HMM transition priors convert these posteriors back to likelihoods.
+
+**End-to-end formulation.** Modern systems instead learn $p(y \mid x)$ directly:
+$$\hat{y} = \arg\max_{y \in \mathcal{Y}^*} \; p(y \mid x),$$
+with the two dominant factorizations — CTC's alignment marginalization and the attention-based encoder–decoder — developed in the children below. An external text-only language model can still be fused at decoding (e.g., shallow fusion of log-probabilities: $\log p(y \mid x) + \lambda \log p(y)$).
+
+**Evaluation.** The field's single metric is **word error rate**. Given a reference word sequence $r$ of length $N_r$ and hypothesis $h$, let $S, D, I$ be the minimal numbers of substitutions, deletions, and insertions (computed by Levenshtein alignment at the word level):
+$$\mathrm{WER} = \frac{S + D + I}{N_r}.$$
+WER can exceed 1 on very bad hypotheses, and insertion errors make it harsher than raw accuracy.
+
+## In context
+
+ASR is where the hidden Markov models of the probabilistic-ml family earned their keep for thirty years, and the end-to-end transition is a textbook case of neural sequence modeling displacing a structured-generative pipeline while keeping its insights: CTC *is* an HMM in modern dress (blank-suppressed emissions, learned rather than hand-labeled alignments), trained by the same forward–backward dynamic programming. The declared relations say the structural story: modern ASR *supersedes* the classical HMM-GMM stack, while *reusing* cross-entropy for its frame-level hybrid training. Within the family, the children CTC, attention-based end-to-end ASR, and Whisper-style weak supervision each carry one branch of the end-to-end lineage. Text-to-speech is the mirror task (text in, audio out), and audio understanding, separation, and speaker recognition share the spectrogram front end but change the target: sound events, per-source signals, or speaker identity. The self-supervised speech representation lineage (wav2vec 2.0, HuBERT) is filed with the masked-modeling family; the E2E survey of Prabhavalkar and colleagues (filed with this family's root) is the best single map of the territory.
+
+## Further reading
+
+The defining works live in `_literature/`: Hannun and colleagues' *Deep Speech* (hannun-2014-deepspeech) and Amodei and colleagues' *Deep Speech 2* (amodei-2016-deepspeech2), the GPU-scaled CTC systems that made end-to-end ASR credible in English and Mandarin; Panayotov and colleagues' LibriSpeech corpus (panayotov-2015-librispeech); and Godfrey and colleagues' original Switchboard paper (godfrey-1992-switchboard), the dataset that defined conversational ASR evaluation. Graves' original CTC paper and the Listen, Attend and Spell papers are filed with the child nodes.

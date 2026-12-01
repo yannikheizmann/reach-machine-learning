@@ -1,0 +1,90 @@
+---
+id: sequential-monte-carlo
+---
+# Sequential Monte Carlo and Particle Filters
+
+## What it is
+
+**Sequential Monte Carlo (SMC)**, and its most famous instance the **particle filter**, is the sampling-based approximate-inference method for problems that arrive *as a sequence*: tracking a moving object from noisy radar pings, filtering a time series as measurements stream in, or simply getting an intractable posterior under control by absorbing its factors a few at a time. The idea is to maintain, instead of a formula for the current belief, a *population* of candidate explanations — "particles" — each carrying a weight that says how well it explains the evidence so far. When new evidence arrives, weights are updated, and a **resampling** step repeatedly copies the strong particles and kills the weak ones, concentrating compute where it matters. SMC gives approximate answers whose quality improves with population size, and — its signature selling point over MCMC — it never has to redo old work when new data shows up.
+
+## The idea
+
+Think again of tracking a ship in fog, where the exact Kalman filter of the state-space-models family no longer applies because the world is nonlinear or the noise is not Gaussian. The belief over the ship's position is then some lumpy, skewed, possibly multimodal cloud — no closed form. A particle filter represents that cloud *by samples from it*: five thousand points scattered over the ocean, dense where the ship probably is. Each cycle has three moves. **Propagate**: push every particle through the motion model — the ship drifts, so do its candidates. **Reweight**: when a sonar ping arrives, score each candidate by how well it predicted the ping; good candidates gain weight, absurd ones shrink toward zero. **Resample**: draw a fresh, unweighted population from the candidates with probability proportional to their weights — survival of the fittest.
+
+The resampling step is what gives the method its power and its one chronic disease. Power: without resampling, one rogue particle eventually accumulates nearly all the weight and the population carries no information — the **degeneracy** problem that killed naive importance sampling for sequences. Disease: resampling duplicates the lucky particles, so the population's *diversity* shrinks every cycle, and after many cycles all particles descend from one ancestor. The health monitor is the **effective sample size** — how many particles are effectively contributing — and the design problem is to propagate particles in a way that anticipates the evidence instead of gambling on the prior (the auxiliary particle filter), or to refresh diversity with occasional MCMC moves.
+
+The same loop, abstracted, is more general than tracking. SMC is a sampler for *any* sequence of distributions: posteriors that absorb one data point at a time (a static model), posteriors tempered from prior to posterior, or proposal distributions annealed toward a target. This is the "SMC sampler" view, and it turns SMC into a general-purpose competitor to MCMC — one whose population can be checked against each other, and which yields, as a byproduct, an unbiased estimate of the model evidence. That last fact is the key that later let particle methods be embedded *inside* MCMC (particle MCMC), making SMC a component of exact-likelihood samplers rather than merely an approximation.
+
+## Formally
+
+Following the state-space-models node, latent states are $z_t$ and observations $x_t$; the project's $z$-for-pre-activation convention is again suspended in favor of the established notation of this subfield.
+
+**The target.** A state-space (hidden Markov) model with transition density $p(z_t \mid z_{t-1})$, observation density $p(x_t \mid z_t)$, and prior $p(z_1)$ defines the sequence of filtering distributions
+
+$$
+p(z_{1:t} \mid x_{1:t}) \;\propto\; p(z_1)\, p(x_1 \mid z_1) \prod_{s=2}^{t} p(z_s \mid z_{s-1})\, p(x_s \mid z_s),
+$$
+
+which satisfy the prediction and update recursions
+
+$$
+p(z_t \mid x_{1:t-1}) = \!\int\! p(z_t \mid z_{t-1})\, p(z_{t-1} \mid x_{1:t-1})\, dz_{t-1},
+\qquad
+p(z_t \mid x_{1:t}) \;\propto\; p(x_t \mid z_t)\, p(z_t \mid x_{1:t-1}).
+$$
+
+Only in the linear-Gaussian corner are these closed-form (Kalman); in general both the integrals and the normalizing constants — the marginal likelihoods $p(x_{1:t})$ — are intractable. SMC approximates them all with one population.
+
+**Weighted samples.** Maintain $N$ particles $z_{1:t}^{(i)}$ with weights $w_t^{(i)} \ge 0$, $\sum_i w_t^{(i)} = 1$, so that for any bounded test function $\phi$,
+
+$$
+\sum_{i=1}^{N} w_t^{(i)}\, \phi\big(z_{1:t}^{(i)}\big) \;\xrightarrow{N \to \infty}\; \mathbb{E}\big[\phi(z_{1:t}) \mid x_{1:t}\big].
+$$
+
+**Sequential importance sampling.** Sample particles from a proposal $q_t(z_t \mid z_{1:t-1}^{(i)}, x_{1:t})$ and correct by importance weights. Recursively, with unnormalized weights $\tilde w$:
+
+$$
+\tilde w_t^{(i)} \;=\; \tilde w_{t-1}^{(i)} \cdot
+\frac{p(x_t \mid z_t^{(i)})\, p\big(z_t^{(i)} \mid z_{t-1}^{(i)}\big)}
+     {q_t\big(z_t^{(i)} \mid z_{1:t-1}^{(i)}, x_{1:t}\big)}.
+$$
+
+**Degeneracy and the effective sample size.** The product-of-likelihoods weight concentrates exponentially fast: essentially all but a few particles receive negligible weight, and the weighted estimate degenerates to a single term. Kong, Liu and Wong (1994) quantified the collapse with the **effective sample size**
+
+$$
+\mathrm{ESS}_t \;=\; \frac{1}{\sum_{i=1}^{N} \big( w_t^{(i)} \big)^2},
+$$
+
+which equals $N$ when the weights are uniform and approaches $1$ when one particle dominates. A practical filter monitors $\mathrm{ESS}_t$ and intervenes when it falls too low.
+
+**Resampling.** When triggered, replace the weighted population by an *unweighted* one: draw $N$ indices $a^{(i)} \in \{1, \dots, N\}$ with $\Pr(a^{(i)} = j) = w_t^{(j)}$ (multinomial resampling, or its lower-variance stratified and systematic refinements) and set $z_{1:t}^{(i)} \leftarrow z_{1:t}^{(a^{(i)})}$, $w_t^{(i)} \leftarrow 1/N$. Resampling is unbiased but induces *ancestral correlation*: duplicates share genealogy, and path degeneracy for the early states accumulates — the price paid for killing weight degeneracy.
+
+**The bootstrap particle filter.** The proposal of Gordon, Salmond and Smith (1993) — the founding algorithm of the field — is the simplest possible choice: propagate by the model itself, $q_t = p(z_t \mid z_{t-1})$, so the update collapses to pure likelihood reweighting:
+
+*Initialize:* $z_1^{(i)} \sim p(z_1)$, $\tilde w_1^{(i)} = p(x_1 \mid z_1^{(i)})$. Normalize.
+*For* $t = 2, 3, \dots$:
+1. **Propagate** $z_t^{(i)} \sim p(z_t \mid z_{t-1}^{(i)})$.
+2. **Reweight** $\tilde w_t^{(i)} = w_{t-1}^{(i)}\, p(x_t \mid z_t^{(i)})$; normalize.
+3. If $\mathrm{ESS}_t < N_{\text{thresh}}$, **resample**.
+
+The filter's estimates converge as $N \to \infty$ under weak assumptions, and the product of its average incremental weights,
+
+$$
+\hat p(x_{1:T}) \;=\; \prod_{t=1}^{T} \Big( \tfrac{1}{N} \textstyle\sum_i \tilde w_t^{(i)} \Big),
+$$
+
+is an **unbiased** estimator of the marginal likelihood — the property that makes SMC a first-class tool for model comparison and, through pseudo-marginal constructions, a building block inside exact MCMC.
+
+**Beyond the bootstrap.** The bootstrap proposal wastes particles in regions the measurement will then punish. The **auxiliary particle filter** (Pitt and Shephard, 1999) looks one step ahead — resampling at time $t-1$ *with a bias toward* particles likely to survive step $t$ — and Liu and Chen (1998) systematized the general framework: importance sampling and resampling, rejection, and MCMC moves are interchangeable ingredients, with Rao-Blackwellization (sampling only part of the state, integrating the conjugate part exactly) as the standing efficiency upgrade.
+
+**SMC samplers.** Chopin (2002) and Del Moral, Doucet and Jasra (2006) decoupled SMC from time series: any target $\pi(z)$ can be reached through a sequence $\pi_0, \pi_1, \dots, \pi_K = \pi$ — data-arrival order, temperature ladder, or dimension-growing path — with particles bridged by importance weights and refreshed by MCMC moves. The Feynman–Kac formalism of Del Moral (2004) is the unifying mathematics: every SMC scheme is a particle approximation of a Feynman–Kac semigroup, from which the central limit theorems, the evidence estimate, and the degeneracy analysis all follow. SMC smoothing — estimating $p(z_t \mid x_{1:T})$ for $t < T$ — is the harder frontier, since forward-filtering alone leaves early states collapsed to few ancestors; forward-filtering-backward-smoothing and the two-filter smoother are the standard repairs (Doucet and Johansen, 2011).
+
+**Particle MCMC.** Andrieu, Doucet and Holenstein (2010, in the family library) reversed the embedding: use an SMC run *as a proposal mechanism inside a Metropolis–Hastings sampler* whose target is the joint posterior of states and parameters. The induced Markov chain is exactly invariant for the true posterior — the particle filter's residual approximation enters only the proposal — so SMC becomes a way to make MCMC mix well in high-dimensional state spaces while retaining asymptotic exactness.
+
+## In context
+
+This node is the *population* route of the approximate-inference branch, and it is the declared exit from the exact-filtering corner of the state-space-models node: everything there beyond linear-Gaussian — nonlinear dynamics, non-Gaussian noise, multimodal beliefs — lands here, with the bootstrap filter born precisely as the replacement for a diverging extended Kalman filter. It is same-family with the MCMC branch and increasingly fused with it: MCMC moves rejuvenate particle populations, and particle MCMC embeds the filter inside the sampler (the Andrieu et al. survey of the two, filed in the family library, is the joint treatment). Its evidence estimator connects it to the marginal-likelihood machinery of Bayesian model comparison. Within this project, its other consumer is likelihood-free inference: the ABC-SMC samplers of the approximate-bayesian-computation node are SMC samplers whose targets are a ladder of tolerance-relaxed posteriors. Classic applications remain tracking and robotics, and the method's online character — constant-cost updates as evidence streams in — is the property no other approximate-inference route shares.
+
+## Further reading
+
+The founding bootstrap filter (Gordon, Salmond and Smith 1993), the sequential-imputation origin of ESS (Kong, Liu and Wong 1994), the general framework with resampling theory (Liu and Chen 1998), the auxiliary particle filter (Pitt and Shephard 1999), the field's standard edited volume (Doucet, de Freitas and Gordon 2001), static-model SMC (Chopin 2002), the Feynman–Kac theory (Del Moral 2004), SMC samplers (Del Moral, Doucet and Jasra 2006), and the modern tutorial (Doucet and Johansen 2011) all live in `_literature/`; the particle-MCMC bridge to exact inference is filed with the family library one level up.

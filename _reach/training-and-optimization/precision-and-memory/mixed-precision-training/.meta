@@ -1,0 +1,59 @@
+---
+id: mixed-precision-training
+---
+# Mixed-Precision Training
+
+## What it is
+
+Training a network with the smallest number format the mathematics tolerates — usually a 16-bit float — for the bulk of the arithmetic and storage, while quietly keeping full 32-bit precision in the few places where it is provably needed: the accumulation of long sums, the running statistics of the optimizer, and the parameter vector itself. Done right, it halves the memory a model occupies, roughly halves the time a training step takes on modern accelerators (whose matrix units only deliver peak throughput on the narrow formats), and changes nothing measurable about the final model. It is not an optional trick anymore: essentially every large language model since 2018 has been trained this way, and the recipe's correctness conditions are now part of the definition of a competent training loop.
+
+## The idea
+
+A floating-point number spends its bits on two different jobs: **exponent** bits buy *range* (how large and how small a magnitude can be represented) and **mantissa** bits buy *precision* (how finely a magnitude within that range is resolved). Neural networks turn out to be nearly insensitive to the second and extremely sensitive to the first. Losing mantissa — rounding every intermediate to a few decimal digits — acts like a small random perturbation, and stochastic training averages such noise away; this is why 16-bit arithmetic can compute a network's forward and backward passes without measurable harm. Losing exponent, however, is catastrophic: a quantity outside the format's range becomes an infinity or vanishes to zero, and *one* such accident in the backward pass poisons every gradient upstream of it, irreversibly.
+
+The IEEE 16-bit format (fp16) shrinks both budgets at once, and its range turns out to be the problem: the largest representable value is 65,504 — modest sums overflow it — and ordinary gradient components, often around $10^{-8}$ to $10^{-4}$, fall below its smallest *normal* value ($6.1 \times 10^{-5}$) into a thinly populated subnormal zone where they are quantized almost to nothing. So the recipe keeps fp16 for what it is good at (the big matrix multiplies and all the stored activations) and repairs its range with two moves. **Loss scaling** multiplies the training loss by a constant $S$ before backpropagation; since the gradient is linear in the loss, every gradient grows by the same $S$, landing safely inside fp16's range, and is divided back out after. **Master weights** keep the parameter vector itself in fp32: an optimizer update, typically thousands of times smaller than the spacing between adjacent fp16 numbers near the weight's own magnitude, would round to nothing in fp16, so the fp16 weights used in the forward pass are periodically re-cast from a full-precision copy that accumulates updates losslessly.
+
+The punchline of the modern era is that fp16 was the *wrong* 16 bits to cut. Google's **bfloat16** format (the "brain float") keeps fp32's 8-bit exponent and cuts the mantissa to 7 bits: identical range to fp32, hence no loss scaling at all, at the price of even coarser rounding. Because networks tolerate the rounding and not the range, bf16 became the default for large-model training — it is the format every accelerator generation since 2020 has optimized for.
+
+## Formally
+
+**The formats.** An IEEE 754 binary float with a $p$-bit significand represents
+$$x = (-1)^s \cdot 1.m \cdot 2^{e - \mathrm{bias}},$$
+with one sign bit $s$, an $e$-bit exponent field, and an $m$-bit stored mantissa (the leading significand bit is implicit, so $p = m + 1$). The unit roundoff — the worst relative error of rounding a real to the nearest float — is $u = 2^{-p}$. The budget table:
+
+| format | sign / exp / mantissa | $u$ | max normal | min normal | digits |
+|---|---|---|---|---|---|
+| fp32 | 1 / 8 / 23 | $2^{-24} \approx 6 \times 10^{-8}$ | $3.4 \times 10^{38}$ | $1.2 \times 10^{-38}$ | ~7 |
+| fp16 | 1 / 5 / 10 | $2^{-11} \approx 4.9 \times 10^{-4}$ | $65{,}504$ | $6.1 \times 10^{-5}$ | ~3 |
+| bf16 | 1 / 8 / 7 | $2^{-8} \approx 3.9 \times 10^{-3}$ | $3.4 \times 10^{38}$ | $1.2 \times 10^{-38}$ | ~2–3 |
+| fp8 E4M3 | 1 / 4 / 3 | $2^{-4}$ | $448$ | $2^{-6} = 0.0156$ | ~1 |
+| fp8 E5M2 | 1 / 5 / 2 | $2^{-3}$ | $57{,}344$ | $2^{-14}$ | ~0.5 |
+
+bf16 shares fp32's exponent field exactly, so overflow, underflow and NaN behavior match; its denormals are flushed to zero on the hardware that popularized it. Conversion from fp32 is a truncation of the low 16 bits — no rounding logic at all, which is also why bf16 multiply units occupy about half the silicon of fp16's (multiplier area scales with the square of the mantissa width) and one-eighth of fp32's.
+
+**Loss scaling: the overflow and underflow mechanics.** Let $\mathcal{L}(\theta)$ be the loss and $g = \nabla_\theta \mathcal{L}$. Backpropagation computes $\nabla(S\mathcal{L}) = S\,g$ for any positive constant $S$, and the optimizer divides by $S$ before applying the update. Choose $S$ to translate the gradient distribution into fp16's normal window $[6.1\times 10^{-5},\, 6.6\times 10^4]$: too small and subnormal-zone components ($< 6.1\times10^{-5}$, quantized at $6\times10^{-8}$) still lose their low bits; too large and the *sums* inside the backward pass — reductions over a batch, over $10^4$-dimensional hidden layers, over a $10^5$-token vocabulary's softmax — overflow $65{,}504$ and become `inf`, which propagates through every subsequent multiply into a matrix of `NaN`s. **Static scaling** fixes $S$ once (Micikevicius et al. found factors in the thousands work); **dynamic scaling** adjusts it: run each step with the current $S$, and *check for non-finite values in the unscaled gradients* — the natural place is the global-norm reduction the gradient clipper already computes, one reduction serving both purposes. If overflow is found, the step is skipped entirely (the gradients are unusable) and $S$ is halved; if many steps succeed, $S$ is doubled periodically. Skipped steps are a small tax (a fraction of a percent) instead of a corrupted run. bf16 needs none of this machinery — its range is fp32's — which is the operational reason it displaced fp16 wherever the hardware offered it.
+
+**Master weights and the exact memory arithmetic.** In fp16, a weight $w \in [1, 2)$ has neighbors spaced $2^{-10} \approx 9.8 \times 10^{-4}$ apart; a late-training Adam update $\eta\, \hat{m}/(\sqrt{\hat{v}} + \epsilon)$ is commonly $10^{-7}$ or smaller — four orders below half that spacing — so $w + \Delta$ rounds back to exactly $w$ and the parameter never moves. Hence the recipe keeps a full-precision *master* copy $\theta \in \text{fp32}^p$ (with $p$ the parameter count), updates it in fp32 each step, and re-casts $\text{fp16}(\theta)$ for the forward pass. The per-parameter byte accounting, with Adam (whose state is the first moment $m$ and second moment $v$):
+
+| residency | fp32 training | mixed-precision training |
+|---|---|---|
+| parameters used in forward | 4 | 2 (fp16 cast) |
+| gradients | 4 | 2 (fp16, scaled) |
+| master parameters | — | 4 (fp32) |
+| Adam moment $m$ | 4 | 4 (fp32) |
+| Adam moment $v$ | 4 | 4 (fp32) |
+| **total** | **16 B/param** | **16 B/param** |
+
+The instructive shock is that the parameter-side total is *unchanged*: the optimizer-side state (master + $m$ + $v$ = 12 bytes per parameter — e.g. 84 GB for a 7B model before a single activation) stays fp32, because Adam's division by $\sqrt{\hat v}$ is range-sensitive and $\epsilon \approx 10^{-8}$ is not even a normal fp16 number. What halves is the *model-visible* residency (parameters + gradients: 8 → 4 bytes) and, decisively, the activations — every stored activation $a$ and its gradient buffer drop from 4 bytes to 2, and activations are what actually fill the device. Two refinements attack the remaining fp32 state: storing the moments $m, v$ in bf16 (2 bytes each: a 4-byte saving with modest risk, since $\sqrt{v}$ inherits the wide exponent), and block-wise 8-bit quantization of the moments (1 byte each, Dettmers et al. 2022, filed here), which matches fp32-state quality by quantizing small tensor blocks independently so outliers cannot dominate the scale.
+
+**Why the speed: the Tensor Core story.** A modern accelerator's peak exists only in narrow formats because the matrix-multiply unit is *itself* mixed precision: it multiplies 16-bit operands and accumulates the products in fp32 (Google's TPU MXU multiplies in bf16; NVIDIA's Tensor Cores in fp16/bf16). The first tensor-core generation (2017) already offered an 8× ratio of fp16 to fp32 peak, and the ratio has grown every generation since; fp8 units doubled it again. Running the same model in fp32 wastes both the throughput and the bandwidth — a value that fits in 2 bytes costs half the memory traffic of one that fits in 4, and most large-model operators are bandwidth-bound, not FLOP-bound. The practical ceiling is measured as Model FLOPs Utilization (MFU): well-tuned mixed-precision pretraining runs achieve 40–55% of theoretical peak (54% was reported for a 530B model once activation recomputation was minimized), where fp32 runs were an order of magnitude off.
+
+**The fp16 recipe, assembled.** (i) Store parameters (a cast), activations and gradients in fp16/bf16; (ii) perform all reductions — softmaxes, layer normalization statistics, batch sums, the gradient norm — in fp32 (the numerical-stability sibling owns why); (iii) keep master parameters and all optimizer state in fp32; (iv) with fp16 only, wrap the loss in a dynamic scale $S$ with skip-and-halve on overflow. The frontier continues downward — fp8 training (E4M3 for forward tensors, E5M2 for gradients; Micikevicius et al. 2022, filed here) matches 16-bit quality on up to 175B-parameter runs — and, past training, the same format ladder continues into inference quantization (int8 and below), treated in the compression-and-serving branch of the foundation-models family, where Dettmers et al.'s LLM.int8() analyzes the outlier features that make the last few bits expensive.
+
+## In context
+
+This node is the technique half of the precision-and-memory group; the numerical-stability sibling is its correctness analysis (the overflow/underflow mechanics above are that sibling's range-hazard material applied to fp16's narrow window), and activation checkpointing is its memory-side complement — the two stack in every real stack, since halved activations are still the dominant memory term. The declared edges say the two structural facts: mixed precision *informs* large-batch training, because million-sample batches only became computationally reachable on tensor-core throughput, and it *informs* ZeRO sharding, whose entire byte arithmetic — 12 bytes per parameter of fp32 optimizer state to distribute across data-parallel ranks — is the accounting of this node's master-weights table. The gradient-clipping entry owns the norm reduction that doubles as this recipe's overflow detector; the normalization-layers entries own the fp32 statistics policy; and the historical line runs from Courbariaux, Bengio & David's low-precision multiplications (2015, filed here) through Micikevicius et al.'s defining ICLR paper (2018, filed here), the bf16 hardware generation (Wang & Kanwar, filed here), the 8-bit optimizers (Dettmers et al., filed here) and the fp8 formats (Micikevicius et al. 2022, filed here).
+
+## Further reading
+
+The defining works live in `_literature/`: Courbariaux et al.'s low-precision pre-history, the mixed-precision paper of Micikevicius et al., the bfloat16 announcement of Wang & Kanwar, the 8-bit optimizers of Dettmers et al., and the fp8 format paper of Micikevicius et al. — plus the IEEE 754 standard that defines the formats.

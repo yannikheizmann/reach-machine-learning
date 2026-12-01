@@ -1,0 +1,157 @@
+---
+id: rotate
+---
+# RotatE
+
+## What it is
+
+The model that made knowledge-graph embeddings a story about **rotations**.
+RotatE (Sun, Deng, Nie and Tang, ICLR 2019) embeds entities as complex
+vectors and each relation as a per-coordinate rotation of the complex
+plane: a true triple $(h, r, t)$ satisfies $h \odot r \approx t$, where
+every coordinate of $r$ has modulus one and acts by turning, not
+translating. The paper's real contribution is the question it asks first —
+*which relation patterns can a scoring function even represent?* — and it
+is the first mainstream model whose answer is "all of them".
+
+## The idea
+
+Knowledge-graph relations come with logical texture. Some are symmetric
+(`spouseOf` implies itself reversed); some antisymmetric (`parentOf` never
+is); some come in inverse pairs (`capitalOf` / `containsCapitalOf`); some
+compose (`motherOf` + `spouseOf` gives `motherInLawOf`). A scoring
+function is not free to learn all of these: its algebra either can or
+cannot express the pattern, no matter how much data it sees.
+
+The three families so far map onto elementary geometric transformations.
+TransE's relations are translations; translations form a group under
+addition, which is why composition and inversion are natural to it — but
+a symmetric relation would force the translation vector to zero and the
+head onto the tail, so symmetry is impossible. DistMult's products
+commute, so symmetry is its one native pattern — and everything else
+(direction, inverses, composition) is invisible to it. ComplEx buys back
+symmetry, antisymmetry and inversion through conjugation, but its
+Hermitian product does not compose multiplicatively across chained
+relations.
+
+Rotations are the missing transformation, and the point of choosing them
+is precisely that rotations form a **group**: every rotation has an
+inverse rotation (negate the angle), rotations compose (angles add), and
+doing nothing or flipping by $\pi$ are both rotations (symmetry).
+RotatE's relation embedding is a vector of unit-modulus complex numbers —
+one rotation angle per coordinate — so all four patterns become
+representable by construction. The same argument drives the successors:
+QuatE rotates in quaternion space (two rotation planes instead of one),
+and TorusE keeps the translation principle but moves the whole space onto
+a compact Lie group, the torus, so the norm constraint that warps TransE
+disappears.
+
+## Formally
+
+Entities $E$, relations $R$, triples $S \subseteq E \times R \times E$;
+notation as under TransE. Embeddings are complex: $h, t \in
+\mathbb{C}^d$, and for the relation $r \in \mathbb{C}^d$ each coordinate
+is constrained to the unit circle,
+
+$$
+r_k \;=\; e^{i\theta_{r,k}}, \qquad \theta_{r,k} \in (-\pi, \pi],
+$$
+
+with $\theta_{r,k}$ the rotation angle of coordinate $k$. Write $\odot$
+for the elementwise (Hadamard) product of complex vectors: $(h \odot
+r)_k = h_k r_k$ rotates the $k$-th coordinate of $h$ by $\theta_{r,k}$.
+The model posits that a true triple lands the rotated head on the tail,
+
+$$
+d_r(h, t) \;=\; \lVert h \odot r - t \rVert_2 \;\approx\; 0,
+$$
+
+where the norm is the ordinary Euclidean norm over the $2d$ real
+coordinates of the difference; the ranking score is $-d_r(h,t)$.
+
+**Training.** RotatE pairs the model with **self-adversarial negative
+sampling**, a training contribution independent of the scoring function.
+For a positive $(h, r, t)$, draw $n$ corruptions $(h'_i, r, t'_i)$, then
+minimize
+
+$$
+\mathcal{L} \;=\; -\log \sigma\!\big(\gamma - d_r(h, t)\big) \;-\;
+\sum_{i=1}^{n} p(h'_i, r, t'_i) \, \log \sigma\!\big(d_r(h'_i, r, t'_i)
+- \gamma\big),
+$$
+
+where $\sigma$ is the logistic function and $\gamma > 0$ a margin: true
+triples must be at distance below the margin, corruptions above it. The
+weights
+
+$$
+p(h', r, t') \;=\; \frac{\exp\!\big(\alpha \cdot (-d_r(h', r, t'))\big)}
+{\sum_{j=1}^{n} \exp\!\big(\alpha \cdot (-d_r(h'_j, r, t'_j))\big)}
+$$
+
+form a softmax over the sampled negatives (with temperature $\alpha$):
+the closer — the harder — a negative is, the more the loss attends to
+pushing it away. The weights are treated as constants during the
+gradient step. This sampling scheme improved TransE and ComplEx too, one
+early sign that training recipes and architectures contribute
+independently to benchmark numbers.
+
+**The relation-pattern coverage table.** A relation $r$ is *symmetric* if
+$r(h,t) \Rightarrow r(t,h)$; *antisymmetric* if $r(h,t) \Rightarrow
+\neg r(t,h)$; $r_2$ is the *inverse* of $r_1$ if $r_1(h,t) \Rightarrow
+r_2(t,h)$; and $r_1$ composes with $r_2$ into $r_3$ if $r_1(x,y) \wedge
+r_2(y,z) \Rightarrow r_3(x,z)$. Checking each scoring function's
+algebra:
+
+| pattern | TransE | DistMult | ComplEx | RotatE |
+|---|---|---|---|---|
+| symmetry | ✗ | ✓ | ✓ | ✓ |
+| antisymmetry | ✓ | ✗ | ✓ | ✓ |
+| inversion | ✓ | ✗ | ✓ | ✓ |
+| composition | ✓ | ✗ | ✗ | ✓ |
+
+The reasons are one line each. TransE fails symmetry ($h + r = t$ and $t
++ r = h$ force $r = 0$ and hence $h = t$) but passes inversion
+($r_2 = -r_1$) and composition ($r_3 = r_1 + r_2$, since translations
+add). DistMult passes only symmetry — its score is symmetric by
+commutativity, and the same commutativity collapses a relation and its
+inverse onto the same embedding. ComplEx passes inversion via
+conjugation ($r_2 = \overline{r_1}$) but has no third-relation embedding
+that composes two Hermitian products. RotatE passes all four: symmetry
+holds when every $\theta_{r,k} \in \{0, \pi\}$ (each coordinate is
+unchanged or flipped, so applying $r$ twice returns the start);
+antisymmetry when some $\theta_{r,k} \notin \{0, \pi\}$; inversion is the
+conjugate rotation $r_2 = \overline{r_1}$ (negated angles); and
+composition multiplies: $r_3 = r_1 \odot r_2$, because angles add,
+$e^{i\theta_1} e^{i\theta_2} = e^{i(\theta_1 + \theta_2)}$ — rotations
+form a group.
+
+The empirical payoff was state of the art at publication on the
+leakage-corrected benchmarks — FB15k-237, WN18RR, YAGO3-10, and the
+Countries datasets that probe composition explicitly — with standard
+dimensions $d = 500$–$1000$.
+
+## In context
+
+RotatE follows the bilinear sibling directly — it keeps ComplEx's complex
+space and its complex-valued parameters and replaces the Hermitian
+scoring product with a rotation distance, closing the pattern-coverage
+column of the table above; and the whole table is the translation–
+bilinear–rotation geometric story this family tells, started by TransE's
+translations. The training study of Ruffinelli, Broscheit and Gemulla
+(ICLR 2020) is the necessary companion reading: much of the measured
+gap between TransE, DistMult, ComplEx, and successors like ConvE (the
+convolutional model of Dettmers et al., AAAI 2018) shrinks or reverses
+when every model gets the newer training recipes. Like every shallow
+embedding, RotatE is transductive — a new entity needs a new row and a
+partial retrain — and its scoring function survives today both as a
+strong production baseline and inside the decoder layer of the relational
+GNN architectures covered elsewhere in this family.
+
+## Further reading
+
+The defining paper (Sun, Deng, Nie and Tang, ICLR 2019) is filed in the
+graph-learning family library. ConvE (Dettmers, Minervini, Stenetorp and
+Riedel, AAAI 2018), TorusE (Ebisu and Ichise, AAAI 2018), QuatE (Zhang,
+Tay, Yao and Liu, NeurIPS 2019) and the LibKGE training study of
+Ruffinelli, Broscheit and Gemulla (ICLR 2020) live in `_literature/`.

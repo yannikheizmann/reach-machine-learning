@@ -1,0 +1,83 @@
+---
+id: inductive-bias
+---
+# Inductive Bias
+
+## What it is
+
+Every learning machine has a set of built-in assumptions about the world — things it takes for granted when it fills in what its data does not show. Those assumptions are its **inductive bias**, and they are what make learning possible at all.
+
+A spam filter has seen a million emails. What justifies its guess about the million-and-first? Strictly speaking, nothing *logically*: the new email could follow rules that share nothing with the old ones. But the filter was built assuming that nearby cases behave alike — that email resembling known spam is probably spam — and that assumption, plus the million examples, produces a confident prediction. People do the same thing: the assumption that the sun will rise tomorrow is not a deduction; it is an expectation built into how we learn from the past. An inductive bias is exactly this kind of expectation, built into a machine by its designer rather than acquired through evolution.
+
+Two cautions about the word. First, "bias" here does not mean unfair prejudice or skewed opinions — that is a different, important sense of the word (treated in the encyclopedia under sources of bias in data and models). Inductive bias is the technical name for the *learning-enabling* assumptions. Second, a bias is not optional. There is a mathematical result — the no free lunch theorem — proving that a learner with no assumptions whatsoever cannot do better than chance on average. Every learner has an inductive bias; the only choice is which one. Choosing a model family, an architecture, a training objective, or a preprocessing pipeline is, at bottom, choosing an inductive bias.
+
+## The idea
+
+The philosopher David Hume noticed the underlying problem in the 1740s: no number of observations of the sun rising *logically entails* anything about tomorrow. Induction — inferring general rules from particular cases — is not justified by pure logic. Machine learning is induction, so the problem lands squarely on it, and it can be seen concretely.
+
+Suppose the data are the heights and weights of ten people, plotted as ten points, and the task is to predict weight from height. Infinitely many curves pass exactly through all ten points: a straight line, a wildly oscillating squiggle, anything in between. All are perfectly consistent with the observed data, yet they disagree completely everywhere else — on all the *unseen* inputs, which is precisely where predictions matter. The data alone cannot choose among them. The learner must break the tie with something other than the data, and that something is its inductive bias: a linear model assumes the answer is roughly a straight line; a polynomial model of bounded degree assumes smoothness; a nearest-neighbor method assumes that the answer at any point resembles the answers at nearby points. (Nelson Goodman sharpened Hume's puzzle with "grue"-type predicates — rules that fit all past observations and then behave bizarrely in the future — showing that even "fits the data" underdetermines the rule.)
+
+Mitchell's classic 1980 formulation makes the notion precise: an inductive bias is the set of assumptions a learner uses to predict for cases it has not observed — beyond merely the observed data itself. Mitchell distinguishes two forms it can take:
+
+- **Restriction bias:** the set of candidates is limited in advance. The linear model simply *cannot* represent the squiggle — the oscillating curve was excluded before any data arrived.
+- **Preference bias:** all candidates remain formally available, but the learner prefers some to others when the data leave them tied. A decision-tree learner that prefers shorter trees, a curve-fitter that prefers smoother curves, a spam filter that prefers rules involving fewer words — all break ties by taste, and that taste is the bias.
+
+A bias, in other words, is knowledge smuggled in ahead of the data. That is its power and its danger. If the built-in assumption matches the world — emails really do cluster by similarity — then experience is converted into skill efficiently. If it does not — the true relationship is curved, the model assumes a straight line — the learner will fail *systematically*: more data will not fix a wrong assumption, only make the wrong answer more confident. The craft of machine learning is largely the craft of matching biases to problems: strong enough assumptions to generalize from few examples, weak enough to leave room for what the data wants to say.
+
+## Formally
+
+The formal setting is the one fixed by the sibling node *The Learning Problem, Formally*: data $D = \{(x_i, y_i)\}_{i=1}^n$ drawn i.i.d. from an unknown distribution $\mathcal{D}$, a hypothesis space $\mathcal{H} = \{f_\theta : \theta \in \Theta\}$, risk
+$$R(\theta) = \mathbb{E}_{(x,y) \sim \mathcal{D}}\left[\ell(f_\theta(x), y)\right],$$
+and its empirical estimate $\hat{R}(\theta) = \tfrac{1}{n}\sum_{i=1}^n \ell(f_\theta(x_i), y_i)$.
+
+**Bias defined.** Let the set of candidates consistent with the data be
+$$\mathcal{H}_D \;=\; \{h \in \mathcal{H} : \hat{R}(h) \text{ is minimal}\}.$$
+Typically $\mathcal{H}_D$ contains many hypotheses — all the curves through the points. The learner must return one. **The inductive bias of a learner is everything in the learner beyond $\hat{R}$ that determines which member of $\mathcal{H}_D$ (or of $\mathcal{H}$) is returned**: the definition of $\mathcal{H}$ itself (restriction), the ordering, penalties, or priors that rank candidates (preference), and in some cases the incidental behavior of the optimization procedure.
+
+**Restriction bias.** Choosing $\mathcal{H}$ is already a bias: any hypothesis excluded from $\mathcal{H}$ is excluded a priori, whatever the data say. The linear family assumes the target is linear; the family of depth-bounded trees assumes the target is piecewise-constant on axis-aligned splits.
+
+**Preference bias.** Concretely, preference is expressed by *modifying the selection criterion*. The general form used throughout practice is regularized ERM:
+$$\hat{\theta} \;=\; \arg\min_{\theta}\; \underbrace{\hat{R}(\theta)}_{\text{fit the data}} \;+\; \lambda\, \underbrace{\Omega(\theta)}_{\text{the preference}},$$
+where $\Omega$ penalizes "unwanted" hypotheses (ridge regression: $\Omega(\theta) = \lVert \theta \rVert_2^2$, preferring small weights; Lasso: the $\ell_1$ norm, preferring sparse weights) and $\lambda$ sets how strongly the preference is held relative to the data. The support vector machine is preference bias in geometric form: among all separators of the training data, prefer the one with the largest margin. The classical preference principle is Occam's razor — prefer the shortest rule consistent with the data — given formal dress by MDL and minimum-description-length theory.
+
+**Why bias is unavoidable: no free lunch.** Wolpert's theorems make Hume's point exact. For any two learning algorithms $\mathcal{A}$ and $\mathcal{B}$, averaging the risk uniformly over *all* possible target functions $f : \mathcal{X} \to \mathcal{Y}$,
+$$\sum_{f} \mathbb{E}_D\left[ R(\mathcal{A}(D), f) \right] \;=\; \sum_{f} \mathbb{E}_D\left[ R(\mathcal{B}(D), f) \right],$$
+where $R(\mathcal{A}(D), f)$ denotes risk of the hypothesis $\mathcal{A}(D)$ when the true target is $f$. Both sums equal what a random-guessing predictor achieves. An algorithm that beats another on some targets must therefore lose on equally many others; being good *everywhere* is impossible, and being good *anywhere* is a bias — an alignment with the structure of that part of the world. Learning is possible exactly to the extent that the world's regularities match the learner's built-in assumptions.
+
+**The Bayesian form: bias as prior.** Bayesian learning makes the bias fully declarative. A prior distribution $p(\theta)$ over candidates states the preference before any data arrive; data update it by Bayes' rule,
+$$p(\theta \mid D) \;\propto\; p(D \mid \theta)\, p(\theta),$$
+so the posterior preference is a compromise between assumed structure and observed evidence. The maximum a posteriori (MAP) point estimate is precisely $\hat{R}$-style fitting plus the prior as a penalty — regularization and priors are the same bias in two notations. The choice of prior is the choice of bias, treated in its own node.
+
+**What a bias buys and costs: bias and variance.** The statistical decomposition (for squared loss, with expectation over the random training set $D$ and the noise in $y$) reads
+$$\mathbb{E}\left[(y - f_{\hat{\theta}}(x))^2\right] \;=\; \underbrace{\bigl(\mathbb{E}[f_{\hat{\theta}}(x)] - \bar{y}(x)\bigr)^2}_{\text{bias}^2} \;+\; \underbrace{\mathbb{E}\left[(f_{\hat{\theta}}(x) - \mathbb{E}[f_{\hat{\theta}}(x)])^2\right]}_{\text{variance}} \;+\; \underbrace{\sigma^2}_{\text{noise}},$$
+where $\bar{y}(x)$ is the true mean of $y$ at $x$ and $\sigma^2$ the irreducible noise variance (this decomposition's notation is standard and departs from the encyclopedia's table only in its local symbols). A strong bias pins down the model family and yields stable but potentially systematically wrong predictions (underfitting); a weak bias leaves the model free to chase the idiosyncrasies of the particular sample, making predictions swing from sample to sample (overfitting). The tradeoff between the two, and its modern revisions, has its own node.
+
+**Where the bias lives: the model families.** Concrete biases of the major model families — the practical payoff of the whole abstraction:
+
+| Model family | Inductive bias (what it assumes about the world) |
+|---|---|
+| $k$-nearest neighbors | Smoothness / locality: the answer at $x$ resembles the answers at nearby points; nearness measured by a chosen distance. |
+| Linear models | Linearity: outputs change proportionally to inputs; effects are additive and independent. |
+| Logistic regression | Linear decision boundary between classes; well-calibrated probabilities. |
+| Naive Bayes | Conditional independence: features are independent given the class label. |
+| Decision trees | Axis-aligned splits suffice; hierarchical, piecewise-constant structure; (by preference) short trees. |
+| Support vector machines | Separation with a large margin is best; often, via kernels, that similarity is inner products in some feature space. |
+| Convolutional networks | Locality: nearby inputs combine first; translation equivariance: patterns matter wherever they occur. |
+| Recurrent networks | Sequential recurrence: the past compresses into a state that carries forward. |
+| Transformers | The input is a set of positions processed with attention — order matters only through positional encodings; pairwise interactions between positions suffice. |
+| Graph neural networks | Relational bias: entities and their relations are the right structure; predictions should not depend on how a graph's vertices are labeled or ordered. |
+| Bayesian models | The structure of the prior: beliefs stated before the data and updated, not overwritten, by evidence. |
+
+**Modern wrinkles.** Two developments complicate the classical picture. First, in deep learning much of the bias is *implicit*: gradient descent itself prefers certain solutions over others (e.g., lower-norm or flatter ones) even when the hypothesis space contains far more, so the optimizer acts as a hidden preference bias — the subject of its own node. Second, deep networks with astronomically large $\mathcal{H}$ and no explicit regularizer still generalize, and can even fit random labels, which provoked a re-examination of where their (evidently strong and well-matched) bias actually comes from — architecture and optimization rather than the classical textbook regularizers. The puzzle of why overparameterized networks generalize at all is worked through in the learning-theory family.
+
+## In context
+
+Inductive bias is the third vertex of the encyclopedia's opening triangle: *What Is Learning?* states the concept, *The Learning Problem, Formally* states the recipe, and this node states the load-bearing assumption underneath the recipe — the leap from $\hat{R}$ to $R$ is justified only by bias matched to the world. The idea predates machine learning: Hume's problem of induction is its philosophical root, Goodman's new riddle of induction its sharpening, and the philosophical literature remains the reference point for what "projecting past regularities" means.
+
+Inside the field, the concept organizes more territory than almost any other single abstraction. Wolpert's no free lunch theorems are its mathematical charter — the precise statement that bias is not optional. The restriction/preference taxonomy is due to Mitchell (1980), with Haussler's work quantifying bias within Valiant's learnability framework as an early formal treatment; the standard textbook treatments descend from Mitchell, Russell & Norvig, and Shalev-Shwartz & Ben-David. The downstream nodes each develop one face of it: the regularization-concept node turns preference bias into practice; the Bayesian prior-choice node treats the declarative form; the bias–variance tradeoff quantifies the statistical cost and benefit; implicit bias theory studies the optimizer's silent preferences; meta-learning asks whether the bias itself can be learned from many tasks; and transfer learning asks whether a bias acquired on one domain can be carried to another. The architecture-as-bias view — convolutional networks and graph networks as bias embodied in structure — is the bridge to the neural network and graph-learning families.
+
+A final disambiguation, because the collision of words causes real confusion: *inductive bias* — assumptions that enable learning — is unrelated in meaning to the *statistical and societal biases* (skewed samples, proxy discrimination, representational harms) studied in the trustworthiness family, though the two interact in practice, since a model's built-in assumptions shape which data patterns it will amplify.
+
+## Further reading
+
+The defining works — Mitchell's 1980 paper and textbook treatment, the no free lunch theorems, Hume's Enquiry, the bias–variance analysis, and the modern architecture-as-bias literature — live in `_literature/`.

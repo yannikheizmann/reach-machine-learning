@@ -1,0 +1,131 @@
+---
+id: muzero
+---
+# MuZero
+
+## What it is
+
+MuZero (Schrittwieser et al., Nature 2020 — the paper is filed in the
+reinforcement-learning family library) is the member of the AlphaGo
+family that plans **without being told the rules**. AlphaZero could
+search only because a simulator stood behind the tree: every "what
+happens if I move here" query was answered by the game engine. MuZero
+replaces that known model with a **learned latent model** — a network
+that predicts, from its own internal state, the reward, the policy
+prior and the value of *hypothetical* futures — and runs the very same
+search inside that learned model. Nothing else needs to change: the
+PUCT loop, the visit-count policy target, the two-headed network all
+survive from AlphaZero. The result was one system mastering Go, chess,
+shogi *and* 57 Atari games — visually rich environments where no one
+ever had "rules" to hand the planner — with state-of-the-art
+performance in each.
+
+## The idea
+
+The naive way to learn a model for Atari is to learn to predict the
+next *frame* — pixels out, pixels in — and plan in that. It fails, and
+the failure is instructive: reconstruction drags the modeling capacity
+into predicting irrelevant detail (clouds, scores, noise), and
+one-step pixel errors compound over rollout horizons exactly as the
+learned-dynamics node's analysis predicts. MuZero's move is a change of
+question: a planning agent never needed to *see* the future — it needed
+to know, for a candidate action sequence, the **rewards** it would
+collect, the **values** it would reach, and which actions its policy
+ought to consider. So MuZero's model predicts exactly those three
+quantities and nothing else — not observations — in a latent space it
+is free to invent. This is the **value-equivalence** principle: a model
+is sufficient for planning if it preserves the value of every policy,
+which is a much weaker (and much easier) requirement than preserving
+observations. The learned model is therefore a world model in exactly
+the sense of the sibling node — dynamics *in representation space* —
+with the objective trimmed to what the search consumes.
+
+Why did that make planning scale to Atari? First, capacity: the latent
+state can be small and abstract — a stack of feature planes rather
+than pixels — so the recurrent model is cheap and errors in irrelevant
+dimensions simply cannot occur. Second, training signal: every
+predicted reward, value and policy along an imagined trajectory is
+compared against *real* quantities the agent actually observed, so the
+model is trained on the horizon it will be used for (the network is
+unrolled several steps during training), not on the one-step
+reconstruction objective that diverges from planning needs. Third,
+inheritance: because the model's outputs are the same types AlphaZero's
+search consumed, the entire proven search-and-improve loop carries over
+unchanged.
+
+## Formally
+
+**Three functions, one parameter vector.** MuZero learns
+$h_\theta$ (representation): encode the real observation sequence
+$o_{1..t}$ into an initial latent state $s^0 = h_\theta(o_{1..t})$;
+$g_\theta$ (dynamics): step the latent model,
+$$g_\theta(s^k, a^k) = (\hat{r}^{k+1}, s^{k+1}),$$
+producing predicted immediate reward and next latent state;
+$f_\theta$ (prediction): from any latent state,
+$$f_\theta(s^k) = (p^k, v^k),$$
+the policy prior and value — the two heads AlphaZero's single network
+already produced.
+
+**Planning.** From $s^0$, the same PUCT search as AlphaZero: descend
+with $a^*(s) = \arg\max_a [Q(s,a) + c P(s,a) \sqrt{\sum_b N(s,b)}
+/ (1 + N(s,a))]$, where $P$ and leaf values come from $f_\theta$ and
+the transitions between tree nodes from $g_\theta$; backup the value;
+output the visit-count policy $\boldsymbol{\pi}$; act in the real
+environment. The tree is grown entirely in latent space — one real
+observation enters per decision, and every interior node is a
+predicted state.
+
+**Training: the value-equivalence objective.** The agent records a real
+trajectory $(o_{1..t}, a_{1..t}, \hat{r}, z)$ with search-derived
+targets. The network is *unrolled*: $s^0 = h_\theta(o_{1..t})$, then
+$k = 0, 1, \dots, K$ steps of $g_\theta$ following the *real* actions
+$a^t, a^{t+1}, \dots$, and at every unrolled step the predictions are
+compared with reality:
+$$\mathcal{L}(\theta) = \sum_{k=0}^{K} \Bigl[\, \ell^{\,p}\bigl(\boldsymbol{\pi}_{t+k},\, p^k\bigr) + \ell^{\,v}\bigl(z_{t+k},\, v^k\bigr) + \ell^{\,r}\bigl(\hat{r}_{t+k+1},\, \hat{r}^{k+1}\bigr) \Bigr] + c \|\theta\|^2,$$
+where $\ell^p$ is cross-entropy against the search's visit-count
+policy (at $k=0$) or a *reanalyzed* target recomputed by re-searching
+from the stored model (at later $k$), $\ell^v$ and $\ell^r$ are
+regression losses against the real observed value target and reward.
+No observation-prediction term exists anywhere in the loss — the
+objective is exactly "predict the quantities planning consumes, along
+the horizon planning consumes them," which is why long unrolls train
+rather than drift: the multi-step compounding problem is answered by
+making the multi-step predictions *the* training signal.
+
+## In context
+
+MuZero's family lineage is direct (the declared `follows` edge to
+AlphaZero): search, PUCT, two-headed prediction and self-play targets
+are inherited; the single innovation is where the tree's transitions
+come from — a learned model rather than a known simulator. Its
+model-based identity is the `reuses` edge to the world-models node and
+the quiet resolution of this branch's oldest problem: the
+learned-dynamics node's compounding error is not avoided but
+*re-scoped*, since the latent model only ever needs to be as accurate
+as the search's own horizon of a few dozen steps, and the objective
+trains it on exactly that horizon. The follow-up literature in
+`_literature/` pushes each remaining axis: **EfficientZero** (Ye et
+al., 2022) made the recipe data-efficient enough to master the Atari
+100k benchmark — about two hours of real experience per game, where
+vanilla MuZero given the same budget fails almost everywhere — via
+self-supervised latent consistency, value-prefix targets and
+reanalyzed targets; **Stochastic MuZero** (Antonoglou et al., ICLR 2022) models
+*afterstates*, separating the agent's choice from the environment's
+chance node, so that 2048 and backgammon's dice yield to the same
+search; **Gumbel MuZero** (Danihelka et al., ICLR 2022) replaces the
+PUCT/argmax machinery with Gumbel-Top-k sampling, giving
+policy-improvement guarantees while slashing the number of model
+evaluations needed to learn well; **MuZero Unplugged** (Schrittwieser
+et al., 2021) carries the same latent planner fully offline. Within
+the branch, MuZero is also the bridge to the world-models node's
+successors: both lines plan in learned latent spaces, MuZero by
+value-equivalent prediction inside a search, Dreamer by full
+imagined-rollout actor-critic — the two remaining poles of
+model-based RL today.
+
+## Further reading
+
+The defining Nature paper (Schrittwieser et al., 2020) is filed in the
+reinforcement-learning family library, one level up; the four
+follow-up papers — EfficientZero, Stochastic MuZero, Gumbel MuZero and
+MuZero Unplugged — live in `_literature/`.

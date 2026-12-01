@@ -1,0 +1,195 @@
+---
+id: soft-actor-critic
+---
+# Soft Actor-Critic
+
+## What it is
+
+**Soft Actor-Critic** (Haarnoja, Zhou, Abbeel and Levine, 2018) is the
+off-policy actor-critic that became the default algorithm of
+continuous control. It keeps DDPG's replay-driven skeleton — sample
+efficiency, target networks, bootstrapped critics — but replaces the
+deterministic actor with a **stochastic policy trained to maximize
+reward *and* its own entropy at the same time**: succeed at the task
+while remaining as random as possible. One objective change buys three
+things at once — exploration is built into the learned policy instead
+of injected as noise, the entropy bonus smooths the optimization
+landscape enough to stabilize the deadly triad, and a constrained
+formulation tunes the reward-randomness exchange rate automatically,
+deleting the algorithm's most brittle hyperparameter.
+
+## The idea
+
+Maximum-entropy reinforcement learning asks more of a policy than a
+high expected return: among all policies that earn the same reward,
+prefer the one that commits least — keeps its options open, spreads
+probability over more actions, stays hard to predict. The reward for
+this is written directly into the objective as an entropy bonus, so
+the agent is paid to explore, and the payment shrinks exactly as
+particular actions prove themselves: the policy sharpens only where
+sharpening pays. Historically the idea descends from Ziebart's
+maximum-causal-entropy inverse reinforcement learning (matching
+observed behavior by assuming it is the maximum-entropy behavior
+consistent with the reward) and from the soft-Bellman machinery of
+maximum-entropy control; Haarnoja and colleagues made it a practical
+deep algorithm in two steps — soft Q-learning (2017, where the optimal
+policy is a Boltzmann distribution over learned soft values, sampled by
+an approximate-inference network) and then SAC, which noticed that the
+actor of an actor-critic is *precisely* that approximate sampler and
+trained it directly. The critic learns off-policy, Q-learning-style —
+no importance ratios anywhere — and the actor is a stochastic network
+whose gradient is computed through its own randomness rather than
+around it.
+
+## Formally
+
+Notation: state, action, reward $s, a, r$; discount $\gamma$; replay
+buffer $\mathcal R$; stochastic policy $\pi_\phi(a \mid s)$; learned
+critics $Q_{\phi_1}, Q_{\phi_2}$ with Polyak-averaged targets
+$\phi_i^-$ (as in DDPG and TD3). The temperature $\alpha > 0$ weighs
+entropy against reward. The entropy $\mathcal H(\pi(\cdot\mid s)) =
+-\mathbb E_{a \sim \pi}[\log \pi(a \mid s)]$ is the Shannon/differential
+entropy of the action distribution (the object defined in the
+Information Theory node) — a stated, source-conventional departure from
+the notation table's $\mathcal H$ = hypothesis space.
+
+**The maximum-entropy objective.**
+
+$$J(\pi) \;=\; \sum_{t=0}^{\infty} \mathbb{E}_{(s_t, a_t) \sim
+\rho_\pi}\Bigl[\, r(s_t, a_t) \;+\; \alpha\, \mathcal H\bigl(\pi(\cdot
+\mid s_t)\bigr) \Bigr],$$
+
+with $\rho_\pi$ the trajectory distribution induced by $\pi$. The
+entropy term is equivalently folded into an augmented reward,
+$\tilde r_\pi(s, a) = r(s, a) - \alpha \log \pi(a \mid s)$, turning the
+whole problem into an ordinary discounted MDP — but one whose optimal
+policy is stochastic, not deterministic.
+
+**The soft Bellman operator and its contraction.** Define the soft
+value of a state as expected soft-Q minus the entropy payment,
+
+$$V(s) \;=\; \mathbb{E}_{a \sim \pi}\bigl[\,Q(s, a) - \alpha
+\log \pi(a \mid s)\,\bigr], \qquad (\mathcal T^\pi Q)(s, a) \;=\;
+r(s, a) + \gamma\, \mathbb{E}_{s' \sim p}\bigl[V(s')\bigr].$$
+
+The operator is a $\gamma$-contraction in the sup norm: for any $Q_1,
+Q_2$, the inner expectation gives $|V_1(s) - V_2(s)| \le \sup_a
+|Q_1(s,a) - Q_2(s,a)|$ (an average moves less than the sup), and one
+application of $\mathcal T^\pi$ therefore shrinks the sup-norm
+distance by $\gamma$. By Banach's fixed-point theorem $\mathcal T^\pi$
+has a unique fixed point $Q^\pi_{\text{soft}}$, and the standard
+policy-iteration argument extends: alternating **soft policy
+evaluation** (repeatedly applying $\mathcal T^\pi$) and **soft policy
+improvement**
+
+$$\pi_{\text{new}}(\cdot \mid s) \;=\; \arg\min_{\pi' \in \Pi}
+D_{\mathrm{KL}}\Bigl(\, \pi'(\cdot \mid s) \,\Big\|\,
+\tfrac{1}{Z(s)} \exp\bigl(\tfrac{1}{\alpha} Q^{\pi_{\text{old}}}(s,
+\cdot)\bigr) \Bigr)$$
+
+converges to the maximum-entropy-optimal policy. The improvement step
+is a projection onto the **Boltzmann distribution**: the new policy
+should assign each action exponentially more probability the higher its
+soft value — the stochastic optimum the $\arg\max$ of ordinary policy
+iteration approximates, with the temperature fixing how sharply.
+
+**The reparameterized actor update.** SAC's actor is a squashed
+Gaussian network,
+
+$$a \;=\; f_\phi(s, \varepsilon) \;=\; \tanh\bigl(\mu_\phi(s) +
+\sigma_\phi(s) \odot \varepsilon\bigr), \qquad \varepsilon \sim
+\mathcal N(0, I),$$
+
+so sampling is reparameterized — the action is a deterministic
+function of the state and the noise, and gradients can flow through
+$f_\phi$ into the policy weights (the trick imported from variational
+inference, developed in the Reparameterization Trick node; the
+log-probability includes the change-of-variables correction $\log
+\pi_\phi(a\mid s) = \log \mathcal N\bigl(u; \mu_\phi(s), \sigma_\phi(s)
+\bigr) - \sum_j \log\bigl(1 - \tanh^2 u_j\bigr)$ with $a = \tanh u$).
+The actor minimizes the KL projection above, which expands to the
+practical loss
+
+$$\mathcal L(\phi) \;=\; \mathbb{E}_{s \sim \mathcal R}\Bigl[\,
+\alpha\, \log \pi_\phi\bigl(f_\phi(s, \varepsilon) \mid s\bigr) \;-\;
+\min_{i=1,2} Q_{\phi_i}\bigl(s,\, f_\phi(s, \varepsilon)\bigr)
+\Bigr],$$
+
+one sampled action per update, no likelihood ratios — the expectation
+is over the *noise*, which is exactly what reparameterization makes
+differentiable. The critics regress onto the soft target
+
+$$y \;=\; r \;+\; \gamma \Bigl(\min_{i=1,2}\, Q_{\phi_i^-}\bigl(s',
+a'\bigr) \;-\; \alpha \log \pi_\phi(a' \mid s')\Bigr), \qquad a' \sim
+\pi_\phi(\cdot \mid s'),$$
+
+where the minimum over **twin critics** is TD3's clipped double Q,
+adopted unchanged against the same overestimation disease. Everything
+is off-policy: each term is an expectation over replay data, and the
+behavior policy only has to cover — which is why demonstrations can be
+poured into the same buffer.
+
+**Automatic temperature.** Fixing $\alpha$ is brittle: too high and the
+agent randomizes instead of solving the task, too low and it collapses
+to DDPG-with-extra-steps. SAC's second paper (Haarnoja et al., 2018,
+*Algorithms and Applications*) automates it as constrained
+optimization: maximize $J(\pi)$ subject to the policy's entropy
+meeting a target $\bar{\mathcal H}$, ideally per state, in practice
+globally. The Lagrangian dual makes $\alpha$ the price of the
+constraint, with loss and gradient
+
+$$\mathcal L(\alpha) \;=\; \mathbb{E}_{a \sim \pi_\phi}\bigl[-\alpha
+\log \pi_\phi(a \mid s) \;-\; \alpha\, \bar{\mathcal H}\bigr], \qquad
+\nabla \mathcal L(\alpha) \;=\; \mathbb{E}_{a \sim \pi_\phi}\bigl[
+-\log \pi_\phi(a \mid s) - \bar{\mathcal H}\bigr]:$$
+
+when the sampled actions' entropy $\mathbb E[-\log\pi]$ falls below the
+target the gradient is positive and $\alpha$ rises, paying more for
+randomness; above it, $\alpha$ decays and the policy is allowed to
+commit.
+
+**Why it became the default.** The entropy bonus keeps the policy's
+support broad early (an exploration schedule for free), keeps the
+critic's targets consistent with a slowly-sharpening distribution (no
+deterministic collapse before the values are right), and — as later
+shown by Eysenbach and Levine (2021) — the maximum-entropy optimum
+provably solves a class of robust MDPs, optimizing against the worst
+member of a dynamics-perturbation set: the same objective pays for
+exploration, optimization stability, and robustness. Combined with
+off-policy sample efficiency and automatic tuning, this made SAC the
+algorithm to beat on the MuJoCo benchmarks, robust across seeds where
+DDPG flickered, and the workhorse of real robotics (the applications
+paper trains quadruped locomotion and dexterous manipulation).
+
+## In context
+
+SAC sits at the confluence of this group's lineage and the
+maximum-entropy tradition, and its declared edges say where each half
+comes from: `reuses` DDPG for the replay-driven off-policy
+actor-critic skeleton (buffer, bootstrapped critics, Polyak targets),
+`reuses` TD3 for the clipped double critics in the target, `reuses`
+the information-theory node for the entropy that enters the objective,
+and `reuses` the reparameterization trick (from the variational-
+inference family) for the low-variance stochastic actor gradient. The
+intellectual line runs through this node's library: Ziebart's
+maximum-causal-entropy thesis and soft Q-learning (Haarnoja et al.,
+2017) are the prehistory; the applications paper with automatic
+$\alpha$ is SAC's finished form; Eysenbach and Levine's robustness
+result is the *post hoc* justification. Against the on-policy wing of
+the family (PPO), SAC trades wall-clock simplicity for sample
+efficiency and is the standard choice wherever data is expensive —
+robotics above all; in the offline-RL branch it is the base algorithm
+the conservative methods regularize, and its entropy objective resurfaces
+there as a guard against the same distributional overfitting. The two
+SAC papers — the 2018 ICML paper and the extended algorithms-and-
+applications version — are at the branch library and here respectively.
+
+## Further reading
+
+The defining ICML paper (Haarnoja et al., 2018) is filed with the
+reinforcement-learning branch library. This node's library holds the
+lineage and the extension: the maximum-causal-entropy thesis (Ziebart,
+2010), soft Q-learning (Haarnoja et al., 2017), the
+algorithms-and-applications paper with automatic temperature tuning
+(Haarnoja et al., 2018), and the robustness interpretation (Eysenbach
+and Levine, 2021).

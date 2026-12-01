@@ -1,0 +1,67 @@
+---
+id: model-merging
+---
+# Model Merging and Task Arithmetic
+
+## What it is
+
+Fine-tuning produces artifacts — thousands of task-specific checkpoints, each a full copy of a giant model with a few weights nudged. **Model merging** is the discovery that those artifacts are *combinable by arithmetic on the weights themselves*: average several fine-tunes of one base model and you often get a model better than any of them (**model soups**, Wortsman et al., 2022); subtract the base model's weights from a fine-tune to get a **task vector**, and the vector itself behaves like an editable object — negate it to forget a task, add two to get a model with both skills (**task arithmetic**, Ilharco et al., 2023). No training data and no training compute are consumed; the whole operation is a few vector additions over the parameter space. That this works at all is evidence for a deep property of fine-tuning: different fine-tunes of the same base land in one connected low-loss region of weight space, so their coordinates are commensurable.
+
+## The idea
+
+The founding empirical puzzle (Wortsman et al.) was about hyperparameter sweeps: fine-tunes of the same pretrained model under different configurations are accurate individually, and *their weight average is more accurate than the best individual* — while an ordinary ensemble (averaging their *outputs*) adds inference cost, the weight average adds none. The recipe ("greedy soup") is simple enough to be folklore: start from the best checkpoint, try adding others to the average one at a time, keep whatever improves held-out accuracy. Ilharco and colleagues then gave the object a name and an algebra: the *task vector* $\tau = \theta_{\text{fine-tuned}} - \theta_{\text{pretrained}}$ is a direction in weight space such that movement along it *is* the skill. Negation forgets; addition composes; even analogy works — "A is to B as C is to D" transfers D's vector built from A's, B's, and C's vectors. The one caution in the fine print: this is all in *weight space* — do not confuse these task vectors with the activation-space "task vectors" the in-context-learning branch studies (there, the object is a direction in hidden-layer activity that a frozen model computes itself; here it is a difference of parameter files).
+
+Raw averaging, though, has failure modes, and the 2023–2024 literature is a series of repairs. **TIES-Merging** (Yadav et al., 2023) diagnosed *interference*: most fine-tuning updates are tiny and redundant noise, and when multiple task vectors disagree on the sign of the same parameter, naive averaging cancels signal. TIES therefore *trims* each vector to its highest-magnitude entries, *elects* a single agreed sign per parameter by majority vote, and averages only the aligned survivors. **DARE** (Yu et al., 2023) found the redundancy is so extreme that one can randomly drop 90–99% of a task vector's entries and rescale the rest to recover identical behavior — making room for many tasks' sparse deltas to coexist in one merged model, which at 7B scale surpassed any source model on the Open LLM Leaderboard. **RegMean** (Jin et al., 2023) replaces averaging with a per-layer closed-form least-squares solution that matches each source model's *predictions*, not merely its coordinates.
+
+## Formally
+
+Let $\theta_0$ be pretrained weights and $\theta_1, \ldots, \theta_T$ fine-tuned checkpoints of the same architecture (for transformers, "weights" means the stacked matrices $W$ and vectors $b$ of every layer). The **task vector** of task $t$ is
+
+$$
+\tau_t \;=\; \theta_t - \theta_0.
+$$
+
+**Task arithmetic** (Ilharco et al.) builds new models by vector operations:
+
+$$
+\text{add: } \theta_0 + \sum_{t \in S} \tau_t, \qquad
+\text{negate: } \theta_t - \tau_t \;=\; \theta_0 \;(\text{forgetting}), \qquad
+\text{analogy: } \theta_C + (\tau_B - \tau_A),
+$$
+
+the last transferring the $A\!\to\!B$ difference onto task $C$ — for analogy quadruples "$A$ is to $B$ as $C$ is to $D$," the model $\theta_C + (\tau_B - \tau_A)$ improves on task $D$ without any data from it. Empirically, addition improves the composed tasks jointly with little harm to controls, and negation drops the target task selectively.
+
+**Merging** is the two-model-plus case, written as interpolation with a mixing coefficient $\lambda \in [0,1]$:
+
+$$
+\theta(\lambda) \;=\; (1 - \lambda)\, \theta_A + \lambda\, \theta_B,
+$$
+
+or, in the multi-model form, the plain average $\bar\theta = \frac{1}{T} \sum_t \theta_t$ — the **model soup**, whose quality is the empirical signature that the $\theta_t$ lie in one low-loss basin (linear mode connectivity). **TIES-Merging** modifies what enters the average per parameter coordinate $\theta^{(j)}$:
+
+$$
+\tilde\tau_t^{(j)} =
+\begin{cases}
+\tau_t^{(j)} & \text{if } |\tau_t^{(j)}| \text{ in the top } k\%\text{ of } \tau_t \text{'s magnitudes and } \mathrm{sign}(\tau_t^{(j)}) = s^{(j)} \\
+0 & \text{otherwise}
+\end{cases}
+\qquad
+\theta_{\text{TIES}} \;=\; \theta_0 + \frac{1}{T} \sum_t \tilde\tau_t,
+$$
+
+where the elected sign $s^{(j)}$ is the majority of $\{\mathrm{sign}(\tau_t^{(j)})\}_{t=1}^T$ weighted by magnitude — trimming removes redundant noise, election removes sign cancellation. **DARE** sparsifies each $\tau_t$ instead: drop each coordinate independently with probability $p$ and rescale survivors by $1/(1-p)$, keeping the expected update magnitude equal to the original — the observation behind it being that SFT deltas are typically tiny ($|\tau^{(j)}| < 0.002$) and massively redundant. **RegMean** solves, per weight matrix $W$ of layer $\ell$, the data-aware least-squares problem
+
+$$
+W_{\text{merged}}^{(\ell)}
+\;=\; \Big(\textstyle\sum_{t=1}^T X_t^\top X_t\Big)^{-1} \textstyle\sum_{t=1}^T X_t^\top X_t\, W_t^{(\ell)},
+$$
+
+where $X_t$ holds the input activations model $t$ saw during fine-tuning — the minimizer of $\sum_t \lVert W_t X_t - W X_t \rVert_F^2$, i.e. the merged layer that best reproduces every source model's *behavior*. The standing caveat for all of the above: the checkpoints must be *comparable in coordinates* — fine-tunes of one shared base satisfy this; independently trained models generally need a permutation-alignment (weight matching) step first, or their coordinates do not refer to the same neurons.
+
+## In context
+
+This is the composition fork of the **adaptation workflows** tree — the move to take when several adapted models already exist and one model must carry them all, and the standard alternative to sequential fine-tuning when the new objective would overwrite the old ones (parallel adaptation plus merge sidesteps much of the forgetting). Declared structurally it **follows transfer learning**: merging is the afterlife of transfer learning's artifacts — every input is a fine-tuned checkpoint, and the field exists because transfer learning manufactures them by the thousand. It leans on the **efficient adaptation** branch for its raw material: LoRA deltas are the cheapest task vectors to collect and merge (a full $\tau_t$ costs a checkpoint; a LoRA $B_tA_t$ costs megabytes), and its methods reuse the low-rank framing. Against **retrieval-augmented generation** it is the weights-side answer to multi-skill deployment — compose the skills into the parameters rather than route between systems at inference. The weight-space **task vectors** here must not be confused with the in-context-learning branch's task vectors of the same name: those are directions in activation space that a frozen model computes from examples; these are differences of parameter files — same intuition (skills as directions), different space.
+
+## Further reading
+
+The defining works live in `_literature/`: Ilharco and colleagues' *Editing Models with Task Arithmetic* (ilharco-2023-taskvectors); Wortsman and colleagues' *Model Soups* (wortsman-2022-modelsoups); Yadav and colleagues' *TIES-Merging* (yadav-2023-ties); Jin and colleagues' *Dataless Knowledge Fusion* (jin-2023-regmean); Yu and colleagues' *Language Models are Super Mario* (yu-2023-dare); and Yang and colleagues' survey *Model Merging in LLMs, MLLMs, and Beyond* (yang-2024-modelmerging).

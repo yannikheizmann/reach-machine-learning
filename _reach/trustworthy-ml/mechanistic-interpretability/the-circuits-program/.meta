@@ -1,0 +1,44 @@
+---
+id: the-circuits-program
+---
+# The Circuits Program
+
+## What it is
+
+The *circuits* program is the research agenda, articulated by Chris Olah and collaborators at Distill (2020–2022), that turned interpretability from a collection of explanation methods into a reverse-engineering discipline. Its thesis — "Zoom In" — is that neural networks can be understood at three nested levels of analysis: **weights**, **neurons**, and **circuits** (subgraphs of neurons connected by weights that implement an identifiable algorithm), and that features and circuits are the natural units: features are (mostly) linear directions read and written by the weights, and interesting behavior is computed by small, often universally-reused circuits.
+
+## The idea
+
+The program's slogans do real work. *Features as directions*: the basic representational unit is not the neuron but a direction in activation space — a vector along which a concept is encoded linearly, so that (in the ideal case) adding the direction turns the concept on. *Circuits as algorithms*: between features, the weights implement small computations — multiply, normalize, sharpen, compare — and a large model is a composition of such micro-algorithms. The demonstration phase was done on InceptionV1, a classical convnet: curve detectors, high-low frequency detectors, and car detectors documented as subgraphs, with the claim (and evidence) that the same circuits reappear across different trained networks, i.e. that they are *convergent*, not quirks of one run. Two techniques made the program visible: **feature visualization** (optimize the input to maximally excite a unit — the pictures that show what a neuron "wants") and **activation atlases** (map the whole activation space of a layer, revealing a human-readable atlas of the features the model has learned).
+
+The transformer-age continuation is the *Transformers Circuits Thread* lineage: the mathematical framework of Elhage et al. (2021, filed at the transformer node of the neural-networks family), where the residual stream is the shared communication channel, attention heads and MLPs read from and write to it in vector form, and the "circuits" become compositions of QK (query-key) and OV (output-value) matrices — the substrate for the induction-head story told at the **Induction Heads** sibling.
+
+## Formally
+
+Circuit-level claims are stated as decompositions of the weights $W$ of the network, in which a small subnetwork's function is isolated and identified.
+
+**Feature as a linear read/write.** For an activation vector $a \in \mathbb{R}^{d}$ at some layer and a feature direction $u \in \mathbb{R}^{d}$ with $\lVert u \rVert = 1$, the feature's activation value is the projection
+
+$$
+\mathrm{feat}_u(a) \;=\; u^\top a,
+$$
+
+and a component with incoming weights $W$ "implements" the feature when its effect on downstream computation factors through the row $u^\top W$ — the feature is *read* by taking the inner product and *written* by adding a multiple of $u$ to the residual. This linear-formalism is exactly what makes attribution, probing and steering (the branch's other children) interchangeable tools.
+
+**Circuit as identifiable subgraph.** A circuit is a triple: a set of feature directions $\{u_1, \dots, u_k\}$, a set of weight-edges connecting the units implementing them, and an input-output claim — e.g. "the 3:3-curve-detector circuit sums lower-level curve detectors with positive weights and suppresses the opposite curvature with negative weights." The claim is verified by (a) weight-level evidence (the edge weights have the predicted signs and magnitudes), (b) behavior of the isolated subgraph, and (c) causal tests — ablations and patching (the **Activation Patching** node's methods) that knock the circuit out and measure the behavioral deficit.
+
+**Feature visualization** is an optimization: for unit $j$ with activation $a_j(x)$, find
+
+$$
+x^* \;=\; \arg\max_{x \in \mathcal{X}} \;\; a_j(x) + \mathcal{R}(x),
+$$
+
+where $\mathcal{R}$ encodes priors over natural images (or, parameterized differently, one directly optimizes in activation space to see which *other* features excite the unit). **Activation atlases** collect the $(u_1, u_2)$ coordinates of the top principal components of a layer's activations over the dataset, revealing the layer's feature space as a map.
+
+## In context
+
+The circuits program is the founding document of the **mechanistic-interpretability** branch: its units (features, circuits) are the objects the branch's other children operate on — **Superposition** explains why features are *not* simply neurons, **Sparse Autoencoders** extract the directions at scale, **Induction Heads** is its most-cited success story, and **Activation Patching** supplies the causal tests without which a "circuit" is a story. It *reuses* the convnets it was born in (declared edge below, to the convolutional-networks node of the neural-networks family). Honest notes, from the field's own critics and participants alike: the convnet-era evidence was heavily based on qualitative, hand-picked case studies; the claim "circuits are convergent" is supported but far from proven; and the program's demonstrations predate the superposition problem — many of the "features" visible in feature visualization are themselves polysemantic mixtures, which is precisely what the superposition and SAE children were invented to untangle.
+
+## Further reading
+
+The bundle holds the program's three founding artifacts from Distill: the manifesto (cammarata-2020-zoom), feature visualization (olah-2017-featureviz), and activation atlases (carter-2019-atlases). The transformer-era framework paper (Elhage et al., 2021) is filed at the transformer node of the neural-networks family.

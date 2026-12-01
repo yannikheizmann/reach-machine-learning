@@ -1,0 +1,44 @@
+---
+id: long-chain-of-thought
+---
+# Long Chain-of-Thought
+
+## What it is
+
+A long chain of thought is the reasoning trace a modern "thinking" model writes before it answers: not the two or three prompted sentences of classic chain-of-thought, but thousands of tokens of exploration — restating the problem, trying an approach, noticing it fails, backtracking, trying another, verifying the result, and only then answering. This node explains the behavior itself: where it came from, what its scaling limits are, and what is honestly known about whether anything inside it deserves the word "thinking".
+
+## The idea
+
+The precursor is prompted chain-of-thought (the sibling node *Chain-of-Thought Prompting* owns that story): Wei and colleagues (2022) showed that models answer reasoning questions better when they write intermediate steps first, and Kojima and colleagues (2022) showed the same with no examples at all — the words "Let's think step by step" suffice. Prompted CoT had two limits. First, it was shallow: the model produced whatever chain was most natural, not a chain that searched for a correct answer. Second, it was unreliable: the chain often *looked* rigorous and ended in a wrong answer, with no self-correction.
+
+Reasoning models changed both the length and the origin of the chain. Length: from a few steps to traces of tens of thousands of tokens, including deliberate backtracking ("wait, that's wrong, let me try again") that prompted models almost never produce. Origin: the chain is no longer elicited by a prompt but *trained* — reinforcement learning with verifiable rewards (the sibling node) rewards chains that reach correct answers, and backtracking, checking, and trying alternatives emerge because they raise the reward. Alongside the trained linear chain, a whole research line *searches* over chain structures at inference time: Tree of Thoughts (Yao and colleagues, 2023) branches partial solutions into a tree and explores it with a value function; self-ask (Press and colleagues, 2023) forces the model to decompose a question into sub-questions it answers one at a time; related schemes refine the model's own draft against its own critique (Self-Refine; Madaan and colleagues, 2023). Besta and colleagues' survey (2025) organizes these as chain, tree, and graph *reasoning topologies*.
+
+Two honest notes belong to this node. First, **contamination**: the math and code benchmarks used to report long-CoT gains are partially present in pretraining corpora, so headline gains mix genuine capability with memorized answers (the *benchmark contamination* story, owned by the evaluation family). Second, **what the trace is**: controlled experiments (Shojaee and colleagues, 2025) on puzzle environments with adjustable complexity find that reasoning models improve up to a complexity threshold and then collapse completely — while *reducing* their thinking effort as collapse approaches, and without improving when handed the solution algorithm. That pattern is consistent with pattern-completion over reasoning-like training text at least as much as with genuine deliberation; which of the two is happening, and in what proportion, is an open question. The label "reasoning" describes what the traces look like, not a settled mechanism.
+
+## Formally
+
+Let $f_\theta$ be an autoregressive language model and $x$ a prompt. Writing a chain of thought means augmenting the generation with intermediate tokens $z = (z_1, \dots, z_T)$ before the final answer $y$. The joint model over chain and answer factorizes autoregressively,
+
+$$p_\theta(y, z \mid x) \;=\; \prod_{t=1}^{T} p_\theta\big(z_t \mid x, z_{1:t-1}\big) \cdot p_\theta\big(y \mid x, z\big),$$
+
+and the marginal over answers is a sum over all chains,
+
+$$p_\theta(y \mid x) \;=\; \sum_{z} p_\theta(y, z \mid x).$$
+
+This marginalization is the formal backbone of the whole area, and every method in it is a different scheme for searching or estimating it:
+
+- **Prompted CoT** decodes a single $z$ greedily (or at low temperature) and reads off $y$ — one sample from a tiny, most-likely region of chain space.
+- **Self-consistency** (Wang and colleagues, 2022; the prompting family owns its node) estimates the marginal by Monte Carlo: sample $N$ chains $z^{(1)}, \dots, z^{(N)}$ at temperature, extract the answers $y^{(1)}, \dots, y^{(N)}$, and return the modal answer — trading $N\times$ the compute for a vote against chain-level noise.
+- **Long CoT** makes $T$ large and the chain's *content* adaptive: tokens like "wait" or "alternatively" act as control flow, conditioning later tokens on the failure of earlier attempts — the chain is a serial compute program written in natural language.
+- **Tree of Thoughts** searches explicitly: states $s$ (partial solutions) are expanded into children by the model, scored by a value function $V(s)$, and explored by beam search or DFS/BFS with backtracking — a tree over the space of chains instead of one linear path.
+- **Self-refinement** iterates $y_{k+1} \sim p_\theta(\cdot \mid x, y_k, \mathrm{critique}(y_k))$: generate, critique, regenerate — a fixed-point search where the model is both proposer and critic (though Huang and colleagues, 2024, show that *unprompted* self-correction of reasoning, without external feedback, is largely illusory: the "corrected" answer tracks the model's prior guess more than the truth).
+
+The compute connection is the point: serial tokens are a compute budget. A chain of length $T$ spends $T$ forward passes on one question, and the test-time scaling question (the sibling node) is precisely how accuracy grows with that budget and how to allocate it between longer chains (bigger $T$), parallel chains ($N$ samples), and structured search (trees).
+
+## In context
+
+This node *follows* the prompting unit's *Chain-of-Thought Prompting*: it is that result scaled up in length and trained in as a default. It is the behavioral half of this subtree's story — the *Test-Time Compute Scaling* sibling supplies the economics, and *RL with Verifiable Rewards* the training method that makes the long chains productive. Its evaluation problems sit with the *llm-evaluation* family: benchmark contamination and the pattern-completion question are why fresh, procedurally generated tests carry more weight here than standard suites. The distillation practice (compressing a large model's long chains into a smaller student — the classical knowledge-distillation idea, owned by the compression family, applied with reasoning traces as the teaching data) is covered with the training method, where it empirically outperforms training small models from scratch.
+
+## Further reading
+
+The defining works live in `_literature/`: Kojima and colleagues' *Large Language Models are Zero-Shot Reasoners* (kojima-2022-zeroshot-cot), Yao and colleagues' *Tree of Thoughts* (yao-2023-tree), and Madaan and colleagues' *Self-Refine* (madaan-2023-selfrefine). Wei and colleagues' original chain-of-thought paper (wei-2022-cot) is filed with the foundation-model family library; Press and colleagues' *Measuring and Narrowing the Compositionality Gap in Language Models* (press-2023-selfask) is filed with the prompting unit's prompt-decomposition node; and Huang and colleagues' *Large Language Models Cannot Self-Correct Reasoning Yet* (huang-2024-selfcorrect) is filed with the hallucination-mitigation leaf of this project.

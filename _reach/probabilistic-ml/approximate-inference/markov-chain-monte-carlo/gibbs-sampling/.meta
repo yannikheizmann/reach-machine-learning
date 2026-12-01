@@ -1,0 +1,168 @@
+---
+id: gibbs-sampling
+---
+# Gibbs Sampling
+
+## What it is
+
+**Gibbs sampling** is the friendliest face of Markov Chain Monte Carlo: the
+variant in which no proposal ever needs to be invented and no move is ever
+rejected. To sample a joint posterior over several unknowns, sweep through
+the variables one at a time and, at each variable, redraw it *from its own
+conditional distribution given the current values of all the others* —
+exactly the kind of one-dimensional distribution that conjugacy makes
+tractable even when the full joint is hopeless. Repeat the sweep forever
+and the sequence of full states visits regions of the joint space in
+proportion to their posterior probability. It powered the 1990s explosion
+of applied Bayesian statistics, it fits the classic mixture and topic
+models, and it is the training dynamics of Boltzmann machines.
+
+## The idea
+
+The posterior couples all unknowns together, which is exactly why it
+cannot be sampled. But often the *pieces* are easy: with everything else
+held fixed, one parameter's distribution may be a standard conjugate form
+one can draw from with a single line of code. Gibbs sampling is the
+observation that ping-ponging between such easy conditionals explores the
+hard joint. With two unknowns, alternate: draw the first given the second,
+then the second given the first, and repeat — each redraw keeps the walk
+inside the region where the joint density is meaningful, so no move is ever
+wasted, nothing is ever rejected, and the walk's long-run distribution is
+the joint itself. The name comes from the *Gibbs distributions* of
+statistical physics, where Geman and Geman (1984, whose paper is filed with
+the Markov Random Fields library) used the conditional sweep to restore
+noisy images. Gelfand and Smith (1990) showed that essentially every
+Bayesian model with conditionally conjugate structure yields to the same
+trick, and applied Bayesian statistics changed overnight.
+
+Why does something so gentle work? Because Gibbs sampling is
+Metropolis-Hastings in disguise: proposing from the full conditional is
+*such a good proposal* that the Metropolis-Hastings acceptance ratio is
+provably always $1$. The correctness is inherited; the artistry has been
+moved entirely into the proposal. The weakness is inherited too: sweeping
+one variable at a time is still a random walk, and when variables are
+strongly correlated the conditionals barely disagree with the current
+state, each sweep moves a microscopic distance, and the chain crawls. The
+remedies — sampling variables in blocks, or marginalizing some out entirely
+— are the algorithm's main refinements.
+
+## Formally
+
+**Setup.** The unknowns are $z = (z_1, \ldots, z_d)$ with joint posterior
+$\pi(z) = p(z \mid x)$. Write $z_{-j}$ for all components except $z_j$. The
+*full conditional* of component $j$ is
+$$\pi\!\left(z_j \mid z_{-j}\right) \;=\; \frac{p(x, z)}{\int p(x, z)\, dz_j}
+\;\propto\; p(x, z) \quad \text{as a function of } z_j,$$
+where the integral is over $z_j$ only — a single-variable normalization,
+typically available in closed form via conjugacy even when the full
+evidence $p(x)$ is not.
+
+**The algorithm.** *Systematic scan*: from current state $z$, update in a
+fixed order $j = 1, 2, \ldots, d$, each time drawing
+$$z_j^{\text{new}} \sim \pi\!\left(z_j \mid z_{-j}\right)$$
+with the *already updated* values substituted as they become available.
+One pass through all components is one sweep of the chain. *Random scan*:
+at each step draw $j$ uniformly from $\{1, \ldots, d\}$ and update only
+that component. Both leave $\pi$ invariant under the conditions below.
+Scans can also update blocks (see below) or randomize over block
+partitions.
+
+**Gibbs is Metropolis-Hastings with acceptance one.** Consider the
+single-component proposal that redraws $z_j$ from its full conditional and
+leaves $z_{-j}$ fixed. Its density is
+$q(z' \mid z) = \pi(z'_j \mid z_{-j})$ if $z'_{-j} = z_{-j}$, and $0$
+otherwise. The Metropolis-Hastings ratio is
+$$\frac{\pi(z')\, q(z \mid z')}{\pi(z)\, q(z' \mid z)}
+= \frac{\pi(z'_j, z_{-j})\, \pi(z_j \mid z'_{-j})}{\pi(z_j, z_{-j})\, \pi(z'_j \mid z_{-j})}
+= \frac{\pi(z_{-j})\, \pi(z'_j \mid z_{-j})\, \pi(z_j \mid z_{-j})}{\pi(z_{-j})\, \pi(z_j \mid z_{-j})\, \pi(z'_j \mid z_{-j})}
+= 1,$$
+using $z'_{-j} = z_{-j}$ and the factorization
+$\pi(z_j, z_{-j}) = \pi(z_{-j})\,\pi(z_j \mid z_{-j})$. Every proposal is
+accepted; stationarity and ergodicity then follow from the
+Metropolis-Hastings theory.
+
+**Validity conditions.** The argument above shows each *single-site update*
+preserves $\pi$; the chain is then well-behaved under the *positivity
+condition* of Roberts & Smith (1994): every conditional must be positive
+wherever the joint is positive (equivalently, the joint's support is a
+product of the conditionals' supports), so that single-site moves can
+assemble any state from any other, making the chain $\pi$-irreducible, and
+the posterior must be a proper distribution. Two classical hazards:
+improper joint posteriors can admit only improper full conditionals while
+every individual update still "works" (the chain wanders without a target),
+and constrained supports (forbidden states) can disconnect the state space.
+The systematic scan is not reversible, unlike the random scan, but
+irreducibility still yields convergence; reversibility is a convenience of
+proof, not a requirement of validity.
+
+**Blocked and collapsed Gibbs.** Two refinements attack the correlation
+pathology:
+
+- *Blocked Gibbs*: partition $z$ into blocks and draw each *block jointly*
+  from its conditional given the rest. Updating a whole block at once
+  removes the random walk *inside* the block — the chain no longer has to
+  creep along a valley one coordinate at a time. The extreme is alternating
+  between just two blocks, as in data augmentation (Tanner & Wong, 1987),
+  which alternates latent variables and parameters and is the stochastic
+  twin of the EM algorithm's alternation.
+- *Collapsed (marginalized) Gibbs*: analytically integrate a block out of
+  the posterior and run Gibbs on the resulting marginal, restoring the
+  integrated variables afterwards only if needed. Sampling a *smaller*
+  posterior removes the correlation with the integrated variables
+  *exactly*. Liu, Wong & Kong (1994) formalized the gain: collapsing
+  reduces the asymptotic variance of the resulting estimators — the
+  *marginalization speedup* — and this comparison of augmentation schemes
+  is the theory behind the most famous practical collapsed samplers:
+  component-indicator Gibbs for Dirichlet process mixtures (Neal, 2000)
+  and the collapsed sampler for latent Dirichlet allocation.
+
+- *Rao-Blackwellization*: a by-product of the conditional structure. To
+  estimate $\mathbb{E}_\pi[h]$, averaging the conditional expectations
+  $\mathbb{E}[h \mid z_{-j}^{(t)}]$ over draws of $z_{-j}$ gives an
+  estimator with provably no larger variance than averaging $h(z^{(t)})$
+  directly — the conditional averages out one source of noise for free.
+
+**Where the conditionals come from.** Conjugacy is the great enabler: a
+mixture model's component weights given the assignments are Dirichlet, the
+assignments given the weights and data are categorical, a Gaussian's mean
+given the data and variance is Gaussian. The same structure recurs across
+the field — hidden Markov models (the forward-filtering
+backward-sampling draw of the whole hidden state sequence at once is
+*blocked* Gibbs), Boltzmann machines (block updates over the visible and
+hidden units — with contrastive divergence as a deliberately truncated
+variant used for training), Markov random field image models, and mixture
+and topic models of every stripe. Swendsen & Wang (1987) showed that even
+the auxiliary variables can be designed: introducing bond variables lets
+whole clusters of an Ising-type model flip in one move, another form of
+radical blocking.
+
+## In context
+
+Gibbs sampling is the Metropolis-Hastings node's most convenient special
+case — the proposal so good that acceptance is always one — and
+historically the workhorse that made MCMC the default of applied Bayesian
+statistics. Its consumers are everywhere in the graph: it is the classic
+fitting algorithm for latent Dirichlet allocation, the native sampler for
+Markov random field posteriors (where it was born), the workhorse for
+Dirichlet process mixtures, the update rule inside Boltzmann machines, and
+the blocked variant appears inside hidden Markov model inference. Its
+deterministic shadow is the EM algorithm: coordinate-wise optimization of
+the same conditional structure. Its weakness — slow mixing under strong
+correlation, and inapplicability when no conditional is tractable — is
+precisely the gap Hamiltonian Monte Carlo fills for continuous,
+differentiable targets. The tutorials and theory of the sweep itself
+(Casella & George's exposition, Gelfand & Smith's foundational
+demonstration, and the blocking/collapsing theory of Liu and colleagues)
+live in this node's `_literature/`; the founding physics-and-images paper
+is filed with the Markov Random Fields library, and Neal's collapsed-Gibbs
+methods for Dirichlet process mixtures with the Bayesian Nonparametrics
+library.
+
+## Further reading
+
+The defining works live in `_literature/`: Gelfand & Smith (1990),
+Casella & George (1992), Tanner & Wong's data augmentation, Liu, Wong &
+Kong (1994), Roberts & Smith's convergence conditions, and Swendsen &
+Wang's cluster moves. The paper that named the method is filed with the
+Markov Random Fields library, and the collapsed-Gibbs milestone for
+nonparametric mixtures with the Dirichlet Processes library.

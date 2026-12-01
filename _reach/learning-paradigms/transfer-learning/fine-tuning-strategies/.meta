@@ -1,0 +1,60 @@
+---
+id: fine-tuning-strategies
+---
+# Fine-Tuning Strategies
+
+## What it is
+
+Fine-tuning is the most direct form of transfer learning: take a model that has already been trained on some source problem, keep its learned parameters as the starting point, and **continue training on the target task**. The "strategy" in the title is the craft surrounding that act: what to keep and what to replace (the whole network, or only its last layers?), how aggressively to retrain (large steps that overwrite the source knowledge, or small ones that preserve it?), and how to stop the new task from erasing the old competence. Nearly every deployed deep-learning model is a fine-tune of something larger and more generic — it is the single most executed operation in applied machine learning.
+
+## The idea
+
+Training a large network from random initialization is like raising a child from birth for every job: expensive, slow, and data-hungry. Fine-tuning is hiring instead: the pretrained model already knows about edges, textures, syntax, and word meaning, and the target task only needs to redirect this competence. Concretely, the pretrained network is a stack of layers whose lower levels capture general structure and whose upper levels specialize toward the source task. Yosinski et al.'s (2014) celebrated measurements made this ladder quantitative: copy the *lower* layers to a new task and they transfer almost perfectly — *generic features*; copy the *top* layers and they initially hurt — *specific features* tuned to the source labels. Everything in fine-tuning strategy follows from this one picture of a generality ladder.
+
+The first design question is **how much to retrain**, and it trades off against the amount of target data:
+
+- **Freeze everything, train a new head** ("feature extraction"): the pretrained network becomes a fixed featurizer; only a fresh, small classifier is learned on top. Cheapest, safest, and correct when target data is tiny — used from DeCAF-era vision (Donahue et al., 2014) onward.
+- **Fine-tune part of the network**: unfreeze the top layers, keep the bottom frozen — middle ground.
+- **Fine-tune everything, gently**: update all weights $W, b$ with small learning rates so the optimizer stays near the pretrained solution.
+
+The second question is **how to protect the source knowledge**. Full fine-tuning points the optimizer at the target task alone, with no memory of the source; with little target data it will happily overwrite useful representations — the sequential-learning hazard studied under catastrophic forgetting. The protections are: small and *layer-differentiated* learning rates (lower, more generic layers get smaller steps), *gradual unfreezing* (train the head first, then unfreeze layer groups top-down one at a time), early stopping, and explicit regularization that penalizes movement away from the pretrained weights — most famously elastic weight consolidation (Kirkpatrick et al., 2017), which lets important source parameters move less than unimportant ones.
+
+The third question is **what head to put on top**. The source's final layer predicts the source's labels, so it is nearly always discarded and replaced by a fresh task-specific head; this is the one change that is not a strategy choice but a necessity (unless the label spaces coincide by construction).
+
+## Formally
+
+Let the source pretraining solve
+$$\theta^{*} \;=\; \arg\min_{\theta \in \Theta}\; \mathcal{L}_{\text{pre}}(\theta),$$
+where $\mathcal{L}_{\text{pre}}$ is typically a self-supervised objective (next-token or masked-token prediction, contrastive learning) on a large unlabeled corpus, and let the target task present the dataset $D = \{(x_i, y_i)\}_{i=1}^n$. Fine-tuning is ordinary empirical risk minimization with a *chosen initialization*:
+$$\hat{\theta} \;=\; \arg\min_{\theta}\; \frac{1}{n}\sum_{i=1}^{n} \ell\bigl(f_\theta(x_i),\, y_i\bigr), \qquad \theta_0 = \theta^{*},$$
+possibly with a regularizer added. No new learning principle is involved — the entire effect is that the initialization $\theta^{*}$ sits in a region of parameter space where useful representations already exist, which changes the sample efficiency of the search dramatically. The strategies are constraints on *where the search may go* and *how fast*.
+
+**Freezing.** Split the parameters into a backbone $\theta_{\text{bb}}$ and a head $W_{\text{head}}, b_{\text{head}}$. The frozen (feature-extraction) variant solves
+$$\min_{W_{\text{head}}, b_{\text{head}}} \;\frac{1}{n}\sum_{i=1}^n \ell\bigl(W_{\text{head}}\,\phi_{\theta^{*}}(x_i) + b_{\text{head}},\, y_i\bigr),$$
+where $\phi_{\theta^{*}}$ is the fixed feature map of the pretrained backbone — with a linear head this is (multiclass) logistic regression on learned features, convex in the head alone.
+
+**Discriminative learning rates.** Give each layer $l$ of $L$ its own step size, with *smaller* rates for lower (more generic, earlier) layers and *larger* rates for upper layers:
+$$\eta_l \;=\; \eta_{\text{top}} \cdot \gamma^{\,l - L}, \qquad 0 < \gamma \le 1,$$
+so the deeper layers move exponentially less than the task-specific top. On top of this, Howard & Ruder's ULMFiT (2018) popularized two schedule ideas for the language-model-to-classifier transition: a *slanted triangular* learning-rate schedule (a short linear warm-up to a peak, then a long decay) so that training first finds a good region and then settles into it, and *gradual unfreezing*: start with the whole backbone frozen and unfreeze layer groups from the top down, one per training pass, so that generic layers are disturbed only after the upper ones have adapted.
+
+**Regularized fine-tuning (protecting the source).** Plain $\ell_2$ regularization pulls parameters toward zero, which is wrong here — the point of interest is $\theta^{*}$, not the origin. The corrected objective penalizes the *distance moved from the pretrained weights*:
+$$\mathcal{L}(\theta) \;=\; \frac{1}{n}\sum_{i=1}^n \ell\bigl(f_\theta(x_i), y_i\bigr) \;+\; \lambda \sum_{j} \bigl(\theta_j - \theta^{*}_j\bigr)^2.$$
+Elastic weight consolidation refines this by weighting each parameter's penalty by its importance $F_j$ to the source task (a diagonal Fisher-information estimate):
+$$\mathcal{L}_{\text{EWC}}(\theta) \;=\; \mathcal{L}(\theta) + \lambda \sum_{j} F_j \bigl(\theta_j - \theta^{*}_j\bigr)^2,$$
+so that parameters the source task relies on heavily are anchored firmly while redundant ones move freely.
+
+**The decision rule in practice.** The choice among these strategies is governed by two quantities: the amount of target data $n$ and the *distance* between source and target (in domain and in task). Tiny $n$, close tasks: freeze and train a head. Large $n$ or distant domains: full fine-tuning, with layer-differentiated rates and a watchful early-stopping criterion; somewhere in between, partial unfreezing. The middle of a deep network is the frontier Yosinski et al. mapped: below it, features are generic and freezing is safe; above it, features are source-specific and must be retrained.
+
+**Parameter-efficient variants.** A modern branch freezes the backbone *permanently* and inserts small trainable modules — bottleneck adapters or low-rank weight updates — so that only a minute fraction of parameters ever moves. These (adapter methods, LoRA) are treated in the foundation-models branch, where the scale of the pretrained model makes storing per-task full copies impractical; the strategy logic above transfers unchanged, only the set of trainable parameters shrinks.
+
+## In context
+
+Fine-tuning is the load-bearing joint between two other families. Its **source side** is self-supervised learning: the pretraining objective $\mathcal{L}_{\text{pre}}$ that manufactures the reusable representations is supplied by that paradigm, and the quality ceiling of any fine-tune is set by the pretraining corpus and objective. Its **consumer side** is the foundation-model world: instruction tuning and preference tuning are fine-tuning strategies applied to dialogue-shaped objectives, and continued pretraining is the same idea applied to a *domain* rather than a task — both have their own nodes there.
+
+Historically the strategy crystallized in vision around ImageNet-pretrained convolutional backbones: Oquab et al. (2014) showed mid-level features transferring across datasets, Donahue et al.'s DeCAF (2014) showed the frozen features alone were competitive, and Girshick et al.'s R-CNN (2014) made fine-tuning the standard first step of any detection pipeline. In language, the same arc ran a few years later: word embeddings were the frozen-feature era, and ULMFiT (2018) — together with the pretrained-transformer era it ushered in — established the discriminative-rates, gradual-unfreezing, schedule-aware recipe that the child node's regularized variants and the foundation-model adaptation nodes refine further.
+
+Within the transfer-learning family, this node handles the *same-domain, different-task* corner of the transfer matrix (and, in practice, the mild-domain-shift case, since pretrained representations turn out robust to it). The adversarial corner — a large shift in the input distribution — is the province of the sibling nodes on domain adaptation and domain generalization; and the whole enterprise is bounded by the possibility of negative transfer: every strategy here is, in the end, a mechanism for *staying close enough to the source to inherit its knowledge without inheriting its errors*.
+
+## Further reading
+
+The defining works live in `_literature/`: Yosinski et al. (2014) on feature transferability — the measurements behind the generality ladder; Howard & Ruder (2018), the ULMFiT paper, the canonical treatment of discriminative fine-tuning, slanted triangular schedules, and gradual unfreezing; Oquab et al. (2014), Donahue et al. (2014), and Girshick et al. (2014) as the vision-era landmarks. Kirkpatrick et al.'s EWC (2017), the regularization-based protection studied here, is filed at the family level.

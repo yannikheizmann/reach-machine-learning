@@ -1,0 +1,40 @@
+---
+id: efficient-attention
+---
+# Efficient Attention
+
+## What it is
+
+This group is about the one line in the transformer that does not scale: the self-attention product, whose cost grows with the *square* of the sequence length. Everything else in the architecture — embeddings, feed-forward layers, normalization — grows linearly. Doubling a sequence from 2,000 to 4,000 tokens quadruples the attention arithmetic and the memory; at a hundred thousand tokens (a book, a high-resolution image tokenized finely, a genome, an hour of audio) the $n\times n$ attention matrix has ten billion entries and does not fit on any accelerator. The works gathered here are the systematic answers, and they come in three families, each with its own child node: **restrict the pattern** (sparse and sliding-window attention — attend to fewer pairs), **change the algebra** (linear attention — rearrange the computation so the sequence length drops out of the exponent), and **respect the hardware** (FlashAttention — keep the exact computation but eliminate the memory traffic). The third family produced the field's most consequential diagnostic finding: attention as *written down* is a memory-traffic problem far more than a mathematics problem.
+
+## The idea
+
+A quick cost accounting sets the stage. Attention scores every query against every key: $n$ tokens means $n^2$ scored pairs, $n^2$ stored weights. For $n \approx 512$ this is trivial. The chase for longer context — long documents, high-resolution vision, audio — is what created the bottleneck, and the 2019–2022 literature is a burst of creativity aimed at it along two axes: compute *less* (approximate attention) and move *less data* (exact attention, reorganized). The three families descend from three different diagnoses of *why* $n^2$ hurts:
+
+1. **"Most of the $n^2$ pairs don't matter."** Real attention maps concentrate: a token attends mostly to its neighbors plus a handful of long-range anchors. So *don't compute what the model wouldn't use*: attend within sliding windows, let a few global tokens connect everything, factorize long links across heads (rows here, columns there), or learn the pattern. This is the sparsity family — Longformer's sliding windows, BigBird's window+global+random combination, the Sparse Transformer's strided patterns, Reformer's hashing — and it keeps the softmax, keeps locality, and drops pairs.
+
+2. **"The $n^2$ never needs to materialize."** Softmax attention is a kernel-weighted average, and the $n\times n$ matrix is one *associativity choice* of an underlying three-factor product. Regroup the parentheses and the sequence length drops out of the exponent: the cost becomes linear in $n$. This is the kernelization family — exact for the modified kernel it defines, approximate for the softmax — and it turns attention into a recurrent computation in the bargain.
+
+3. **"The math was never the real cost."** Profile attention on a GPU and the arithmetic is fine; the time goes to shuttling the $n\times n$ matrix between the processor's tiny fast memory and the large slow one. FlashAttention keeps the *identical* computation — exact, no approximation of any kind — but tiles it and computes the softmax on the fly, so the $n^2$ matrix never exists in slow memory at all. This is the IO-aware family, and its moral — analyze the algorithm against the memory hierarchy, not the FLOP count — reset the field: after it, the approximate methods' main selling point (exact attention is too slow) largely evaporated at mainstream lengths.
+
+What belongs here, and why these children: the three children compare as the three families — @sparse-and-sliding-window-attention (pattern restriction, softmax kept), @linear-attention (algebraic restructuring, softmax replaced by a feature-map kernel or a low-rank projection), and @flash-attention (exact computation, memory-hierarchy-aware). Each child is the full treatment of one family: its defining papers, its math, its approximation cost. What deliberately does *not* belong: mixture-of-experts (parameter efficiency, not attention), state-space models and Mamba (they attack the same wall by abandoning attention altogether — a sibling branch, covered under @state-space-models, not a child here), and positional-encoding schemes that merely permit long inputs without making attention cheaper.
+
+## Formally
+
+(Attention's established letters, per the transformer family: $Q, K, V \in \mathbb{R}^{n \times d}$ the queries, keys and values of an $n$-token sequence — the subfield's standing notation.) Softmax attention computes
+
+$$\mathrm{softmax}\!\big(Q K^\top / \sqrt{d}\big)\, V,$$
+
+whose score matrix has $n^2$ entries: $\Theta(n^2 d)$ arithmetic and $\Theta(n^2)$ memory — the one line that does not scale. The families differ in what they change. **Pattern restriction** keeps the softmax but scores only a subset $S \subseteq [n] \times [n]$ of pairs, $|S| = O(n)$ — windows, global tokens, strided or learned patterns. **Kernelization** regroups the product with a feature map $\phi$ applied to queries and keys,
+
+$$\Big(\phi(Q)\,\phi(K)^\top\Big) V \quad\longrightarrow\quad \phi(Q)\big(\phi(K)^\top V\big),$$
+
+where the parenthesized factor is $d \times d$, independent of $n$, so the computation is $\Theta(n d^2)$ — linear in sequence length — at the price of replacing the softmax kernel with the modified one $\phi(Q)\phi(K)^\top$. **IO-aware exact attention** changes neither the mathematics nor the result: it tiles the exact computation so the $n \times n$ matrix is never materialized in slow memory (the FlashAttention child owns the tiling and the memory-hierarchy accounting).
+
+## In context
+
+The group is the scaling annex of the transformer itself (@the-transformer, @attention-mechanism): it changes nothing about what the architecture represents, only what a forward pass costs — which is why its outputs drop invisibly into every model that uses them (FlashAttention is now simply "attention" in most training stacks). Its history is a lesson in how diagnosis drives design: the 2020 wave assumed the problem was mathematics and shipped approximations (benchmarked by the Long Range Arena), the 2022 wave re-measured and found the problem was physics (memory traffic) and shipped exactness — the families now coexist, with sparse windows and hybrid patterns resurfacing for extreme contexts on top of IO-aware kernels. The same wall, once breached by these methods, is what made long-context language models, dense high-resolution vision transformers, and hour-scale audio models practical. The declared `.edges` record these relations.
+
+## Further reading
+
+The survey-grade works live in `_literature/`: the field taxonomy of Tay et al., *Efficient Transformers: A Survey* (JMLR), and its companion benchmark, the Long Range Arena — the tests that made efficiency claims comparable across families before FlashAttention changed the baseline.

@@ -1,0 +1,162 @@
+---
+id: td3
+---
+# TD3
+
+## What it is
+
+**Twin Delayed Deep Deterministic Policy Gradient** (Fujimoto, van Hoof
+and Meger, 2018) is DDPG with its central disease diagnosed and cured.
+DDPG's critics chronically **overestimate** action values, the
+overestimation compounds through bootstrapping, and the deterministic
+actor — whose whole job is to seek out whatever the critic values most
+— chases the inflated numbers into bad policies. TD3 keeps DDPG's
+architecture untouched and adds three precisely aimed changes: two
+critics instead of one with the *minimum* taken in the target (clipped
+double Q), *delayed* actor updates, and *noise added to the target
+action* (target-policy smoothing). The paper's title says what it is
+about: *Addressing function approximation error in actor-critic
+methods*.
+
+## The idea
+
+Q-learning's maximization bias — the fact that the max of noisy
+*estimates* overestimates the max of the true values, first identified
+by Thrun and Schwartz (1993) — was thought to be a problem of the
+explicit $\max$. DDPG has no explicit max, so it was assumed safe. It
+is not: the actor *is* the max-operator. Every actor update moves
+$\mu_\theta(s)$ toward actions with higher estimated value, so wherever
+the critic's estimate happens to sit above the truth, the actor moves
+the policy *there*; the bootstrapped target then reads off exactly
+those inflated values, and the error feeds itself backward through the
+value function, update after update. Worse, the two networks form a
+feedback loop with no fixed point at all: the critic regresses toward a
+target that the actor keeps moving, so the residual value error never
+settles and its upward component is the part the actor amplifies.
+
+TD3's three fixes each cut one wire in this loop. Take the *minimum* of
+two critics and the target is pessimistic instead of optimistic — and
+pessimism does not compound, because an underestimated value offers the
+actor nothing to exploit. Update the *actor rarely* (every second critic
+update), and the critic regresses toward something closer to a
+stationary target before the policy moves it again — the improvement
+step of generalized policy iteration is slowed relative to the
+evaluation step. Add *noise to the target action*, and the target
+averages over a small neighborhood instead of probing the single
+sharpest point of the critic's landscape, smoothing away the
+high-frequency error spikes a deterministic argmax would otherwise
+find.
+
+## Formally
+
+The setup is DDPG's: deterministic actor $\mu_\theta$, replay buffer
+$\mathcal R$, discount $\gamma$, Polyak-averaged target networks
+$\theta^-, \phi^-$. Only the target construction and the update
+schedule change.
+
+**The overestimation, precisely.** Let $\hat Q = Q_\phi + \eta$ be the
+critic's estimate with estimation error $\eta$ of (conditional) mean
+zero. For any set of candidate actions, the actor's ascent direction
+satisfies, by the same Jensen-type argument as Q-learning's
+maximization bias, $\mathbb E\bigl[\max_a \hat Q(s, a)\bigr] \ge
+\max_a \mathbb E\bigl[\hat Q(s,a)\bigr] = \max_a Q(s,a)$, with strict
+inequality when the noise differs across actions — the actor performs a
+smooth $\arg\max$ over a noisy landscape and so selects, in expectation,
+the action whose *noise* was luckiest, not the action whose value is
+highest. In actor-critic the mechanism is *indirect*: the target
+
+$$y \;=\; r + \gamma\, Q_{\phi^-}\bigl(s',\, \mu_{\theta^-}(s')\bigr)$$
+
+plugs the target actor into the target critic, so the target policy
+evaluates itself on exactly the values it overestimates — the same
+selection/evaluation coupling Double Q-learning exists to break. The
+bias then propagates: an overestimated $Q(s', \cdot)$ inflates the
+target of every transition leading to $s'$, so the error spreads
+backward through the buffer and compounds with each sweep of
+bootstrapped updates. With function approximation the errors are
+correlated across states rather than independent, and because the
+value target moves with the critic (the squared-loss minimum is never
+reached, only chased), the residual error is re-injected every update.
+
+**Fix 1 — clipped double Q-learning.** Learn two independent critics
+$Q_{\phi_1}, Q_{\phi_2}$ on the same data and build the target from the
+pessimistic one:
+
+$$y \;=\; r + \gamma \min_{i = 1, 2}\, Q_{\phi_i^-}\bigl(s',
+\tilde a\bigr), \qquad \tilde a = \mu_{\theta^-}(s') + \varepsilon,
+\qquad \varepsilon \sim \operatorname{clip}\bigl(\mathcal N(0,
+\tilde\sigma^2), -c, c\bigr),$$
+
+(the noise $\varepsilon$ is Fix 3). The asymmetry of the $\min$
+reverses the bias: $\mathbb E[\min_i \hat Q_i] \le \min_i
+\mathbb E[\hat Q_i]$, so the target is biased *downward*, against the
+direction that bootstrapping amplifies. This departs deliberately from
+Double Q-learning proper, which decouples selection and evaluation and
+is unbiased in expectation: in the actor-critic setting the selection
+device is the actor itself, shared by both critics, so the clean
+decoupling is unavailable — and a bounded pessimism is safer than any
+unbiasedness, since an underestimated action simply loses the actor's
+attention for a step, whereas an overestimated one is *sought out*.
+Both critics are trained toward the same clipped target, so neither
+critic's optimism survives.
+
+**Fix 2 — delayed policy updates.** The actor and the target networks
+are updated once every $d$ critic updates ($d = 2$ in the paper):
+between policy changes, the critics make several regression steps
+toward a now nearly stationary target, so the value estimate the actor
+ascends has less residual error. This is generalized policy iteration
+with the improvement step throttled — converging the (soft-)evaluation
+half before moving the policy — and it also slows the feedback loop
+that makes DDPG's fixed point unstable.
+
+**Fix 3 — target policy smoothing.** The clipped noise in $\tilde a$
+turns the target into an expectation over a small neighborhood of the
+target action,
+
+$$\mathbb E_{\tilde a}\bigl[Q_{\phi^-}(s', \tilde a)\bigr]
+\;\approx\; \bigl(\mathcal S_\beta Q_{\phi^-}\bigr)(s',
+\mu_{\theta^-}(s')),$$
+
+a local average ($\mathcal S_\beta$ a smoothing kernel of bandwidth
+$\beta \sim c\tilde\sigma$) of the learned value function. A critic
+regressed toward smoothed values cannot be exploited at the sharp,
+high error spikes a deterministic actor would otherwise aim at; the
+effect is the regularizer that makes the SARSA-style expectation of
+*actually sampled, noisy* next actions robust, achieved by explicitly
+sampling noise around the target action. (The exploration noise added
+to the *behavior* policy is separate and stays, as in DDPG.)
+
+## In context
+
+TD3 is a minimal repair rather than a redesign — the declared `follows`
+edge to DDPG marks it as the same algorithm with the target and schedule
+changed, which is exactly what made it easy to adopt: it matched DDPG's
+hyperparameters and replaced its worst-in-class reliability with
+state-of-the-art scores on the MuJoCo continuous-control suite, with
+its benchmark protocol (fixed suite, many seeds, normalized scores)
+becoming the field's reporting standard. Its intellectual lineage runs
+back through the value-based branch: the `reuses` edge to the
+double-dqn node records that clipped double Q is Double Q-learning's
+decoupling idea adapted to a setting where the actor, not the max,
+selects; the `reuses` edge to the q-learning node records that the
+maximization-bias analysis is that node's Jensen argument, transplanted
+from the explicit max to the actor's smooth argmax. Its own legacy is
+immediate: Soft Actor-Critic adopted TD3's twin critics and min target
+wholesale — the maximum-entropy objective and the pessimism trick are
+the two halves of the modern off-policy actor-critic — and every
+post-2018 continuous-control algorithm, including the offline-RL
+family, benchmarks against it. Overestimation under bootstrapping
+remains the open theme downstream: the conservative offline-RL methods
+answer the same question when the data comes from someone else
+entirely.
+
+## Further reading
+
+The defining paper — Fujimoto, van Hoof and Meger, *Addressing function
+approximation error in actor-critic methods* — is filed with the
+reinforcement-learning branch library. This node's library holds the
+lineage and the evidence: van Hasselt's Double Q-learning (2010) and
+its deep-RL version (2016), the two works the clipped double critic
+adapts, and Duan et al.'s benchmarking study that made
+continuous-control evaluation systematic. Thrun and Schwartz's 1993
+first diagnosis of maximization bias is filed with the Q-learning node.

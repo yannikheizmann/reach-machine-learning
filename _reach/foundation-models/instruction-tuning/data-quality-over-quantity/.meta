@@ -1,0 +1,40 @@
+---
+id: data-quality-over-quantity
+---
+# LIMA and Data Quality
+
+## What it is
+
+Once instruction tuning worked, the obvious scaling instinct — more instruction data is better — turned out to be largely wrong. LIMA (Zhou and colleagues, NeurIPS 2023: "Less Is More for Alignment") fine-tuned a 65B pretrained model on just **1,000** carefully curated, human-written (prompt, response) pairs and produced a chat model whose outputs human evaluators could not reliably distinguish from GPT-4's on a head-to-head comparison. AlpaGasus showed the same thing with automatic filtering: pruning a 52k instruction dataset to the 9k highest-quality examples made the model *better*, not merely cheaper. This node explains the data-quality findings: why a thousand good examples beat fifty thousand mediocre ones, what "quality" means operationally, and what this implies about what instruction tuning actually does to a model.
+
+## The idea
+
+**The Superficial Alignment Hypothesis.** LIMA's explanation, now the standard reading: a model pretrained on a large fraction of the internet has *already* learned nearly everything it needs — facts, styles, register, even how instructions are answered, because the pretraining corpus is full of Q&A pages, forum replies, and tutorials. What instruction tuning contributes is not knowledge but the selection of an operating mode: teaching the model *that it is an assistant* and surfacing the behaviors the pretraining distribution already contains. On this reading, alignment and instruction tuning are a thin surface layer — style and format — which is why a small set of consistent, high-quality examples suffices, and why *consistency* matters more than coverage: a thousand examples all in one voice teach the mode; a hundred thousand noisy ones teach contradictions.
+
+**What "quality" means.** The curation that made LIMA work was three filters, in order: the prompts must be *specific and diverse* (a request a real user might make, spanning coding, advice, extraction, writing — no near-duplicates or boilerplate), the responses must be *written by humans who were actually good at the task* (the paper used forum-best answers and hand-written responses), and everything must be *pruned by a human who read it* (about a third of candidates were cut). AlpaGasus automated the second filter: score every example with an off-the-shelf strong model acting as a quality judge, keep the top decile or so, discard the rest — and the smaller set trained a better Alpaca, faster. The consistent finding across both: errors, inconsistencies, and style conflicts in the data are not diluted by volume, they are *learned*.
+
+**The honest limits.** LIMA is also the right place for the backlash. The same year, "The False Promise of Imitating Proprietary LLMs" (Gudibandi and colleagues) showed the mirror image: small models fine-tuned on outputs of a strong proprietary model learned its *style* (word choice, confidence, structure) while its *substance* (factual accuracy, reasoning correctness) did not follow — win-rate-style evaluations scored the imitators far above what capability tests and human fact-checking scored them. LIMA's success and the imitation failure are the same lesson from two sides: instruction data controls the surface; it does not install capability that pretraining did not supply. Data quality work can reliably buy tone, format, and helpfulness-modes; it cannot buy knowledge or reasoning, and evaluations that only ask "which response do you prefer?" are blind to exactly that gap.
+
+## Formally
+
+There is no new objective here — that is the point. Both LIMA and AlpaGasus hold the model, the objective, and the training procedure fixed and vary **only the dataset** $D$, treating data curation as the experiment. Write the SFT objective as in the sibling nodes:
+
+$$
+\mathcal{L}(\theta) \;=\; -\sum_{i=1}^{n} \log \pi_\theta\!\left(y_i \,\middle|\, \text{template}(x_i)\right),
+$$
+
+with $D = \{(x_i, y_i)\}_{i=1}^{n}$ the instruction data. The experimental claim is a monotonicity inversion: for fixed quality, $\mathcal{L}$'s held-out utility is roughly flat in $n$; for fixed $n$, utility rises steeply with a quality variable. AlpaGasus operationalizes quality as a score $q(x_i, y_i)$ from a judge model $J$ and trains on the top-ranked subset
+
+$$
+D_{\text{top}} \;=\; \big\{(x_i, y_i) \in D : q(x_i, y_i) \ge \text{the } 9{,}000\text{th largest } q\big\},
+$$
+
+and shows $\pi_{\theta}$ trained on $D_{\text{top}}$ (9k) beats the same architecture trained on all of $D$ (52k) on both automatic and human evaluation — a cleaner-data-beats-more-data result with the comparison otherwise identical. LIMA's claim is the extreme point: with $n = 1000$ and quality enforced by hand, the trained model matches systems trained on orders of magnitude more (alignment-tuning) data. The formal content of the Superficial Alignment Hypothesis is that the *incremental* information in $D$ over the pretraining distribution is small and mostly about response *selection* — which is why $n$ can be small once the selection signal is consistent — and it predicts, correctly per the imitation study, that $D$ cannot add substance that pretraining lacked.
+
+## In context
+
+This is the data-economics child of the Instruction Tuning group: it qualifies the multitask child (mixture breadth mattered for *task-skill* generalization; but beyond a point, quality and consistency dominate quantity) and it feeds the intuition behind the alignment family's SFT stages (small demonstration sets are a legitimate choice, not corner-cutting). The judge-model filtering of AlpaGasus is a bridge into two neighboring topics: LLM-as-judge evaluation (llm-evaluation family) and synthetic data provenance (whose "model-generated data" concerns the imitation study sharpens). The Superficial Alignment Hypothesis also reframes what RLHF should be expected to change — a debate the alignment root takes up. No cross-family edges are declared from this node beyond its structural position: its content qualifies its siblings rather than extending another family's machinery.
+
+## Further reading
+
+The defining works live in `_literature/`: LIMA (Zhou and colleagues), AlpaGasus (Chen and colleagues), and the imitation-critique paper (Gudibandi and colleagues).

@@ -1,0 +1,54 @@
+---
+id: the-gpt-lineage
+---
+# The GPT Lineage
+
+## What it is
+
+The GPT lineage — **G**enerative **P**re-**T**raining — is the line of transformer language models that proved the foundation-model recipe works: GPT-1 (2018) showed that a transformer pretrained on plain text transfers to almost any language task; GPT-2 (2019) showed that at web scale the same model can do tasks *zero-shot*, with no fine-tuning at all; GPT-3 (2020) showed that at frontier scale it can learn from a handful of examples *inside the prompt* — in-context learning — and became the archetype of the commercial era. After GPT-3 the lineage splits into a closed chapter (PaLM, GPT-4: frontier models documented only in technical reports, with capabilities announced but data and recipe details withheld) and an open counter-tradition (OPT, LLaMA and descendants, covered with the open-weight ecosystem branch). This node tells the through-line: one architecture — the decoder-only transformer — and one objective — causal next-token cross-entropy — held fixed from 117 million parameters to half a trillion, with scale doing the rest. Every modern language model is a descendant of this line.
+
+## The idea
+
+**GPT-1: transfer, demonstrated.** Radford and colleagues' *Improving Language Understanding by Generative Pre-Training* (radford-2018-gpt1, filed with the paradigm node) is the pivot paper. Take the transformer decoder, pretrain it on unlabeled text (BooksCorpus) by next-token prediction, then *fine-tune the same weights* on each downstream task with a task-specific head. Result: twelve transformer layers, 117 million parameters, state of the art on many benchmarks — with no task-specific architecture anywhere. The 2018 story was framed as transfer learning: task-agnostic pretraining + cheap per-task adaptation. BERT (the encoder alternative, told with the transformer family) won most of that era's benchmarks by masked prediction, and the competition between the two recipes defined 2018–2019.
+
+**GPT-2: the zero-shot bet.** Radford and colleagues' GPT-2 (radford-2019-gpt2, filed at the family level) made the radical move: drop fine-tuning entirely. Scale the recipe to 1.5 billion parameters and a new corpus — WebText, links scraped from the social-news site Reddit with score-based quality filtering, precisely because a model trained on a broad web distribution might absorb tasks *as text patterns* rather than as separate fine-tuning problems. The framing was the paper's title: *Language Models are Unsupervised Multitask Learners* — translation, summarization, question answering as zero-shot text continuation. The results were suggestive rather than dominant (zero-shot translation and summarization appeared, well behind supervised systems), but the bet was placed: a general text predictor, at scale, is a universal task interface. The release was staged over safety concerns about generated text — the first public "should we release the weights?" debate, a preview of the closed era to come.
+
+**GPT-3: scale becomes capability.** Brown and colleagues' *Language Models are Few-Shot Learners* (brown-2020-gpt3, filed at the family level) scaled the same recipe to 175 billion parameters trained on roughly 300 billion tokens (a filtered mixture of Common Crawl, WebText-scale web corpora, books, and Wikipedia). The discovery was the one the in-context-learning branch owns: give the model a few solved examples *in the prompt*, and it continues the pattern — no fine-tuning, no gradient step, no weight update. Few-shot translation, arithmetic, question answering, and code generation appeared at levels that closed most of the gap to fine-tuned systems of the day. GPT-3 is also where the lineage closes its weights and opens its API: the model became a commercial product, and the recipe's corpus details — the data the field's other branch was busy systematizing into pipelines — stayed largely unpublished.
+
+**The closed era and its verifiable record.** After GPT-3 the public record thins to technical reports. PaLM (Chowdhery and colleagues, this node's library) scaled to 540 billion parameters with the Pathways system and published careful training accounts — the loss-spike logbook, the arithmetic-stability decisions, the multilingual and reasoning evaluations — while the corpus was described only as "multilingual, quality-filtered" at a high level. OpenAI's GPT-4 technical report (this node's library) announces capabilities and evaluations and states plainly that it contains no data, architecture, or training details, citing competitive and safety reasoning — the clearest single statement of the era's epistemics. What is verifiable about the closed models is their *evaluation record*; what is not is their recipe. The retrodiction the era could not escape: by the Chinchilla compute-optimal account (hoffmann-2022-chinchilla, filed at the family level), a 175-billion-parameter model is best trained on roughly twenty times as many tokens as GPT-3 consumed — the closed frontier's response was exactly that: smaller-than-hyped parameter counts, trillions of tokens, and corpora that became the field's most closely held secrets (the pipelines branch tells what is publicly known).
+
+## Formally
+
+**One architecture, parameterized by scale.** Every model in the lineage is a stack of $l$ transformer decoder blocks of width $d$, vocabulary $|V|$, context length $T$. The GPT-3 paper's parameter accounting: with the embedding tied to the output head, the parameter count is approximately
+
+$$
+N \;\approx\; 12\, l\, d^{2},
+$$
+
+(in millions of parameters for $d$ in units of $2{,}048$ and $l$ in units of $12$: GPT-3's largest configuration has $l = 96$ layers, $d = 12{,}288$, giving $N \approx 175 \times 10^9$ — the formula is the paper's own shorthand). Training cost is approximately
+
+$$
+C \;\approx\; 6\, N\, D_{\text{tok}} \quad \text{FLOPs},
+$$
+
+where $D_{\text{tok}}$ is the number of training tokens processed (2 FLOPs per parameter-multiply-accumulate in the forward pass, 4 in the backward; $D_{\text{tok}} \approx 300 \times 10^9$ for GPT-3 gives $C \approx 3 \times 10^{23}$ FLOPs). The corpus ran through the causal objective stated in the *Pretraining Objectives* node — the lineage's only *architectural* constants are the decoder stack and, later, the modernizations below.
+
+**Few-shot as pure conditioning.** The GPT-3 result, formally, is that the pretrained conditional $f_\theta$ — weights frozen, $\theta$ fixed after pretraining — implements a task from examples alone. For a task with examples $(x^{(1)}, y^{(1)}), \dots, (x^{(k)}, y^{(k)})$ and query $x^{\text{query}}$, few-shot prediction is
+
+$$
+\hat{y} \;=\; f_\theta\!\big(x^{\text{query}} \mid x^{(1)} \circ y^{(1)} \circ \cdots \circ x^{(k)} \circ y^{(k)} \circ x^{\text{query}}\big),
+$$
+
+where $\circ$ is textual concatenation in a prompt template and $k$ is the shot count ($k = 0$ is zero-shot, $k$ small is few-shot). No $\nabla_\theta$ appears anywhere: the comparison zero/one/few-shot at fixed $\theta$ versus fine-tuning (which *does* update $\theta$) is the paper's central experimental axis — the definition of in-context learning (the branch this node's edge points to).
+
+**The retrodiction.** Under the Chinchilla fit $\hat{\mathcal{L}}(N, D_{\text{tok}}) = E + A/N^{\alpha} + B/D_{\text{tok}}^{\beta}$, the compute-optimal token count at fixed $N \approx 175 \times 10^9$ is $D_{\text{opt}} \approx 20\,N \approx 3.5 \times 10^{12}$ tokens — an order of magnitude beyond GPT-3's $D_{\text{tok}} \approx 3 \times 10^{11}$. The lineage's subsequent models acted on this: hold or shrink $N$, grow $D_{\text{tok}}$ into the trillions (the scaling branch owns the law; the consequence for the recipe is stated in the objectives sibling).
+
+**Architectural drift, modestly.** The lineage kept the original decoder almost intact; the modern era's visible changes are normalization and position: RMSNorm (root-mean-square normalization, dropping the mean-centering and bias of LayerNorm) and rotary position embeddings (encoding position by rotating query/key subspaces so attention scores depend on *relative* offset) both became standard in the post-GPT-3 open lineage (LLaMA and descendants) and in closed frontier stacks — both are told with the branches that own them, and this node's edges record the reuses.
+
+## In context
+
+This is the historical child of *Pretraining*: it carries the objective and the pipelines of its siblings to their proof. Its declared edges record the structural story: the lineage **reuses** *The Transformer* (the decoder block is the substrate of every model in the line — the historical narrative of the architecture lives with the neural-networks family), it **reuses** *RMSNorm* and *Rotary Embeddings* (the two standard modernizations the post-2021 era made to the recipe), it **reuses** *Web Corpora and Curation* (each model's corpus story — WebText's link curation, GPT-3's filtered Common Crawl mixture, the closed era's silence — is the pipelines branch's subject), and it **informs** *In-Context Learning* (GPT-3's few-shot discovery is that branch's founding exhibit; the frozen-weights conditioning formula above is the phenomenon's formal seed). The lineage's two rivals-turned-relatives: BERT (same-era encoder alternative, edge declared from the BERT side) and the decoder-family topology node (which treats the line as architecture rather than history). The open counter-tradition — OPT's open replication of GPT-3, LLaMA's open weights (touvron-2023-llama, filed at the family level) and the release culture that followed — belongs to the open-weight ecosystem branch; the closed chapter's verifiable residue is the two technical reports in this node's library, and the honest note this node preserves: from GPT-3 onward, the lineage's data and recipe are known only by their effects.
+
+## Further reading
+
+The founding papers are filed at the family and paradigm level and cited above: radford-2018-gpt1 (the paradigm node), radford-2019-gpt2 and brown-2020-gpt3 (family `_literature/`), hoffmann-2022-chinchilla and kaplan-2020-scaling (family; the scaling branch owns their content). This node's own `_literature/` holds the closed era's verifiable record: Chowdhery and colleagues' *PaLM: Scaling Language Modeling with Pathways* (chowdhery-2022-palm) — the 540-billion-parameter run with the field's most detailed public account of loss-spike stabilization and arithmetic, even as its corpus stayed undescribed — and OpenAI's *GPT-4 Technical Report* (openai-2023-gpt4), the document that defines the era's epistemics by stating, in effect, that the capabilities are published and the recipe is not.

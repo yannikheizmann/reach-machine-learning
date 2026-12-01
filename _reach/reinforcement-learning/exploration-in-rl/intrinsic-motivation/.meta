@@ -1,0 +1,70 @@
+---
+id: intrinsic-motivation
+---
+# Intrinsic Motivation and Curiosity
+
+## What it is
+
+Intrinsic motivation gives the agent rewards it generates itself. The task reward ("extrinsic") is augmented — or, in the pure-curiosity regimes, replaced — by an internal signal: novelty, curiosity, information gain, empowerment. Exploring thereby becomes rewarding in its own right, which matters most exactly where the environment says nothing: in sparse-reward worlds where undirected randomness never stumbles onto anything and the best uncertainty estimates still go unharvested for lack of any gradient, the intrinsic signal supplies a dense, always-available proxy: *something* is interesting right now, even if the task has been silent for a million steps. The family includes curiosity as forward-model prediction error (the ICM architecture), novelty as random-network distillation (RND), the count-based bonuses it unifies with, and information-theoretic drives. Its famous pathology is the **noisy TV**: an agent paid for encountering what it cannot predict can be captured forever by a source of unpredictable noise.
+
+## The idea
+
+The vocabulary is borrowed from psychology, where children and animals demonstrably explore for its own sake — driven by curiosity, novelty-seeking, and play — and the computational translation is direct: add an internal reward channel, and let standard RL maximize the sum. The real design question is the **interestingness function**: what should count as rewarding to see?
+
+Three answers dominate. *Novelty*: states (or state features) not seen before are interesting. *Curiosity*: consequences you cannot yet predict are interesting — a forward model predicts what happens next, and its error is the reward, so the agent is drawn toward the frontier of its own predictive ability. *Learning progress and information gain*: what your models are actively getting better at is interesting — smarter than raw novelty, because it discounts both the already-mastered and the never-learnable. The history runs from Schmidhuber's 1991 proposal (curiosity implemented as improving a predictive world model) through the developmental-robotics program of Oudeyer and colleagues, to Chentanez, Barto and Singh's RL formalization (2004) — and then, once deep networks made pixels and high-dimensional control tractable, through the modern line (Stadie's prediction-error bonuses, ICM's curiosity, RND's distillation) whose benchmark is the hard-exploration Atari games, where DQN's $\varepsilon$-greedy exploration famously finds nothing at all.
+
+## Formally
+
+The agent optimizes an augmented reward
+
+$$
+r_t \;=\; r^{e}_t \;+\; \beta\, r^{i}_t,
+$$
+
+with $r^e$ the extrinsic (task) reward, $r^i$ the intrinsic signal, and $\beta$ a mixing weight (RND normalizes the two return scales with separate value heads and discount factors, and drops $r^e$ entirely in pure-intrinsic regimes). As throughout this branch, $s$ is a state, $a$ an action; $\phi(\cdot)$ denotes a learned state-embedding network.
+
+**The shaping frame: what adding reward terms does.** Adding reward terms is *reward shaping*, and the classical theorem (Ng, Harada and Russell 1999; the paper is filed in the RL family library and cited here in prose) draws the exact line between safe and unsafe augmentation: a modified reward $r' = r + \gamma\,\Phi(s') - \Phi(s)$, for any potential function $\Phi$ on states, provably leaves the optimal policy unchanged — and conversely, in deterministic environments, every policy-preserving shaping has this potential-based form. Potential-based bonuses change *how fast* the agent converges, never *where to*. Intrinsic rewards are, by design, generally **not** potential-based: a bonus that preserved the optimal policy of the sparse task would be useless precisely in the tasks where the optimal policy cannot be *found* without it. The shaping theorem is therefore this branch's double reference point (the declared `reuses` edge points to it): it licenses reward augmentation as a technique — and shows what a "safe" bonus would look like — while warning that every non-potential bonus below *changes the induced optimal behavior*. The engineering problem of the whole branch is to make that change point where the task cares: the bonus must correlate with task-relevant novelty, or the agent will happily optimize the bonus instead of the task (the noisy TV below; the reward-hacking node generalizes the failure).
+
+**Curiosity as prediction error — ICM.** A forward dynamics model $f$ predicts the next state's features; its error is the intrinsic reward:
+
+$$
+r^{i}_t \;=\; \big\| f\big(\phi(s_t), a_t\big) - \phi(s_{t+1}) \big\|_2^2 .
+$$
+
+Predicting raw pixels is hopeless: the loss is dominated by irrelevant, uncontrollable detail (clouds, shadows, noise textures), and high error there signals "uncontrollable", not "interesting". Pathak, Agrawal, Efros and Darrell's **feature-space trick** learns $\phi$ by an *inverse dynamics model* $g\big(\phi(s_t), \phi(s_{t+1})\big) \approx a_t$ — trained jointly with the forward model:
+
+$$
+\mathcal{L} \;=\; \underbrace{\big\| f(\phi(s_t), a_t) - \phi(s_{t+1}) \big\|_2^2}_{\text{forward model (the curiosity reward)}} \;+\; \underbrace{\big\| g(\phi(s_t), \phi(s_{t+1})) - a_t \big\|_2^2}_{\text{inverse model (shapes the features)}} .
+$$
+
+Features that must suffice to infer *which action caused the change* keep only what the agent can influence; the forward model's error is then measured entirely in that controllable subspace, and curiosity tracks genuinely learnable-but-unlearned dynamics instead of ambient noise.
+
+**Novelty as random network distillation — RND.** (Burda, Edwards, Storkey, Klimov.) Fix a random, untrained network $f: \mathcal{S} \to \mathbb{R}^k$; train a predictor $\hat f_\theta$ to imitate it, $\mathcal{L}(\theta) = \mathbb{E}\big[\|\hat f_\theta(s) - f(s)\|_2^2\big]$; the intrinsic reward *is* the prediction error:
+
+$$
+r^{i}(s) \;=\; \big\| \hat f_\theta(s) - f(s) \big\|_2^2 .
+$$
+
+A state resembling many visited states is easy to imitate (low error); a genuinely novel one is not (high error). No dynamics model, no controllability machinery — a minimalist novelty detector that, combined with *non-episodic* intrinsic returns (novelty accumulates across episode boundaries, so dead ends do not reset the exploration account), produced the first better-than-human progress on Montezuma's Revenge without demonstrations.
+
+**Counts, pseudo-counts, and the unification (in prose).** The count-based bonus $r^i(s) = \big(N(s) + c\big)^{-1/2}$ — with visit counts, hashed counts, or pseudo-counts from density models — is the oldest novelty signal, and its deep-scale machinery is filed at the uncertainty-driven sibling. The bridge is Bellemare and colleagues' paper, whose title says it: a pseudo-count bonus *is* an intrinsic reward; novelty and optimism are two readings of the same scalar.
+
+**Empowerment and information gain (definitions, treatment in prose).** Empowerment (Mohamed and Rezende 2015) rewards the channel capacity from the agent's actions to its perceivable consequences:
+
+$$
+\mathfrak{E}(s) \;=\; \max_{q(\cdot \mid s)}\; I_q\big(A;\, S' \,\big|\, s\big),
+$$
+
+maximized over the next-action distribution $q$; a variational lower bound on the mutual information makes it trainable end to end. VIME (Houthooft, Chen, Duan, Schulman, De Turck, Abbeel 2016) rewards the information an observation carries about the *dynamics parameters* themselves, $r^i_t \approx I(\theta_{\mathrm{dyn}}; s_{t+1} \mid s_t, a_t)$, estimated as a KL divergence between the posterior and prior over a Bayesian neural dynamics model — rewarding knowledge growth, which is naturally immune to the trap below.
+
+**The noisy-TV failure mode.** An error-based curiosity reward is maximized by sources of *irreducible* prediction error. Put a television playing random noise in the maze, and the curiosity-driven agent sits in front of it forever: the forward model's error never falls, the intrinsic reward never ends, and exploration stops (the thought experiment is Burda and colleagues'). Each interestingness function has its own version of the trap: raw-pixel prediction error is drawn to *uncontrollable* noise; novelty bonuses are drawn to *stochastic* noise (which stays novel); only information-gain objectives cap out, because nothing is being learned. The mitigations mirror the designs: ICM's feature trick discounts stimuli the agent cannot influence; RND's random features sidestep learned-feature degeneracies but still reward stochasticity; VIME's knowledge objective is the principled fix, at the price of approximating a posterior over dynamics. The noisy TV is the branch's canonical reminder that an intrinsic reward is an *objective*, and objectives get hacked.
+
+**The honest question: do intrinsic rewards generalize?** The large-scale study (Burda, Edwards, Pathak, Storkey, Darrell, Efros 2019) trained agents across 54 environments with *only* curiosity, no task reward at all — and purely curious agents learn playable behavior in most benchmark games: an impressive alignment between intrinsic and extrinsic objectives that the authors themselves partly attribute to game design, since games reward reaching what is hard to reach. Random features rival learned ones on these benchmarks, but learned features transfer better (to new Super Mario levels); and stochastic environments break prediction-based rewards outright. The RND authors' own conclusion bounds the reach: the bonus handles **local exploration** — the short-horizon decision to interact with this object or avoid it — while **global exploration**, coordinated discovery over long horizons, "is beyond the reach of our method". Memory-first methods make the same point constructively: Go-Explore (Ecoffet, Huizinga, Lehman, Stanley, Clune) — remember visited states, *first return* to a promising one, *then explore from it* — beat bonus-based methods on the hardest benchmarks precisely by taking the burden off the reward signal; and where novelty anticorrelates with the task (Pitfall's traps), intrinsic drives actively hurt. The balanced conclusion: intrinsic motivation is the best current answer to *local* exploration under sparse rewards — not a general replacement for task reward, and the open problem is exactly the correlation between "interesting" and "relevant".
+
+## In context
+
+The node's two declared edges fix its neighbors: it **reuses** *Reward Shaping*'s potential-based invariance theorem as its formal frame — what adding reward does, and when it is safe — and it **informs** *Sparse Reward Problems*, whose hard-exploration benchmarks are this branch's proving ground and whose reward-design alternatives (curricula, demonstrations) are the same problem attacked from the objective side. The count-based machinery is shared with the uncertainty-driven sibling: there, bonuses are read as optimism; here, as reward — the two siblings differ in where the signal originates (explicit counts and posteriors versus learned novelty), not in the scalar they compute. The developmental ancestry (Schmidhuber 1991; Chentanez, Barto and Singh 2004; Oudeyer, Kaplan and Hafner 2007) belongs to the same tradition as the automated-curriculum line (Graves et al. 2017, filed at the curriculum-learning node in the learning-paradigms family), which schedules what the agent practices; and the noisy-TV trap is a species of the reward-hacking phenomenon treated in the reward-specification family.
+
+## Further reading
+
+The defining works live in `_literature/`: Schmidhuber's 1991 curiosity, the NIPS 2004 formalization (Chentanez, Barto, Singh), the developmental-robotics account (Oudeyer, Kaplan, Hafner 2007), empowerment (Mohamed and Rezende 2015), information-gain exploration (Houthooft et al. 2016), the prediction-error line (Stadie, Levine, Abbeel 2016; Pathak et al. 2017), novelty distillation and the large-scale evaluation (Burda et al. 2018, 2019), and the memory-based critique (Ecoffet et al. 2019).

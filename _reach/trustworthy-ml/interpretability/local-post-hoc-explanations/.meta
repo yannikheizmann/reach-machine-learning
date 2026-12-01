@@ -1,0 +1,31 @@
+---
+id: local-post-hoc-explanations
+---
+# Local Post-Hoc Explanations
+
+Explaining one prediction at a time.
+
+## What it is
+
+The most common interpretability question is not "what does this model do in general?" but "why did it say *that*, about *this*?" Local post-hoc explanation is the family of methods that answer it: given a fixed, already-trained model $f_\theta$ and one particular input $x$, they produce a small, human-readable artifact that describes why $f_\theta(x)$ came out the way it did — usually without touching the model or its training.
+
+## The idea
+
+All methods in this family share the same setup and differ in what artifact they produce. The setup: the model is a black box you can *query* (give it inputs, read the output, sometimes the gradients or attention weights), but cannot or will not change. The explanation is local: it describes the model's behavior in a neighborhood of this one input $x$, and says nothing about other regions.
+
+Four artifacts dominate, and they are this grouping's four children:
+
+- **Attribution scores** — one number per input feature, saying how much each contributed to the prediction. **SHAP** grounds these scores in game theory; **Saliency and Gradient Methods** (integrated gradients and relatives) compute them from the model's derivatives.
+- **Local surrogate models** — fit a simple, interpretable model that mimics the black box *near* $x$. **LIME** is the canonical instance: perturb $x$, watch what the model does, fit a sparse weighted linear model to those answers.
+- **Counterfactual explanations** — a statement of the form "if the input had been $x'$ instead of $x$, the prediction would have been different." No scores at all; just the smallest change that flips or repairs the outcome.
+- **Rule-based anchors** — a set of conditions under which the model's answer is (almost always) fixed; Ribeiro, Singh and Guestrin's *Anchors* (AAAI 2018) extends their own LIME from "which features mattered" to "which guarantees hold" (cited in the LIME child, where its reference is filed).
+
+Two honest caveats run through the whole family. First, **model access**: methods are *model-agnostic* (only need queries, LIME and SHAP-style sampling) or *model-specific* (use gradients, DeepLIFT, Grad-CAM — more accurate, less portable). Second, **agreement is not guaranteed**: different local explanation methods, applied to the same model and input, routinely produce different — even opposite — answers (the "disagreement problem" of Krishna et al., filed below). The choice between attribution styles is thus itself a research decision, and the branch's *Faithfulness of Explanations* node is the place where these methods are put on trial.
+
+## In context
+
+Local explanations are the complement of **Global Explanations** (model-level summaries): local attributions can be *aggregated* into global importance measures, which is one of the standard routes from this node to that one. They are also the layer that regulators (e.g., GDPR's "right to explanation" debates) implicitly refer to when they demand explanations of individual automated decisions. The design culture of the branch — *Intrinsically Interpretable Models* — is the standing alternative: if explanations are needed everywhere, one may prefer a model that needs no post-hoc layer at all. When local explanations are wanted for graphs rather than vectors, the same ideas reappear in the **graph-learning** family's GNN explainability work.
+
+## Further reading
+
+This node's bundle holds the family-level surveys rather than the method papers: Adadi and Berrada's XAI survey (adadi-2018-peeking), Molnar's open book *Interpretable Machine Learning* (molnar-2022-book), and the practitioner's-eye view of method disagreement (krishna-2022-disagreement). The defining method papers — LIME (ribeiro-2016-lime), SHAP (lundberg-2017-shap), integrated gradients (sundararajan-2017-ig) — are filed at the trustworthy-ml family level; the rest live in the children's own `_literature/` folders.

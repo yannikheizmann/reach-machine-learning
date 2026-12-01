@@ -1,0 +1,65 @@
+---
+id: conditioning-and-curvature
+---
+# Conditioning and Curvature
+
+## What it is
+
+Conditioning measures how much a small error at the input of a mathematical operation gets amplified at its output; curvature measures how much a surface bends. The two are the same question asked of matrices: a matrix that barely changes some directions (tiny singular values, almost-bent-back-on-itself) is *ill-conditioned*, and any error along those directions is violently amplified — solving with it destroys digits of precision; optimizing on it crawls. This is the numerical-analysis half of the story, and it decides whether your least-squares solution is trustworthy. The second half belongs to optimization: the curvature of a loss landscape is its Hessian's eigenvalue profile, and the ratio of largest to smallest eigenvalue — the condition number again — decides how fast gradient descent converges: steep canyon walls are learned in a few steps, the flat valley floor between them in thousands. Initialization sensitivity, the reason training runs that differ only in their random seed end up in different places, and the reason normalization layers change optimization dynamics, are both conditioning stories. One number, $\kappa$, silently sets the price of everything downstream.
+
+## The idea
+
+Feed a nearly-singular matrix the question "$Ax = b$ — find $x$." The matrix maps the input space to the output space by stretching space along its singular directions by factors $\sigma_1 \ge \sigma_2 \ge \dots \ge \sigma_d$; when $\sigma_{\min}$ is tiny, two very different inputs map to nearly the same output — the transformation *erases* the difference along the flat direction. Run it backwards (solve for $x$) and the erasure becomes a loudspeaker: any wiggle in $b$ along the flat direction becomes a huge wiggle in $x$. Data causes this constantly: two features that are almost the same (square footage and number of rooms, two near-duplicate sensor channels) make the design matrix nearly singular along the direction "increase one, decrease the other" — the data says almost nothing about that direction, and the fit, asked to say something anyway, says something enormous. Regularization is the standard fix and is exactly a *reconditioning*: ridge regression adds $\lambda$ to every direction, flooring the smallest stretch factor.
+
+The optimization side: picture the loss as a landscape of elliptical bowls. The Hessian's eigenvalues are the bowl's curvatures in each direction — steep across the canyon ($\lambda_{\max}$), nearly flat along the floor ($\lambda_{\min}$). Gradient descent takes steps of size $\eta$; too large for the steep direction, the iterate bounces off the walls and diverges; small enough to be safe there, it makes glacial progress along the floor. The largest tolerable step is set by the steepest direction; the *useful* step is set by the flattest; the ratio between them is the condition number, and it is the number of steps you pay. Every acceleration trick in the training-and-optimization family — momentum, preconditioning, second-order methods, normalization — is a move in the game this node defines: change the geometry (or the coordinate system) so the directions stop disagreeing about the right step size.
+
+## Formally
+
+### The condition number
+
+For an invertible matrix $A$ with a subordinate norm $\|\cdot\|$, the **condition number** is
+
+$$\kappa(A) = \|A\| \, \|A^{-1}\| \;\; \ge \;\; 1,$$
+
+(equality holds when $A$ is a pure isometry in the norm). In the Euclidean (spectral) norm it is the ratio of extreme singular values: $\kappa_2(A) = \sigma_{\max}(A) / \sigma_{\min}(A)$. It is best understood as the exact error-amplification factor for solving linear systems. Let $x$ solve $Ax = b$ exactly, and suppose the right-hand side is perturbed to $b + \delta b$ (measurement error, floating-point rounding), giving $x + \delta x$. Since $A \, \delta x = \delta b$:
+
+$$\frac{\|\delta x\|}{\|x\|} \;\le\; \kappa(A)\, \frac{\|\delta b\|}{\|b\|},$$
+
+and the same amplification factor governs perturbations of the matrix itself: if $A$ is perturbed to $A + \delta A$ (with $\kappa(A)\,\|\delta A\|/\|A\| < 1$, so invertibility survives), then
+
+$$\frac{\|\delta x\|}{\|x\|} \;\lesssim\; \frac{\kappa(A)}{1 - \kappa(A)\, \|\delta A\|/\|A\|} \cdot \frac{\|\delta A\|}{\|A\|}.$$
+
+The worst case is attained (the bound is tight for aligned perturbations along the extreme singular directions), so $\kappa$ is not a pessimist's guess but the genuine exchange rate between input error and output error.
+
+**Loss of precision**: floating-point arithmetic carries about 16 significant decimal digits (double precision, machine epsilon $\approx 2.2 \times 10^{-16}$); an ill-conditioned solve with $\kappa = 10^{12}$ can burn 12 of them, leaving answers reliable to 4 digits — or to none, if $\kappa$ approaches $10^{16}$. This is why "the code ran and returned a number" establishes nothing: a numerically singular system does not throw an exception, it lies. The rule of thumb to keep: *you lose up to $\log_{10} \kappa$ digits; when $\kappa$ reaches the reciprocal of machine epsilon, the answer is noise.*
+
+### Ill-conditioned least squares
+
+In least squares, the design matrix $X \in \mathbb{R}^{n \times d}$ (rows: the inputs $x_i^\top$ of the dataset $D = \{(x_i, y_i)\}_{i=1}^n$) solves $\min_w \|Xw - y\|_2^2$ via the normal equations $X^\top X \, w = X^\top y$ (Linear Algebra Essentials). Two arithmetic facts govern everything. First, forming $X^\top X$ *squares* the condition number:
+
+$$\kappa(X^\top X) = \kappa(X)^2,$$
+
+so an input matrix losing 7 digits of reliability loses 14 by the time the normal equations are assembled — the classical reason numerical codes solve least squares from the SVD or QR of $X$ directly instead of ever forming the normal equations. Second, near-collinear features make $\sigma_{\min}(X)$ tiny: if two columns are nearly the same column, the data constrains $w$ along the "up one, down the other" direction only by the tiny amount by which the columns *differ*; the least-squares solution grows a huge coefficient pair along that direction, in opposite signs — the textbook signature of multicollinearity. The remedies are all reconditioning moves: **ridge regression** ($X^\top X + \lambda I$ floors every eigenvalue at $\lambda$, trading bias for a bounded, stable answer), **truncated SVD** (delete directions the data does not constrain), and feature preprocessing that decorrelates inputs (PCA whitening). The same triad recurs wherever linear solves appear in ML — from kernel methods to linear layers analyzed at initialization.
+
+### Curvature and the geometry of gradient flow
+
+Now let the object be a twice-differentiable loss $\mathcal{L}(\theta)$ (not a matrix); at a point $\theta$ its curvature is the **Hessian** $H = \nabla^2 \mathcal{L}(\theta)$, a symmetric matrix; for a strictly convex quadratic bowl the analysis below is exact, and near a minimum it is the second-order approximation every optimizer secretly lives in. Let $H$ have eigenvalues $\lambda_{\max} = \lambda_1 \ge \dots \ge \lambda_d = \lambda_{\min} > 0$ (positive at a minimum). Gradient descent, $\theta_{t+1} = \theta_t - \eta \nabla \mathcal{L}(\theta_t)$, decomposes cleanly along the eigenvectors: the error component in direction $j$ is multiplied each step by $(1 - \eta \lambda_j)$. Two conditions follow immediately:
+
+1. **Divergence threshold**: $|1 - \eta \lambda_j| < 1$ for all $j$ requires $\eta < 2 / \lambda_{\max}$ — the steepest direction sets the largest safe step (the practical "edge of stability" observations are this bound gone soft on non-quadratics).
+2. **Convergence rate**: with the best safe choice $\eta = 1/\lambda_{\max}$, the slowest component shrinks per step by $(1 - \lambda_{\min}/\lambda_{\max})$, so after $t$ steps the worst-case error is at most
+
+$$\big(1 - \tfrac{1}{\kappa(H)}\big)^{t} \;\le\; e^{-t / \kappa(H)}, \qquad \kappa(H) = \frac{\lambda_{\max}}{\lambda_{\min}},$$
+
+— the loss needs $O(\kappa(H))$ steps to shrink by a constant factor, and $O(\kappa(H) \log(1/\epsilon))$ to reach accuracy $\epsilon$. Geometrically: the level sets are ellipsoids of axis ratio $\kappa(H)$; the gradient does not point at the minimum (it is orthogonal to the level set, not to the valley floor), so the iterate zig-zags across the canyon, advancing $\kappa$ times slower along the floor than the geometry demands. **Flat valleys slow gradient descent by exactly the condition number** — this is the statement that reifies "ill-conditioning" as a property of optimization. Everything downstream follows from it: gradient descent is *slow* when curvature is anisotropic; Newton's method divides the gradient by $H$, restoring isotropic curvature ($\kappa \to 1$) at the price of forming and inverting $H$; quasi-Newton methods (the lbfgs branch) build cheap curvature approximations; natural-gradient and other preconditioned methods rescale the geometry locally (the second-order branch develops all of these); momentum provably improves the $\kappa$ dependence (to $O(\sqrt{\kappa})$ — the momentum-methods branch). For non-convex losses the same eigenvalues reappear as the loss-landscape coordinates: saddle points ($\lambda$ of both signs), flat-vs-sharp minima ($\lambda_{\max}$ at the solution), and the Hessian spectrum's evolution over training (the loss-landscape-analysis family).
+
+### Initialization and reconditioning, in prose
+
+Why do two training runs differing only in random seed end up measurably apart? Because an anisotropic landscape amplifies small initialization differences along ill-conditioned directions exactly as $A$ amplifies $\delta b$: the flat directions are where runs disagree for a long time (they have not yet been optimized at all) while the steep directions are instantly settled. And why does batch normalization help optimization? The direct answer in the same language: the network's parameter-space Hessian is ill-conditioned partly *because* layer input scales drift during training, and reparametrizing to keep activations standardized reconditions the effective optimization problem — Santurkar et al. (2018, filed with the batch-normalization node) show that making the landscape more isotropic, not the internal-covariate-shift story, is the operative effect. The deep-linear-network analysis of Saxe et al. (2014, filed with the parameter-initialization branch) makes the whole picture exactly solvable in one special case: training dynamics decompose into per-singular-value modes whose timescales are set by the input covariance's condition number — slow modes aligned with small variance directions, the same $\kappa$ arithmetic in closed form, and a good model of why spectrum-equalized initializations (orthogonal init, whitened inputs) train faster. The generic-deep-net version of the same finding — that the Fisher/Hessian spectrum of deep networks becomes pathologically flat with depth, so ill-conditioning is a property of the architecture itself — is established by Karakida, Akaho & Amari (2020) in this node's `_literature/`. The general rule the field has absorbed: *many of the most effective "optimization" tricks are conditioning tricks — they change the geometry rather than the direction of travel.*
+
+## In context
+
+This node is the numerical-analysis conscience of Linear Algebra Essentials, its parent: the SVD defined there is the tool that *measures* conditioning ($\sigma_{\max}/\sigma_{\min}$), the pseudo-inverse and rank discussion are the boundary cases, and the covariance matrices of Probability Essentials inherit everything said here (their condition number is the anisotropy that Mahalanobis distance corrects and that slows learning). The declared edges trace where conditioning does work in the graph: the second-order and natural-gradient branch (preconditioning as reconditioning — the direct algorithmic response to $\kappa$), the loss-landscape-analysis family (Hessian eigenvalue spectra as the coordinates in which this node's optimization half is developed), and batch normalization (the empirical demonstration that reconditioning the landscape changes trainability). The connection to the machine's arithmetic is filed next door in the numerical-stability node of the training-and-optimization family (floating-point error itself); the canonical numerical treatments of the first half of this node are Trefethen & Bau (1997) and Demmel (1997), and the deep-learning-era continuation begins with Saxe et al. (2014).
+
+## Further reading
+
+One line: Trefethen & Bau (1997) is the classic short treatment of conditioning and its arithmetic, Demmel (1997) the algorithm-focused one, and Karakida, Akaho & Amari (2020) the deep-learning-era demonstration that ill-conditioned curvature is generic in deep architectures — with Saxe et al. (2014) filed with the parameter-initialization branch — the defining works live in `_literature/`.

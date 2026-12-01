@@ -1,0 +1,100 @@
+---
+id: k-means
+---
+# k-Means and the k-Means Family
+
+The most-used clustering algorithm in existence: write "a cluster is a group compact around its mean" as the objective $\sum_k \sum_{i \in C_k} \lVert x_i - \mu_k \rVert^2$, and Lloyd's two alternating steps — reassign points to the nearest mean, move each mean to its cluster's average — climb it; with the NP-hardness of the exact problem, the k-means++ seeding that makes the climb honest, and the family (medoids, medians, spherical, kernel, mini-batch) that swaps out the pieces.
+
+## What it is
+
+**k-means** splits a dataset into $K$ groups by repeatedly doing two things: assigning every point to the group whose center is closest, then moving every center to the average of the points assigned to it. That is the entire algorithm — **Lloyd's algorithm** — and it is famous for exactly the combination of being trivially implementable, embarrassingly parallel, and yet backed by an objective: the loop is a descent method on the *within-cluster sum of squares*, the total squared distance from every point to the mean of its group. When the loop stops moving, the result is a partition whose quality can be stated as one number.
+
+Three facts give the method its depth, and they are the skeleton of this node. First, optimizing the objective *exactly* is NP-hard — the loop only finds a local minimum, and which one it finds depends on where the initial centers are placed; a whole technology of smart seeding (k-means++) exists to repair this. Second, the choice "mean of the cluster" is not an arbitrary convention: the mean is the unique minimizer of squared distance, so changing the distance (to Manhattan, to a cosine, to a kernel) legitimately forces a different algorithm — and the k-means *family* is precisely the collection of those forced variants. Third, the method has an exact probabilistic interpretation: it is the small-variance limit of expectation maximization for Gaussian mixtures, which is why every GMM question (how many clusters? soft assignments?) has a k-means shadow.
+
+## The idea
+
+The wager of k-means is the simplest possible reading of "belong together": *close things are one thing*. Declare that the data contains $K$ groups, each summarized by a prototype — a center — and measure the quality of a grouping by one number: how far, on average, points sit from the center of their group. Smaller is better. A good grouping is one where every point has been filed under a nearby center.
+
+The objective makes the two steps of the algorithm look inevitable. If the groups are fixed, where should a center be? Wherever it minimizes the total squared distance to its group — and calculus says: at the group's average (the *mean* — hence the name). If the centers are fixed, which points should belong to which group? The ones nearest to it — any other filing only adds distance. So the algorithm cannot help but be "assign, then average, repeat": each half optimizes the objective over its half of the variables, the objective can only go down, and the loop must stop somewhere. What that argument conspicuously does not promise is *how good* the somewhere is — and that gap is where the real theory of k-means lives.
+
+The gap is real in two directions. Optimizing this objective exactly is NP-hard (even $K=2$ in the plane), so the loop is only a local-search heuristic — and a famously seed-dependent one: bad initial centers can trap it in absurd groupings on the very datasets it was built for. The repair is to sample the seeds *from the data geometry*: pick the first center at random, then each next center far from those already chosen, with probability proportional to squared distance (k-means++). This one change carries a guarantee — the seeded objective is within a logarithmic factor of optimal in expectation — and in practice collapses the need for hundreds of restarts.
+
+The second direction is the more interesting one for the reader: k-means does not find "the true clusters"; it finds whatever its objective rewards. The objective rewards round, similarly-sized, similarly-dense blobs — because squared Euclidean distance grows too fast to tolerate elongated arms or lopsided groups. Two-moon shapes, rings, and groups of unequal spread will be cut in geometric ways that look wrong to the eye yet are perfectly optimal *for this objective*. Changing the objective changes the family: keep a center that must be an actual data point (a medoid) and any metric can replace squared distance; take Manhattan distance and centers become component-wise medians; normalize the data and cosine similarity takes over (spherical k-means, the text-mining workhorse); lift the data through a kernel first and the family reaches non-convex shapes after all — and turns out to be spectral clustering in disguise.
+
+## Formally
+
+The dataset is unlabeled here — a departure from the encyclopedia's notation table: write $D = \{x_i\}_{i=1}^n$ with $x_i \in \mathbb{R}^d$, no labels $y_i$. Distances are squared Euclidean unless stated. Fix the number of clusters $K \in \mathbb{N}$.
+
+**The objective.** A candidate solution is a partition $\mathcal{C} = \{C_1, \dots, C_K\}$ of $\{1, \dots, n\}$ together with centers $M = \{\mu_1, \dots, \mu_K\} \subset \mathbb{R}^d$. The **within-cluster sum of squares** is
+
+$$
+W(\mathcal{C}, M) \;=\; \sum_{k=1}^{K} \; \sum_{i \in C_k} \lVert x_i - \mu_k \rVert^2 ,
+$$
+
+and the k-means problem is $\min_{\mathcal{C}, M} W(\mathcal{C}, M)$. The objective decomposes the total scatter: with $\bar x = \tfrac{1}{n}\sum_i x_i$ the grand mean, $B(\mathcal{C}, M) = \sum_k |C_k| \, \lVert \mu_k - \bar x \rVert^2$ the *between*-cluster scatter, and $T = \sum_i \lVert x_i - \bar x \rVert^2$ the total scatter,
+
+$$
+T \;=\; W(\mathcal{C}, M) + B(\mathcal{C}, M) \qquad \text{for any } (\mathcal{C}, M),
+$$
+
+so minimizing $W$ is maximizing $B$: the problem is to place $K$ centers so that they explain as much of the data's variance as they can. This is the same variance bookkeeping that motivates PCA, and the connection is exact rather than rhetorical (below).
+
+**Lloyd's algorithm** alternates exact minimization over each half of the variables:
+
+1. **Assignment.** With $M$ fixed, each point joins its nearest center (ties broken arbitrarily):
+$$
+C_k \;=\; \{\, i : k = \arg\min_{j} \lVert x_i - \mu_j \rVert^2 \,\}, \qquad k = 1, \dots, K .
+$$
+2. **Update.** With $\mathcal{C}$ fixed, calculus gives the optimal center of $C_k$ — setting the gradient $\sum_{i \in C_k} 2(x_i - \mu_k)$ to zero:
+$$
+\mu_k \;=\; \frac{1}{|C_k|} \sum_{i \in C_k} x_i ,
+$$
+the cluster mean (an empty cluster keeps its center or is re-seeded; empty clusters are a genuine implementation hazard).
+
+Each step cannot increase $W$ (each is an exact partial minimization), and there are finitely many partitions, so the loop terminates after finitely many steps at a **fixed point**: a partition whose clusters are exactly the Voronoi cells of their own means. Termination is *not* efficiency: the fixed point is in general only a local minimum, and Arthur & Vassilvitskii (2006) constructed datasets on which Lloyd's algorithm needs $2^{\Omega(\sqrt{n})}$ iterations — exponentially slow even to settle into a mediocre answer. Selim & Ismail (1984) characterize the fixed points: every converged solution is either a local minimum or a saddle of $W$ viewed as a function of the centers, so convergence certifies stationarity, not quality.
+
+**NP-hardness.** Minimizing $W$ exactly is NP-hard when $K$ and $d$ are part of the input (Inaba, Katoh & Imai 1994, via a reduction through variance-based partitioning), and NP-hard even for $K = 2$ in the plane (Aloise, Deshpande, Hansen & Popat 2009). So all practical k-means is approximation, and the interesting question is approximation *with a starting guarantee* — which is exactly what the seeding provides.
+
+**k-means++ seeding** (Arthur & Vassilvitskii 2007): sample $\mu_1$ uniformly from the data; then, having chosen $\mu_1, \dots, \mu_j$, sample the next center from the data with
+
+$$
+\mathbb{P}\!\left(\mu_{j+1} = x_i\right) \;=\; \frac{D(x_i)^2}{\sum_{\ell=1}^{n} D(x_\ell)^2}, \qquad D(x) = \min_{j' \le j} \lVert x - \mu_{j'} \rVert ,
+$$
+
+i.e. proportional to the *squared distance to the nearest chosen center* ($D^2$ sampling). With $W^*$ the optimal objective value, the guarantee:
+
+$$
+\mathbb{E}\big[\, W \text{ after seeding and Lloyd} \,\big] \;\le\; 8\,(\ln K + 2)\, W^* ,
+$$
+
+a factor within $O(\log K)$ of best possible for the seeding itself, and in practice dramatically stronger. The mechanism is intuitive: $D^2$ sampling spreads centers across *all* real groups with high probability, because a group still lacking a center contributes its full diameter to the sampling weights.
+
+**The EM relationship (pointer to the probabilistic-ml home).** Let a Gaussian mixture have equal mixing weights $\pi_k = 1/K$ and isotropic components $\mathcal{N}(\mu_k, \sigma^2 I)$. The EM algorithm (see the probabilistic-ml branch: the nodes on Gaussian mixture models and the EM algorithm) computes responsibilities
+
+$$
+r_{ik} \;\propto\; \exp\!\Big(\!-\,\lVert x_i - \mu_k \rVert^2 / 2\sigma^2\Big),
+$$
+
+then updates $\mu_k$ as the responsibility-weighted mean of the data. As $\sigma^2 \to 0$, each softmax of responsibilities hardens to a one-hot: every point belongs wholly to its nearest center, the weighted mean becomes the plain cluster mean, and **EM's alternating steps become exactly Lloyd's two steps**. k-means is thus the small-variance limit of EM for an equal-weight spherical mixture — *hard* EM. Everything about k-means sharpens in this light: the objective $W$ is the log-likelihood scaled by $2\sigma^2$ plus constants; the seed-dependence is EM's local maxima made discrete; the "number of clusters" question becomes a model-selection question; and soft assignments, per-cluster covariances, and mixing weights are the upgrades one buys back by moving to the full mixture.
+
+**The PCA relationship** (Ding & He 2004). Relax the discrete cluster-indicator vectors of a partition to real orthonormal columns and the relaxed k-means objective becomes, up to constants, the PCA objective: the discrete problem is maximized when the $K$ cluster centroids span the same subspace as the top $K-1$ principal components. Consequences: optimal k-means centroids live in the principal subspace (one can cluster *after* projecting onto $K-1$ components without losing optimality); the second principal component alone contains a continuous relaxation of the optimal 2-clustering; and k-means on standardized data inherits PCA's sensitivity to directions of large variance. The edge to the principal-component-analysis node records the kinship.
+
+**The family.** Each variant replaces one component of $(\text{center} = \text{mean}, \text{distance} = \text{squared Euclidean}, \text{points} = \text{data})$ while keeping the assign–update skeleton:
+
+- **k-medoids (PAM)** — centers must be actual data points (medoids), so the objective is a sum of arbitrary dissimilarities $\sum_k \sum_{i \in C_k} d(x_i, m_k)$; robust to outliers and available for any metric, at the price of $O(K(n-K)^2)$-ish swap-search (Kaufman & Rousseeuw's *Finding Groups in Data*, filed with the hierarchical sibling).
+- **k-medians** — with Manhattan distance the optimal center is the component-wise median, and the objective becomes total $L_1$ distance; less outlier-sensitive than the mean.
+- **Spherical k-means** — normalize all $x_i$ to the unit sphere and use cosine dissimilarity $1 - \mu_k^\top x_i$; the standard clustering step for text as bags of words.
+- **Kernel k-means** — lift points through a feature map $\phi$ (equivalently a kernel matrix) and run k-means there; the objective becomes the sum of within-cluster distances in the feature space, which k-means cannot express in the input space. Dhillon, Guan & Kulis (2004) prove kernel k-means with a particular kernel is *exactly equivalent to* the normalized-cut objective of spectral clustering (the sibling node), unifying the two branches.
+- **Mini-batch k-means** (Sculley 2010) — perform the assignment/update on small random batches with a stochastic-gradient bookkeeping of centers; near-par quality at web scale, the workhorse of vector-quantization pipelines.
+- **Bisecting k-means** — recursively split the largest cluster by 2-means, yielding a divisive hierarchy; the bridge toward the hierarchical sibling node (where Ward linkage builds the agglomerative counterpart of the same objective).
+- **Vector quantization and feature learning** — Lloyd's paper is literally about quantizing signals for pulse-code modulation, and clustering as *compression* (a codebook of $K$ prototypes with nearest-prototype decoding) remains a core use; in deep learning, k-means over patches was shown by Coates & Ng (2012) to learn feature dictionaries competitive with backprop-trained ones — the algorithm as an unsupervised representation builder.
+
+**Practice.** Standardize features first — the mean minimizes *squared* distance coordinate by coordinate, so features measured in large units otherwise silently dominate the objective; the same remark explains why a single large-variance direction can bend clusters into slices. Choose $K$ by the elbow heuristic only as a first pass, and by the machinery of the cluster-validation sibling node in earnest (gap statistic, silhouette). Restart with several seedings or use k-means++ (both are standard in every library); guard empty clusters; and expect the documented bias of the objective itself — blobs.
+
+## In context
+
+k-means is the centroid-based pole of the clustering branch, and its position among the siblings is fixed by its objective: compared with hierarchical clustering it delivers one flat partition instead of a merge tree, but scales to millions of points they cannot reach; compared with density-based clustering it cannot discover non-convex shapes or label noise, but costs far less than the range queries DBSCAN needs; compared with spectral clustering it is the cheap inner loop that the spectral method ends with. Two bridges to the probabilistic-ml branch structure the field's view of the method: the Gaussian-mixture-models node holds the generative version, and the the-em-algorithm node holds the general theory of which Lloyd's loop is the hard-assignment limit — k-means is the point where classical clustering and probabilistic ML turn out to be the same subject. The PCA sibling records the exact spectral kinship, and instance-based learning supplies the search machinery (nearest-center assignment is a nearest-neighbor query against $K$ points) that makes large-scale Lloyd efficient. Historically the objective and algorithm crystallized in three near-simultaneous papers — Forgy (1965), MacQueen (1967, filed with the foundations' Euclidean-distance node, where the k-means name was coined), and Lloyd (1957 memo; published 1982) — a convergence that suggests how inevitable the two steps are once the objective is written down. Fifty years later the method remains the first algorithm run on any new dataset, the default inner loop of spectral pipelines, the quantizer inside compression systems, and the baseline every fancier clustering must beat.
+
+## Further reading
+
+The defining works live in `_literature/`: Lloyd's quantization paper (the algorithm), Forgy's contemporary abstract, the NP-hardness result of Inaba et al. and its planar refinement by Aloise et al., Selim & Ismail's fixed-point analysis, Bottou & Bengio's convergence study, Arthur & Vassilvitskii's lower bound and k-means++ seeding, Ding & He's PCA equivalence, Dhillon et al.'s kernel/spectral equivalence, Sculley's web-scale variant, and Coates & Ng's feature-learning study. MacQueen's founding paper is filed with the foundations' Euclidean-distance node, Kaufman & Rousseeuw's book (PAM, medoids) with the hierarchical-clustering sibling, the standard textbook treatment (Hastie, Tibshirani & Friedman) at the classical-models family level, and the model-selection questions this node raises are answered by the cluster-validation sibling's library.

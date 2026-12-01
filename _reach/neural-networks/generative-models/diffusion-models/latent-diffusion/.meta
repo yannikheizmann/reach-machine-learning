@@ -1,0 +1,192 @@
+---
+id: latent-diffusion
+---
+# Latent Diffusion
+
+## What it is
+
+Latent diffusion (Rombach et al., 2022) is the change of address that
+made diffusion affordable: instead of learning to denoise raw
+*pixels*, learn to denoise a *compressed code* of the image, and
+generate in that compressed space. The system has two stages. The
+first is an autoencoder — the VQGAN of the VQ-VAE lineage — trained
+once, offline, to squeeze each image into a spatial grid of latent
+codes at, say, one eighth of the resolution per side. The second is
+an ordinary DDPM-style diffusion model, unchanged in its mathematics,
+running entirely inside that latent grid. The economics are
+spectacular: a 512×512 RGB image is 786,432 numbers, its latent 64×64×4
+is 16,384 — 48× fewer — and attention, whose cost grows
+quadratically with the number of tokens, becomes affordable exactly
+where it matters, on the semantic structure rather than the pixels.
+This one move is what took text-to-image from a research demo to
+Stable Diffusion: the paper's own models ran on a few consumer GPUs,
+its weights were released, and the latent-diffusion design became
+the default architecture of the entire open ecosystem — U-Net or
+transformer denoiser, guidance and sampler unchanged, everything one
+level below the surface.
+
+## The idea
+
+Two facts about natural images collide in pixel-space diffusion.
+First, most of the bits are *perceptual detail* — texture, exact
+photon noise — not semantics; a compression network can remove most
+of them and humans cannot tell. Second, diffusion's per-step cost is
+paid in the currency of the data's dimensionality: denoising at
+half a million dimensions, hundreds of times per image, buys the
+model the privilege of spending most of its capacity re-deciding
+high-frequency fluff it cannot get credit for. Rombach et al.'s
+reading: *separate perceptual compression from generative
+modeling*. Let a first-stage autoencoder (encoder $E$, decoder $D$)
+absorb everything two-dimensional and reusable — local texture,
+color, the rendering of shape into pixels — and let the diffusion
+model spend all its capacity on the part that is actually
+distributional: the arrangement of semantic content.
+
+The choice of first stage matters, and it is a trade dial. A plain
+autoencoder compresses too aggressively — high-frequency detail is
+not fully recoverable, and the latents are unstructured, off-manifold
+points that make diffusion's job harder. The fix is the VQGAN design
+(see @vq-vae): a codebook plus a small adversarial critic that forces
+*locally realistic* reconstructions, plus perceptual loss, so the
+decoder's output remains image-like while the encoder keeps an
+$\ell_1$ contract to stay faithful. One can also drop the codebook
+and regularize the latents with a KL term toward a diagonal Gaussian
+instead — a continuum between the VQ and VAE poles. Both variants
+work; what matters is the *downsampling factor* $f$. With $f = 8$,
+training gets dramatically cheaper and texture fidelity survives;
+push to $f = 16$–$64$ and the latents become so semantic that the
+diffusion model no longer knows how to re-add the detail it was
+denied — quality drops. The sweet spot leaves a little perceptual
+work for the denoiser.
+
+Conditioning then becomes a cross-attention interface: the
+first-stage latents are tokens, any conditioning signal — text,
+class labels, layout boxes — can be encoded into its own tokens by
+a (frozen) encoder, and *every* U-Net block learns to attend from
+latent queries to conditioning keys and values. One mechanism, every
+modality; the text-to-image systems use it with the conditioning
+input of classifier-free guidance (@classifier-free-guidance)
+interposed at exactly this interface. Sampling runs the ordinary
+DDPM/DDIM loop in the latent space, decodes once at the end — the
+decoder runs a single time per image, so its cost is amortized to
+nothing.
+
+## Formally
+
+Notation: $x \in \mathbb{R}^{H \times W \times 3}$ is an image from
+distribution $D$; $E: \mathbb{R}^{H \times W \times 3} \to
+\mathbb{R}^{h \times w \times c}$ and $D: \mathbb{R}^{h \times w
+\times c} \to \mathbb{R}^{H \times W \times 3}$ are the first-stage
+encoder/decoder with downsampling factor $f = H/h \ (= W/w)$; $z =
+E(x)$ is the latent; $\epsilon_\theta$ is the diffusion denoiser; $y$
+is a conditioning input; $\tau_\theta$ its (frozen) encoder. The
+symbol $D$ does double duty as dataset and decoder in the source
+paper; here the decoder is written $D_{\text{dec}}$ where both
+appear.
+
+**First stage (VQGAN).** The autoencoder minimizes a reconstruction
+loss plus regularizers,
+
+$$
+\mathcal{L}_{\text{AE}}
+  = \bigl\| x - D_{\text{dec}}(E(x)) \bigr\|_1
+  + \lambda_{\text{percep}}\, \mathcal{L}_{\text{percep}}
+  + \lambda_{\text{adv}}\, \mathcal{L}_{\text{adv}}
+  + \lambda_{\text{reg}}\, \mathcal{L}_{\text{reg}},
+$$
+
+with $\mathcal{L}_{\text{percep}}$ a deep-feature (perceptual)
+distance, $\mathcal{L}_{\text{adv}}$ a patch-discriminator GAN loss
+on the reconstruction, and $\mathcal{L}_{\text{reg}}$ either the VQ
+codebook objective (a nearest-codebook-entry lookup inside $E$, with
+codebook $\{e_k\}$ and the straight-through gradient) or a KL
+pull toward $\mathcal{N}(0, I)$ for the codebook-free variant. The
+adversarial term is what buys locally convincing texture at high
+$f$; the $\ell_1$ term keeps the contract honest.
+
+**Second stage (diffusion in latent space).** Everything is the DDPM
+machinery (@ddpm) with $z$ in place of $x_0$:
+
+$$
+q(z_t \mid z) = \mathcal{N}\bigl(z_t;\;
+  \sqrt{\bar\alpha_t}\, z + \sqrt{1 - \bar\alpha_t}\,
+  \epsilon\bigr),
+\qquad
+\mathcal{L}_{\text{simple}}(\theta)
+  = \mathbb{E}_{t, z, \epsilon}
+    \bigl\| \epsilon - \epsilon_\theta(z_t, t, y) \bigr\|^2.
+$$
+
+The denoiser is a U-Net over the latent grid (edge to @u-net) —
+2D convolutions and skip connections exactly as in pixel space, but
+on $h \times w$ instead of $H \times W$ — enlarged by cross-attention
+blocks:
+
+$$
+\text{Attn}\bigl(Q, K, V\bigr)
+  = \mathrm{softmax}\!\Bigl(\frac{Q K^{\top}}{\sqrt{c}}\Bigr) V,
+\qquad
+Q = W_Q\, \phi_\theta(z_t), \;\;
+K = W_K\, \tau_\theta(y), \;\;
+V = W_V\, \tau_\theta(y),
+$$
+
+where $\phi_\theta(z_t)$ is the intermediate U-Net features
+(flattened latent positions) and $\tau_\theta(y)$ the conditioning
+embedding sequence — text prompts included. The diffusion loss
+trains $W_Q, W_K, W_V$ along with the rest.
+
+**The compute ledger.** For $512 \times 512$ with $f = 8$, the
+latent grid is $64 \times 64 \times 4$: a $48\times$ reduction in
+elements, a $48 \times$ cut in per-layer cost and a $48^2$-ish cut
+in global self-attention cost (which is why attention over the
+*whole* image — affordable in latents, prohibitive in pixels —
+appears in the model). Training cost per step drops accordingly;
+Rombach et al. report competitive text-to-image at a fraction of
+the pixel-space budget, e.g. FID 12.6 on MS-COCO at a training cost
+several times below DALL-E-2-class pixel diffusion, and the
+released weights ("Stable Diffusion") ran on single consumer GPUs.
+
+**Sampling.** Run the usual loop — guided (@classifier-free-guidance)
+or not, DDIM-style (@ddim) or stochastic — on $\{z_t\}$, then decode
+once:
+
+$$
+z_T \sim \mathcal{N}(0, I)
+  \;\to\; z_{T-1} \to \dots \to z_0
+  \;\to\; \hat{x} = D_{\text{dec}}(z_0).
+$$
+
+Video, not just stills, is the same algebra with a time axis:
+factorized space-time latents make video diffusion tractable (Ho,
+Jain, and Abbeel 2022; Blattmann et al. 2023, both in
+`_literature/`).
+
+## In context
+
+Latent diffusion is the DDPM recipe relocated into the learned
+representation of an autoencoder — two project lineages meeting:
+the compression half descends from @vq-vae (edge to @vq-vae:
+VQGAN *is* the VQ-VAE's codebook-plus-critic design, taken over as
+the first stage), and the generative half is @ddpm with a U-Net
+denoiser (edges to @ddpm and @u-net) whose conditioning interface
+carries guidance. What it changed competitively: it made
+high-resolution synthesis a data-and-compute problem that startups
+and hobbyists could enter (Stable Diffusion's open weights seeded the
+open-source generation ecosystem), and it retired the then-dominant
+strategy of cascading pixel-space diffusion models upscaled stage by
+stage. Its successors inherit the geometry: SDXL tunes it
+(patch-level conditioning, bigger denoiser, in `_literature/`);
+@diffusion-transformers runs the transformer denoiser inside the
+same latents (often the same VQGAN codes); the latent-space idea is
+taken to the video domain by the video-diffusion works in
+`_literature/`. The economics also interlock with @flow-matching:
+straighter latent trajectories sample in fewer steps. The founding
+paper (Rombach et al., CVPR 2022) is filed at the family level;
+SDXL, and the video extensions live in `_literature/`.
+
+## Further reading
+
+The defining works live in `_literature/`: SDXL (the scaled-up
+production lineage), and the two video extensions of the latent
+recipe — with the LDM paper itself filed at the family level.

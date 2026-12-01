@@ -1,0 +1,173 @@
+---
+id: polyak-averaging
+---
+# Polyak Averaging
+
+## What it is
+
+Polyak averaging — usually called Polyak–Ruppert averaging, after the two
+independent discoveries of it (Ruppert, 1988; Polyak and Juditsky, 1992) —
+answers a deceptively simple question about stochastic gradient descent:
+*which iterate do you ship?* The obvious answer is the last one. The
+averaging theorem says: ship the *average* of all the iterates instead,
+and you can run the algorithm with crude, slowly decaying step sizes and
+still obtain the optimal $O(1/t)$ convergence rate on strongly convex
+problems — the same rate that the last iterate only achieves when the step
+sizes are tuned to problem constants (curvature, noise level) that are
+essentially never known. Averaging buys robustness: the individual iterates
+wander noisily and never settle, but their average converges as if the
+schedule had been tuned perfectly.
+
+## The idea
+
+Stochastic gradient descent runs into a structural conflict. To converge,
+the step sizes must eventually shrink (the Robbins–Monro conditions), so
+that the accumulating updates can average out the gradient noise. But the
+*rate* at which they shrink is delicate: shrink too fast and progress
+stalls early; shrink too slowly and the iterates keep jiggling around the
+optimum forever. Getting the textbook fast rate out of the *last* iterate
+requires setting the schedule from the problem's strong-convexity constant
+and noise variance — numbers that are unknown in practice, and a schedule
+tuned to the wrong constants can be arbitrarily bad.
+
+The averaging theorem escapes the dilemma by refusing to choose a good
+schedule at all. Deliberately take steps that are *too large* for
+convergence of the raw iterates, decaying them slowly; each iterate stays
+a noisy, biased sample of the region around the optimum. Then average the
+whole trajectory. Averaging is exactly the operation that extracts a
+precise estimate from many noisy ones — the same reason one averages
+repeated noisy measurements. The remarkable content of the theorem is
+*asymptotic efficiency*: with any step-size sequence in a broad
+slower-than-usual range, the averaged iterate attains the same limiting
+accuracy as an optimally scheduled run — the noise and the mistuning
+wash out, and no problem constants had to be known. In statistical
+language, averaged SGD is an asymptotically efficient estimator.
+
+The theorem is a cornerstone of classical stochastic approximation (the
+lineage of Robbins–Monro, systematized by Kushner and Yin's monograph),
+and it has a modern afterlife: schedule-free optimization, stochastic
+weight averaging, and the online-to-batch conversions of this group are
+all, at bottom, averaging theorems wearing different clothes.
+
+## Formally
+
+**Setting.** Minimize $f(\theta) = \mathbb{E}_{\xi}\big[f(\theta, \xi)\big]$
+over $\theta \in \mathbb{R}^d$, where $\xi$ is the data randomness; $f$ is
+$\mu$-strongly convex and twice continuously differentiable near its
+unique minimizer $\theta^\ast$, with gradient noise of finite covariance
+at $\theta^\ast$. SGD iterates
+
+$$
+\theta_{t+1} \;=\; \theta_t \;-\; \gamma_t\, \nabla f(\theta_t, \xi_t),
+\qquad
+\sum_t \gamma_t = \infty, \quad \sum_t \gamma_t^2 < \infty,
+$$
+
+and the **averaged iterate** is
+
+$$
+\bar\theta_T \;=\; \frac{1}{T} \sum_{t=1}^{T} \theta_t
+$$
+
+(a tail average over the last half of the run works equally well and
+discards the transient).
+
+**The last-iterate rate and its price.** With the tuned schedule
+$\gamma_t = 1/(\mu t)$ (plus a burn-in constant), the last iterate
+satisfies $\mathbb{E}\|\theta_T - \theta^\ast\|^2 = O(1/T)$. The
+schedule's constant *is* the strong-convexity constant $\mu$; with
+$\gamma_t = c/(\mu t)$ for a misspecified $c$, the rate degrades by the
+mismatch factor, and with a wrong functional form it can degrade to
+$O(1/\sqrt{T})$ or worse.
+
+**The averaging theorem.** Take instead a slow schedule
+$\gamma_t = \gamma_0\, t^{-\alpha}$ with $\tfrac{1}{2} < \alpha \le 1$ —
+any such $\alpha$, any constant $\gamma_0$. The raw iterates need not
+converge (for $\alpha$ close to $\tfrac{1}{2}$ they keep moving), yet the
+average does, at the optimal rate:
+
+$$
+\mathbb{E}\|\bar\theta_T - \theta^\ast\|^2 \;=\; O(1/T),
+$$
+
+with an *asymptotically optimal* covariance: writing $H = \nabla^2
+f(\theta^\ast)$ for the Hessian and $S$ for the gradient-noise covariance
+at the optimum,
+
+$$
+\sqrt{T}\,\bigl(\bar\theta_T - \theta^\ast\bigr)
+\;\xrightarrow{d}\;
+\mathcal{N}\!\bigl(0,\; H^{-1} S\, H^{-1}\bigr),
+$$
+
+which is exactly the asymptotic covariance of the statistically efficient
+estimator of $\theta^\ast$ given $T$ noisy gradient observations. No
+method can beat this limit: the average extracts all the information the
+gradient stream contains, even though the schedule was chosen blindly.
+This is the precise sense in which averaging substitutes for knowledge of
+$\mu$, $S$, and the horizon.
+
+**Non-asymptotic guarantees.** The original proofs are asymptotic; the
+finite-time theory came later. Moulines and Bach (2011, filed with the
+stochastic-gradient-descent entry) proved $O(1/T)$ bounds for averaged SGD
+on least-squares-type problems without strong convexity of the objective
+itself — the average of SGD on a linear regression is a rate-matched
+cousin of ridge regression. Shamir and Zhang (2013, in `_literature/`
+here) settled the general strongly convex case, including nonsmooth $f$:
+averaged SGD achieves $O(\log T / T)$, and the logarithmic factor is
+unavoidable for *any* last-iterate or averaged method that does not
+exploit smoothness. For nonsmooth convex problems, averaging is also
+the ingredient that makes slowly decaying mirror-descent-style schedules
+robust (Nemirovski, Juditsky, Lan and Shapiro's robust stochastic
+approximation, filed with the neighboring-fields library) — there the
+optimal rate is $O(1/\sqrt{T})$ and averaging attains it with a constant
+step size $\propto 1/\sqrt{T}$.
+
+**What averaging does *not* fix.** Without strong convexity there is no
+$O(1/T)$ to buy: on general convex problems the optimal rate is
+$O(1/\sqrt{T})$, averaging attains it, and nothing beats it. And
+averaging over a *nonstationary* trajectory — one still drifting toward a
+far-off optimum, or exploring multiple minima — averages away signal
+together with noise. This is the practical caveat the deep-learning
+world rediscovered: naive tail averaging of a large-constant-step-size
+run underperforms the last iterate, because the trajectory is not yet
+locally stationary around a single optimum. Stochastic weight averaging
+(Izmailov et al., 2018, filed with the schedule-free entry) repairs it by
+averaging only over the tail of a cyclic or large-constant run — the
+averages land in flatter, wider basins; the schedule-free framework
+(Defazio et al., 2024) repairs it by evaluating the gradient at an
+interpolated point between iterate and average, making the average
+consistent with the drift.
+
+## In context
+
+Within this group, the theorem is the quantitative cousin of the
+online-to-batch conversion: both ship an average of iterates, one to
+convert a no-regret run into a statistical guarantee, the other to
+convert a slowly-decaying stochastic-approximation run into an
+efficient estimate — the declared `same-family` edge records the kinship,
+and the averaged-SGD result of Lacoste-Julien, Schmidt and Bach (2012,
+filed with that sibling) is the explicit meeting point. Across families,
+the training-and-optimization branch keeps the modern half of the story:
+schedule-free optimization is the declared descendant (the `informs`
+edge), with the classical averaging papers filed in its library; the
+stochastic-gradient-descent entry states the rate context; and the
+Juditsky–Nemirovski two-part survey of first-order stochastic methods
+(in *Optimization for Machine Learning*, 2011) is the standard reference
+for the asymptotic theory in modern language. Historically the result
+sits inside stochastic approximation: Ruppert's 1988 technical report
+and Polyak and Juditsky's 1992 SIAM paper (both filed with the
+schedule-free entry) are the twin origins, and Kushner and Yin's
+monograph (in `_literature/` here) embeds them in the general theory of
+stochastic recursions.
+
+## Further reading
+
+The non-asymptotic strongly convex theory (Shamir and Zhang, 2013) and the
+stochastic-approximation monograph (Kushner and Yin, 2003) live in
+`_literature/` here; the founding papers (Polyak and Juditsky, 1992;
+Ruppert, 1988), the least-squares analysis (Moulines and Bach, 2011), the
+averaged-SGD statistical bridge (Lacoste-Julien et al., 2012), and the
+modern revivals (Defazio et al., 2024; Izmailov et al., 2018; Zhang et
+al., 2019) are filed with their respective entries elsewhere in the
+project, referenced in the prose above.

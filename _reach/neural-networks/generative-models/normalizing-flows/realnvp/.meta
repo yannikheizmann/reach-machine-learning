@@ -1,0 +1,71 @@
+---
+id: realnvp
+---
+# RealNVP
+
+## What it is
+
+RealNVP ("real-valued non-volume preserving", Dinh, Sohl-Dickstein and Bengio, ICLR 2017) is the architecture that made exact-likelihood deep generative modeling practical. It is a stack of **affine coupling layers** — invertible transformations that split the input in two, copy one half through untouched, and use that half to shift and scale the other — whose Jacobian determinant is the product of the scales alone, computable in one pass of the scaling network. RealNVP therefore trains by plain maximum likelihood on images with an exact density, samples in a single reverse pass, and reads out exact per-pixel latents. It is the direct descendant of NICE (which used the simpler additive coupling) and the direct ancestor of Glow; every coupling-based flow since is an engineering variation on its core construction.
+
+## The idea
+
+The obstacle that kills naive invertible networks is the Jacobian. An invertible map's density correction is its Jacobian determinant, and for a generic expressive layer that determinant costs $O(d^3)$ — intractable to even evaluate, let alone differentiate, at image dimension. RealNVP's move is to buy expressivity with a *triangular* Jacobian. Split the input into two halves $A$ and $B$. Leave $A$ alone. Transform $B$ by an arbitrarily deep neural function of $A$: shift it, scale it. Invertibility is then trivial — knowing $A$ (which is its own output) you can undo the shift and scale of $B$ — and the Jacobian matrix is block-triangular, so its determinant is just the product of the per-coordinate scale factors, which the scaling network already computed. The copied half costs nothing; the transformed half costs nothing extra either. Alternate the roles of the two halves between layers so every dimension eventually gets transformed, stack deep, and the composition is both exactly invertible and exactly evaluable. The "non-volume preserving" in the name is the scaling: NICE's additive coupling preserved local volumes by construction, while RealNVP's exponential scaling lets the map expand and contract space, which is exactly what a map needs to turn a Gaussian blob into image data.
+
+## Formally
+
+**Setup.** Unlabeled data $D = \{x_i\}_{i=1}^n$, each $x \in \mathbb{R}^d$ (the generative setting has no labels $y$; this is the one departure from the project's dataset notation). The flow is a bijection $f_\theta : \mathbb{R}^d \to \mathbb{R}^d$, a composition $f_\theta = f_{\theta, K} \circ \cdots \circ f_{\theta, 2} \circ f_{\theta, 1}$ of $K$ coupling layers. The base distribution is $p_Z(z) = \mathcal{N}(z;\, 0, I)$; here $z$ denotes the base-space variable, not a pre-activation — the established notation of the flows literature, as in the ELBO node. (Note the direction convention: $f_\theta$ maps *data to noise*; the generative direction is the inverse.)
+
+**Change of variables.** If $f_\theta$ is a differentiable bijection and $Z = f_\theta(X)$, then probability conservation under the map gives
+
+$$\boxed{\;\log p_\theta(x) \;=\; \log p_Z\!\big(f_\theta(x)\big) \;+\; \log \left| \det \frac{\partial f_\theta}{\partial x}(x) \right|.\;}$$
+
+For the composition, the determinant of a chain rule product is the product of determinants, so the log-determinants of the layers simply **add**: $\log \left|\det \frac{\partial f_\theta}{\partial x} \right| = \sum_{k=1}^{K} \log \left|\det \frac{\partial f_{\theta,k}}{\partial u}(u) \right|$ evaluated at the intermediate value $u$. This is why the family can stack depth: each layer only has to contribute its own cheap scalar field.
+
+**The affine coupling layer.** Split $x = (x_A, x_B)$ with $x_A \in \mathbb{R}^{d_A}$, $x_B \in \mathbb{R}^{d_B}$, $d_A + d_B = d$. With two arbitrary networks $s_\theta, t_\theta : \mathbb{R}^{d_A} \to \mathbb{R}^{d_B}$, define
+
+$$
+f_{\theta}(x) \;=\; (y_A, y_B),
+\qquad
+y_A = x_A,
+\qquad
+y_B = x_B \odot \exp\!\big(s_\theta(x_A)\big) + t_\theta(x_A),
+$$
+
+where $\odot$ is elementwise multiplication. The Jacobian in block form (rows = outputs, columns = inputs, ordered $A$ then $B$) is
+
+$$
+\frac{\partial (y_A, y_B)}{\partial (x_A, x_B)}
+\;=\;
+\begin{pmatrix}
+I & 0 \\
+\dfrac{\partial y_B}{\partial x_A} & \operatorname{diag}\!\big(\exp(s_\theta(x_A))\big)
+\end{pmatrix},
+$$
+
+which is block-triangular, so its determinant is the determinant of the diagonal block alone:
+
+$$\log \left| \det \frac{\partial f_\theta}{\partial x} \right| \;=\; \sum_{j=1}^{d_B} s_{\theta,j}(x_A).$$
+
+No matrix is ever formed; the determinant is free given the scaling network's output. The networks $s_\theta, t_\theta$ themselves can be any architecture — convolutions, residual blocks — because the derivatives $\partial y_B / \partial x_A$ never enter the determinant. **Inversion** requires no knowledge of those internals:
+
+$$x_A = y_A,
+\qquad
+x_B = \big(y_B - t_\theta(y_A)\big) \odot \exp\!\big({-s_\theta(y_A)}\big).$$
+
+Between layers the split alternates (and the order reverses), so no coordinate is copied through every layer; checkerboard and channel-wise mask patterns implement the split for images.
+
+**Multiscale architecture.** For images, RealNVP interleaves the coupling layers with two structural operations. The *squeeze* reshapes a spatial tensor $(H, W, C)$ into $(H/2, W/2, 4C)$, moving spatial structure into channels so later coupling layers can mix it. A *split* (factoring-out) layer then halves the channels: one half continues deeper, the other is factored out to the base distribution and contributes its own Gaussian log-density to the loss. The result is a pyramid in which coarse structure is resolved first and fine detail at the end — and at sampling time each level draws its own Gaussian noise.
+
+**Objective, training, sampling.** Training is exact maximum likelihood. Minimize the negative mean log-likelihood
+
+$$\mathcal{L}(\theta) \;=\; -\frac{1}{n} \sum_{i=1}^{n} \Big[ \log p_Z\!\big(f_\theta(x_i)\big) \;+\; \log \Big| \det \frac{\partial f_\theta}{\partial x}(x_i) \Big| \Big],$$
+
+by gradient ascent through the network (all terms are exactly differentiable; scores are reported in bits per dimension). **Sampling** is exact inversion: draw $z$ (and the factored-out noise at each scale) from $\mathcal{N}(0, I)$ and apply the layer inverses in reverse order. **Inference** is the forward pass: $f_\theta(x)$ is the exact latent code, which enables deterministic encoding and semantic manipulation of images along latent directions.
+
+## In context
+
+RealNVP sits on the coupling line NICE → RealNVP → Glow: NICE (Dinh, Krueger and Bengio, 2015 — filed in the parent node's library) introduced additive coupling ($s_\theta \equiv 0$, so volumes are preserved and log-determinants vanish); RealNVP added the exponential scaling that lets the map distort volume; Glow later replaced the fixed channel-splitting bookkeeping with a learned invertible convolution — that child node follows this one directly. The alternative design line in the same family is **autoregressive flows**: masked autoregressive flow (MAF) and inverse autoregressive flow (IAF, born as a variational-posterior enricher inside VAEs) transform one coordinate at a time conditioned on the previous ones. They are more expressive per layer but asymmetric in cost: MAF evaluates densities in parallel but samples sequentially, IAF the reverse — whereas a coupling flow is parallel in *both* directions. The trade-off RealNVP made — restrict the architecture so the determinant is free — defines the expressivity-versus-tractability tension that the Glow node develops further, and that continuous-time flows later attacked head-on.
+
+## Further reading
+
+The defining paper (Dinh, Sohl-Dickstein and Bengio, ICLR 2017) and the two autoregressive-flow counterparts (Papamakarios, Pavlakou and Murray's MAF; Kingma, Salimans, Jozefowicz, Chen, Sutskever and Welling's IAF) live in `_literature/`. The two surveys of the whole flow family are filed with the parent node.

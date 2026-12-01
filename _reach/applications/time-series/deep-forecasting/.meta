@@ -1,0 +1,81 @@
+---
+id: deep-forecasting
+---
+# Deep Forecasting
+
+## What it is
+
+Neural networks applied to forecasting — the branch that began
+around 2016 when RNN-based forecasters started winning
+competitions, and that now spans recurrent autoregressive models,
+pure-MLP architectures, and transformer backbones. The defining
+move is not the architecture but the *training regime*: instead of
+fitting one series at a time as the classical branch does, a deep
+forecaster trains **one model across thousands of related series
+at once** ("global" or cross-learning mode), with the identity of
+the series and calendar features as inputs.
+
+## The idea
+
+The classical per-series approach has a structural weakness: a
+retailer with 50,000 SKUs must fit 50,000 separate small models,
+each seeing only its own few hundred observations, and none of
+them can share the discovery that, say, new products ramp up the
+same way. The deep branch flips this: one network ingests windows
+of *any* series plus features identifying it, and learns the shape
+of ramp-ups, seasonality, and holidays *once, everywhere*. That is
+why deep forecasting and "probabilistic forecasting of many
+related series" grew up together — the motivating datasets were
+electricity, traffic, and retail panels.
+
+Every model in this branch must also answer one structural
+question: how far ahead does it predict in one step? The
+**recursive** (or iterated) strategy trains a one-step-ahead
+model and, to forecast horizon $H$, feeds its own predictions back
+as inputs $H$ times — the errors compound, but the model only ever
+sees real data while training. The **direct** strategy trains the
+model to emit the whole horizon at once, $\hat{y}_{t+1}, \dots,
+\hat{y}_{t+H}$ from the window ending at $t$ — no compounding,
+but each training example must commit to a specific horizon. The
+seq2seq compromise learns to roll out multi-step trajectories
+during training. DeepAR made the recursive strategy probabilistic;
+N-BEATS and PatchTST are direct forecasters; the Temporal Fusion
+Transformer is direct with attention doing the horizon alignment.
+Most modern architectures are direct multi-horizon forecasters,
+because the compounding error of long recursive rollouts proved
+hard to control.
+
+The branch's children are the four architectures that mark its
+history: **DeepAR** (recurrent, probabilistic, autoregressive — the
+one that proved cross-learning works), **N-BEATS and N-HiTS**
+(pure MLP stacks with residual backcasts, the first pure deep
+models to top a major competition), **PatchTST** (the
+vision-transformer patching trick imported into forecasting, which
+reset the long-horizon state of the art), and the **Temporal
+Fusion Transformer** (attention plus gating for mixed covariates
+and quantile outputs).
+
+## In context
+
+The branch reuses its machinery wholesale from the neural-network
+families: recurrent cells from the RNN entry, patch tokens and
+self-attention from the vision-transformer line, masked
+pretraining from the self-supervised paradigm. Its intellectual
+neighbor is the temporal-graphs family, which handles the case
+where the series themselves are connected (traffic sensors on a
+road network) and knowledge should flow between them — the
+declared same-family edge records that kinship. The branch's
+credibility was hard-won: the M4 competition's pure-deep entries
+fared poorly, and the embarrassing result that followed it — a
+one-layer linear model (DLinear, filed with the PatchTST entry)
+outscoring several deep forecasters on their own benchmarks —
+forced the field to tighten its baselines. The result of that
+tightening is the modern patch-transformer line, which does beat
+its baselines convincingly. The branch feeds the
+time-series-foundation-model entry above it, which is exactly this
+story scaled to web-sized corpora, and its methods are what the
+traffic and weather application entries run in production.
+
+## Further reading
+
+The defining works live in `_literature/`.

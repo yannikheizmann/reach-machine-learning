@@ -1,0 +1,60 @@
+---
+id: statistical-power
+---
+# Statistical Power
+
+## What it is
+
+Statistical power is the probability that a study, if the effect it is looking for really exists, actually finds it. It is the flip side of the Type II error — the miss — from Hypothesis Testing: power $= 1 - \beta$, where $\beta$ is the chance of failing to reject a false null hypothesis. While the significance level $\alpha$ (the false-alarm rate) is conventionally fixed at 5% and printed in every table, power is a *function*: it depends on how big the effect is, how much data you have, how noisy the data is, and what $\alpha$ you demand. An underpowered study is an experiment that was doomed from the start: it misses real effects most of the time, and — the twist that made power a crisis rather than a technicality — the few "significant" results it does produce are systematically exaggerated, so a literature built from underpowered studies is wrong in a specific, predictable way. This applies with full force to machine learning: benchmark comparisons run on small held-out sets are underpowered experiments, and the ones that "win" often win with inflated margins.
+
+## The idea
+
+Think of a radar operator. The false-alarm rate is how often the operator reports a plane when the sky is empty; power is the fraction of real planes that get reported. You could make one number better at the expense of the other — a twitchier operator catches more real planes but cries wolf more often — and that tradeoff is the power–significance tradeoff: lowering $\alpha$ (demanding stronger evidence) always lowers power, holding everything else fixed. The two levers that buy you a better deal are a bigger effect (a closer, louder plane is easier to spot) and more data (more looks at the sky shrink the noise). Crucially, you can compute all of this *before* running the experiment: given the effect size you care about, the noise level, and your $\alpha$, there is a formula for how many samples you need for, say, 80% power. That computation is **power analysis**, and doing it in advance is the difference between designing an experiment and hoping.
+
+Why low power is worse than it sounds: when a real effect is real but your study misses it 80% of the time, the 20% of studies that do detect it are not a random sample of the truth — they are the lucky draws, the ones where noise happened to push the estimate *above* the true effect in the direction of detection. The average published estimate from an underpowered study is therefore inflated — the "winner's curse" — and combined with the file-drawer problem (null results go unpublished), a field of small studies can end up mostly reporting effects that are smaller than claimed or not there at all (Ioannidis's argument, filed in the practice family with Multiple Comparisons Correction, and Button et al.'s empirical audit of neuroscience).
+
+## Formally
+
+### Power as a function
+
+Let $X = (X_1, \dots, X_n)$ be data from $\{P_\theta\}$, and let $\varphi$ be a level-$\alpha$ test of $H_0: \theta \in \Theta_0$ against $H_1: \theta \in \Theta_1$ (Hypothesis Testing fixes the definitions). The **power function** is
+
+$$\pi(\theta) = \mathbb{E}_\theta[\varphi(X)] \quad \text{for } \theta \in \Theta_1,$$
+
+the probability of rejecting, as a function of the true parameter. It grows with the **effect size** (distance of $\theta$ from $\Theta_0$), with $n$, with lower noise, and with larger $\alpha$. The Neyman–Pearson frame treats $1 - \beta = \pi(\theta_1)$ as a design quantity to be maximized subject to the size constraint — which is exactly what the likelihood-ratio test achieves (see the Hypothesis Testing node).
+
+### The normal worked example
+
+Let $X_1, \dots, X_n$ be i.i.d. $\mathcal{N}(\mu, \sigma^2)$ with known $\sigma$, testing $H_0: \mu = \mu_0$ against the one-sided alternative $H_1: \mu = \mu_1 = \mu_0 + \delta$ with $\delta > 0$. The level-$\alpha$ z-test rejects when $\bar{X} > \mu_0 + z_{1-\alpha}\, \sigma/\sqrt n$, where $z_{1-\alpha}$ is the standard-normal quantile. The power at $\mu_1$ is the probability that a $\mathcal{N}(\mu_1, \sigma^2/n)$ variable lands past that threshold:
+
+$$\pi(\mu_1) = P_{\mu_1}\!\left( \bar{X} > \mu_0 + z_{1-\alpha}\frac{\sigma}{\sqrt n} \right) = \Phi\!\left( \frac{\delta \sqrt n}{\sigma} - z_{1-\alpha} \right),$$
+
+with $\Phi$ the standard-normal CDF. The formula shows every dependence at a glance: power rises with the signal-to-noise ratio $\delta/\sigma$ scaled by $\sqrt n$, and falls with $z_{1-\alpha}$ (the significance threshold). The same structure, with the appropriate pivot, governs a two-model comparison: $X_i$ becomes the per-example score difference and $\delta$ the true mean advantage of the better model.
+
+### Sample-size planning
+
+Invert the formula for $n$. Demanding power $1 - \beta$ at effect $\delta$ means $\tfrac{\delta\sqrt n}{\sigma} - z_{1-\alpha} = z_{1-\beta}$, hence the fundamental design equation
+
+$$n = \left( \frac{(z_{1-\alpha} + z_{1-\beta})\, \sigma}{\delta} \right)^2,$$
+
+(two-sided tests replace $z_{1-\alpha}$ by $z_{1-\alpha/2}$; unknown $\sigma$ uses the t-distribution and a pilot estimate). Worked numbers: a "medium" effect of $\delta/\sigma = 0.5$ at the conventional $\alpha = 0.05$ (two-sided, $z_{0.975} = 1.96$) and target power $0.8$ ($z_{0.8} = 0.84$) needs
+
+$$n = \left( \frac{1.96 + 0.84}{0.5} \right)^2 = (5.6)^2 \approx 31.4 \;\Rightarrow\; 32 \text{ samples}.$$
+
+Halve the effect to $\delta/\sigma = 0.25$ and the requirement quadruples to about $126$: sample size grows as the *square* of $1/\text{effect size}$ — the $1/\sqrt{n}$ law of the Confidence Intervals node running backwards. Two warnings live in this arithmetic. First, the detectable effect at fixed $n$: with $n = 32$ and $\alpha = 0.05$, effects smaller than about half a standard deviation are found less than 80% of the time — most benchmark datasets in the literature would fail this audit. Second, the null result trap: a non-rejection from an experiment whose power at the plausible effect size was 20% is barely evidence of absence at all (Hoenig & Heisey, 2001, dissect the common fallacy of computing "observed power" post hoc to interpret non-significant results — it adds no information beyond the p-value).
+
+### The low-power record in ML and beyond
+
+The empirical record: Button et al. (2013) audited the neuroscience literature and found median statistical power in the low double digits — roughly one in five studies could detect the effects they were designed to look for, which by the winner's-curse logic means the published effect sizes were inflated by design. In NLP, Card, Henderson, Hwang & Mihalcea (2020, *With Little Power Comes Great Responsibility*, filed with the Paired Significance Tests node) ran the same audit over published comparisons: they found that a large fraction of tested-for effect sizes in the literature's own experiments could not be detected at conventional power, that reported effects shrink when measured properly, and that many "significant" baseline victories would not survive a power analysis — recommended reading for anyone who has ever declared a 0.3-point win on a leaderboard. The general shape for ML: held-out test sets give error bars of order $1/\sqrt{n}$ (Probability Essentials), and claimed improvements that sit inside those bars are the low-power studies of the field.
+
+### Power vs. significance, and the pre-registration practice
+
+The tradeoff is real and one-directional: for a fixed test and fixed $n$, tightening $\alpha$ from $0.05$ to $0.005$ — a proposal seriously advanced to fight false positives — roughly halves the power at any given effect size; you can only buy power back with more data or stronger design. The modern methodological fix is not statistical but procedural: **pre-registration** — committing the hypothesis, sample size, and analysis plan to a public registry before data collection (Nosek et al., 2018) — removes the researcher's degrees of freedom that convert low-power studies into false discoveries (trying many analyses and reporting the one that worked). Its ML analogues: fix the comparison set and metric before seeing the test set, report all runs, and treat post-hoc leaderboard browsing with the suspicion it deserves; the practice-family node on Reproducibility and Variance carries this program.
+
+## In context
+
+Power completes the two-error picture opened in Hypothesis Testing: $\alpha$ controls the false alarm, $\beta$ the miss, and only the Neyman–Pearson frame — in which both errors are named and budgeted — makes experimental design a quantitative discipline. The declared edges point into the practice family, where this machinery is instantiated for ML: Paired Significance Tests (which hosts the Card et al. power audit of NLP experiments) and Reproducibility and Variance (which hosts the replication-crisis program). The connection to the Confidence Intervals node is arithmetic: an experiment too small for adequate power is exactly an experiment whose confidence intervals are wider than the effects it claims to detect. Cohen (1988) turned power analysis into standard practice with named effect-size conventions and lookup tables; his tables are now software, but the discipline they encode — decide what effect you care about, then collect the data that can see it — remains the most underused statistical tool in machine learning evaluation.
+
+## Further reading
+
+One line: Cohen (1988) is the canonical power-analysis handbook, Button et al. (2013) the neuroscience audit, Hoenig & Heisey (2001) the corrective on post-hoc power fallacies, and Nosek et al. (2018) the pre-registration program — the defining works live in `_literature/`.

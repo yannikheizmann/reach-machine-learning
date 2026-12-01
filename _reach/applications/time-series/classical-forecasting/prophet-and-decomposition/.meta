@@ -1,0 +1,138 @@
+---
+id: prophet-and-decomposition
+---
+# Prophet and Decomposition
+
+## What it is
+
+The habit of splitting a time series into interpretable pieces —
+trend, seasonality, holidays, noise — and the modern software that
+industrialized it. **STL** (seasonal-trend decomposition using
+loess) is the classical algorithm; **Prophet** is Facebook's
+framework that fits a piecewise-linear trend plus Fourier seasonal
+terms plus holiday effects as one big regularized regression,
+designed so that an analyst can produce, inspect, and correct a
+reasonable forecast for messy business series without knowing
+ARIMA notation.
+
+## The idea
+
+A raw business series is a tangle: a slowly turning trend,
+possibly several overlapping seasonal patterns (day-of-week inside
+week-of-year), holiday spikes, missing days, and noise. Modeling
+the tangle directly is hard, but humans reason fluently about the
+pieces — everyone understands "sales grow about 5% a year, dip on
+weekends, and double on Black Friday." Decomposition methods
+operationalize that: estimate each component separately, so the
+trend can be read off for planning and the seasonal pattern can be
+subtracted before anything else is modeled. STL does this with
+loess regression (local polynomial fitting) applied iteratively,
+robust against outliers and flexible enough to let the seasonal
+pattern itself evolve over time; its main classical limitation is
+one seasonal period at a time, which MSTL lifts by iterating STL
+over each period in turn — a necessity now that hourly data carries
+daily *and* weekly cycles simultaneously.
+
+Prophet takes the decomposition philosophy and rebuilds it for
+scale — not computational scale, but *organizational* scale: a
+company with thousands of series and analysts who are not
+forecasting specialists. Each series is fit as a sum of three
+regression-style terms: a piecewise-linear trend with changepoints
+chosen automatically, a Fourier series for seasonality at each
+period of interest, and user-supplied holiday calendars. Everything
+is cast as a curve-fitting problem with tunable regularization,
+estimated by generic optimization, and every knob has a meaning a
+product manager can act on ("make the trend more flexible,"
+"weaken the yearly seasonality"). Missing data, outliers, and
+irregular spacing barely bother it, because it regresses on time
+rather than recursing on the previous value.
+
+The honest caveat belongs in the same breath: on accuracy
+benchmarks Prophet routinely loses to a competently tuned ARIMA or
+ETS model — that was never the point. The point is that a
+non-specialist gets an honest, editable forecast in minutes, and
+that beats a perfect method nobody in the business can run.
+
+## Formally
+
+A notation departure, stated once for this branch: the data is an
+ordered sequence $y_1, \dots, y_T$ indexed by time $t$ rather than
+the encyclopedia's exchangeable table $D = \{(x_i, y_i)\}$, and
+$\varepsilon_t$ is noise.
+
+**Additive decomposition.** The classical model writes
+
+$$
+y_t \;=\; T_t \;+\; S_t \;+\; R_t,
+$$
+
+with trend $T_t$, seasonal $S_t$, and remainder $R_t$; the
+multiplicative variant $y_t = T_t S_t R_t$ (or equivalently
+$\log y_t = \log T_t + \log S_t + R_t$) fits series whose
+oscillations scale with the level.
+
+**STL.** The algorithm alternates two smoothing passes. Each cycle:
+(1) detrend by subtracting the current trend estimate;
+(2) for each position-in-period, smooth the subseries of values
+sharing that position (the collection of all Sundays, all Mondays,
+…) over time with loess — a locally weighted polynomial regression
+— to get the seasonal estimate for that position;
+(3) re-estimate the trend by loess-smoothing the seasonally
+adjusted series; repeat until stable. A final robustness loop
+down-weights points with large residuals, so a handful of
+outliers cannot drag either component. The two control parameters
+are the loess windows for trend and seasonality: a short seasonal
+window lets the seasonal pattern change quickly, a long one makes
+it rigid.
+
+**Prophet's model.** With changepoints $t_1 < \cdots < t_K$ in the
+history and a Fourier basis $\Theta_P(t) = \big(\cos \frac{2\pi n
+t}{P}, \sin \frac{2\pi n t}{P}\big)_{n=1}^{N}$ for each period $P$,
+the model is
+
+$$
+y_t \;=\; \big(k + a(t)^\top \delta\big)\, t \;+\;
+\big(m + a(t)^\top \gamma\big) \;+\; \sum_{P} \beta_P^\top \Theta_P(t)
+\;+\; h(t) \;+\; \varepsilon_t,
+$$
+
+where $a(t) \in \{0,1\}^K$ indicates which changepoints precede
+$t$, so $k + a(t)^\top \delta$ is the piecewise-linear growth rate
+and the $\gamma$ terms re-anchor the intercepts so the line stays
+continuous; $h(t)$ collects holiday effects as indicator
+regressors, and $\varepsilon_t$ is noise. The changepoint sizes
+$\delta$ receive a Laplace prior
+$\delta_k \sim \mathrm{Laplace}(0, \tau)$ whose scale $\tau$ is
+the user-facing "trend flexibility" knob — smaller $\tau$, fewer
+effective changepoints, smoother trend — and the model is fit by
+penalized maximum likelihood (in practice L-BFGS on the MAP
+objective). Forecasting is pure evaluation of the fitted curve
+into the future, with uncertainty intervals obtained by
+simulating future parameter draws and residual noise. That the
+whole thing is a Bayesian-flavored linear model on
+engineered time features — no recurrence, no state — is exactly
+why it tolerates missing values and why its fit is inspectable
+component by component; it is the regression node's machinery
+wearing a forecasting costume.
+
+## In context
+
+This node is the classical branch's other half: where ARIMA and
+ETS model the *joint* dynamics of the series, decomposition
+methods pull it apart first and model the pieces, and Prophet is
+that philosophy implemented as regression with structured features.
+It inherits its machinery — local regression, Fourier bases,
+regularized linear fits — from the regression family, and its
+seasonal thinking underlies the seasonal features that the
+feature-based forecasting branch extracts from every series before
+learning. Its honest competitors are the automatic ARIMA/ETS
+selectors, which usually beat it on point accuracy for series
+with stable dynamics; it earns its place on messy,
+human-supervised, holiday-heavy business data where interpretability
+and analyst throughput dominate raw error. MSTL below extends the
+classical algorithm to the multiple-seasonal regime that hourly
+and sub-hourly data made unavoidable.
+
+## Further reading
+
+The defining works live in `_literature/`.

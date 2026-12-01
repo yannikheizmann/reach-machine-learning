@@ -1,0 +1,91 @@
+---
+id: fully-convolutional-networks
+---
+# Fully Convolutional Networks
+
+## What it is
+
+A **fully convolutional network** (FCN) is a convolutional network with no fully connected layers: every layer in it is a convolution, so the output is not one label for the whole image but a grid of labels aligned with the input. Given an image of any size, an FCN slides its recognition machinery across it and answers the classification question *at every position simultaneously* — one forward pass, one dense prediction map. The FCN paper (Long, Shelhamer, and Darrell, CVPR 2015) introduced this design, showed that pretrained classification networks could be converted into it almost for free, and in doing so founded modern dense prediction: virtually every segmentation, depth-estimation, and image-to-image network since is fully convolutional in exactly this sense.
+
+## The idea
+
+The starting observation is that a classification CNN already *contains* a dense predictor — it just throws the density away at the end. AlexNet, VGG, and ResNet are convolutional for most of their depth, and each convolutional layer outputs a two-dimensional grid of features: the network's estimate of "what is going on here" for every patch of the image. Only in the last few layers does the architecture flatten that grid into a vector and apply fully connected layers, collapsing the where into a single what. Classification and dense prediction use the *same features*; only the readout differs.
+
+The FCN insight is to keep the map. Replace the fully connected layers by convolutions — a mathematical identity when the input is of fixed size, but a genuine generalization once sizes vary — and the network's final layer emits a coarse grid of class scores, one score vector per spatial cell, each computed from a large receptive field around that cell. This coarse grid is then enlarged back to image resolution inside the network, and the whole thing is trained end to end with a per-pixel loss: every pixel of the ground-truth segmentation supervises the corresponding output cell. No region proposals, no superpixels, no separate post-hoc classifier — recognition and localization happen in one learned function.
+
+Two refinements complete the recipe. First, the upsampling step is *learned* (a transposed convolution) rather than a fixed interpolation. Second — and this is what made FCNs actually accurate — the coarse, semantically rich scores are fused with shallower, spatially sharp feature maps before the final enlargement: deep layers know *what* they are looking at but have lost *where* the boundaries are; shallow layers know where, but not what. The skip combination of the two is the prototype of every "coarse-to-fine" decoder since.
+
+## Formally
+
+**Convolutionalizing the classifier.** Let the input be an image $x \in \mathbb{R}^{H \times W \times 3}$ with height $H$, width $W$, and 3 color channels. A convolutional layer with kernel size $k$, stride $s$, and $C_{\text{out}}$ output channels computes, at each output position $p$,
+
+$$
+z_p = W \star x\big|_p + b, \qquad a_p = \phi(z_p),
+$$
+
+where $W$ collects the $C_{\text{out}}$ kernels of shape $k \times k \times C_{\text{in}}$, $b$ is the bias, $\phi$ is a nonlinearity (ReLU), and $\star$ denotes the sliding inner product of the convolution. The key structural fact is that the *same* $W$ is applied at every position, so the layer commutes with translations of the input: shift the image, and every feature map shifts with it. Nothing of this sort is true of a fully connected layer, whose weights are bound to specific input coordinates.
+
+Now take VGG-16, the backbone of the original FCN, on a $224 \times 224$ input. After the fifth pooling stage the feature map has shape $7 \times 7 \times 512$. VGG then applies
+
+$$
+\text{fc}_6: \mathbb{R}^{25088} \to \mathbb{R}^{4096}, \qquad 25088 = 7 \cdot 7 \cdot 512,
+$$
+
+a matrix multiplication on the flattened grid. Replacing $\text{fc}_6$ by a convolution with $4096$ kernels of size $7 \times 7 \times 512$, $\text{fc}_7$ by a $1 \times 1 \times 4096$ convolution with $4096$ kernels, and the 1000-way classifier by a $1 \times 1 \times 4096$ convolution with $1000$ kernels reproduces VGG's predictions *exactly* on $224 \times 224$ inputs: each $1 \times 1$ convolution is precisely a fully connected layer applied independently at each spatial position, and on a $7 \times 7$ grid the $7 \times 7$ convolution likewise degenerates to the original matrix. The conversion is exact at training size — but the convolutional version also *runs on any input size*, emitting a $C \times h \times w$ grid of scores wherever the classifier would emit a single $C$-vector. A $1 \times 1$ convolution is thus the canonical "per-location classifier": it maps the channel dimension at each cell to class scores while leaving the spatial grid intact. The pretrained ImageNet weights initialize all of it; only the final $1 \times 1$ layer is trained from scratch, and the rest is fine-tuned.
+
+**The coarse map and the total stride.** With the classification head convolutionalized, an $H \times W$ input yields a score map of size
+
+$$
+h = \left\lfloor \frac{H}{S} \right\rfloor, \qquad w = \left\lfloor \frac{W}{S} \right\rfloor,
+$$
+
+where $S$ is the network's **total stride** (the product of all pooling and strided-convolution factors; $S = 32$ in VGG-16). The output is thus a miniature of the segmentation, one cell per $S \times S$ block of pixels, each cell carrying $C{+}1$ class scores (20 PASCAL VOC classes plus background). The map is *coarse* — a $32\times$ downsampling — which is exactly the tension of dense prediction: the deep features that know what an object is have pooled away the resolution needed to say where it ends.
+
+**Transposed convolution: upsampling inside the network.** To get back to image size, FCN learns the enlargement step. The operation is the **transposed convolution** (called "deconvolution" in the FCN paper, a name that stuck but is a misnomer — nothing is deconvolved; Zeiler and Fergus had earlier used the term for a visualization network built from the gradient of convolution). The cleanest way to see it is the **kernel-unfolding view**: an ordinary stride-$s$ convolution maps a $k \times k$ input window to a single output value, with each input value *gathering* contributions from one kernel position; the transposed convolution runs the same wiring backwards, so each single input value *scatters* a whole $k \times k$ patch of output, scaled by the kernel, and overlapping scatters add up.
+
+Formally, let $g \in \mathbb{R}^{h' \times w'}$ be the input to a transposed convolution with kernel $k \times k$, stride $s$, and output size
+
+$$
+H = s\,(h' - 1) + k, \qquad W = s\,(w' - 1) + k.
+$$
+
+Insert zeros between the entries of $g$ so that the stretched array $\tilde{g}$ has $\tilde{g}_{si, sj} = g_{ij}$ and zeros elsewhere ($s{-}1$ zeros between consecutive samples), flip the kernel $W^\dagger_{uv} = W_{k-1-u,\, k-1-v}$, and convolve:
+
+$$
+y_{p} = \sum_{u,v} W^\dagger_{uv}\, \tilde{g}_{p - (u,v)}.
+$$
+
+Equivalently, without any padding language: each input cell $(i,j)$ writes the $k \times k$ patch $W \cdot g_{ij}$ into output positions $\{si, \dots, si + k - 1\} \times \{sj, \dots, sj + k - 1\}$, and patches from neighboring inputs overlap and sum. With stride $s = k$ the kernel tiles perfectly (no overlap); with $s < k$ outputs overlap and the operation interpolates — upsampling at learned weights as if convolving with a fractional input stride of $1/s$, which is why it is also called a **fractionally-strided convolution**. Learning this step is what "deconvolution" contributed over bilinear interpolation: the enlargement itself adapts to the task. FCN-32s upsamples the stride-32 score map to full resolution with a stride-32 transposed convolution *fixed* to bilinear interpolation; in the deeper FCN-16s and FCN-8s variants the intermediate $2\times$ upsamplings are transposed convolutions initialized to bilinear weights and then fine-tuned.
+
+**The skip architecture: FCN-16s and FCN-8s.** The single-stream FCN-32s knows *what* but places boundaries poorly, because all spatial precision beyond a $32 \times 32$-pixel cell has been averaged away. The fix is to fuse predictions made at several depths, where shallower layers still carry finer detail. VGG-16's score maps exist at total strides $32$ (pool5), $16$ (pool4), and $8$ (pool3). Define
+
+$$
+s_5 = \text{score}_{1\times1}\!\big(a_{\text{pool}_5}\big), \quad
+s_4 = \text{score}_{1\times1}\!\big(a_{\text{pool}_4}\big), \quad
+s_3 = \text{score}_{1\times1}\!\big(a_{\text{pool}_3}\big),
+$$
+
+the per-location class scores obtained by $1 \times 1$ convolutions with $C{+}1$ filters on the feature maps $a$ of each pooling stage (for pool4 and pool3, auxiliary $1 \times 1$ convolutions first reduce the 512 or 256 channels). Then, with $\uparrow_t$ denoting the learned transposed-convolution upsample by factor $t$,
+
+$$
+\hat{y}_{16} = \uparrow_{16}\Big( s_5^{(2\times)} + s_4 \Big), \qquad
+\hat{y}_{8} = \uparrow_{8}\Big( \big(s_5^{(2\times)} + s_4\big)^{(2\times)} + s_3 \Big),
+$$
+
+where $^{(2\times)}$ denotes an intermediate $2\times$ transposed-convolution upsample and addition is element-wise, aligned in space: **FCN-16s** adds the coarse pool5 scores (raised one octave) to the pool4 scores, and **FCN-8s** does the same once more at pool3, finally enlarging the fused map by $8$ to full resolution. Only the deeper stream's skip partners need training: the new parameters acting on pool4 (and, later, pool3) are zero-initialized so that fine-tuning starts from the unmodified coarse predictions, and each upgrade stage runs at a $100\times$ smaller learning rate, so the deep, semantic stream dominates. On PASCAL VOC 2011 validation the ladder bought real accuracy: FCN-32s reached 59.4 mean IoU, FCN-16s 62.4, FCN-8s 62.7 — each step of recovered resolution sharpening the boundary — and FCN-8s scored 62.2 mean IoU on the VOC 2012 test set, a 20% relative improvement over the previous state of the art.
+
+**The per-pixel objective.** Let the ground truth be a segmentation $y \in \{1, \dots, C{+}1\}^{H \times W}$. The prediction $\hat{y} = f_\theta(x) \in [0,1]^{H \times W \times (C+1)}$ applies a softmax over classes at every pixel. The loss is the spatial average of the ordinary cross-entropy,
+
+$$
+\mathcal{L}(\theta) = -\frac{1}{HW} \sum_{p=1}^{HW} \log \hat{y}_{p, y_p},
+$$
+
+each output pixel supervising the network end to end through the transposed convolution. Training runs on whole images initialized from ImageNet weights — the paper explicitly compares against restricted, sampled losses ("patchwise training is loss sampling") and finds whole-image training just as effective and much faster — the first demonstration that classification pretraining transfers, nearly unchanged, to dense prediction.
+
+## In context
+
+The FCN is the hinge between the classification lineage (@cnn-lineage) and everything dense. It reuses the very backbones its authors had helped classify with — @alexnet and @vgg are the converted networks of the original paper — and in doing so it instantiated the backbone-plus-head pattern (@backbone-and-head): a pretrained recognition trunk plus a small task head, the standard recipe of modern vision. Its direct descendants refine the two halves of its recipe from opposite directions: @u-net keeps the skip fusion but rebuilds the second half as a full symmetric decoder, and @deeplab keeps the backbone-plus-1×1 readout but attacks the coarseness at its source, refusing to downsample so far in the first place; SegNet (Badrinarayanan, Kendall, and Cipolla, 2017) made the decoder systematic with stored pooling indices, and the DeconvNet of Noh, Hong, and Han (2015) built the un-FCN from unpooling and transposed convolutions alone. Contemporaries had fused multi-layer features in other ways — the hypercolumns of Hariharan et al. (2015) concatenated per-pixel features from every depth — but it was the FCN that made the conversion, the learned upsample, and the per-pixel loss one end-to-end trained system. Beyond segmentation, the same shape (backbone, downsample, learned upsample, dense loss) became the default for depth and surface-normal prediction (Eigen and Fergus, 2015) and for the restoration networks of @low-level-vision. The original CVPR paper (Long, Shelhamer, and Darrell, 2015) is filed with @backbone-and-head; the extended journal version (Shelhamer, Long, and Darrell, 2017) is in this node's `_literature/`.
+
+## Further reading
+
+The defining works live in `_literature/`.

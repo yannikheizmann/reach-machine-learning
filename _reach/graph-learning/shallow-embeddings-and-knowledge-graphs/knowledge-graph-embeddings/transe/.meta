@@ -1,0 +1,131 @@
+---
+id: transe
+---
+# TransE
+
+## What it is
+
+The 2013 model that turned knowledge graphs into geometry. TransE
+(Bordes, Usunier, García-Durán, Weston and Yakhnenko, NeurIPS 2013)
+represents a relation as a **translation**: if the triple $(h, r, t)$ is
+true, then the relation's vector should carry the head onto the tail,
+$h + r \approx t$. It was the first knowledge-graph embedding simple
+enough and fast enough to scale, and the scoring function, training loss,
+and evaluation protocol it introduced are — with variations — the ones the
+entire field still uses.
+
+## The idea
+
+The inspiration came from word embeddings: in word2vec spaces, vector
+differences carry meaning — the now-classic observation that $\text{king}
+- \text{man} + \text{woman} \approx \text{queen}$. TransE's bet was that
+relations in a knowledge graph behave the same way: `capitalOf` should be
+a fixed displacement that lands on the capital when added to a country, at
+least approximately, in every true triple. Hierarchy-like relations fit
+this picture naturally, which is why TransE still performs well on them.
+
+Training is a contrast between true and false triples. Observed triples
+are the positives; **corrupted** triples — the same relation with the head
+or tail replaced by a random entity — are the negatives. The model is
+pushed to satisfy true triples with a *margin*: the score gap between a
+true triple and its corruptions must exceed a fixed positive constant
+$\gamma$. That single hinge-style rule, optimized by plain SGD over the
+embedding tables, is the whole method.
+
+The simplicity is also the ceiling. If one head has many tails under the
+same relation — a director with many films, a country with many rivers —
+then all those tails must sit at approximately the *same* point, since
+they must all equal $h + r$. TransE handles one-to-one relations
+perfectly and progressively fails on one-to-many, many-to-one, and
+many-to-many ones — the most common kinds in real knowledge graphs. This
+is the documented **1-N versus N-1 failure**, and it shaped the next five
+years of the field: TransH and TransR were built specifically to fix it,
+and the bilinear family (the next node) removed it by design.
+
+## Formally
+
+Let $E$ be the entity set, $R$ the relation set, and $S \subseteq E \times
+R \times E$ the observed triples. (This is the subfield's established
+notation: $h$, $r$, $t$ for head, relation, tail vectors — a stated
+departure from the generic $x$, $y$.) Every entity $e \in E$ has an
+embedding $e \in \mathbb{R}^d$ and every relation $r \in R$ an embedding
+$r \in \mathbb{R}^d$. The scoring function is the negative distance
+between the translated head and the tail,
+
+$$
+f_r(h, t) \;=\; -\,\lVert h + r - t \rVert_1,
+$$
+
+so larger means more plausible (the original paper uses the $L_1$ norm;
+$L_2$ is a common variant). For a positive triple $(h, r, t)$, construct
+the corrupted set
+
+$$
+S'_{(h,r,t)} \;=\; \big\{(h', r, t) : h' \in E\big\} \;\cup\; \big\{(h,
+r, t') : t' \in E\big\},
+$$
+
+from which a small sample is drawn each step. Training minimizes the
+**margin-based ranking loss**
+
+$$
+\mathcal{L} \;=\; \sum_{(h,r,t) \in S} \;\; \sum_{(h', r, t') \in
+S'_{(h,r,t)}} \Big[ \gamma + f_r(h, t) - f_r(h', t') \Big]_{+},
+$$
+
+where $[x]_+ = \max(0, x)$ and $\gamma > 0$ is the margin. The loss is
+exactly zero when every corruption scores at least $\gamma$ below the
+true triple. Optimization is minibatch SGD; after each update the entity
+vectors are renormalized to $\lVert e \rVert_2 \le 1$. The constraint is
+not cosmetic: without it the margin loss can be satisfied by inflating
+entity norms instead of arranging the geometry, so TransE lives on (a
+patch of) the unit ball — a fact later work, such as TorusE, identified as
+the model's real weakness.
+
+**Why 1-N relations break.** Suppose $(h, r, t_1), \ldots, (h, r, t_m)$
+are all true. Then $h + r \approx t_i$ for every $i$, so $\lVert t_i -
+t_j \rVert \approx 0$: all $m$ tails are forced into one small region
+regardless of what they are. The same holds for N-1 (many heads, one
+tail). When the same entities also carry other relations, the conflicting
+demands cannot both be met — TransE must sacrifice either the many-valued
+relation or the others. This is a representational limitation of
+translations, not a training artifact; the fix families are hyperplanes
+(TransH projects $h$ and $t$ onto a relation-specific plane before
+translating), relation-specific spaces (TransR maps entities into a
+per-relation matrix space $M_r$ first), or abandoning translation for a
+multiplicative score (DistMult).
+
+**Evaluation.** On each test triple, replace the head (respectively the
+tail) with every entity in turn, score with $f_r$, and record the rank of
+the true one, after removing all triples known to be true (train,
+validation, test) from the candidate list — the *filtered* protocol.
+Report Hits@10 and mean rank; MRR was adopted later. TransE's benchmarks,
+WordNet-derived WN18 and Freebase-derived FB15k, defined the era; both
+were later shown to contain test leakage through inverse relations, which
+is why the corrected FB15k-237 (Toutanova and Chen, 2015) and WN18RR are
+what later models are judged on.
+
+## In context
+
+TransE superseded the heavier models that preceded it — the structured
+embeddings of Bordes et al. (2011) and the neural tensor networks of
+Socher et al. (2013) — by being nearly as accurate with a fraction of the
+parameters, and it inherits the bilinear tensor view from RESCAL (Nickel,
+Tresp and Kriegel, 2011), whose per-relation interaction matrices DistMult
+would later diagonalize. Its declared relation says it informs
+Knowledge-Graph Completion: the filtered-ranking protocol above is the
+task's standard evaluation to this day. The follow-ups within this node's
+family are TransH (hyperplanes, 2014) and TransR (relation spaces, 2015);
+the sibling node DistMult and ComplEx replaces translation with a
+multiplicative score and thereby removes the 1-N failure, and RotatE
+completes the geometric story with rotations. The test-leakage correction
+that ended the FB15k benchmark era is filed one level up, in the
+knowledge-graph-embeddings library.
+
+## Further reading
+
+The defining paper (Bordes et al., NeurIPS 2013) is filed in the
+graph-learning family library. TransH (Wang, Zhang, Feng and Chen, AAAI
+2014), TransR (Lin, Liu, Sun, Liu and Zhu, AAAI 2015), RESCAL (Nickel,
+Tresp and Kriegel, ICML 2011) and the neural tensor networks of Socher,
+Chen, Manning and Ng (NeurIPS 2013) live in `_literature/`.

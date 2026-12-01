@@ -1,0 +1,51 @@
+---
+id: transfer-learning
+---
+# Transfer Learning
+
+Carrying knowledge from a source task to a target task, and the shifts between domains it must survive.
+
+## What it is
+
+Transfer learning is the practice of **not starting from scratch**. Instead of learning every new task from a blank model and a fresh pile of labeled data, a learner **reuses what it already knows**: knowledge acquired on one problem — the *source* — is carried over to improve learning on another problem — the *target*. A model that has learned to recognize objects in photographs can be recycled to recognize them in paintings; a model trained on millions of sentences can be adapted to answer medical questions with only hundreds of examples. Almost every impressive deep-learning system of the modern era was built this way: one expensive, data-hungry training run produces a "pretrained" model, and countless cheap adaptations of that model produce the systems people actually use. Transfer learning is the name of both the idea and the field that studies when and how this recycling works.
+
+Two words carry the whole subject and must be pinned down first:
+
+- A **domain** is where the data comes from: the distribution of inputs, together with how labels are produced. Photographs and drawings are two different domains of the "same" task; hospital A's medical records and hospital B's are two different domains too.
+- A **task** is what is being done with the data: what the labels are and what the model must predict. Telling cats from dogs and telling tumors from healthy tissue are two different tasks.
+
+Transfer can move knowledge across the domain axis, the task axis, or both at once, and the two axes define everything in this branch.
+
+## The idea
+
+**Why transfer at all.** Learning is expensive: labeled data is scarce, and training a large model from random initialization takes data, compute, and luck. But the world is repetitive — edges, textures, sentence structure, the physics of objects recur across problems. Most of what a model learns solving one problem is not specific to that problem. Transfer learning is the deliberate exploitation of that redundancy: pay full price once, reuse cheaply forever. Humans do exactly this — a pianist learns a second instrument faster than the first — and the machine-learning version got its own name early: *learning to learn* (Thrun & Pratt, 1998).
+
+**The two axes.** Fix a *source* (what you already learned) and a *target* (what you want to learn). Each has a domain and a task. Pan and Yang's classic survey (2010) arranged the possibilities into a small matrix by asking two questions: *is the source's labeled data relevant to the target's labels?* and *do source and target share a domain?*
+
+| | target labels available | target labels unavailable |
+|---|---|---|
+| **same domain, different task** | *inductive transfer* — the everyday case: reuse the source as a starting point for the new labeling task | inductive transfer supported by unlabeled target data |
+| **different domain, same task** | *supervised domain adaptation* — the shift can be corrected with labels in hand | *transductive transfer* — better known as **domain adaptation**: the most studied corner |
+
+The corners have names because the treatment differs. When the **task changes but the domain holds**, the input statistics are familiar and only the output end of the model needs work — this is the everyday situation of fine-tuning a pretrained model on a new labeling task. When the **domain changes but the task holds**, the model's knowledge of *what* to predict is intact but the inputs drift — this is the world of dataset shift, domain adaptation, and domain generalization. When both change at once, transfer is the most delicate, and the least is guaranteed.
+
+**Transfer is a bet, and bets can lose.** The working assumption of all transfer is that the source and target are *related enough* — that regularities learned on one still hold, at least partially, on the other. When the bet pays off, performance on the target improves over learning from scratch: this is **positive transfer**, the entire point of the enterprise. When it fails, the source is a bad teacher: it drags the target's model toward patterns that are wrong, misleading, or simply irrelevant, and the transferred learner does *worse* than a fresh one — **negative transfer**. There is no free lunch here either: transfer is an inductive bias (the assumption "the target resembles the source"), and like every inductive bias it pays when matched to the world and harms when mismatched. Negative transfer was observed within a year of the first transfer experiments (Pratt's 1991 weight-transfer studies) and remains the field's standing warning.
+
+**What is actually transferred.** The cargo can be any of several things, and the subfields of this branch sort roughly by cargo:
+
+- **Parameters.** The common case: initialize the target model with the source model's weights $W, b$ and continue training. *Fine-tuning strategies* are the craft of doing this well — what to freeze, what to retrain, how fast.
+- **Representations.** The source model's internal feature space, used as a fixed featurizer or a starting point — mid-level visual features, sentence embeddings.
+- **Samples or instance weights.** Relabeled or reweighted source data used to train the target model directly.
+- **Modules.** Whole components — a learned feature extractor with a new prediction head bolted on.
+
+## In context
+
+This node is a **grouping node**: it exists to hold the four children in one comparable relation — each child is one face of the transfer problem. *Fine-Tuning Strategies* is the workhorse of practice: how to adapt a pretrained model's parameters to a target task. *Domain Adaptation* is the response when the target's *inputs* arrive from a shifted distribution, but target data (unlabeled) is available at training time. *Domain Generalization* is the harsher variant: the target domain is completely unseen, and the model must be built to survive it in advance. *Negative Transfer* studies the failure mode that bounds all the rest: when the source actively hurts.
+
+The neighboring families complete the picture. **Multi-task learning** is transfer's sibling on the task axis: instead of moving knowledge from a finished source to a new target, it trains several tasks *jointly* so they help each other (Caruana, 1997). **Meta-learning** generalizes one step further: rather than transferring a fixed source, it learns *how to adapt quickly* from a whole family of tasks (MAML, prototypical networks). **Continual learning** is transfer across time — a sequence of tasks arriving to one persistent learner, with the additional worry that new learning must not erase old knowledge (catastrophic forgetting, which is also the sequential-learning face of negative transfer). **Curriculum learning** changes not where data comes from but *when* it is presented. And the **foundation-models** branch is transfer learning scaled to its logical extreme: one enormous self-supervised pretraining run creates a model general enough that adaptation, not training, becomes the default act of building a system — prompt-based methods, adapters, and low-rank updates are all fine-tuning strategies specialized to that regime.
+
+The field's landmarks: Pratt and Thrun's early 1990s studies of weight transfer in neural networks; Pan & Yang's (2010) survey, which fixed the domain/task vocabulary and the matrix above; Ben-David and colleagues' learning-theoretic account of what domain adaptation can and cannot achieve (2010); and Ganin and colleagues' adversarial alignment (2016), which turned the theory's divergence term into a training objective — each treated in the child nodes.
+
+## Further reading
+
+The defining surveys live in `_literature/` here: Pan & Yang's *A Survey on Transfer Learning* (the taxonomy paper, filed at the family level), Zhuang et al.'s *A Comprehensive Survey on Transfer Learning* (the modern update covering deep transfer, adversarial adaptation, and negative transfer), Weiss et al.'s survey organized around *what* is transferred, Torrey & Shavlik's handbook chapter (the standard short introduction), and Thrun & Pratt's *Learning to Learn* (the volume that named the program).

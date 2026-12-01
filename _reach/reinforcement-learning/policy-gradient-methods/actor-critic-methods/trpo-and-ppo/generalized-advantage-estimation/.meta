@@ -1,0 +1,203 @@
+---
+id: generalized-advantage-estimation
+---
+# Generalized Advantage Estimation
+
+## What it is
+
+Generalized advantage estimation (GAE, Schulman, Moritz, Levine, Jordan
+and Abbeel, 2016 — filed in this group's library) is the standard way
+of turning a learned value function into a policy-gradient weight. A
+policy-gradient update needs, for every action taken, an estimate of
+its **advantage** — did this action do better or worse than the
+policy's own expectation? The raw Monte-Carlo return is unbiased but
+wildly noisy; the one-step temporal-difference error is quiet but
+biased by the critic's mistakes. GAE interpolates between those poles
+with a single dial, $\lambda$: it sums the TD residuals along the
+trajectory with exponentially decaying weights $(\gamma\lambda)^l$,
+producing a family of estimators that sweeps from low-variance
+high-bias ($\lambda = 0$) to high-variance low-bias ($\lambda = 1$).
+Almost every deep actor-critic system of the last decade — TRPO and
+PPO included, whose group this node belongs to — uses this estimator
+with $\lambda \approx 0.95$, and the idea is the direct
+policy-gradient-side descendant of TD($\lambda$)'s mixing of backup
+horizons.
+
+## The idea
+
+The policy gradient theorem permits any weight whose conditional
+expectation equals the advantage $A_\pi(s,a) = Q_\pi(s,a) -
+V_\pi(s)$ (the actor-critic parent's account). Every practical
+estimator approximates that expectation from one sampled trajectory —
+and the estimators differ only in how far into the future they look
+before trusting the critic again. Look zero steps ahead (one-step TD):
+your advantage estimate is the TD residual $\delta_t = r_{t+1} +
+\gamma V(s_{t+1}) - V(s_t)$ — quiet, since it contains the randomness
+of one transition only, but every error the critic makes passes
+straight into the gradient as bias. Look to the end of the episode
+(Monte-Carlo): the estimate is the empirical return minus the
+baseline — unbiased w.r.t. the sampled future, but carrying the
+variance of every reward, every stochastic action, and every state
+transition still to come. Every $n$-step estimate in between trades
+the two against each other, and the best horizon is unknowable and
+task-dependent.
+
+Schulman and colleagues' move is the same one Sutton's TD($\lambda$
+made for prediction: refuse to pick a horizon — *average all of them*,
+with geometrically decaying weights, on a single dial. The result is
+an estimator written as a weighted sum of TD residuals: recent
+surprises count fully, distant ones are discounted by
+$(\gamma\lambda)^l$. The dial $\lambda$ has the two clean endpoints
+— at $0$, pure one-step bootstrapping; at $1$, the full Monte-Carlo
+advantage — and the practical sweet spot sits near the low-variance
+end (the empirical default $\lambda = 0.95$ leans mostly on the
+critic, discounting 5% of the residual each step, which retains most
+of the variance reduction while capping the bias the critic can
+inject). Two theoretical facts make the sum well-behaved: as a
+mixture of $n$-step estimators it is still a *valid* policy-gradient
+weight (each mixture component is), and the value-function regression
+target it induces — the $\lambda$-return — is the same target the
+eligibility-trace machinery computes for prediction, which is the
+declared `reuses` edge's content.
+
+## Formally
+
+Notation as in the actor-critic family: states $s_t$, actions $a_t$,
+rewards $r_{t+1}$, discount $\gamma$, a learned value $V_\phi(s)$ with
+parameters $\phi$ (the RL family's lowercase weight convention — a
+stated departure from this project's table), and a trajectory sampled
+from the current policy $\pi_\theta$.
+
+**TD residuals.** The one-step TD residual of the critic at time $t$
+is
+
+$$
+\delta_t^V \;=\; r_{t+1} + \gamma\, V_\phi(s_{t+1}) - V_\phi(s_t),
+$$
+
+the same surprise signal that trains the critic itself. (For the
+terminal step, $V_\phi(s_{T+1}) := 0$.)
+
+**The $n$-step advantage estimators.** The $k$-step advantage
+estimate — look $k$ rewards ahead, then bootstrap — telescopes into
+a sum of TD residuals:
+
+$$
+\hat A_t^{(k)}
+\;=\; \sum_{l=0}^{k-1} \gamma^l\, r_{t+l+1} \;+\; \gamma^k
+V_\phi(s_{t+k}) \;-\; V_\phi(s_t)
+\;=\; \sum_{l=0}^{k-1} \gamma^l\, \delta_{t+l}^V,
+$$
+
+the $V_\phi(s_t)$-baseline cancelling every intermediate critic
+evaluation. The Monte-Carlo advantage is the $k \to \infty$ limit
+(equivalently $k$ to the episode's end), $\hat A_t^{(\infty)} =
+\sum_{l\ge 0} \gamma^l \delta_{t+l}^V = G_t - V_\phi(s_t)$; the
+one-step is $k=1$, $\hat A_t^{(1)} = \delta_t^V$.
+
+**The GAE family.** Mix the $k$-step estimators with geometric
+weights, or equivalently discount the residuals themselves by
+$(\gamma\lambda)^l$:
+
+$$
+\hat A_t^{\mathrm{GAE}(\gamma,\lambda)}
+\;=\; \sum_{l=0}^{\infty} (\gamma\lambda)^l\, \delta_{t+l}^V
+\;=\; (1-\lambda) \sum_{k=1}^{\infty} \lambda^{k-1}\, \hat A_t^{(k)}.
+$$
+
+The two dial settings of the parameter pair: $\gamma$ sets the
+*effective horizon of the problem being solved* (as everywhere in
+RL), while $\lambda$ sets *how much of that horizon the estimator
+trusts the critic to summarize*. The endpoints: $\lambda = 0$ gives
+$\hat A_t = \delta_t^V$ (bias: every critic error; variance: one
+transition's); $\lambda = 1$ gives $\hat A_t = G_t - V_\phi(s_t)$
+(bias: only the baseline's; variance: the whole return's — itself a
+control-variate reduction of the raw $G_t$, per the REINFORCE
+parent's account). The intermediate regime is a geometric blend, and
+the original paper's empirical finding — echoed by every
+implementation since — is that $\gamma$ high and $\lambda$ slightly
+below $1$ beats both extremes: the $\gamma\lambda$ discount keeps the
+bias-to-variance exchange gentle while letting long-horizon credit
+through.
+
+**The value-function target.** GAE's advantage is the difference
+between the $\lambda$-return and the baseline:
+
+$$
+\hat A_t^{\mathrm{GAE}(\gamma,\lambda)} \;=\; G_t^\lambda -
+V_\phi(s_t),
+\qquad
+G_t^\lambda \;=\; (1-\lambda) \sum_{k=1}^{\infty}
+\lambda^{k-1}\, G_t^{(k)},
+$$
+
+with $G_t^{(k)}$ the $k$-step return. The critic is therefore trained
+by regressing $V_\phi(s_t)$ on $G_t^\lambda$ — the same
+$\lambda$-return target that TD($\lambda$) defines for prediction
+(the eligibility-traces node owns the forward/backward theory, the
+equivalence theorem, and the trace implementation; the `reuses` edge
+records that GAE's estimator is that machinery applied to advantages
+rather than to value prediction).
+
+**Use inside the policy gradient.** The actor's update replaces the
+exact advantage in the policy gradient theorem by the estimate,
+
+$$
+\nabla_\theta J(\theta)
+\;\approx\;
+\mathbb{E}_t\!\Big[\nabla_\theta \log \pi_\theta(a_t \mid s_t)\;
+\hat A_t^{\mathrm{GAE}(\gamma,\lambda)}\Big],
+$$
+
+(optionally with importance weights over a short off-policy window,
+as in PPO's clipped surrogate). What the $\lambda$-sweep buys here
+is precisely quantified in the original paper: the bias of the
+estimator enters the gradient as a term controlled by the critic's
+value error, and $\lambda$ shrinks the sensitivity of the gradient to
+that error quadratically (the paper's bias-robustness proposition),
+while the variance grows with $\lambda$ — a smooth dial where the
+one-step versus Monte-Carlo choice had been a cliff.
+
+**Off-policy cousins.** GAE is on-policy: the trajectory must come
+from the policy being graded. The off-policy extensions of the same
+$\lambda$-mixing idea correct each $\delta$ with importance ratios
+and truncate the products when they explode: Retrace($\lambda$)
+(Munos, Stepleton, Harutyunyan and Bellemare, 2016, in
+`_literature/` here) for action values, and V-trace for the
+IMPALA-style value targets (Espeholt et al., 2018, filed with the
+importance-sampling-in-rl entry) — the family of λ-returns with
+per-decision corrections, of which GAE is the on-policy member.
+
+## In context
+
+Within this trust-region group, GAE is the machinery both children
+share and neither could do without: TRPO's constrained update and
+PPO's clipped objective are policy *steps*, and the advantage
+estimate decides what direction is being constrained — both papers
+used GAE, both inherited the same bias-variance dial, and the
+Engstrom et al. dissection of implementation choices (filed with
+this group's library) counts the $\lambda$ setting among the details
+that matter as much as the headline algorithm. Upward in the
+hierarchy, the declared edges record the two lineage claims: GAE
+*reuses* the eligibility-trace / TD($\lambda$) machinery (Sutton's
+$\lambda$-return, the prediction-side twin), and it *informs*
+actor-critic methods at large (the parent's variance-reduction
+ladder — REINFORCE's raw return, baselines, one-step TD weights —
+acquires its general rung here). Against the off-policy
+actor-critic branch it marks the on-policy boundary: replay buffers
+need the importance-corrected $\lambda$-returns, which is where
+Retrace and V-trace (the cousins above) take over.
+
+## Further reading
+
+The defining paper (Schulman et al., 2016, *High-Dimensional
+Continuous Control Using Generalized Advantage Estimation*) is filed
+with this group's `_literature/`, alongside the TRPO paper and the
+implementation-matters study that audits its choices. This node's
+own `_literature/` carries the off-policy λ-estimator cousins: the
+Retrace($\lambda$) paper and the Q($\lambda$) off-policy corrections
+analysis. The prediction-side theory — Sutton's TD($\lambda$), the
+forward/backward equivalence, true-online traces — is filed with the
+eligibility-traces entry in the temporal-difference family, and
+Sutton and Barto's textbook treatment with the reinforcement-learning
+branch library.

@@ -1,0 +1,108 @@
+---
+id: probability-essentials
+---
+# Probability Essentials
+
+## What it is
+
+Probability is the mathematics of uncertainty: how to say, in numbers, how likely things are when you cannot know them for certain. Machine learning is applied probability in a very literal sense — a learner never sees all possible data, only a finite sample drawn from a world it does not control, and must still generalize beyond what it saw. Probability supplies the model of where data comes from, the precise definition of what "predicting well" means (small *expected* loss), the rule for updating beliefs when evidence arrives (Bayes' rule), and the statements about when a finite sample can be trusted (concentration). Remove probability and "learning" stops being definable; almost every node in this encyclopedia states its assumptions in its language.
+
+## The idea
+
+Picture the world as a machine that produces random outcomes: emails, images, house prices. A **random variable** names the quantity of interest; its **distribution** records which values occur how often. Three operations on distributions do almost all the work of ML:
+
+1. **Conditioning** — restrict attention to the situations where something known is true. "Given the words in this email, how likely is it spam?" is a conditional probability, and prediction as a whole is conditioning: a classifier is a machine for $p(y \mid x)$.
+2. **Averaging** — the **expectation** is the long-run average over the randomness. This is the move that defines learning: "a good model" means one with a small *expected* loss over the whole distribution of possible data (the **risk**). What you can actually compute is the average over the sample you have (the **empirical risk**) — and learning is the act of trusting that finite average as a stand-in for the expectation over the whole world.
+3. **Updating** — **Bayes' rule** combines a belief held before seeing evidence (the prior) with what the evidence itself says (the likelihood) into a revised belief (the posterior). It is the formula behind everything called "Bayesian" in this encyclopedia, and even purely predictive methods that never name a prior turn out, on inspection, to be doing something equivalent.
+
+## Formally
+
+A notational convention used throughout the encyclopedia: **uppercase letters** ($X$, $Y$) denote random variables, **lowercase letters** ($x$, $y$) their realized values. The dataset $D = \{(x_i, y_i)\}_{i=1}^n$ is modeled as $n$ **independent, identically distributed** (i.i.d.) draws — independent: each draw carries no information about the others; identically distributed: all come from the same distribution — from one unknown joint distribution $P(X, Y)$, called the **data-generating distribution**.
+
+### Random variables
+
+Probabilities live on events: a probability measure assigns each event a number in $[0, 1]$, assigns the entire sample space $1$, and adds over disjoint events. A random variable $X$ maps outcomes to numbers; its distribution is described by the **probability mass function** $p(x) = P(X = x)$ if the values are discrete ($\sum_x p(x) = 1$), or the **probability density function** $p(x) \ge 0$ ($\int p(x)\, dx = 1$) if continuous, in which case
+
+$$P(a \le X \le b) = \int_a^b p(x)\, dx.$$
+
+Densities are not probabilities and may exceed $1$; only areas under them are. The cumulative distribution function $F(x) = P(X \le x)$ applies in both cases. Two variables at once are described by the **joint** $p(x, y)$ — the probability (or density) that $X = x$ and $Y = y$ together.
+
+### Marginals, conditionals, independence
+
+The **marginal** distribution of $X$ averages the joint over the other variable:
+
+$$p(x) = \sum_y p(x, y) \quad \text{(or } \int p(x,y)\, dy\text{)},$$
+
+and the **conditional** distribution of $Y$ given $X = x$ is
+
+$$p(y \mid x) = \frac{p(x, y)}{p(x)}, \qquad p(x) > 0.$$
+
+This one object is the target of supervised learning: a classifier or regressor is trying to produce (or act as) $p(y \mid x)$, and the joint $p(x, y)$ decomposed as $p(x)\,p(y \mid x)$ separates "what the world looks like" from "what the label says about it". **Independence** means the joint factors: $p(x, y) = p(x)\,p(y)$ — knowing one tells you nothing about the other. The workhorse variant is **conditional independence**, $X \perp Y \mid Z$: given $Z$, the joint factors as $p(x, y \mid z) = p(x \mid z)\,p(y \mid z)$. It is the assumption that makes naive Bayes computable, graphical models modular, and Markov chains tractable.
+
+### Expectation, variance, covariance
+
+The **expectation** (mean) is the probability-weighted average: for any function $g$,
+
+$$\mathbb{E}[g(X)] = \sum_x g(x)\, p(x) \quad \text{or} \quad \int g(x)\, p(x)\, dx.$$
+
+Expectation is *linear* — always, with no independence required: $\mathbb{E}[aX + bY] = a\,\mathbb{E}[X] + b\,\mathbb{E}[Y]$. The **variance** measures spread around the mean:
+
+$$\operatorname{Var}(X) = \mathbb{E}\big[(X - \mathbb{E}X)^2\big] = \mathbb{E}[X^2] - \mathbb{E}[X]^2,$$
+
+with standard deviation as its square root (same units as $X$). The **covariance** of two variables, $\operatorname{Cov}(X, Y) = \mathbb{E}[XY] - \mathbb{E}[X]\mathbb{E}[Y]$, is their scaled correlation of fluctuation (correlation is covariance normalized to $[-1, 1]$); independence implies zero covariance, but not conversely. For a random *vector*, all pairwise covariances assemble into the **covariance matrix** $\Sigma = \mathbb{E}[(X - \mu)(X - \mu)^\top]$ — a symmetric PSD matrix whose eigendecomposition is exactly the object of PCA (see Linear Algebra Essentials).
+
+### Risk: what learning actually minimizes
+
+Fix a loss $\ell(\hat{y}, y)$ scoring a prediction $\hat{y} = f_\theta(x)$ against the truth (zero or small when good). The **true risk** of parameters $\theta$ is the *expected* loss over the data-generating distribution:
+
+$$\mathcal{R}(\theta) = \mathbb{E}_{(x,y) \sim P}\big[\ell\big(f_\theta(x),\, y\big)\big],$$
+
+which cannot be computed because $P$ is unknown. The **empirical risk** is the computable stand-in, the average over the observed sample:
+
+$$\hat{\mathcal{R}}(\theta) = \frac{1}{n} \sum_{i=1}^n \ell\big(f_\theta(x_i),\, y_i\big).$$
+
+Learning by minimizing $\hat{\mathcal{R}}$ — possibly plus a regularization penalty — is *empirical risk minimization*, and the entire enterprise rests on one question: when is the sample average close to the expectation? That question has an answer; it is the last section of this node.
+
+### Bayes' rule
+
+Divide the definition of conditional probability two ways and rearrange:
+
+$$p(y \mid x) = \frac{p(x \mid y)\, p(y)}{p(x)},$$
+
+with the canonical naming: **posterior** $p(y \mid x)$ = **likelihood** $p(x \mid y)$ × **prior** $p(y)$, divided by the **evidence** $p(x)$, a normalizer ensuring the left side sums to $1$. It reads as belief revision: the prior $p(y)$ is how likely $y$ was before the observation; the likelihood weighs how well $x$ is explained by each $y$; the posterior is the revised belief. The same formula with the roles of "parameter" and "hypothesis" gives Bayesian inference over models: with parameters $\theta$ and data $D$,
+
+$$p(\theta \mid D) \propto p(D \mid \theta)\, p(\theta),$$
+
+"the posterior over weights is proportional to the likelihood of the data times the prior over weights" — the formula from which posterior sampling, Bayesian neural networks, and Bayesian model comparison all flow. Maximum likelihood appears as the limiting case in which the prior is flat and only $p(D \mid \theta)$ is maximized.
+
+### Common distributions
+
+The small zoo that ML constantly visits:
+
+- **Bernoulli**($p$): a coin flip; $P(X = 1) = p$. Binary labels and binary classifiers' outputs.
+- **Categorical** (multinoulli) over $K$ outcomes: one-hot labels; the softmax output of a classifier is a categorical distribution.
+- **Uniform** on $[a, b]$: all values equally likely; the default "uninformative" choice in random initialization.
+- **Gaussian** (normal), the one distribution the field cannot live without:
+
+$$p(x) = \frac{1}{\sqrt{2 \pi \sigma^2}} \exp\!\left( -\frac{(x - \mu)^2}{2 \sigma^2} \right), \qquad \mathcal{N}(x;\, \mu, \sigma^2),$$
+
+and its multivariate form $\mathcal{N}(x;\, \mu, \Sigma)$ with mean vector $\mu$ and covariance matrix $\Sigma$. It is the default noise model in regression, the shape of random weight initializations, the endpoint of diffusion processes, and the limit of the central limit theorem below.
+
+- **Laplace**: heavier-tailed alternative to the Gaussian; also the distribution whose log-density gives the $L^1$ penalty.
+- Many of the above belong to the **exponential family**, the class for which conjugate priors and clean maximum-likelihood identities exist — the technical backbone of the probabilistic-ML branch.
+
+### Concentration: when to trust a sample
+
+Why is $\hat{\mathcal{R}}$ close to $\mathcal{R}$? The **law of large numbers**: for i.i.d. bounded losses, $\hat{\mathcal{R}}(\theta) \to \mathcal{R}(\theta)$ as $n \to \infty$ — averages of many independent draws settle at their expectation. How fast the gap shrinks is quantified by **Hoeffding's inequality**: for losses in $[0, 1]$,
+
+$$P\big( \big| \hat{\mathcal{R}}(\theta) - \mathcal{R}(\theta) \big| \ge \epsilon \big) \le 2 \exp(-2 n \epsilon^2),$$
+
+i.e. the probability of being off by more than $\epsilon$ falls *exponentially* in $n$ — deviations of size $1/\sqrt{n}$ are the natural scale. Two consequences organize the whole field: a **test set** of size $n$ grades a model with error bars shrinking like $1/\sqrt{n}$ (the reason cross-validation works at all); and the central limit theorem says the *fluctuations* of such averages are themselves approximately Gaussian at scale $1/\sqrt{n}$ — the everyday meaning of "error bars". One warning lives here too: these guarantees are for a *fixed* $\theta$; a model chosen *because* it scored well on the same sample does not inherit them — that is the subject of generalization theory and holds out its own node.
+
+## In context
+
+This node builds on **Linear Algebra Essentials** (distributions over vectors are governed by covariance matrices; the multivariate Gaussian is a matrix object) and is the platform for the rest of the family: **Information Theory for ML** defines its measures (entropy, cross-entropy, KL divergence) as functionals of exactly the distributions introduced here. Three children grow from this node into statistics proper: **Hypothesis Testing** (deciding between claims from a noisy sample, with controlled false-alarm rates), **Confidence Intervals** (the error bar as an inverted test), and **Statistical Power** (the design arithmetic that makes experiments able to detect what they are looking for) — the practice family instantiates all three for model evaluation. The declared relations point outward to where the machinery is used: it *informs* **maximum likelihood estimation** (the likelihood is the probability of the data under the model), **Bayesian inference** (posterior = likelihood × prior, made operational), **naive Bayes** (classification by conditional independence), and the **bias–variance tradeoff** (whose decomposition is an expectation identity about the risk). Concentration is the seed from which generalization theory, cross-validation, and every claim of the form "significant on this benchmark" grow; and the stochastic part of stochastic gradient descent is a minibatch average estimating a true gradient by the very law of large numbers stated above.
+
+## Further reading
+
+One line: Casella & Berger (2002) is the canonical probability-first text, Wasserman (2004) the compressed modern tour, Bishop (2006), Murphy (2022) and Deisenroth et al. (2020) teach the ML-relevant core from the ML side, and Boucheron, Lugosi & Massart (2013) go deep on concentration — the defining works live in `_literature/`.

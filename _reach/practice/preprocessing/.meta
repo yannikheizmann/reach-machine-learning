@@ -1,0 +1,28 @@
+---
+id: preprocessing
+---
+# Preprocessing
+
+The transformations between raw columns and trainable features — where classical pipelines differ from deep ones.
+
+## What it is
+
+A learning algorithm does not see the world; it sees a numeric matrix. Between the raw columns a database hands you — strings like `Berlin` and `red`, ages mixed with six-figure incomes, blanks where a sensor failed, one customer with a hundred times everyone else's spend — and the matrix of numbers an algorithm can consume, stands a layer of transformations. This node groups them: **Categorical Encoding** turns symbols into numbers, **Feature Scaling** puts numeric columns on comparable ranges, **Distribution Transformations** reshape skewed and heavy-tailed columns, **Missing Data and Imputation** fills the holes, and **Outlier Treatment** decides what to do about extreme values. All five edit the values of the columns you already have; none invents new columns — that is the neighboring craft of *Feature Engineering and Selection*.
+
+## The idea
+
+Two facts make preprocessing a discipline rather than busywork.
+
+**The model cannot absorb the data's quirks — unless it can.** A linear model fed unscaled columns spends its capacity fighting units instead of patterns; a $k$-nearest-neighbor classifier on raw dollars-and-years data quietly becomes "rank by income alone." Every algorithm makes implicit assumptions about its input matrix — comparable scales, no holes, roughly symmetric residuals — and preprocessing is the work of meeting them. Which assumptions are binding depends on the model: this is where classical and deep pipelines diverge. A classical pipeline is *explicit*: encode, impute, scale, transform — each step chosen by hand, fitted before the model ever trains. A deep pipeline *absorbs* parts of the work into the architecture: embedding layers replace categorical encoding (the codebook becomes a learned parameter matrix), batch and layer normalization absorb much of the scaling, and some architectures tolerate noisy inputs. But the absorption is partial — deep networks on tabular data still start from a preprocessed matrix, and everything fed to a classical model still follows the classical playbook. The children below name the exact points where deep learning replaces a preprocessing step with a learned one.
+
+**A preprocessing step is itself an estimator — and can leak.** Every transformation learns something from the data: the mean and variance used for scaling, the target means used for encoding, the model used for imputation. Whatever a transformation learns, it must learn from the *training split only*, then be applied unchanged to validation and test data. Fitting a scaler on the full dataset, or target-encoding a column using the labels of the very rows it will be evaluated on, smuggles information from the future into the present — the quiet failure mode the *Data Leakage* node in the Data Splitting family is about, and the reason pipelines that bundle "fit on train, transform everywhere" as a single atomic unit (the `Pipeline` idiom of scikit-learn, Pedregosa et al., 2011) are the field's default discipline. The children each state their own version of this rule; it is the family's unifying theme.
+
+A practical consequence is **ordering**: split first, then fit transformations on the training split; impute before encoding and scaling (a mean exists only after the column is numeric); scale after encoding (one-hot columns should not be standardized away). The children are listed in a sensible pipeline order, but the discipline — train-only fitting — matters more than the sequence.
+
+## In context
+
+This node is a grouping inside the *Practice, Evaluation, and Data* family: it is the middle stage of the pipeline that family traces, sitting after *Dataset Construction* (what the rows even are) and before *Feature Engineering and Selection* (which composes and prunes columns), *Data Splitting and Resampling* (which supplies the train/validation/test contract that makes leakage-free fitting possible), and *Hyperparameter Optimization* (which searches over pipelines that include these steps as searchable choices). Its techniques are consumed by every algorithmic family: *classical models* are the most demanding consumers (their assumptions are explicit), *neural networks* partially internalize them, and *statistical-learning theory* explains why a fixed, leakage-free pipeline is part of what makes an honest generalization estimate possible. The declared relation to *Feature Engineering and Selection* (`reuses`) records that the sibling borrows these same transformations as building blocks — encoding, binning, and scaling reappear there as feature-construction moves. Defining references for the whole family's leakage discipline live at the parent's library: Rubin's *Inference and Missing Data* (rubin-1976-inference) and Kapoor and Narayanan's leakage audit (kapoor-2023-leakage).
+
+## Further reading
+
+The anchors live in `_literature/` here: García, Luengo and Herrera's *Data Preprocessing in Data Mining* (garcia-2015-data), the book-length treatment of exactly this node's scope; Wickham's *Tidy Data* (wickham-2014-tidy), the structural complement — a standard *shape* for raw data before column-level transformations even begin; and Krishnan and colleagues' *ActiveClean* (krishnan-2016-activeclean), which turns data cleaning from a batch chore into an interactive, model-aware loop. The leakage anchors named above are filed at the parent family's library.

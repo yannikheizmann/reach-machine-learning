@@ -1,0 +1,47 @@
+---
+id: invariant-causal-learning
+---
+# Invariant Learning and IRM
+
+## What it is
+
+There is a fact at the bottom of the causal view of generalization: **mechanisms do not change when other mechanisms change.** The camera's optics is the same machine in the sun and in the rain; the correlation between lens flare and weather is not. A model that learns the stable mechanisms survives a new environment; a model that learns whatever correlation the training environment offered does not. Invariant causal learning is the program that turns this observation into a training criterion: collect data from several environments, and prefer the predictors whose relationship to the label does not change across them — because invariance is the signature of causation. Its most influential instantiation, Arjovsky, Bottou, Gulrajani and Lopez-Paz's **Invariant Risk Minimization (IRM)** (2019 — the paper is filed with the learning-paradigms family's domain-generalization node, arjovsky-2019-irm, its declared home), proposed learning a representation on which the optimal classifier is the same in every environment, and ignited a research line that is now half of robust machine learning.
+
+## The idea
+
+Why should invariance indicate causation? Because of how the data distribution composes. Write the label's mechanism as $Y = f(\mathrm{pa}(Y)) + \text{noise}$, and let everything else — spurious features, environments, interventions on other variables — shift around it. Across a sufficiently rich set of environments, *every* conditional $P(\text{feature} \mid Y)$ is free to move except the ones anchored by the label's own causal mechanism: $P(Y \mid \mathrm{causes})$ stays put. So a predictor that uses only the causes is the *only* predictor that is simultaneously optimal in every environment. Correlation-based predictors instead optimize a mixture: good in the environments seen, by construction wrong somewhere they have not been. The spurious-correlation story of the **distribution-shift-robustness** sibling — the cow classifier that learned the grass — is the failure this program is out to prevent: grass is *not* invariant across environments, udder shape is.
+
+The founding method in the data-driven direction is Peters, Bühlmann and Meinshausen's **Invariant Causal Prediction (ICIP)**: given a response and data from multiple environments, search for predictor sets $S$ for which the residual distribution of $Y \mid X^S$ is identical across environments; under the assumption that the environments represent interventions on variables *other* than the response, the invariant sets are exactly the sets containing only causes of $Y$ — and ICIP returns them with confidence intervals, discovery and estimation fused (its sibling home is the **causal-discovery** node).
+
+IRM is the ML-native relaxation. Full ICIP-style invariance is too strong for deep learning — nobody can enforce that the whole predictor be optimal across environments without already solving the problem — so IRM splits the predictor into a representation $\phi$ and a classifier $w$: find $\phi$ such that for *every* environment the same $w$ is optimal on top of $\phi$. The practical relaxation (IRMv1) drops the strict optimality constraint to a gradient-alignment penalty: in each environment, the classifier's gradient should be zero *and* the environment-wise gradients should point the same way, yielding the familiar objective
+$$\min_\phi \sum_e \mathcal{L}_e(w \circ \phi) + \lambda\,\big\|\nabla_w|_{w=1}\, \mathcal{L}_e(w \cdot \phi)\big\|^2,$$
+"learn a representation on which a single scalar classifier works everywhere." The program generalizes beyond one paper: Bühlmann's *invariance, causality and robustness* lays out the equivalence — invariant prediction, causal explanation and distributional robustness are three languages for the same set of predictors — and the training-side descendants (risk extrapolation, environment-aware penalties) populate the robustness sibling's methods.
+
+The line's honest theory chapter, which its users must not skip: **IRMv1 invariance across the training environments does not by itself guarantee out-of-distribution optimality** unless the environments are sufficiently varied — for the standard formulation one needs "infinite data from infinitely many environments," and the finite-$E$ case can be *worse* than plain ERM if the environments happen not to vary the spurious factors. Invariance is a prior about how the world intervened on your data; when the assumption is false the criterion is confident nonsense. The branch's closing sentence applies with special force here: the assumption is doing the identifying.
+
+## Formally
+
+Let environments $e \in \mathcal{E}$ index training distributions $P^e(x, y)$ over covariates $X \in \mathbb{R}^d$ and label $Y$.
+
+**The causal assumption.** There is a structural equation $Y = f(\mathrm{pa}(Y), \varepsilon)$, $\varepsilon \perp \mathrm{pa}(Y)$, shared across environments; environments differ only in the mechanisms of non-ancestors of $Y$ (interventions elsewhere). Then the set
+$$S^* = \mathrm{pa}(Y)$$
+is the maximal set with $P^e(y \mid x^{S^*})$ invariant across $e \in \mathcal{E}$, and any classifier depending only on $x^{S^*}$ has the same *risk* in every environment:
+$$R^e(w \circ \phi) \text{ constant over } \mathcal{E} \iff w \circ \phi \text{ uses only invariance-certified features}.$$
+
+**ICIP.** For candidate predictor sets $S$, test
+$$H_{0,S}: \; P^e\big(Y - X^S \beta\big) \text{ identical across } e$$
+(e.g., linear-model residual invariance tested by confidence-interval overlap); output $\hat S = \bigcap_{S \,:\, H_{0,S} \text{ not rejected}} S$. Under the assumptions, $\hat S \subseteq \mathrm{pa}(Y)$ with high probability — the accepted features are certified causes, and the price is conservative: causal features are missed when environments did not move the rest.
+
+**IRM.** With $\Phi$ a class of representation maps $\phi$ and $w$ ranging over per-environment scalings, the population IRM objective is
+$$\min_{\phi} \sum_{e \in \mathcal{E}_{\text{train}}} \mathcal{L}^e(w \circ \phi) \quad \text{s.t.} \quad w \in \arg\min_{w'} \mathcal{L}^e(w' \circ \phi) \; \text{for all } e,$$
+and IRMv1 penalizes the constraint by the squared norm of the *algebraic* gradient the constraint imposes:
+$$\hat\phi = \arg\min_\phi\; \sum_e \Big[\mathcal{L}^e(\phi) + \lambda\, \big\|\nabla_{w|_{w=1}}\, \mathcal{L}^e(w \cdot \phi)\big\|_2^2\Big],$$
+where $\mathcal{L}^e$ is the environment's empirical risk. In the linear binary setting the theory is sharp: with environments that vary the spurious feature's scale, the IRMv1 solution provably recovers the invariant predictor; without such variation it can match ERM's fragility — the formal statement of "environments must intervene on the nuisance, or invariance certifies nothing."
+
+## In context
+
+This node is the causal branch's bridge to robustness: its declared edges record that it **informs** the sibling **distribution-shift-robustness** family (invariance is the causal theory under the OOD generalization program) and **informs** the **spurious-correlations** sibling directly (invariance penalties are a treatment for the shortcut-disease that node diagnoses), and it **informs** the **domain-generalization** node, where its founding paper is filed (arjovsky-2019-irm — IRM was born there, and the causal reading of domain generalization is this node's gift to it). Within the branch it is the environment-driven sibling of **causal-discovery** (ICIP is discovery with confidence intervals; the declared home of that discussion keeps the two views connected), and it supplies the intervention interpretation that the **causal-representation-learning** node imports for its augmentation-as-intervention identifiability theory. The wider ties run through the practice family's **dataset-shift-taxonomy** — the taxonomy's "mechanism stays, input distribution moves" is exactly the invariance hypothesis — and the **fairness** sibling, where "which features may a decision use?" is an invariance question asked about protected attributes.
+
+## Further reading
+
+The founding works live in `_literature/`: the Invariant Causal Prediction paper (peters-2016-icip) and Bühlmann's equivalence-of-invariance-and-robustness synthesis (buhlmann-2020-invariance). IRM itself (arjovsky-2019-irm) is filed with the domain-generalization node in the learning-paradigms family — its birthplace; the bibliographic cross-pointer is recorded in the manifest.

@@ -1,0 +1,155 @@
+---
+id: eligibility-traces
+---
+# Eligibility Traces and TD(lambda)
+
+## What it is
+
+Eligibility traces are the memory mechanism of **TD($\lambda$)**, the
+algorithm that spans the entire continuum between one-step TD
+learning and Monte-Carlo learning with a single dial, $\lambda$. A
+trace is a short, fading record of what the agent has just
+experienced — one small number per state (or per feature) saying
+"how recently and how often was I here?" — and when the TD error
+arrives, it is applied to *all* the recently visited states at once,
+in proportion to their trace. The effect: a single surprise is
+credited backward over a whole window of preceding events in one
+update, without waiting for episodes to end and without storing the
+episode at all.
+
+## The idea
+
+One-step TD (the family's TD(0) core) has a narrow field of view:
+the error at time $t$ corrects only the value of the state at time
+$t$; the correction reaches earlier states only by cascading through
+many later visits. Monte-Carlo methods have the widest field of view
+— an outcome corrects every state of the whole episode at once — but
+must wait for the outcome and pay its variance. The n-step methods in
+between (2-step, 3-step, …) each pick one fixed window.
+
+TD($\lambda$), introduced by Sutton (1988 — filed with the
+reinforcement-learning branch library), refuses to pick. The
+$\lambda$-return averages *all* n-step returns, geometrically
+weighted by $\lambda^{n-1}$: $\lambda = 0$ is plain TD(0), $\lambda =
+1$ is the Monte-Carlo return, and the values in between mix
+narrow-sighted low-variance targets with far-sighted high-variance
+ones — often beating both extremes, since the best backup horizon is
+usually task-dependent and unknown. This is the **forward view**:
+define the target first, ask how to compute it efficiently second.
+
+The **backward view** answers with a bookkeeping trick. Instead of
+looking ahead to compose future rewards, keep a fading memory of the
+past and let each incoming TD error wash over it: an eligibility
+trace $e_t$ decays by $\gamma\lambda$ each step and is incremented
+for whatever is currently active. One scalar per state, one update
+rule, and the credit for a reward flows automatically to the states
+that led up to it — a mechanized solution to the
+credit-assignment problem, whose conceptual node in the
+foundations of the branch is where the question is posed (the
+declared `reuses` edge records the debt). Historically the traces
+idea descends from Klopf's drive-reinforcement neurons and
+Sutton's early work (the grouping node of this family files the
+lineage).
+
+## Formally
+
+Let $\hat v(s, w)$ be a parameterized value estimate (tabular: one
+parameter per state), $\delta_t = r_{t+1} + \gamma \hat
+v(s_{t+1}, w) - \hat v(s_t, w)$ the TD error, $\gamma$ the discount
+and $\lambda \in [0,1]$ the trace-decay parameter.
+
+**Forward view: the $\lambda$-return.** With $G_t^{(n)} =
+r_{t+1} + \gamma r_{t+2} + \dots + \gamma^{n-1} r_{t+n} + \gamma^n
+\hat v(s_{t+n}, w)$ the n-step return, the $\lambda$-return is the
+geometric mixture
+
+$$G_t^{\lambda} = (1-\lambda) \sum_{n=1}^{\infty} \lambda^{n-1}
+G_t^{(n)},$$
+
+and the forward-view update is the semigradient TD update with
+$G_t^{\lambda}$ as target: $w \leftarrow w + \alpha\,[G_t^\lambda -
+\hat v(s_t, w)]\,\nabla_w \hat v(s_t, w)$.
+
+**Backward view: the trace machinery.** Maintain one trace vector
+$e_t \in \mathbb{R}^d$ (one entry per parameter; in the tabular
+case, one per state), initialized at zero and updated by
+
+$$e_t = \gamma \lambda\, e_{t-1} + \nabla_w \hat v(s_t, w),$$
+
+then apply the single update
+
+$$w \leftarrow w + \alpha\, \delta_t\, e_t,$$
+
+which touches *every* parameter whose state was recently visited, in
+proportion to its recency-weighted eligibility. In the tabular case
+$\nabla_w \hat v$ is the indicator of the current state, so each
+visited state's trace decays geometrically by $\gamma\lambda$ between
+visits and is bumped by $1$ at each visit — the **accumulating**
+trace. The variant that caps each component at $1$ — reset the trace
+of a revisited state instead of adding to it — is the **replacing**
+trace, analyzed by Singh and Sutton (1996): it prevents the trace of
+a frequently revisited state from swamping the update, and on
+learning-to-predict tasks with function approximation it provably
+reduces or eliminates some of accumulating traces' pathological
+cases.
+
+**The equivalence theorem.** In the tabular, episodic setting with
+updates applied offline at episode end, the backward view is
+*exactly* the forward view: summing $\alpha \delta_t e_t$ over an
+episode telescopes into exactly the $\lambda$-return update for
+every visited state. Online, during the episode, the two views
+differ slightly (the backward view's targets are still being changed
+by ongoing updates); the discrepancy is small in practice but
+bothered algorithmists for two decades, until van Seijen and
+Sutton's **true online TD($\lambda$)** (2014) derived an online
+update — a slightly modified trace update with an extra correction
+term — that reproduces the forward view *exactly* at every step of
+an online run. Convergence of the underlying idea for general
+$\lambda$ is due to Dayan (1992), whose analysis extends the
+convergence-under-contraction story of the family from $\lambda=0$
+to the whole continuum.
+
+**Off-policy traces.** Off-policy, the $\lambda$-return's mixture of
+n-step targets must be importance-corrected, and multiplying whole
+products of ratios onto traces makes their variance explode — so
+Precup, Sutton and Singh (2000) introduced the per-decision and the
+**weighted** importance-sampling variants for traces, trading
+unbiasedness (ordinary IS) for much lower variance (weighted IS),
+the trade developed in the importance-sampling node of the
+Monte-Carlo family. In control, Q($\lambda$) (Watkins's original
+capping of the trace after a non-greedy action; Peng and Williams's
+1996 mixed variant is the smooth descendant) and Sarsa($\lambda$)
+carry the machinery to action values, and the on-policy variant in
+particular remains a workhorse wherever updates must be truly
+incremental — prediction with general value functions, streaming
+settings — since it needs neither a buffer nor an episode boundary.
+
+## In context
+
+Within the family, traces complete the span whose endpoints the
+siblings define: the TD error node's one-step mechanism at $\lambda =
+0$, the Monte-Carlo family's whole-episode returns at $\lambda = 1$
+— and the on-policy-versus-off-policy node's axis determines which
+corrections the backward view must carry. The declared `reuses` edge
+to the credit-assignment node marks the conceptual debt: traces are
+that node's question (who gets the credit for a delayed reward?)
+answered with a decaying memory rather than a retrospective scan.
+Outside the family, n-step methods are the untrace'd equivalent (the
+deep RL of the value-based family mostly chose n-step backups
+instead, because minibatch training over a replay buffer makes
+per-parameter online memory awkward); actor-critic methods absorb
+traces into the critic exactly as Sarsa($\lambda$) does; and the
+λ-return's "mix all horizons" idea recurs as a design pattern
+wherever a bias-variance dial is needed between a quick noisy
+estimate and a slow exact one.
+
+## Further reading
+
+The theory and the variants live in this node's `_literature/`:
+Dayan's 1992 convergence analysis of TD($\lambda$) for general
+$\lambda$, Singh and Sutton's 1996 replacing-traces paper, Peng and
+Williams's 1996 incremental multi-step Q-learning, Precup, Sutton
+and Singh's 2000 off-policy traces with importance sampling, and van
+Seijen and Sutton's 2014 true online TD($\lambda$). The founding
+Sutton 1988 paper and the textbook's chapter-length treatment are
+filed with the reinforcement-learning branch library.

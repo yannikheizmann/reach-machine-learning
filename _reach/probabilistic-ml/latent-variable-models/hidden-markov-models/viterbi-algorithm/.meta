@@ -1,0 +1,65 @@
+---
+id: viterbi-algorithm
+---
+# The Viterbi Algorithm
+
+## What it is
+
+The Viterbi algorithm finds the single most probable hidden state sequence of a hidden Markov model given an observation sequence — the *decoding* problem. It does so with dynamic programming: instead of scoring all $N^T$ possible state paths, it sweeps the sequence once, keeping only the best path into each state at each time step, and then reconstructs the overall best path by walking backwards. The same recursion, with sums replaced by maxima, is the forward–backward algorithm's sibling, and its cost is linear in the sequence length.
+
+## The idea
+
+"Which hidden path best explains what I observed?" is a *max* question, not a sum question. The forward–backward algorithm averages over all paths; Viterbi commits to the best one. The key observation is that exhaustive search is absurd — with $N$ states and $T$ steps there are $N^T$ paths — and unnecessary: if two candidate paths arrive at the same state at the same time, only the better of the two can possibly be a prefix of the overall best path. Everything after that point is identical for both, so the worse one can be discarded without a second thought.
+
+So the algorithm keeps, for every time $t$ and every state $j$, the probability $\delta_t(j)$ of the *most likely* path ending at state $j$ at time $t$, together with a *backpointer* recording which state preceded $j$ on that best path. One forward sweep fills these in — each step extends the best paths of time $t-1$ by one transition and one emission — and one backward sweep follows the backpointers from the best final state, unrolling the winning path. This is textbook dynamic programming on a grid of states over time, exactly the shape Bellman described. When you only want the *score* of the best path, the same sweep suffices without backtracking.
+
+## Formally
+
+Use the HMM notation of the forward–backward node: states $1, \dots, N$, initial distribution $\pi_j$, transitions $a_{ij} = p(z_{t+1} = j \mid z_t = i)$, emissions $b_j(x_t)$, observation sequence $x_{1:T}$. Define
+
+$$
+\delta_t(j) \;=\; \max_{z_1, \dots, z_{t-1}} \; p(z_1, \dots, z_{t-1},\, z_t = j,\, x_{1:t}),
+$$
+
+the probability of the best partial path that ends in state $j$ at time $t$ and explains observations $1$ through $t$. The recursion is the forward recursion with $\sum$ replaced by $\max$:
+
+$$
+\delta_1(j) = \pi_j \, b_j(x_1), \qquad
+\delta_t(j) = \Big[ \max_{i \,=\, 1, \dots, N} \delta_{t-1}(i)\, a_{ij} \Big] b_j(x_t), \quad t = 2, \dots, T.
+$$
+
+Alongside it, store the argmax — the backpointer:
+
+$$
+\psi_t(j) = \arg\max_{i \,=\, 1, \dots, N} \delta_{t-1}(i)\, a_{ij}.
+$$
+
+**Termination and traceback.** The best path's probability and final state are
+
+$$
+p^* = \max_{j} \delta_T(j), \qquad \hat z_T = \arg\max_j \delta_T(j),
+$$
+
+and the rest of the best path is recovered by walking backwards:
+
+$$
+\hat z_{t} \;=\; \psi_{t+1}(\hat z_{t+1}), \qquad t = T-1, \dots, 1.
+$$
+
+**The log domain.** The recursions are products of many probabilities and underflow for long sequences; in practice one runs them on logarithms, where products become sums and $\max$ is unchanged:
+
+$$
+\log \delta_t(j) = \max_i \big[ \log \delta_{t-1}(i) + \log a_{ij} \big] + \log b_j(x_t).
+$$
+
+**Cost.** The sweep applies the $N \times N$ transition matrix at every time step: $O(N^2 T)$ time and $O(NT)$ memory (the backpointer table), against $O(N^T)$ for brute force. As with forward–backward, memory can be reduced at the price of bounded traceback (the basis of real-time decoders).
+
+**Hard training.** Viterbi also defines a *hard-assignment* training scheme: iterate (i) decode the best state path for each training sequence and (ii) re-estimate transitions and emissions by counting along that path. This "Viterbi training" (the segmental K-means of Juang and Rabiner, 1990) is the exact analogue of k-means vs. EM: it maximizes a classification likelihood along a single path instead of averaging over all paths, and converges like EM but to a different, cruder objective. The same tradeoff — best-path vs. all-paths — reappears throughout the branch.
+
+## In context
+
+The algorithm's origin is not in speech or statistics at all: Viterbi (1967) devised it as an asymptotically optimal decoding algorithm for convolutional codes over noisy channels — finding the most likely transmitted bit sequence given the corrupted signal — and it remains the workhorse decoder in digital communication (satellites, mobile phones). Forney (1973) named and popularized it, and its recognition as a general dynamic-programming recipe on any graphical model came later: it is the max-product (or max-sum in log domain) message-passing twin of the forward–backward algorithm — the two are one family, distinguished only by semiring, and both are special cases of message passing on factor graphs. In HMM practice, Viterbi decoding is what a recognizer actually uses to emit an answer (the transcript, the tag sequence, the gene), while forward–backward supplies training quantities; its greedy approximation for huge search spaces is beam search, which keeps only the top few candidates at each step. Inside Baum–Welch it is Viterbi training's softer cousin that wins, for the same reason EM beats k-means when the cluster boundaries are uncertain.
+
+## Further reading
+
+The defining works live in `_literature/`; Viterbi's 1967 paper and Forney's 1973 exposition are the origin, and Rabiner's tutorial (filed in the family library) gives the recursion with worked numbers.

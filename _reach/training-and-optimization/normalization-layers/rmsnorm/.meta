@@ -1,0 +1,44 @@
+---
+id: rmsnorm
+---
+# RMSNorm
+
+## What it is
+
+RMSNorm (Zhang & Sennrich, NeurIPS 2019) is layer normalization reduced to its cheaper half: divide each example's activation vector by its own root mean square — a learned gain per feature, and *nothing else*. No subtraction of the mean, no learned shift, no re-centering at all. The simplification rests on a finding the normalization literature had been converging on — that the mean-centering, the very operation the family was named for, is not where the benefit lives — and it costs nothing in quality: RMSNorm matches layer normalization across tasks while running 7–64% faster. What sealed its place in history is adoption: the scale-only normalization became the default inside modern large language models, the standard block of the open-weight ecosystem that succeeded the original GPT line.
+
+## The idea
+
+Layer normalization does two things at once: it recenters (subtract the mean) and it rescales (divide by the standard deviation). By 2019 the evidence suggested these contribute very differently. Xu et al. (2019, filed in the layer-normalization entry) showed that layer normalization's benefit flows mainly through the *derivatives* of its statistics re-centering and re-scaling the backward gradients — and that the learned affine parameters, which carry the re-centering forward, can be dropped without loss. Zhang and Sennrich pushed the question to its end: if the network is re-centering-invariant in practice, why pay for the mean at all? Their hypothesis: re-centering invariance in layer normalization is dispensable; re-*scaling* invariance is the load-bearing property, together with the implicit learning-rate adaptation that any normalization of the activation scale provides.
+
+The resulting operation is exactly layer normalization minus the mean: the summed inputs to a layer are regularized by their root mean square (RMS) alone. Nothing is subtracted, no bias is needed, the affine part is a single learned gain $g$ per feature. Two resources of layer normalization survive intact — invariance to rescaling of the incoming activations, and the self-stabilizing effective learning rate that follows from it — while the cheaper statistics make the layer measurably faster at a time when transformer pretraining had become an exercise in shaving per-token cost. A parallel proposal, ScaleNorm (Nguyen & Salazar, IWSLT 2019, filed here), had already gone further in the same direction — normalizing to unit $\ell_2$ norm with a single learned scale for the whole layer — and RMSNorm kept the per-feature freedom while dropping the centering.
+
+The adoption story is the field's verdict. T5's simplified layer normalization was RMSNorm; LLaMA and the open-weight lineage that followed standardized the RMSNorm block, and it is now the default normalization of the largest dense language models — the architecture homes in the foundation-models branch (the GPT lineage narrative and the Llama lineage entry) carry that chapter.
+
+## Formally
+
+For a single example's layer input vector $h \in \mathbb{R}^d$ — in the network notation of this notebook, the pre-activation $z$ of the layer's units — RMSNorm computes
+
+$$\mathrm{RMS}(h) = \sqrt{\frac{1}{d}\sum_{j=1}^{d} h_j^2}, \qquad y_j = \frac{g_j}{\mathrm{RMS}(h) + \epsilon}\, h_j,$$
+
+with a learned gain $g \in \mathbb{R}^d$, one value per feature, and a fixed small $\epsilon$ (equivalently $y_j = g_j\,h_j/\sqrt{\tfrac{1}{d}\sum_k h_k^2 + \epsilon}$). The contrast with layer normalization,
+
+$$\text{LN}(h)_j = \gamma_j\,\frac{h_j - \mu}{\sqrt{\sigma^2 + \epsilon}} + \beta_j, \qquad \mu = \frac{1}{d}\sum_k h_k,\quad \sigma^2 = \frac{1}{d}\sum_k (h_k - \mu)^2,$$
+
+is exactly the two removed pieces: the mean $\mu$ never appears, and the shift $\beta$ with it. Three properties, all inherited from the family template (stated in full in the batch-normalization entry) with the pool $S$ = one example's features:
+
+- **Re-scaling invariance.** For any $\alpha > 0$, the map $h \mapsto \alpha h$ leaves $y$ unchanged: $\mathrm{RMS}(\alpha h) = \alpha\,\mathrm{RMS}(h)$ cancels the scaling. Re-centering invariance is *not* claimed — $h \mapsto h + c$ changes the output — and the empirical finding is that networks do not miss it.
+- **Implicit learning-rate adaptation.** Because $y$ is invariant to the scale of $h$, the loss depends only on the direction of the weights $W$ producing $h$: scaling $W \mapsto cW$ shrinks the gradient $\partial\mathcal{L}/\partial W \mapsto \tfrac{1}{c}\,\partial\mathcal{L}/\partial W$, so the effective step size in weight space self-normalizes — the same mechanism batch normalization provides (the batch-normalization entry derives it), here per example.
+- **Train/test identity and batch independence.** The statistics depend on $h$ alone: the computation at training and test time is identical, there are no running averages, and the batch size is irrelevant — the per-sample virtues of layer normalization, kept.
+
+The saving is in the arithmetic: no mean accumulation, no variance pass, no bias storage or update, and a shorter backward graph through two fewer statistic nodes; Zhang and Sennrich measure 7–64% running-time reductions across RNN and transformer models at equal quality. A further variant, **pRMSNorm**, estimates the RMS from a random $p\%$ subsample of the $d$ units, trading statistical noise for speed at the same guarantees.
+
+The lineage to keep straight: ScaleNorm (Nguyen & Salazar 2019) normalizes $h$ to unit $\ell_2$ norm with one learned scale for the *entire layer*, $y = g\,h/\lVert h\rVert_2$ — the most parameter-frugal member — and the two 2019 papers found their convergence of ideas independently: drop the centering, keep the scale.
+
+## In context
+
+RMSNorm is the youngest member of the group: it *follows* layer normalization directly — extends its lineage by deleting the operation half of it, on the strength of Xu et al.'s finding — and reuses the family's standardize-then-affine skeleton with the pool $S$ = one example's features, scale-only. Its declared edge outward runs to the GPT lineage: the original blocks were layer-normalized, and the lineage's open-weight successors made RMSNorm the default — the normalization chapter of the foundation-models branch, whose architecture homes (the Llama lineage entry in particular) carry the story; the block-level audit of such modifications (Narang et al. 2021, filed in the-transformer's library) is the evidence trail of what actually transfers at scale. Within the family it is the end of a straight road: batch normalization chose the batch axis, layer normalization moved the statistics inside the example, instance and group normalization carved the channel structure, and RMSNorm asked which half of the arithmetic was ever needed — and kept the answer that now trains the largest models.
+
+## Further reading
+
+The defining paper (Zhang & Sennrich, NeurIPS 2019) and the parallel scale-only proposal (Nguyen & Salazar, IWSLT 2019) live in `_literature/`; the supporting evidence on which part of layer normalization matters is filed in the layer-normalization entry.

@@ -1,0 +1,54 @@
+---
+id: statistical-machine-translation
+---
+# Statistical MT
+
+## What it is
+
+Statistical machine translation (SMT) is the approach that made machine translation a data problem: from a parallel corpus of translated sentence pairs, *estimate* the parameters of a translation model ("which foreign words/phrases typically render which English ones") and a language model ("what is good English"), then translate a new sentence by searching for the English text that a noisy-channel decomposition scores best. From roughly 1990 (the IBM models, born in the project that produced the speech-recognition machinery of the probabilistic-ml family) to 2016 (Google's switch to neural MT), SMT was the industrial state of the art — behind Google Translate, the EU's translation infrastructure, and a decade of research benchmarked on WMT.
+
+## The idea
+
+The founding idea is the **noisy-channel argument**, imported from speech recognition: a foreign sentence $f$ is imagined as English $e$ that passed through a noisy channel (translation), so translation is *decoding* — inverting the channel. Bayes' rule says to model $p(e) \, p(f \mid e)$ rather than $p(e \mid f)$ directly: the first factor is a pure English language model (learnable from mountains of monolingual English), the second a pure translation model (learnable from the parallel corpus). This factorization is more than mathematical tidiness: it lets each component be trained on the data type it needs (translation tables from parallel data, fluency from abundant monolingual data), and it separated the *linguistic* knowledge (what translations are plausible) from the *statistical* knowledge (what English looks like).
+
+**Word alignment** came first: the IBM models treat translation as word-by-word generation with hidden alignment variables (which English word generated which French word) and learn it by EM — the same latent-variable machinery as the HMM family, with alignment playing the state role (the declared edge records the inheritance). IBM Model 1 defines alignment as the only structure; later models add fertility (one English word → several French words) and distortion (word-order changes), each addition more faithful and less tractable. The 2000s breakthrough — the **phrase-based** era — abandoned the fiction that translation is word-to-word: from the word alignments, harvest a *phrase table* of all aligned multi-word chunks ("maison bleue" ↔ "blue house"), score translations as concatenations of phrase translations ordered by a distortion model and wrapped in the language model, and learn the whole assembly's weights by tuning directly to BLEU (minimum error rate training — MERT, the era's characteristic "train the thing you measure" fix, honest about the metric being the objective).
+
+## Formally
+
+Let the parallel corpus be $\{(f^{(i)}, e^{(i)})\}_{i=1}^n$, source sentences $f$, target sentences $e$.
+
+**Noisy-channel decoding.**
+
+$$
+\hat e \;=\; \arg\max_{e}\; p(e)\; p(f \mid e),
+$$
+
+where $p(e)$ is the language model and $p(f \mid e)$ the translation model. In the log-linear ("maximum entropy") formulation that the phrase-based systems actually used, the product became a weighted feature sum — weights $\lambda_m$ trained discriminatively:
+
+$$
+\hat e \;=\; \arg\max_{e} \; \sum_{m} \lambda_m \, h_m(e, f),
+$$
+
+with features $h_m$: phrase translation probabilities (both directions), the language-model score, distortion counts, phrase/word penalty.
+
+**IBM Model 1 (word alignment with EM).** Introduce a hidden alignment $a = (a_1, \dots, a_J)$ assigning each source position $j$ a target position $a_j$:
+
+$$
+p(f \mid e) \;=\; \sum_{a} \prod_{j=1}^{J} t\big(f_j \mid e_{a_j}\big),
+$$
+
+where $t(\cdot \mid \cdot)$ are translation probabilities. Model 1's virtue is that its EM is exact and closed-form: the E-step posteriors over $a_j$ depend only on $t$, and the M-step re-estimates $t(f \mid e) \propto \sum_{j,i} \#\{f_j = f, e_i = e\}\, t(f \mid e)$ — counts weighted by alignment posteriors. Models 2–5 add distortion, fertility (via a non-HMM fertility probability per target word), and "HMM alignment" (distortion as a first-order chain — an honest HMM inside the translation model).
+
+**The n-gram language model.** $p(e) \approx \prod_j p(e_j \mid e_{j-n+1}, \dots, e_{j-1})$ with $n \approx 3$–$5$, smoothed (the smoothing mathematics lives in the probabilistic-ml family's laplace-smoothing lineage) and served from suffix-array-backed terabyte corpora — the same object the speech-recognition family needs, and the discipline whose industrialization fed directly into the neural era's next-token objective.
+
+**Minimum error rate training (Och, 2004).** With a development set and an automatic metric (originally sentence-level approximations to BLEU), MERT finds the $\lambda$ minimizing expected metric loss: it exploits the piecewise-constant structure of BLEU as a function of the $\lambda$ — the decoder's candidate set partitions parameter space into regions where the argmax $e$ is constant — and optimizes the resulting step function exactly by line search over each coordinate. The deep honesty of SMT is concentrated here: the final objective is the automatic metric, not likelihood, because likelihood proved to be a poor proxy for translation quality; the same tension (train on what you will be judged on) reappears in the neural era as RL on metric rewards, and its pitfalls are the same (overfitting the metric — the post-2018 BLEU-clarity critique, filed with the metrics family).
+
+**Decoding.** Finding $\hat e$ exactly is intractable (the search space grows with the product of phrase segmentation, choice, and reorderings); practical decoders ran pruned beam search over the space of translation hypotheses, with distortion limits (a monotone-ish window) keeping the lattice finite. Decoding quality and pruning heuristics were a research field of their own — a structural weakness the neural era's clean autoregressive factorization deleted.
+
+## In context
+
+SMT's limitations are exactly the neural sibling's motivations, and the lineage is direct: word alignment fed the first encoder–decoder training data diagnostics; the phrase table's sparsity (rare phrases translate badly — motivating the subword tokenization node) and the pipeline's disjointness (translation model trained on likelihood, system tuned on BLEU, components that never co-adapt) were the charges on neural MT's indictment. Its lasting bequests: the parallel-corpus culture (WMT, Europarl — filed below), the noisy-channel pattern that still underlies speech and spelling correction, the alignment machinery that became the tool for diagnosing what neural translators attend to, and MERT's lesson that supervised objectives should face the real metric. The final honest assessment: SMT was not a detour — at its 2016 peak it translated well enough to run the world's translation infrastructure, and the neural system that replaced it needed the data, benchmarks, and evaluation discipline SMT built.
+
+## Further reading
+
+The defining works live in `_literature/`: the IBM models paper (Brown and colleagues), phrase-based translation (Koehn, Och and Marcu), MERT (Och), and the Europarl corpus that fueled the era.

@@ -1,0 +1,60 @@
+---
+id: classification
+---
+# Classification
+
+## What it is
+
+Classification is supervised learning where the correct answer is a *category*. The model does not output a number; it outputs a name — one of a fixed, known-in-advance set of classes. Deciding whether an email is spam, which of the ten digits a handwritten stroke forms, whether a medical scan shows a tumor, which species a flower measurement belongs to, whether a photo contains a cat: all are classification. The training data shows examples of inputs together with their true class, and the learned rule $f_\theta$ must assign one of the classes to any new input it is given.
+
+The number of classes can be two (spam / not spam — *binary classification*) or many (which of 1,000 object categories appears in a photo — *multiclass*). What never changes is the discrete character of the answer: there is no "almost spam." A prediction is either the right class or one of the wrong ones — and as we will see, that discreteness is both what makes the task feel natural to grade and what makes it genuinely hard to optimize.
+
+## The idea
+
+The intuition is that of learning a **boundary** between categories. Somewhere in the space of inputs — the space of all emails, all images, all feature vectors — the classes occupy regions, and the learner's job is to discover where one region ends and the next begins. Inputs deep inside a region are easy; inputs near the boundary are the genuinely uncertain cases. Nobody can write down where the "cat" region ends — pointy ears, unless folded; whiskers, unless shaved — but thousands of labeled examples pin the boundary down from both sides.
+
+Two complementary views of what a classifier *is* follow from this. The **discriminative view**: the model is simply the boundary — a rule that jumps straight from input to class. The **probabilistic view**: the model scores every class and states a belief, a probability distribution over the classes that sums to one. The second view matters because in most real deployments the class label alone is not enough: a hospital that acts when "malignant" is predicted needs to know *how confident* the model is, and an insurer pricing risk needs probabilities, not verdicts. A good classifier is therefore usually trained to be a good *probability estimator* for the class, with the verdict read off at the end.
+
+Grading is the task's subtlety. The naive grade — the fraction of mistakes, called *accuracy* — silently assumes all errors are equal and all classes matter equally. Neither holds in practice: missing a rare cancer is not the same error as a false alarm; a filter that calls everything "not spam" is 99% accurate on mostly-clean mail and useless. The task therefore grew its own evaluation culture — precision and recall, ROC curves, calibration — and its own corrective disciplines for the situations where plain error counting fails: class imbalance, asymmetric costs, and the open-world case where the true class may not be among the known ones at all.
+
+## Formally
+
+**Setup.** The input space is $\mathcal{X}$ and the label set is finite, $\mathcal{Y} = \{1, \dots, K\}$ (for $K = 2$ the labels are conventionally $\{0, 1\}$ or $\{-1, +1\}$). The dataset
+$$D = \{(x_i, y_i)\}_{i=1}^n$$
+is drawn i.i.d. from an unknown distribution $\mathcal{D}$ on $\mathcal{X} \times \mathcal{Y}$. A model $f_\theta$ maps inputs to predictions $\hat{y} = f_\theta(x) \in \mathcal{Y}$ — or, in the probabilistic formulation, to a distribution over $\mathcal{Y}$.
+
+**The ideal classifier.** Write the true conditional class probabilities as
+$$\eta_c(x) \;=\; \mathbb{P}(y = c \mid x), \qquad c = 1, \dots, K.$$
+Under the counting loss of the task — the **0–1 loss** $\ell(\hat{y}, y) = \mathbb{1}[\hat{y} \neq y]$, which charges 1 for any wrong class and 0 for the right one — the risk of a rule $f$ is its probability of error, and it is minimized, for every single input, by predicting the most probable class:
+$$\hat{y}^{*}(x) \;=\; \arg\max_{c} \; \eta_c(x).$$
+This is the **Bayes classifier**, and its risk — the **Bayes risk**
+$$R^{*} \;=\; \mathbb{E}_x\bigl[\, 1 - \max_c \eta_c(x) \,\bigr]$$
+— is the floor of the task: even an omniscient learner must be wrong whenever the same input can legitimately carry different labels, i.e. whenever $\max_c \eta_c(x) < 1$. Overlapping classes, label noise, and genuinely ambiguous cases all live in that irreducible remainder. Everything a learning method can do is approach $R^*$; the theory of the learning-theory family explains when finite data suffices to get close.
+
+**Empirical risk and why it is not minimized directly.** The empirical risk under 0–1 loss is simply the training error rate,
+$$\hat{R}(\theta) \;=\; \frac{1}{n} \sum_{i=1}^n \mathbb{1}[f_\theta(x_i) \neq y_i].$$
+Minimizing it *exactly* is combinatorially hard: the error count is a flat, discontinuous function of the parameters — infinitesimal parameter changes either flip a prediction or do not — so gradient information does not exist. The practical solution is to replace the 0–1 loss with a smooth **surrogate** whose minimizer is ( provably, for good surrogates) a classifier at least as good. Two families dominate.
+
+**Cross-entropy — the probabilistic surrogate.** The model produces a score vector $z = f_\theta(x) \in \mathbb{R}^K$ (in network language, the pre-activation logits of a final layer), converted to a probability distribution by the **softmax**:
+$$p_\theta(c \mid x) \;=\; \frac{e^{z_c}}{\sum_{c'=1}^{K} e^{z_{c'}}}.$$
+Training minimizes the average negative log-probability of the true classes — the **cross-entropy** objective
+$$\mathcal{L}(\theta) \;=\; -\,\frac{1}{n} \sum_{i=1}^n \log p_\theta(y_i \mid x_i) \;+\; \lambda\, \Omega(\theta),$$
+optionally regularized as usual. This is exactly the maximum-likelihood principle applied to the conditional model $p_\theta(y \mid x)$: minimizing it drives the predicted probabilities toward the true $\eta_c(x)$. For the binary case with a single score $z$ and the logistic function $p_\theta(1 \mid x) = 1/(1 + e^{-z})$, this is **logistic regression** — the canonical first classifier, treated in its own node.
+
+**Hinge — the margin surrogate.** The support-vector family instead asks for a *margin*: the true class's score should beat every other class's score by at least a gap. The multiclass hinge loss
+$$\ell(z, y) \;=\; \max\bigl(0, \; 1 - z_y + \max_{c \neq y} z_c\bigr)$$
+is zero while the gap holds and grows linearly with its violation. Its virtue is what it does *not* do: it does not push probabilities toward the truth, only arrangements of the scores — which makes margin methods robust and calibration-agnostic, but leaves their raw outputs uninterpretable as probabilities (recovering probabilities requires an afterthought such as Platt scaling).
+
+**Building multiclass from binary.** Many classical learners are natively binary. The standard reductions: **one-vs-all** (train one binary problem per class — "this class vs. everything else" — and predict the class whose classifier is most confident) and **error-correcting output codes** (Dietterich and Bakiri), which assign each class a binary codeword, trains one binary problem per code position, and decodes a new input by the nearest codeword — so that individual binary mistakes are corrected like bit flips in an error-correcting code. The careful comparison by Rifkin and Klautau settled the practical question: with well-regularized strong binary learners, plain one-vs-all is essentially as good as any more elaborate scheme. Modern softmax models, by contrast, are multiclass natively: all $K$ scores are produced and trained jointly, which is one reason the reduction question has faded from daily practice.
+
+**Evaluation.** On a held-out labeled set, the **accuracy** is the fraction of correct predictions — an unbiased estimate of the 0–1 risk. Around it grew the diagnostic apparatus, all in the practice branch: the confusion matrix (which wrong class is confused with which); **precision, recall, and their combinations** for the imbalanced regime, where always predicting the majority class yields high accuracy and zero value; **ROC curves and AUC**, which score the ranking of the classes across all thresholds; and **calibration**, which asks whether the probability statements are honest — a model may rank well yet be systematically overconfident, and correcting that (Platt scaling, temperature scaling) is a distinct step from training. Niculescu-Mizil and Caruana's study is the classic empirical map of which trained classifiers emit trustworthy probabilities.
+
+## In context
+
+This is the discrete child of the supervised-learning group: the sibling **Regression** is the same formal skeleton with a continuous $\mathcal{Y}$ and distance losses, and **Structured Prediction** is what happens when many coupled classification decisions must be made at once. The losses used above are developed in their own nodes (cross-entropy, hinge); the classical model families that implement the task — logistic regression, support-vector machines, decision trees, nearest neighbors, and their ensembles — live in the classical-models branch, and the deep classifiers that made image recognition a benchmark sport in the applications branches (image classification, text classification). The failure-and-repair situations — class imbalance, miscalibrated probabilities, and inputs from classes never seen in training (the open-world question) — each have dedicated treatments, and the task's relations to them are declared in `.edges`.
+
+The task's lineage runs from Fisher's 1936 discriminant analysis of iris measurements — the first clean statement of separating known classes by learned functions of measured features — through the pattern-recognition era (Duda and Hart's textbook, filed in the foundations branch) to the large-scale deep benchmarks of today. Kotsiantis's survey, filed with the parent node, reviews the classical algorithm zoo; Delgado and colleagues' large empirical comparison is a modern reminder that on tabular problems the classical families remain competitive, not historical.
+
+## Further reading
+
+The defining works live in `_literature/`: Fisher's founding measurement study, the error-correcting-output-code and one-vs-all multiclass works, Hand and Yu's analysis of base rates and simple classifiers, and the study of well-predicted probabilities.

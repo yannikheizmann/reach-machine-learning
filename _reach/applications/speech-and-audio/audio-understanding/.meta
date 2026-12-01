@@ -1,0 +1,40 @@
+---
+id: audio-understanding
+---
+# Audio and Music Understanding
+
+## What it is
+
+The listening tasks beyond speech: recognizing *what can be heard* — a dog barking, a siren, a doorbell (audio event detection and tagging), catching a wake-word like "hey assistant" (keyword spotting), and the music-information-retrieval (MIR) family of questions — genre, tempo, key, chords, and, hardest, which notes are being played (automatic music transcription). Where ASR asks "which words?", this node asks "which sounds, and when, and what kind of music?". The unifying shape: multi-label classification over short audio clips on a shared spectrogram front end.
+
+## The idea
+
+The shared substrate is the same log-mel spectrogram ASR uses, because it matches how human hearing resolves frequency and discards phase. The shared model is the image-classification recipe: a CNN slides over the spectrogram "image" of patches of time–frequency energy, and the outputs are class logits. Two features make audio understanding distinct. First, **labels are weak**: the AudioSet scale (two million 10-second YouTube clips, 527 event classes, human-verified labels) is only possible because labels were collected at the *clip* level — "somewhere in these ten seconds, there is a dog barking" — with no onset or offset times, and systems learn localization only implicitly (a multiple-instance-learning structure: the clip label is the OR over its frames). Second, **events are simultaneous**: a clip can be speech *and* music *and* a siren at once, so there is no single correct class — prediction is a battery of independent yes/no decisions, not one softmax choice.
+
+The special cases push the same recipe to extremes. Keyword spotting is the battery-powered version: a tiny model, a small vocabulary, latencies of tens of milliseconds, so the Speech Commands style datasets became the reference. Music understanding is the oldest branch: a pre-deep-learning discipline built on chroma features, tempo templates, and beat trackers — now neural, with transcription (MAESTRO-style aligned MIDI) as the grand challenge, since it is ASR's alignment problem with chords and no language model to fall back on. Evaluation leans on the retrieval metrics — mean average precision over tags — rather than top-1 accuracy, because every clip carries several labels and the interesting mistakes are ranking errors.
+
+## Formally
+
+**Input.** A clip is mapped to a log-mel spectrogram $x \in \mathbb{R}^{F \times T}$ ($F$ mel bands, $T$ frames); the standard AudioSet front end is 128 bands over 10-second clips at 10–100 Hz frame rates, so $x$ is literally a grayscale image of sound.
+
+**Model.** A CNN (VGG-style stacks, later attention over patches) computes features and, for the multi-label setting, produces one score per class via an independent sigmoid:
+$$p(k \mid x) = \sigma(a_k(x)) = \frac{1}{1 + e^{-a_k(x)}}, \qquad k = 1, \dots, K,$$
+with $K = 527$ for AudioSet — note: **not** a softmax, because classes co-occur and need not sum to one.
+
+**Loss.** The objective is the sum of per-class binary cross-entropies over the $K$ tags $y \in \{0,1\}^K$:
+$$\mathcal{L}(\theta) = -\sum_{i} \sum_{k=1}^{K} \Big[ y_{ik} \log p(k \mid x_i) + (1 - y_{ik}) \log\big(1 - p(k \mid x_i)\big) \Big],$$
+the multi-label twin of the cross-entropy-loss node's softmax objective.
+
+**Weak labels as multiple-instance learning.** With clip-level label $y_k = \max_t y_{k,t}^{\mathrm{frame}}$, a strong detector attaches a frame-level head $p(k, t \mid x)$ and pools, $\hat{y}_k = \max_t p(k, t \mid x)$ (or a soft OR such as a learned attention pooling); training on clip labels transfers localization for free because the max-pooling gradient only flows to the most active frames.
+
+**Metrics.** Mean average precision: rank clips by each tag's score, compute for tag $k$ the precision–recall area
+$$\mathrm{AP}_k = \int_0^1 \mathrm{prec}_k(r)\, dr,$$
+and average over tags: $\mathrm{mAP} = \frac{1}{K} \sum_k \mathrm{AP}_k$; AUC over per-tag ROC curves is the companion metric, and both reward *ranking* quality rather than thresholded decisions.
+
+## In context
+
+This node is the convolutional-networks family's image recipe re-worn on the audio family's spectrogram substrate (the declared `reuses` edges say exactly that), and the practice-family's evaluation discipline lives here as retrieval metrics instead of accuracy. Inside the speech-and-audio family it is the "everything else you can hear" branch: it shares the ASR front end, but its outputs are sets of sound classes rather than token sequences; its music side is the analysis dual of the music-and-audio-generation node (transcription and generation meet on aligned datasets like MAESTRO, filed there); and its tagging backbones became the default audio encoders for larger systems — the VGGish and downstream embeddings are what audio-language models inherit the way text models inherit tokenizers. Its honest limitation is the data's fault: AudioSet's classes are unbalanced, its labels noisy, and its two million clips still thin at the rare tail — the weak-supervision bargain Whisper struck for words is struck here for events.
+
+## Further reading
+
+The defining works live in `_literature/`: Gemmeke and colleagues' AudioSet (gemmeke-2017-audioset), the scale-making ontology and dataset; Hershey and colleagues' CNN architectures for large-scale audio classification (hershey-2017-cnn-audio), the baseline model family; Warden's Speech Commands dataset (warden-2018-speech-commands), keyword spotting's reference; and Virtanen, Plumbley and Ellis's edited volume on computational analysis of sound scenes and events (virtanen-2018-case), the field's systematic survey.

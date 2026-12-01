@@ -1,0 +1,189 @@
+---
+id: cold-start-and-exposure-bias
+---
+# Cold Start and Exposure Bias
+
+## What it is
+
+This node collects the two structural pathologies that make
+recommender systems different from an ordinary supervised
+learning problem — and the evaluation gap they create. **Cold
+start**: a new user, a new item, or a brand-new system has no
+interaction history, so every collaborative model — whose only
+evidence *is* interaction history — is blind exactly when
+first impressions matter most. **Exposure bias**: the data a
+recommender trains on was produced by the previous version of
+itself; users can only click what they were shown, so the logs
+systematically over-represent what the old model already
+believed. The two compound into a **feedback loop** that
+amplifies popularity and narrows variety, and they jointly
+guarantee that the offline metrics computed on logged data can
+contradict what actually happens in production — which is why
+the field's gold standard of evidence is the online A/B test,
+and why this node closes with that gap.
+
+## The idea
+
+**Cold start** comes in three flavors. A *new user* has an empty
+profile: the system literally does not know them. A *new item*
+has no ratings or interactions, so it has no neighbors, no
+factorization cell, no statistics — the first-rater problem:
+collaborative models cannot recommend what no one has touched.
+A *new system* (or a new segment or region) has neither. The
+standard arsenal: fall back on **content** (item features are
+available at birth — the content-based node's machinery);
+exploit **side information** (demographics, onboarding
+questions, contextual bandits that learn fast from few
+interactions); and, for items, popularity priors with
+deliberate **exploration** — reserve some traffic to probe new
+items so that their evidence accrues.
+
+**Exposure bias** is subtler and more corrosive. Implicit
+feedback is *missing not at random*: the absence of an
+interaction conflates "not liked" with "never shown". Train as
+if unobserved meant disliked, and you learn the logging policy,
+not the preference landscape. And the loop closes: the model
+recommends what the logs over-represent → users click it →
+future logs over-represent it more. The named symptoms are
+**popularity bias** (head items crowd out the long tail even
+beyond their true appeal), **homogenization** (recommendations
+converge across users), and — in the strong public version of
+the argument, Eli Pariser's *filter bubble* — an informational
+diet that narrows rather than widens.
+
+## Formally
+
+**Cold-start as content-based fallback.** The clean formal
+device is the content-to-latent-factor regression of the
+content-based node: with collaborative factors $q_i$ for
+established items and content vectors $x_i$,
+
+$$
+\min_{B}\; \sum_{i \in I_{\text{warm}}}
+\|q_i - B x_i\|^2 + \lambda \|B\|_F^2
+\;\;\Longrightarrow\;\;
+\hat q_{i_{\text{new}}} = B x_{i_{\text{new}}}.
+$$
+
+A new item is recommendable from birth with predicted factor
+$\hat q_{i_{\text{new}}}$; the estimator's quality is exactly
+the cold-start problem's difficulty — how much of taste is
+predictable from content. For new users, the symmetric
+device regresses user factors on user features, or falls back
+to segment-level factors; the *exploration* treatment is a
+contextual bandit (the reinforcement-learning family's tool,
+edge declared): treat each new-user/new-item impression as an
+arm pull, and trade off exploiting the current prior
+$\hat q$ against reducing uncertainty about it, so that cold
+evidence arrives as fast as possible.
+
+**Exposure bias as non-random missingness.** Let $e_{ui} \in
+\{0,1\}$ record whether item $i$ was *exposed* to user $u$,
+and $c_{ui} \in \{0,1\}$ the click. The logged data $D$ observes
+$c_{ui}$ only when $e_{ui} = 1$; preference $p_{ui}$ is a latent
+that generated both. Training on observed pairs with
+$y_{ui} = c_{ui}$ estimates $P(c \mid e = 1)$ — a
+selection-biased quantity (users see what the old model liked,
+and they like what they see more of *because* they chose to
+look). Liang and colleagues' exposure matrix factorization
+makes the structure explicit: each cell has an exposure latent
+$a_{ui} \sim \mathrm{Bernoulli}(\sigma(\mu_i^{\!\top} \nu_u))$
+and a preference factorization conditioned on it, recovering the
+implicit-feedback WMF objective (matrix-factorization node) as
+the special case where exposure is assumed everywhere.
+
+**Feedback loop.** Formally, the data distribution is
+self-referential: with $\pi_t$ the policy (recommender) fielded
+at time $t$,
+$D_{t+1} \sim P(\cdot \mid \pi_t)$, and the next model
+$\theta_{t+1}$ is trained on $D_{t+1}$. Nothing in this loop
+pushes toward the truth: fixed points of such dynamics
+over-concentrate on whatever the early system happened to
+like. Simulation studies (Chaney and colleagues, below) show
+the effect cleanly — recommendation-driven data makes models'
+outputs converge toward each other and away from the counter-
+factual ideal — and popularity-bias measurement and mitigation
+(Abdollahpouri and colleagues) quantify and dampen the
+amplification.
+
+**The offline/online evaluation gap.** The offline protocol
+holds out interactions from the logs and scores NDCG@$k$ /
+recall@$k$ (the ranking-metrics node). Three disconnects make
+it a proxy rather than a verdict: (i) the held-out items are
+*survivors of the old policy's exposure* (users only kept
+watching what they were shown); (ii) accuracy on the head
+transfers poorly to the tail, so aggregate metrics flatter
+popularity-following models — Cremonesi, Koren and Turrin
+showed a non-personalized popularity baseline nearly matching
+sophisticated algorithms under the wrong protocol, and that
+RMSE-style rating accuracy and top-$N$ quality simply
+dissociate; (iii) the offline numbers carry no cost model —
+they cannot price latency, diversity, or long-term
+satisfaction. The **counterfactual** repair for (i) is inverse
+propensity weighting: with examination propensity
+$\pi_{ui} = P(e_{ui} = 1)$ (measured or logged from randomized
+exposure), the unbiased value of a new policy $s$ on logged
+data is
+
+$$
+\hat V(s) \;=\;
+\frac{1}{|D|}\sum_{(u,i) \in D}
+\frac{c_{ui}\,\mathbf{1}\{s(u) = i\}}{\pi_{ui}} ,
+$$
+
+the off-policy evaluation estimator — the same correction the
+unbiased learning-to-rank literature (filed with the
+ranking-metrics node) applies to training losses. But the
+ultimate arbiter is the **online A/B test** (deploy the new
+system to a random user slice, compare against control on live
+metrics — engagement, retention, satisfaction surveys): the
+only measurement that closes the loop by construction, at the
+price the deployment-patterns node documents (weeks of traffic,
+real opportunity cost, and a metric of its own to be gamed).
+
+**The honest close.** Every remedy above is partial. Propensity
+correction needs propensities, which randomized logging alone
+provides; re-ranking for diversity and calibrated popularity
+trades measurable accuracy against unmeasurable utility;
+bandit exploration pays a visible cost for an invisible
+benefit; and even A/B tests optimize the metrics companies
+choose to look at. The filter-bubble critique is not settled
+science either way — but the mechanism is real: a recommender
+trained on its own output is a closed system, and *someone*
+chooses whether the objective includes the variety, surprise,
+and long-term satisfaction that immediate clicks do not
+measure. The trustworthy-ML family's sources-of-bias material is
+the natural next stop for that discussion.
+
+## In context
+
+This node is the family's conscience and its evaluation
+chapter: the cold-start half consumes the content-based node's
+machinery and the reinforcement-learning family's bandits; the
+exposure half is a live instance of the practice family's
+selection-bias problem (declared edge), the ranking-metrics
+node's position-bias critique, and the trustworthy-ML family's
+broader bias analysis (declared edge); the evaluation half is
+where the family's models finally face the deployment-patterns
+node's reality. Everything elsewhere in this family — the
+BPR sampling scheme, the WMF confidence weights, the two-tower
+sampling-bias correction — is, in one way or another, an
+attempt to train against the distortions this node names.
+
+## Further reading
+
+The defining works live in `_literature/`: Schein, Popescul,
+Ungar and Pennock's cold-start metrics and methods
+(schein-2002-coldstart), the founding cold-start paper;
+Cremonesi, Koren and Turrin's top-$N$ evaluation study
+(cremonesi-2010-topn), which exposed the offline-metric
+disconnect; Gunawardana and Shani's *Evaluating Recommender
+Systems* handbook chapter (gunawardana-2015-evaluating), the
+systematic offline/user-study/online protocol treatment;
+Liang, Charlin, McInerney and Blei's exposure matrix
+factorization (liang-2016-exposure); Chaney, Stewart and
+Engelhardt's feedback-loop simulation (chaney-2018-feedback);
+Abdollahpouri, Burke and Mobasher's popularity-bias control
+(abdollahpouri-2017-popularity); and Pariser's *The Filter
+Bubble* (pariser-2011-filterbubble), the public critique every
+practitioner should be able to answer.

@@ -1,0 +1,53 @@
+---
+id: resnet
+---
+# ResNet
+
+## What it is
+
+ResNet (He, Zhang, Ren & Sun, 2015) is the architecture that made depth *reliable* by changing what a block of layers is asked to learn: not a transformation of its input, but a **residual** — a correction added to the identity. With this single reframe, networks of 152 layers trained without difficulty, and the ensemble won the ImageNet challenge of 2015 with 3.57% top-5 error — past the reported human error rate on the benchmark. ResNet-50 became the single most reused backbone in the history of vision: the default feature extractor for detection, segmentation, and self-supervised pretraining for the following five years, and the scaffold that ConvNeXt modernizes in this lineage's last link.
+
+## The idea
+
+Depth had an embarrassing secret. The received wisdom said deeper networks should be at least as good as shallow ones — the extra layers could always learn to copy the shallower network and idle. In practice they were *worse*: He et al.'s motivating experiment showed a 56-layer plain network training to a higher error than its own 20-layer counterpart **on the training set**. That is not overfitting (which would show as good training, poor test); it is an optimization failure. Vanishing gradients had been largely tamed by batch normalization and careful initialization, yet plain depth itself was still hard to optimize.
+
+The diagnosis: a plain stack must learn even the *identity* mapping through a tower of nonlinear layers — a genuinely hard thing to ask of ReLU networks. The fix is to make the identity the *default*: give the input a shortcut around each small stack, and let the layers learn only what should change:
+$$\text{output} = \text{input} + \text{what the layers compute}.$$
+Now "doing nothing" is trivial — drive the weights toward zero — so extra depth can never start out worse. And the shortcut does something second, equally important: it gives the gradient a path from the loss to any early layer that passes through *no learned transform at all*, so deep networks train like chains of shallow ones.
+
+ResNet kept VGG's grammar (3×3 convolutions, batch norm everywhere, uniform stage structure) and changed only the wiring. The results were immediate: 152 layers at lower computational cost than VGG-19 (11.3 vs 19.6 GFLOPs; 60 vs 144 million parameters), the 2015 championship in all ILSVRC tracks, and — the lasting part — the residual block as a universal building block that spread within a year to almost every deep architecture in every modality.
+
+## Formally
+
+**The residual block.** For an input tensor $a^{(l)}$ (a stack of feature maps), a basic residual block computes
+$$a^{(l+1)} \;=\; a^{(l)} \;+\; \mathcal{F}\big(a^{(l)};\, W^{(l)}\big),$$
+where $\mathcal{F}$ is a small conv stack — in the original "post-activation" form, $\mathcal{F}(a) = W_2 \cdot \mathrm{ReLU}\big(\mathrm{BN}(W_1 a)\big)$, two 3×3 convolutions. The addition is elementwise (channels must match); $\mathcal{F}$ is called the *residual function* because the block is optimized to represent the difference from identity, not the full mapping.
+
+**Why this optimizes better.** Unrolling $L - l$ blocks telescopes:
+$$a^{(L)} \;=\; a^{(l)} \;+\; \sum_{i=l}^{L-1} \mathcal{F}\big(a^{(i)}\big),$$
+so any deep unit's output is the input plus a sum of small corrections, and differentiating,
+$$\frac{\partial \mathcal{L}}{\partial a^{(l)}} \;=\; \frac{\partial \mathcal{L}}{\partial a^{(L)}} \left( 1 \;+\; \frac{\partial}{\partial a^{(l)}} \sum_{i=l}^{L-1} \mathcal{F}\big(a^{(i)}\big) \right),$$
+the leading $1$ guaranteeing a slope-one path from any depth back to the loss, independent of the learned weights — the gradient can never be extinguished by the blocks themselves.
+
+**Shape changes.** When a block downsamples (stride 2) or changes the channel count, the shortcut can no longer be a plain addition. ResNet uses a **projection shortcut**: a 1×1 convolution with stride 2, $a^{(l+1)} = W_s\, a^{(l)} + \mathcal{F}(a^{(l)})$ (the paper's option B; option A of zero-padding the identity performed comparably, B slightly better).
+
+**The bottleneck block.** For the deep variants (50, 101, 152 layers), each block becomes $1\times1 \to 3\times3 \to 1\times1$: compress channels by 4, convolve spatially on the thin tensor, expand back — Inception's bottleneck arithmetic, applied inside a residual. This keeps ResNet-152 *cheaper* than VGG-19.
+
+**The architecture family.** Stages of blocks with channels $64 \to 128 \to 256 \to 512$ (times 4 after the first stage for bottlenecks); a 7×7 stride-2 stem and a final global average pooling before the softmax. Representative sizes:
+
+| model | blocks per stage | params | GFLOPs |
+|---|---|---|---|
+| ResNet-18 | 2, 2, 2, 2 (basic) | 11.7M | 1.8 |
+| ResNet-34 | 3, 4, 6, 3 (basic) | 22M | 3.6 |
+| ResNet-50 | 3, 4, 6, 3 (bottleneck) | 25.6M | 4.1 |
+| ResNet-152 | 3, 8, 36, 3 (bottleneck) | 60.2M | 11.3 |
+
+**The follow-up corrections.** *Pre-activation ResNet* (He et al., 2016) moves batch norm and ReLU **before** the convolutions, $a^{(l+1)} = a^{(l)} + \mathcal{F}_2(\mathrm{BN}(\mathrm{ReLU}(\mathcal{F}_1(\mathrm{BN}(\mathrm{ReLU}(a^{(l)}))))))$, so the shortcut path carries *unmodified* activations end to end and the model trains cleanly at more than a thousand layers. *Stochastic depth* (Huang et al., 2016) randomly drops entire blocks during training, replacing them with identity — the shortcut makes this safe by construction — and acts as a strong regularizer. *Wide ResNets* (Zagoruyko & Komodakis, 2016) show that fewer, wider (up to 10×) blocks beat very deep thin ones at the same budget. *ResNeXt* (Xie et al., 2017) splits each block into $G$ parallel grouped branches and adds their outputs, $a^{(l+1)} = a^{(l)} + \sum_{g=1}^{G} \mathcal{F}_g(a^{(l)})$, finding *cardinality* $G$ a more effective axis than depth or width. And the *ensemble interpretation* (Veit, Wilber & Belongie, 2016) observes that a ResNet behaves like an ensemble of many shallow paths of wildly varying effective depth — deleting single blocks from a trained ResNet barely hurts it.
+
+## In context
+
+ResNet follows VGG — its plain baselines literally are VGG-style stacks, and its blocks keep the 3×3 uniform grammar — and reuses GoogLeNet's bottleneck arithmetic for the deep variants. The pattern it popularized is bigger than this node: the sibling **residual-connections** node treats the general technique (including its precursors, the highway networks of Srivastava, Greff & Schmidhuber, 2015) and its spread to transformers and every other modality. Within the lineage, DenseNet is the direct continuation (what if skips were everywhere, and concatenative?), MobileNet V2 and ConvNeXt reuse the shortcut in their blocks, and EfficientNet scales a residual block by compound rules. Downstream of classification, ResNet-50 became the standard trunk of the detection, segmentation and self-supervised systems — the vision-foundation-backbones node continues that story, and the vanishing-gradients node lists the shortcut as the structural (as opposed to initialization-based) remedy for gradient pathologies.
+
+## Further reading
+
+The defining paper, He et al.'s *Deep Residual Learning for Image Recognition* (CVPR 2016), is filed at the neural-networks family level. This node's `_literature/` holds the immediate refinements and analyses: the pre-activation follow-up (He et al., 2016), stochastic depth (Huang et al., 2016), Wide ResNets (Zagoruyko & Komodakis, 2016), ResNeXt (Xie et al., 2017), and the ensemble analysis (Veit et al., 2016).

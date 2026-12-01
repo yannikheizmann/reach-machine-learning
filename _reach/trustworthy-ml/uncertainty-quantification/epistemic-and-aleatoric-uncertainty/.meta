@@ -1,0 +1,47 @@
+---
+id: epistemic-and-aleatoric-uncertainty
+---
+# Epistemic vs Aleatoric Uncertainty
+
+## What it is
+
+Every prediction a model makes is shadowed by doubt, and that doubt comes in two fundamentally different flavors. **Aleatoric uncertainty** (from the Latin for dice, *alea*) lives in the data itself: the outcome is genuinely random given the information available, so even a perfect model could not remove it. **Epistemic uncertainty** (from the Greek for knowledge, *episteme*) lives in the model: it is doubt about what the true predictor *is*, and it would shrink if we collected more data or a better model. This distinction — coined outside ML in risk analysis, and made canonical in machine learning by Kendall and Gal's 2017 paper — is the load-bearing wall of uncertainty quantification: the two kinds of doubt need different machinery to estimate, respond differently to more data, and demand different actions from whoever consumes the prediction.
+
+## The idea
+
+Picture a regression task: predict a house's sale price from its features. If two identical houses on the same street sell for different prices, no model should claim to close that gap — that spread is aleatoric, noise in the price-generating process itself. Now picture predicting the price of a mansion in a neighborhood where the training set contains only apartments: the model has never seen anything like it, and its answer is a guess. That is epistemic: the doubt is about *which model is right*, and one open-house's worth of data would shrink it dramatically. The two flavors combine in a single mathematical statement, and the field's central practical trick is to *decompose* a model's total predictive variance into one summand of each kind. The recipe: model the noise explicitly (a network that outputs both a mean and a variance), train by maximizing likelihood, and then capture model-doubt by averaging several plausible models — dropout-sampled networks, ensemble members, or posterior samples — whose *disagreement* is epistemic and whose *average noise level* is aleatoric. The decomposition then tells a deploying engineer which failures more data can fix and which it cannot.
+
+## Formally
+
+Let $D = \{(x_i, y_i)\}_{i=1}^n$ be drawn i.i.d. from an unknown joint distribution $p(x, y)$.
+
+**Definitions.** The *aleatoric* uncertainty at an input $x$ is the entropy of the true conditional $H[Y \mid X = x]$ (for regression, the conditional variance $\mathrm{Var}(y \mid x)$); it is a property of the world, not of any model. The *epistemic* uncertainty is relative to a hypothesis space $\mathcal{H}$ and the data seen so far: in the Bayesian framing it is the spread, under the posterior $p(\theta \mid D)$, of the predictions that different parameter values make at $x$. The pair is often glossed as *irreducible* versus *reducible*: the Bayes-optimal predictor achieves the aleatoric floor $\mathbb{E}[H[Y \mid X]]$ — the Bayes risk — and no learner can go below it, while epistemic uncertainty vanishes in the infinite-data limit for well-specified models.
+
+**Heteroscedastic likelihood.** To model aleatoric noise explicitly, let the network $f_\theta$ output both a mean $\mu_\theta(x)$ and a variance $\sigma_\theta^2(x) > 0$ (via an exponential activation on the variance head), and train by minimizing the negative log-likelihood (NLL) under a Gaussian noise model,
+$$
+\mathcal{L}_{\mathrm{NLL}}(\theta) \;=\; \frac{1}{n} \sum_{i=1}^n \left[ \frac{(y_i - \mu_\theta(x_i))^2}{2\sigma_\theta^2(x_i)} \;+\; \frac{1}{2}\log \sigma_\theta^2(x_i) \right],
+$$
+with the constant absorbed. Because the loss is a strictly proper scoring rule for the predictive density, the optimal $\sigma_\theta^2(x)$ must track the true conditional variance — the model is *forced* to report its noise honestly. This is aleatoric uncertainty *learned from data*: $\sigma_\theta^2(x)$ is large exactly where outcomes given $x$ scatter.
+
+**The decomposition (Kendall–Gal).** Capture epistemic uncertainty by averaging over $T$ approximate posterior samples $\theta_t \sim p(\theta \mid D)$ — in practice, MC-dropout masks (stochastic forward passes of a network whose regularizer is dropout, as Gal and Ghahramani showed to be a variational approximation) or the members of a deep ensemble. Write the predictive mean and the member means as
+$$
+\bar{\mu}(x) = \frac{1}{T}\sum_{t=1}^T \mu_{\theta_t}(x), \qquad
+\hat{p}(y \mid x, D) = \frac{1}{T}\sum_{t=1}^T \mathcal{N}\bigl(y;\, \mu_{\theta_t}(x),\, \sigma_{\theta_t}^2(x)\bigr).
+$$
+Expanding the law of total variance, $\mathrm{Var}(y \mid x, D) = \mathbb{E}[\sigma_{\theta}^2(x)] + \mathrm{Var}(\mu_{\theta}(x))$, and estimating each term over the samples gives the two summands:
+$$
+\underbrace{\frac{1}{T}\sum_{t=1}^T \sigma_{\theta_t}^2(x)}_{\text{aleatoric: mean noise level}}
+\;+\;
+\underbrace{\frac{1}{T}\sum_{t=1}^T \bigl(\mu_{\theta_t}(x) - \bar{\mu}(x)\bigr)^2}_{\text{epistemic: disagreement of plausible models}}.
+$$
+For classification, the same split appears as the entropy of the averaged softmax versus the average of the member entropies: disagreement between members is epistemic, each member's residual confusion is aleatoric.
+
+**A third kind.** Malinin and Gales's prior networks add *distributional* uncertainty: doubt about whether $x$ came from the training distribution at all, modeled as a Dirichlet over the categorical distributions the model might output. It is detected not by member disagreement (far-off inputs can make all members agree, wrongly) but by the *shape* of the predictive distribution — flat, over-smoothed Dirichlets on OOD inputs — and it is the theoretical bridge from this node to the Out-of-Distribution Detection sibling.
+
+## In context
+
+The taxonomy's home discipline is risk and reliability engineering (Der Kiureghian and Ditlevsen's structural-safety formulation predates the ML version by a decade), and the ML statement is Hüllermeier and Waegeman's survey, which this node follows. The machinery for the epistemic half is the probabilistic family's *Bayesian Deep Learning* node — the posterior over weights, the model average, and the honest benchmarks of every scalable approximation to them — declared here as a `reuses` edge; MC dropout in particular reinterprets the *Dropout* regularizer of the training-and-optimization family as a variational sampler, its declared `reuses` edge. Everything downstream in the uncertainty-quantification subtree consumes this split: deep ensembles implement the decomposition with independently trained networks, OOD detection is the alarm that epistemic estimates should have raised, selective prediction acts on them, and the conformal sibling converts them into coverage guarantees. The caveat this node bequeaths: the decomposition is *about the model*, not about the world — epistemic uncertainty measures the disagreement of models you happened to train, so it underestimates exactly where all of them are wrong together (the confidently-wrong regime the parent node warns about), and estimated variances are themselves uncalibrated until checked against the practice family's calibration metrics.
+
+## Further reading
+
+The defining works live in `_literature/`: Hüllermeier and Waegeman's introduction to concepts and methods (hullermeier-2021-aleatoric), the pre-ML formulation from structural engineering (der-kiureghian-2009-aleatory), and the prior-network treatment of distributional uncertainty (malinin-2018-priornets). Kendall and Gal's decomposition paper and Gal and Ghahramani's dropout-as-inference result are filed with the *Bayesian Deep Learning* node in the probabilistic family.

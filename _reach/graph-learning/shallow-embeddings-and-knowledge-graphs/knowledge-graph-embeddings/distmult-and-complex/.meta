@@ -1,0 +1,138 @@
+---
+id: distmult-and-complex
+---
+# DistMult and ComplEx
+
+## What it is
+
+The bilinear branch of knowledge-graph embeddings. DistMult (Yang, Yih,
+He, Gao and Deng, ICLR 2015) scores a triple with a product of
+coordinates, $f_r(h,t) = \langle h, r, t \rangle$ — head, relation and tail
+vectors multiplied dimension by dimension and summed. It is cheap,
+accurate, and famously unable to tell $(h, r, t)$ from $(t, r, h)$. ComplEx
+(Trouillon, Welbl, Riedel, Gaussier and Bouchard, ICML 2016) fixes exactly
+that by moving the embeddings into complex space and conjugating the
+tail. Between them they define the multiplicative alternative to TransE's
+translations, and ComplEx variants remain the default workhorse for
+large-scale link prediction.
+
+## The idea
+
+Instead of asking the relation to *move* the head onto the tail, ask how
+strongly the three vectors **resonate**. If a coordinate of the head, the
+coordinate of the relation, and the coordinate of the tail are all large
+together, that coordinate votes for the triple; the score sums these votes
+over all $d$ coordinates. This is the diagonal special case of RESCAL's
+per-relation bilinear form $h^\top M_r t$: restrict $M_r$ to a diagonal
+matrix and the $|e|^2$ parameters per relation collapse to $d$, which is
+why DistMult scaled where RESCAL could not.
+
+The multiplicative form has an immediate payoff and an immediate defect.
+The payoff: one-to-many relations are harmless. Many tails can each share
+a large product pattern with the head, so the 1-N failure that plagues
+TransE simply does not arise. The defect: the score is **symmetric in head
+and tail**, $\langle h, r, t \rangle = \langle t, r, h \rangle$, since
+coordinate products commute. A relation and its inverse get the same
+score, and `parentOf` cannot be distinguished from `childOf` — a quarter
+of the relation patterns in real data, lost to commutativity.
+
+ComplEx's repair uses the one fact from algebra that breaks
+commutativity without leaving vector spaces: complex conjugation. Give
+every vector a real and an imaginary part per coordinate, score with the
+conjugated tail, and keep only the real part of the result. Head and tail
+now enter the score *differently* — conjugation marks which one is the
+tail — while all parameters and runtimes stay those of DistMult. The
+symmetric part of the relation handles the symmetric half of the
+interaction, the antisymmetric (imaginary) part handles direction.
+
+## Formally
+
+Let $S \subseteq E \times R \times E$ be the observed triples; as under
+TransE, $h, r, t$ denote the embeddings of the head, relation, and tail
+(the subfield's standard notation).
+
+**DistMult.** With $h, r, t \in \mathbb{R}^d$,
+
+$$
+f_r(h, t) \;=\; \langle h, r, t \rangle \;=\; \sum_{k=1}^{d} h_k \, r_k
+\, t_k .
+$$
+
+The tensor view: collect the truth values of all triples into $X \in
+\{0,1\}^{|e| \times |r| \times |e|}$; DistMult approximates each slice
+$X_{\cdot, r, \cdot}$ by a symmetric matrix $Z_r = E \, \operatorname{diag}(r)
+E^\top$, where $E$ stacks the entity vectors — a canonical (CP) tensor
+decomposition whose head and tail factors are shared. Sharing buys a
+factor-of-two parameter count and costs the symmetry $f_r(h,t) =
+f_r(t,h)$, visible here as $Z_r = Z_r^\top$.
+
+**ComplEx.** Now $h, r, t \in \mathbb{C}^d$, and the score is the real
+part of a trilinear product with the **conjugated** tail,
+
+$$
+f_r(h, t) \;=\; \operatorname{Re}\!\left( \sum_{k=1}^{d} h_k \, r_k \,
+\overline{t}_k \right).
+$$
+
+Write $h_k = a_k + i\, b_k$, $t_k = c_k + i\, d_k$, $r_k = p_k + i\,
+q_k$ with all of $a, b, c, d, p, q$ real. Expanding the product and
+taking the real part gives the exact coordinate-wise identity
+
+$$
+f_r(h, t) \;=\; \sum_{k=1}^{d} \Big[ \underbrace{p_k \,(a_k c_k + b_k d_k)}_{\text{symmetric}}
+\;+\; \underbrace{q_k \,(a_k d_k - b_k c_k)}_{\text{antisymmetric}}
+\Big].
+$$
+
+Swapping head and tail flips the sign of the second bracket and leaves
+the first untouched, so
+
+$$
+f_r(h, t) - f_r(t, h) \;=\; 2 \sum_{k=1}^{d} q_k \,(a_k d_k - b_k c_k),
+$$
+
+which is nonzero whenever the relation has an imaginary part — the
+Hermitian-style product is what restores direction. The real part $p_k$
+of the relation acts exactly like a DistMult weight on a symmetric inner
+product; the imaginary part $q_k$ weights the two-dimensional cross
+product $(a_k d_k - b_k c_k)$, the standard antisymmetric pairing of two
+vectors in a plane. DistMult is the degenerate case $q = b = d = 0$: all
+imaginary parts zero recovers it from ComplEx exactly.
+
+**Training.** Both models contrast true triples with corrupted ones like
+TransE, but the modern form replaces the margin loss with binary
+cross-entropy on sampled negatives — the logistic loss
+$\log(1 + e^{-y f_r(h,t)})$ with label $y \in \{\pm 1\}$ — which
+calibrates scores as probabilities; this is the loss Lacroix and
+Usunier's careful study of canonical tensor decompositions (ICML 2018)
+combined with tensor-nuclear-norm-style regularization and explicit
+reciprocal relations to turn ComplEx into the state of the art of its
+year. The parameters are just the two lookup tables: $2d$ real numbers
+per entity for ComplEx versus $d$ for DistMult, and $d$ real
+(relation-embedding) numbers per relation — no matrices anywhere.
+
+## In context
+
+The two models named in this node follow TransE in the family lineage —
+same shallow tables, same negative sampling, same link-prediction
+evaluation — and answer its 1-N failure with multiplication instead of
+translation (the declared edge). RESCAL (Nickel, Tresp and Kriegel,
+ICML 2011) is the full-matrix ancestor; HolE (Nickel, Rosasco and Poggio,
+AAAI 2016) was proposed the same year as ComplEx as a rival using circular
+correlation instead of the Hermitian product, and Hayashi and Shimbo
+(ACL 2017) proved the two equivalent up to rescaling — the HolE/ComplEx
+pair is one model written two ways. SimplE (Kazemi and Poole, NeurIPS
+2018) completes the bilinear line with two role-dependent vectors per
+entity, restoring full expressiveness. Ruffinelli, Broscheit and Gemulla's
+large training study (ICLR 2020) later showed that loss, initialization
+and regularization choices matter as much as the scoring function
+itself. The sibling node RotatE keeps ComplEx's complex space but turns
+the score into a rotation distance, and the relational GNN architectures
+covered elsewhere in this family use these scoring functions as decoders.
+
+## Further reading
+
+DistMult (ICLR 2015) and ComplEx (ICML 2016) are filed in the
+graph-learning family library; RESCAL is filed under TransE. HolE, the
+Hayashi–Shimbo equivalence proof, SimplE, and Lacroix and Usunier's
+canonical tensor decomposition study live in `_literature/`.

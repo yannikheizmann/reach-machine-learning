@@ -1,0 +1,57 @@
+---
+id: basic-exploration-schemes
+---
+# Basic Exploration Schemes
+
+## What it is
+
+The basic exploration schemes are the small, standard add-ons that turn a greedy learner into a stochastic one: **$\varepsilon$-greedy**, which takes the currently best-looking action most of the time and a random action otherwise; **Boltzmann (softmax) exploration**, which samples actions in proportion to how good they look, softened by a temperature; and **additive-noise policies**, which jitter the chosen action — or the policy's parameters — when actions are continuous. Nearly every RL system starts with one of them: DQN, the algorithm that made deep RL work, explored with plain $\varepsilon$-greedy. They cost almost nothing to implement, which is exactly why they survive. Their shared limitation defines this branch's siblings: the randomness is **undirected** — it does not depend on what the agent knows, and it keeps no memory of what was already learned, so it re-explores the familiar and under-explores the consequential at exactly the same rate forever.
+
+## The idea
+
+A purely greedy agent is caught in a self-fulfilling prophecy: an action never tried never gets a chance to look good, so it is never tried. Randomness is the cheapest insurance against this lock-in: try everything occasionally, and the value estimates converge to the truth everywhere.
+
+Each scheme is a different way of spending that randomness. $\varepsilon$-greedy spends it uniformly: on a fixed fraction of steps, pick an action at random, flat insurance over everything, good and bad alike. Boltzmann exploration spends it proportionally to value: near-ties are tried often, clearly inferior actions almost never — and a temperature knob controls how discriminating the spending is, cooling toward pure exploitation as the estimates sharpen (an annealing schedule borrowed from optimization). For continuous action spaces — torques, joint angles — "pick a different action" has no uniform meaning over an infinite set, so the noise moves into the action value itself: add Gaussian noise to the greedy action, or perturb the network's parameters, which produces temporally consistent deviations in *behavior* rather than jitter at every step. Optimistic initialization, the fourth classic trick, needs no noise at all: initialize all values optimistically high and greediness itself does the exploring, as the estimates of hopeless options fall toward the truth while genuinely good ones stay up.
+
+The common flaw is the same from every angle: the exploration rate is a function of the clock, not of knowledge. After visiting a state ten thousand times, $\varepsilon$-greedy schedules exactly the same retrial rate as on the first visit; Boltzmann cools on a schedule whether or not the uncertainty has actually resolved. Osband and colleagues gave the failure its name — **dithering** — and the critique is the explicit starting point of the sibling nodes: exploration that ignores what has been learned, and that leaves no accumulated record of what trying taught, cannot be scaled down as learning succeeds or steered toward where information is missing.
+
+## Formally
+
+Throughout the RL branch, $s$ is a state, $a$ an action, $Q(s, a)$ an action-value estimate, and $\pi$ a policy — the field's established notation, a stated departure from the global table's $a$ = activation. The environment is an MDP $(\mathcal{S}, \mathcal{A}, P, r, \gamma)$, and the greedy action is $\bar a(s) = \arg\max_a Q(s, a)$.
+
+**$\varepsilon$-greedy.** The policy mixes greed with uniform randomness:
+
+$$
+\pi(a \mid s) \;=\; (1 - \varepsilon)\,\mathbf{1}\!\left[a = \bar a(s)\right] \;+\; \varepsilon\,\frac{1}{|\mathcal{A}|},
+$$
+
+usually with a hand-set decay schedule $\varepsilon_t$ (start near $1$, settle near $0.05$–$0.1$). The schedule is not cosmetic: at any *fixed* $\varepsilon$ the policy keeps sampling every action forever, which in the bandit setting costs linear regret (the formal analysis lives in the bandit branch). Tokic's adaptive variant removes the global schedule per state-action pair: $\varepsilon$ is raised or lowered according to the magnitude of recent temporal-difference updates in that region — a value that still produces large TD surprises still holds information, so it earns exploration; one whose predictions are boring converges to greedy. This is the first step toward directedness, and it is still local: the rule reacts to surprise, not to an explicit model of what is unknown.
+
+**Boltzmann (softmax) exploration.** Actions are drawn from a Gibbs distribution over values:
+
+$$
+\pi(a \mid s) \;=\; \frac{\exp\!\big(Q(s, a)/\tau\big)}{\sum_{b \in \mathcal{A}} \exp\!\big(Q(s, b)/\tau\big)}
+\;=\; \operatorname{softmax}\!\big(Q(s, \cdot)/\tau\big)_a,
+$$
+
+with temperature $\tau \to 0$ recovering the greedy policy and $\tau \to \infty$ the uniform one. The map is literally the classification softmax (the declared `reuses` edge), applied to $Q$-values under a temperature instead of logits. The weak point is the schedule, and theory confirms the folklore: Cesa-Bianchi, Gentile, Lugosi and Neu show that in stochastic bandits *any* monotone learning-rate (temperature) schedule induces suboptimal behavior — the strategy misallocates exploration as the estimates sharpen — while a per-arm variant with decreasing rates achieves a distribution-dependent regret of order $K \log^2 T / \Delta$ without knowing the horizon $T$ or the gap $\Delta$. The exponentiated form also has a qualitative cost: a value gap of a few units already suppresses the inferior action to near-zero probability, so Boltzmann exploration is easily *too* greedy late in training when $\tau$ is small.
+
+**Additive-noise policies for continuous actions.** With $\mathcal{A} \subseteq \mathbb{R}^d$:
+
+$$
+a_t \;=\; \bar a(s_t) + \eta_t, \qquad \eta_t \sim \mathcal{N}(0, \Sigma),
+$$
+
+the exploration DDPG used (Lillicrap et al. 2015, filed at its node, which also explored temporally correlated noise). **Parameter-space noise** (Plappert et al. 2018, filed at the DDPG node) perturbs the policy's parameters instead, $\tilde a = \pi_{\theta + \zeta}(s)$ with $\zeta \sim \mathcal{N}(0, \sigma^2 I)$: one perturbed parameter vector produces a *consistent* deviation across many steps, and the noise scale adapts to the distances the weights travel during training. Noisy networks (Fortunato et al. 2017, filed at the Rainbow node) go one step further and *learn* the perturbation — linear layers with a learned mean and variance replacing weights — so the agent tunes its own randomness. The objective-level cousin, entropy regularization, keeps the policy stochastic by adding $-\alpha\,H(\pi(\cdot\mid s))$-type terms to the loss rather than to the action rule; it is treated with the policy-gradient methods (soft actor-critic, filed there).
+
+**Optimistic initialization.** Set $Q_0(s, a) = r_{\max}/(1 - \gamma)$ (or any optimistic bound): until an action has been tried enough to drag its estimate down, it looks excellent, and greediness itself performs a systematic sweep of the options. In small problems this is remarkably effective; with function approximation the optimism evaporates instantly, because a shared network cannot hold one region's estimate up while learning another's down. The uncertainty-aware descendants of this trick — bonuses that stay high exactly where data is thin — are the optimism branch of the next sibling.
+
+**Why all of these are undirected.** In every scheme above, the action distribution at time $t$ depends on (i) the point estimates $Q$ and (ii) the schedule — and on nothing else. No variance, no visit count, no posterior over environments enters the rule. Two environments producing identical value estimates but with wildly different data coverage yield identical exploration behavior; a state visited a thousand times is retried at the same rate as one never seen. Formally: the exploration intensity is a function of $t$ alone (or of $Q$ point values alone), never of an uncertainty estimate — which is precisely the object the next two siblings introduce.
+
+## In context
+
+These schemes are the defaults the rest of the branch is measured against. DQN's $\varepsilon$-greedy (Mnih et al. 2015, filed in the RL family library) is the baseline every exploration paper reports; Boltzmann exploration reuses the softmax node of the neural-networks family (declared edge), turning an output-layer function into a policy; the noise-based schemes live with the continuous-control and Rainbow papers, filed at their nodes. The sibling relations tell the branch's story: Osband and colleagues' dithering critique (filed at the uncertainty-driven sibling) is the explicit motivation for committed, directed exploration; optimistic initialization is the naive ancestor of optimism in the face of uncertainty. The bandit branch supplies the theory of when simple rules are statistically adequate (one state, immediate rewards), and the RL-theory branch the regret analysis they inherit when lifted. What the blindness costs in practice — sparse rewards, long corridors, hard-exploration games — is the subject of the intrinsic-motivation sibling and of the sparse-reward-problems node it informs.
+
+## Further reading
+
+The defining works live in `_literature/`: Tokic's value-difference adaptive $\varepsilon$ (2010) and Cesa-Bianchi, Gentile, Lugosi and Neu's analysis of Boltzmann exploration (2017). The textbook treatment of all these schemes (Sutton and Barto 2018) is filed in the RL family library; DDPG's additive action noise (Lillicrap et al. 2015) and parameter-space noise (Plappert et al. 2018) at the DDPG node; noisy networks (Fortunato et al. 2017) at the Rainbow node; and the modern survey of the whole exploration branch (Amin et al. 2021) at the parent node's library.

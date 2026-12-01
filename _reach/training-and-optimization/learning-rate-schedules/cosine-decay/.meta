@@ -1,0 +1,48 @@
+---
+id: cosine-decay
+---
+# Cosine Decay
+
+## What it is
+
+**Cosine decay** is the most widely used shape for annealing a learning rate: instead of dropping the step size abruptly (the older "step decay" habit of dividing it by 10 at set epochs), the learning rate follows a half-cosine curve, gliding smoothly from its peak down to a small floor across the remaining training run. The formula, from Loshchilov and Hutter's SGDR paper (2017), is
+
+$$\eta_t = \eta_{\min} + \tfrac{1}{2}(\eta_0 - \eta_{\min})\left(1 + \cos\frac{\pi t}{T}\right),$$
+
+with $\eta_0$ the peak learning rate, $\eta_{\min}$ a small floor, $T$ the total number of decay steps, and $t$ the current step. At $t = 0$ the rate is $\eta_0$; at $t = T$ it is $\eta_{\min}$; in between it bends gently, holding near the top early and easing in for a soft landing. The same paper introduced **warm restarts** — running several cosine cycles, with the learning rate jumping back up to the peak at each cycle boundary — and it is largely through this combination that cosine displaced step decay as the default in vision and language-model training.
+
+## The idea
+
+Any decay schedule is a bet on when to switch from *exploring* (large steps: cover ground, escape bad basins) to *settling* (small steps: refine, converge). What does the exact shape buy?
+
+**Smoothness, at both ends.** The cosine curve has zero slope at $t=0$ and at $t=T$: the decay neither starts with a jolt nor ends with one. Step decay, by contrast, is a sequence of cliffs — each tenfold drop throws the iterate out of its current basin and the loss visibly spikes while the model re-settles; the final model inherits whatever basin the last cliff happened to shake it into. An exponential decay starts too aggressively (the rate has already fallen by $1/e$ before a third of the run is over) and a linear decay lands with constant speed rather than gliding. The cosine spends most of its early time high — almost as much as a constant rate — and most of its late time low, with the transition stretched smoothly across the middle. The soft landing also has a generalization reading: the shrinking noise ball of the parent node means the final iterate is confined to an ever-smaller region, so the schedule ends inside whatever wide, flat region it has reached rather than being flung out of it.
+
+**Warm restarts.** Instead of one cycle over the whole budget, run cycles of lengths $T_0, T_0\cdot\gamma, T_0\cdot\gamma^2, \dots$ (typically $\gamma = 2$). At each cycle boundary the learning rate jumps back to its peak *without reinitializing the parameters* — a "warm" restart that keeps everything learned so far while regaining the exploration of a high learning rate. Each later cycle doubles in length, so every excursion gets more time to settle than the last. SGDR showed this beats an equivalent single decay in accuracy, at the cost of nothing but a different clock. The harvest was immediate: **snapshot ensembles** (Huang et al., 2017) cyclically anneal with cosine restarts and save the model at each cycle bottom, turning one training run into a free ensemble of distinct models sitting in different basins.
+
+**Why it became the default.** It has one hyperparameter fewer than step decay (no drop times to place); it is robust to a misspecified budget (a cosine planned for 100 epochs still behaves at 90, while step decay's cliff locations are load-bearing); and it arrived in time to be swept up in the super-convergence wave, where aggressive learning rates followed by annealing were shown to train networks an order of magnitude faster (the cyclic child covers that story). In the LLM era the recipe standardized into its modern composite form: warmup, then a single cosine cycle down to a floor at $10\%$ of the peak ($\eta_{\min} = 0.1\,\eta_0$).
+
+**The $T$ problem.** The one real cost is structural: $T$ must be fixed in advance, and changing the training budget changes the schedule's whole shape. A direct competitor exploits exactly that weakness: hold the learning rate **constant** for most of the run and anneal only in a short final **cooldown** — the trapezoidal schedule, introduced for vision transformers by Zhai et al. (2022) and named warmup-stable-decay (WSD) in the language-model literature. Hägele et al. (2024) showed the cooldown matches cosine's final quality across scales, with the practical bonuses that the cooldown can be triggered at any moment, that intermediate checkpoints stay reusable (a mid-run cosine checkpoint is on a trajectory shaped for a budget it will never see), and that weight averaging of the stable phase helps for free. The deeper response — removing the anneal altogether by averaging iterates — is the schedule-free sibling's subject.
+
+## Formally
+
+**Single cycle.** With the definition above, the derivative is
+
+$$\frac{d\eta_t}{dt} = -\frac{\pi}{2T}(\eta_0 - \eta_{\min}) \sin\frac{\pi t}{T},$$
+
+zero at both endpoints and maximal (steepest decay) at $t = T/2$ — the smoothness statement made exact. The parent node's convergence requirement is satisfied by taking $\eta_{\min}$ to zero (or to a small floor plus a final decay-to-zero phase, as the trapezoidal schedule does explicitly).
+
+**Warm restarts (SGDR).** Maintain a cycle counter: let $T_i = T_0\,\gamma^i$ be the length of cycle $i$ and let $T_{\mathrm{cur}}$ count the steps since the last restart, resetting to zero at each boundary. Within each cycle,
+
+$$\eta_t = \eta_{\min} + \tfrac{1}{2}(\eta_{\max} - \eta_{\min})\left(1 + \cos\frac{\pi T_{\mathrm{cur}}}{T_i}\right).$$
+
+At a restart, $T_{\mathrm{cur}} \to 0$ and the rate jumps to $\eta_{\max}$; the parameters, optimizer state, and data order carry over untouched. Loshchilov and Hutter recommend $\gamma = 2$ (geometrically doubling cycles) and $\eta_{\min} = 0$.
+
+**The composite modern recipe.** Warmup for $T_w$ steps, then a single cosine cycle over the remaining $T - T_w$ steps to $\eta_{\min} = 0.1\,\eta_0$. In LLM practice the peak $\eta_0$ is tuned by scaling rules, $T_w$ is short (a few hundred to a few thousand steps), and the floor keeps some curvature in the model rather than freezing it.
+
+## In context
+
+The historical arc runs from step decay (the ResNet-era default, where the drop epochs were themselves tuned per architecture), through SGDR's demonstration that the *shape* and the restarts matter, to cosine as the default anneal of the transformer era — the declared `informs` edge to training-recipes records that it is now simply part of the standard recipe, usually composed with warmup. Within this family it is the anchor the siblings define themselves against: cyclic schedules are what you get by taking SGDR's restarts seriously as a design principle rather than a trick, and schedule-free optimization is the response to its one structural cost, the mandatory choice of $T$ in advance. The cooldown/WSD results (Zhai et al.; Hägele et al., in `_literature/`) mark the current frontier of that argument. The `reuses` edge to stochastic gradient descent records the obvious: every cosine cycle is a trajectory flown by the SGD-with-momentum update rule, and the convergence it needs at the end is the Robbins–Monro requirement described in the parent node.
+
+## Further reading
+
+The defining works live in `_literature/`: SGDR (Loshchilov & Hutter, 2017), snapshot ensembles (Huang et al., 2017), the trapezoidal schedule (Zhai et al., 2022), and the constant-then-cooldown scaling study (Hägele et al., 2024).

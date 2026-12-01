@@ -1,0 +1,61 @@
+---
+id: n-gram-language-modeling
+---
+# N-gram Language Models
+
+## What it is
+
+An n-gram language model is a language model built from **counting**. It assumes the probability of the next word depends only on the previous $n-1$ words, estimates that probability by counting occurrences in a large corpus, and applies a correction — *smoothing* — because the counts are far too sparse to use raw. For about four decades, from the 1970s to the mid-2010s, models of exactly this shape were the load-bearing component of every speech recognizer and machine-translation system in the world. They are worth understanding on their own terms, and not only as history: the modern neural objective is literally the same conditional probability — the next word given recent context — with a network replacing the counted table, and the field's standard evaluation metric, perplexity, was invented to compare these models.
+
+## The idea
+
+The licensing assumption is the **Markov property**: predicting the next word well does not require the entire past, only the last few words. Choose a window $n$ (bigram: previous one word; trigram: previous two; 5-gram: previous four), then for every possible recent history, count how often each successor followed it in the corpus, and use the frequencies as probabilities.
+
+The catch is combinatorics. The number of distinct histories grows like $|V|^n$ with vocabulary size $|V|$ — English has hundreds of thousands of word forms, so a 5-gram model must fill a table with astronomically many cells, and the vast majority of *grammatically valid* n-grams never occur even in a billion-word corpus. Any unseen n-gram then gets probability zero, which is catastrophic: a single zero multiplied into the chain of conditionals wipes out the probability of an entire sentence. So almost all of the classical literature is about **smoothing** — shifting a little probability mass from seen events to unseen ones in a principled way. Add a constant to every count (Laplace smoothing); *interpolate* the trigram estimate with the bigram and unigram estimates, which are estimated from far more data (Jelinek–Mercer); or *back off* to a shorter history only when the counts are too thin (Katz), with Kneser–Ney's refinement asking not "is this word probable after this history?" but "is this word a likely *continuation* of *some* history?" — the question that actually matters. The smoothing mathematics is developed in the *Laplace Smoothing* node of the probabilistic-ML family, which files the defining papers; this node builds the language-modeling structure on top of it.
+
+This machinery was industrialized by the speech-recognition and translation communities — Jelinek's IBM group built most of it to give their recognizers a language prior — and it stayed competitive until neural conditionals (Bengio 2003, then recurrent networks, then transformers) learned what counts cannot: that "dog" and "cat" make similar successors likely.
+
+## Formally
+
+Let a text be a token sequence $x = (x_1, \ldots, x_T)$ over vocabulary $V$. The exact joint probability factorizes by the chain rule of probability,
+
+$$
+P(x_1, \ldots, x_T) \;=\; \prod_{t=1}^{T} P(x_t \mid x_1, \ldots, x_{t-1}),
+$$
+
+and the n-gram model truncates each condition to the last $n-1$ tokens (the Markov assumption of order $n-1$):
+
+$$
+P(x_t \mid x_1, \ldots, x_{t-1}) \;\approx\; P(x_t \mid x_{t-n+1}, \ldots, x_{t-1}).
+$$
+
+Write $h$ for the history and $hw$ for the history extended by candidate successor $w$. The **maximum-likelihood estimate** from corpus counts $c(\cdot)$ is
+
+$$
+\hat{P}_{\text{MLE}}(w \mid h) \;=\; \frac{c(hw)}{c(h)},
+$$
+
+which assigns zero probability to every n-gram with $c(hw) = 0$ — unusable as is. The classical repairs, in order of sophistication:
+
+- **Additive (Laplace) smoothing** — add $\alpha > 0$ to every count:
+  $$
+  \hat{P}_{\text{add-}\alpha}(w \mid h) \;=\; \frac{c(hw) + \alpha}{c(h) + \alpha\,|V|}.
+  $$
+  Simple, consistent, but too violent for language (seen events are drastically deflated; the *Laplace Smoothing* node analyzes why).
+- **Jelinek–Mercer interpolation** — mix the estimate with the shorter-history estimate, recursively down to the unigram $P(w)$:
+  $$
+  \hat{P}_{\text{JM}}(w \mid h) \;=\; \lambda\, \hat{P}(w \mid h) + (1-\lambda)\, \hat{P}_{\text{JM}}(w \mid h'),
+  $$
+  where $h'$ is $h$ with its oldest word dropped. The mixing weight $\lambda$ (tuned or count-dependent) says how much to trust the long context: rare histories defer to the safer short-context estimate.
+- **Katz backoff** — use the longer estimate *only if* its count is large enough, else deterministically fall back to the shorter history, redistributing the held-out probability mass.
+- **Kneser–Ney smoothing** — the classical state of the art; subtracts a fixed discount from each positive count and re-distributes the mass over continuation histories, replacing the raw unigram fallback with the *continuation probability* of $w$ (the fraction of distinct histories $w$ follows). Its empirical dominance is documented in the smoothing literature (Chen and Goodman, filed with the *Laplace Smoothing* node).
+
+Two practical definitions complete the model. Vocabulary words absent from the training corpus are collapsed to a single token $\langle\text{unk}\rangle$, and sentence boundaries are modeled as ordinary tokens (a start-of-sentence marker makes the first word a normal conditional prediction). The fitted model is evaluated by **perplexity** on held-out text — the exponentiated average negative log-likelihood, defined in the *Perplexity* sibling — and the smoothing techniques above are precisely what lowers it: Goodman's "A Bit of Progress in Language Modeling" (goodman-2001-bit, this node's `_literature/`) shows the compounding of these tricks buying roughly one bit of entropy over the plain trigram.
+
+## In context
+
+The n-gram model is the statistical half of this group, and its relation to the neural half is declared structurally: *Next-Token Prediction* acknowledges that its objective — the conditional $P(x_t \mid \text{context})$ — is this node's conditional with the counted table replaced by the output of a network with parameters $\theta$; the form of the objective and the metric survived the substitution intact, which is why the neural transition could reuse the field's entire evaluation infrastructure. The smoothing machinery is **reused** from the *Laplace Smoothing* node, which owns the general probability theory and files the Kneser–Ney and Chen–Goodman papers. The model's industrialization was **shaped by** its two consumers, declared as relations: *Statistical Machine Translation* needed a fluency prior over word sequences and drove the smoothed n-gram into an industrial artifact, and *Automatic Speech Recognition* — the IBM era in particular — created the demand that produced the smoothing theory itself. Within its own era the model competed with structured alternatives (probabilistic context-free grammars for syntax-aware prediction) and lost on engineering simplicity: the n-gram's flat, entirely-data-driven estimate was easier to scale. Neural language models did not refute the n-gram's probability model — they exposed its conditional's poverty: with a window of a handful of words, no amount of smoothing recovers long-range agreement, topical coherence, or world knowledge.
+
+## Further reading
+
+The defining papers of the statistical tradition are distributed across the graph and cited in the prose above; Shannon's founding paper is filed in the *Information Theory* node, the smoothing papers (Kneser–Ney, Chen–Goodman) in the *Laplace Smoothing* node, and the historical surveys (Jelinek's book, Rosenfeld's retrospective) in the parent's `_literature/`. This node's own `_literature/` holds the three works specific to the language-modeling structure built on that theory: the interpolated-estimation origin (Jelinek and Mercer), the backoff refinement (Katz), and the state-of-the-art compendium (Goodman).

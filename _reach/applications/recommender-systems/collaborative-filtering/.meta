@@ -1,0 +1,134 @@
+---
+id: collaborative-filtering
+---
+# Collaborative Filtering
+
+## What it is
+
+Collaborative filtering (CF) is the founding idea of recommender
+systems: recommend items to a user based on what *other users*
+liked, not on what the items *are*. If thousands of people who
+share your taste in films loved a movie you have not seen, that
+statistical agreement is evidence — no plot summary required. The
+system needs no knowledge of movies, books, or songs at all: it
+filters the huge item space collaboratively, through the pooled
+behavior of the crowd. "Users who agreed before will agree again"
+is the entire hypothesis, and it turned out to be one of the most
+commercially valuable regularities on the internet.
+
+## The idea
+
+Picture a giant table: one row per user, one column per item, and
+in each cell the user's opinion of that item — a star rating, or
+just "clicked/ignored". Almost every cell is empty, because any
+one person rates or touches a vanishingly small share of the
+catalog. Collaborative filtering is the family of methods that
+fills in the blanks of this sparse table using the patterns in the
+observed cells. Two structural facts about the table drive
+everything:
+
+1. **The table is sparse but structured.** Tastes cluster: a few
+   hundred latent dimensions of preference (genre, tempo,
+   political slant, price sensitivity) explain most of the
+   agreement, so the full table is close to a low-rank object —
+   this is what **matrix factorization** exploits.
+2. **Rows and columns are locally correlated.** Users who agreed
+   on several items will agree on the next one; items that are
+   consumed by the same audiences are substitutes or complements —
+   this is what **neighborhood methods** exploit.
+
+Both model families live as children of this node. The choice
+between them is not ideological: production systems blend them,
+and Koren's "factorization meets the neighborhood" work (see the
+neighborhood child) built a single model containing both.
+
+A second distinction cuts across both families: **explicit vs.
+implicit feedback**. Star ratings are explicit — a deliberate,
+signed statement of opinion. Clicks, views, purchases, listens are
+implicit — abundant, one-sided (a non-click is *not* a dislike,
+just a not-yet-seen), and biased by what the interface happened to
+expose. Most industrial collaborative filtering runs on implicit
+data, and the gap between the two regimes shapes every objective
+function in this branch.
+
+## Formally
+
+Let $U$ be a set of $n$ users and $I$ a set of $m$ items. The
+data is a **rating matrix** $R \in \mathbb{R}^{n \times m}$, of
+which only a sparse set of entries
+
+$$
+K = \{(u, i) \subseteq U \times I : \text{an interaction between } u \text{ and } i \text{ was observed}\}
+$$
+
+is known. In the explicit-feedback setting $r_{ui} \in
+\mathcal{R}$ (say $\{1, \dots, 5\}$) and the task is **rating
+prediction**: learn a function $\hat r : K^c \to \mathbb{R}$ that
+fills the missing cells well. In the implicit-feedback setting the
+observation is binary ($r_{ui} = 1$ means "interacted") and the
+task is usually **top-$N$ recommendation**: for each user $u$,
+produce a small set $S(u) \subset I \setminus \{i : (u,i) \in K\}$
+maximizing some ranking criterion. Rating prediction and top-$N$
+ranking are *different* objectives — a model can be excellent at
+one and mediocre at the other (the evaluation node of this family
+returns to exactly this point).
+
+Two equivalent views of $K$ organize the mathematics:
+
+- **Matrix-completion view.** $R$ restricted to its observed
+  entries is a partially revealed low-rank matrix; collaborative
+  filtering is weighted low-rank approximation with the weights
+  encoding which cells are observed. This view leads to
+  matrix factorization and connects to the classical
+  dimensionality-reduction toolbox (truncated SVD, PCA).
+- **Bipartite-graph view.** $K$ is the edge set of a bipartite
+  graph $g$ between user-vertices and item-vertices, and
+  predicting $r_{ui}$ is predicting the weight (or mere existence)
+  of an unobserved edge. This view connects collaborative
+  filtering to **link prediction**: every CF algorithm is a
+  bipartite link predictor, and graph-based generalizations
+  (random walks, label propagation over the bipartite graph,
+  GNNs over user–item graphs) are CF algorithms.
+
+Every CF model must also confront three properties of $K$ that
+follow from the interaction of users with a deployed system: it
+is *sparse* (a $10^{-5}$ density is normal), *missing not at
+random* (users rate what they chose to watch), and
+*self-referential* (today's $K$ records the items yesterday's
+model chose to expose). These are not footnotes — they spawn the
+cold-start, exposure-bias, and evaluation material collected
+under this family's dedicated node.
+
+## In context
+
+Collaborative filtering is the load-bearing wall of the
+recommender-systems family: every other child either extends it,
+competes with it, or repairs it. Matrix factorization and
+neighborhood methods are its two children; content-based
+recommendation supplies the evidence CF lacks (item descriptions,
+which rescue new items); sequential recommendation adds the
+short-term dynamics CF averages away; the two-stage architecture
+serves CF models at scale; and the feedback-loop pathologies are
+CF's own creation. Historically the idea predates the web:
+GroupLens (1994) filtered Usenet articles by correlating reader
+ratings — the first documented CF system — and Tapestry (1992)
+coined the term for filtering email collaboratively. The field's
+breakthrough decade was the Netflix Prize (2006–2009), a public
+competition to improve rating prediction by 10%, which compressed
+a decade of research into three years and made matrix
+factorization the field's default model. For the field's
+canonical surveys, see Ekstrand, Riedl and Konstan's
+*Collaborative Filtering Recommender Systems* (ekstrand-2011-cfsurvey,
+filed with this family's root) and Su and Khoshgoftaar's survey
+(su-2009-survey, below).
+
+## Further reading
+
+The defining works live in `_literature/`: Resnick and colleagues'
+GroupLens paper (resnick-1994-grouplens), the founding system;
+Shardanand and Maes' Ringo/Firefly work (shardanand-1995-social),
+the first music recommenders; Goldberg and colleagues' Eigentaste
+(goldberg-2001-eigentaste), the early eigen-based CF; Breese,
+Heckerman and Kadie's UAI 1998 study (breese-1998-empirical), the
+first systematic empirical comparison of CF algorithms; and Su and
+Khoshgoftaar's survey (su-2009-survey).

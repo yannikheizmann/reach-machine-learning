@@ -1,0 +1,210 @@
+---
+id: ppo
+---
+# PPO
+
+## What it is
+
+**Proximal Policy Optimization** (Schulman et al., 2017) is a
+policy-gradient algorithm for reinforcement learning that achieves
+the stability of trust-region methods at the cost of an ordinary
+first-order optimizer. Instead of constraining each policy update
+with a hard KL-divergence budget (as its predecessor TRPO does),
+PPO reshapes the training objective itself: it **clips the
+probability ratio** between the new and the old policy at
+$1 \pm \epsilon$, so that once an update has moved a decision far
+enough, the objective stops rewarding further movement. The result
+has no second-order machinery, no constraint solver — just
+minibatch gradient steps on a cleverly bounded loss — and it works:
+PPO is, by a wide margin, the reinforcement-learning algorithm that
+practitioners actually use, from game-playing agents and robotics to
+the alignment of large language models with human feedback.
+
+## The idea
+
+TRPO's guarantee is bought with heavy computation: every update
+solves a constrained problem with conjugate gradient and
+Fisher-vector products, which is fiddly to implement, slow on big
+networks, and interacts badly with architectural noise (dropped
+connections, parameter sharing, batch statistics). PPO starts from
+the question: *what is the KL constraint actually doing?* Its job
+is to stop the new policy from drifting too far from the old one —
+that is, to stop the probability ratio
+$r = \pi_{\text{new}}(a \mid s) \,/\, \pi_{\text{old}}(a \mid s)$
+from straying too far from $1$ on the data being trained on.
+
+If that is the goal, you do not need a constraint to achieve it —
+you can build the reluctance directly into the loss. PPO's clipped
+objective takes, for each sampled action, the **minimum** of the
+plain (unclipped) surrogate term and its counterpart with $r$
+clipped into $[1-\epsilon,\, 1+\epsilon]$. Because the minimum is a
+*pessimistic* choice, the clipped objective can only ever
+under-estimate the improvement the plain surrogate claims — the
+same pessimism that TRPO gets from its lower bound, but obtained
+pointwise, for free. The clipping acts one-sidedly in practice:
+when the estimated advantage says "this action was good", the
+gradient pushes the action's probability up — but the objective
+goes flat the moment $r$ exceeds $1+\epsilon$; when the advantage
+says "bad", the gradient pushes it down and stops at $1-\epsilon$.
+In both directions, the loss simply refuses to pay for overshooting.
+
+With the leash built into the objective, the rest of the update
+can be as unfancy as deep learning gets: several epochs of
+minibatch SGD (or Adam) over the same batch, on a combined loss
+with a value-function term and an entropy bonus, stopped early if
+the measured KL drifts beyond a target. Each ingredient is
+individually mundane; the surprise of PPO is that the sum is so
+robust.
+
+## Formally
+
+Reinforcement-learning notation is used throughout, per the field's
+convention (a departure from the encyclopedia's generic letters):
+states $s$, actions $a$, policy $\pi_\theta(a \mid s)$, discount
+$\gamma$, value function $V_\phi$, advantage $A$. A batch of
+trajectories is collected with the *old* policy
+$\pi_{\theta_{\text{old}}}$.
+
+**The ratio.** For each timestep $t$ of the batch,
+
+$$r_t(\theta) \;=\; \frac{\pi_\theta(a_t \mid s_t)}{\pi_{\theta_{\text{old}}}(a_t \mid s_t)},$$
+
+the importance weight connecting the sampling policy to the one
+being trained; $r_t(\theta_{\text{old}}) = 1$.
+
+**The clipped surrogate.** With $\hat A_t$ an advantage estimate
+(below) and clip range $\epsilon$ (typically $0.2$):
+
+$$L^{\text{CLIP}}(\theta) \;=\; \mathbb{E}_t\Big[\min\big(r_t(\theta)\,\hat A_t,\;\;
+\mathrm{clip}\big(r_t(\theta),\, 1-\epsilon,\, 1+\epsilon\big)\,\hat A_t\big)\Big].$$
+
+**The pessimistic-bound reading.** Pointwise,
+$\min(u, c) \le u$, so
+$\mathbb{E}_t[\min(\cdot)] \le \mathbb{E}_t[r_t \hat A_t]$ — the
+clipped objective is a *lower bound* on the plain importance-weighted
+surrogate (the quantity a vanilla policy gradient would ascend).
+PPO maximizes a pessimistic estimate of improvement, exactly the
+philosophy of TRPO's minorization bound, but implemented per-sample
+in the loss rather than through a penalty constant. The behavior is
+easy to read off by cases:
+
+- If $\hat A_t > 0$ ("the action was better than average"): the
+  objective is $\min(r \hat A_t,\, (1+\epsilon)\hat A_t)$; the
+  gradient raises the action's probability only until
+  $r_t = 1+\epsilon$, where the term freezes. Overshooting upward
+  earns nothing.
+- If $\hat A_t < 0$ ("worse than average"): the objective becomes
+  $\max$-shaped in effect — the gradient lowers the probability only
+  until $r_t = 1-\epsilon$. And whenever $r_t$ lies *outside* the
+  band in the direction *opposite* to what $\hat A_t$ endorses, the
+  minimum selects the unclipped term, so a gradient always remains
+  pulling the ratio back toward the band.
+
+Clipping thus approximates a trust region cheaply: it cannot
+*guarantee* a KL bound (nothing in the objective forbids drift
+across a minibatch), but it removes the incentive for the large
+majority of the drift that actually damages training.
+
+**The advantage estimate: GAE.** PPO inherits TRPO's variance-
+reduction machinery. With TD residuals
+$\delta_t = r_t + \gamma V_\phi(s_{t+1}) - V_\phi(s_t)$, the
+generalized advantage estimator is
+
+$$\hat A_t^{\text{GAE}(\gamma, \lambda)} \;=\; \sum_{l=0}^{\infty} (\gamma \lambda)^l\, \delta_{t+l},$$
+
+an exponentially-weighted sum of temporally successive TD errors —
+the same $\lambda$-weighting that TD($\lambda$) and eligibility
+traces implement. $\lambda = 1$ recovers the (unbiased, high-
+variance) Monte-Carlo advantage; $\lambda = 0$ recovers the
+(biased, low-variance) one-step TD advantage; intermediate $\lambda$
+interpolates. In practice $\hat A_t$ is also standardized per
+batch.
+
+**The full recipe.** The total loss combines policy, value, and
+exploration terms:
+
+$$L(\theta, \phi) \;=\; \mathbb{E}_t\big[L^{\text{CLIP}}(\theta)\big]
+\;-\; c_1\, \mathbb{E}_t\big[\big(V_\phi(s_t) - \hat R_t\big)^2\big]
+\;+\; c_2\, \mathbb{E}_t\big[H\big(\pi_\theta(\cdot \mid s_t)\big)\big],$$
+
+where $\hat R_t$ is a value-function regression target (e.g. the
+$\lambda$-return used by GAE), $H$ is the entropy of the policy
+(a exploration bonus), and the value term may itself be **clipped**
+— replacing the squared error by
+$\max\big((V_\phi(s_t) - \hat R_t)^2,\,(V_{\text{clip}}(s_t) - \hat R_t)^2\big)$
+with $V_{\text{clip}} = V_\phi(s_t) + \mathrm{clip}(V_\phi(s_t) - V_{\phi_{\text{old}}}(s_t),\, \pm\epsilon)$ — so that the critic, too,
+cannot chase its target arbitrarily far in one update. One
+iteration of PPO is then:
+
+1. Collect a batch of trajectories with $\pi_{\theta_{\text{old}}}$
+   (many parallel actors).
+2. Compute $\hat A_t^{\text{GAE}(\gamma,\lambda)}$ and the
+   regression targets $\hat R_t$ with the current critic.
+3. Run $K$ epochs (e.g. 3–10) of minibatch gradient ascent on the
+   combined loss, **early-stopping the epochs if**
+   $\mathbb{E}_t[\mathrm{KL}(\pi_{\theta_{\text{old}}} \,\|\, \pi_\theta)]$
+   exceeds a target (e.g. $1.5 \times$ a chosen $\beta_{\text{target}}$)
+   — a cheap statistical stand-in for TRPO's hard constraint.
+4. Repeat with fresh on-policy data.
+
+The original paper also offered a second variant — an **adaptive KL
+penalty**, $\mathbb{E}[r_t \hat A_t] - \beta\, \mathrm{KL}$ with
+$\beta$ doubled or halved to track a measured KL target — which
+performed comparably; the clipped form won on simplicity and is
+what "PPO" now means.
+
+**Two honesty notes.** First, the clip is a *loss-level* device: it
+bounds the incentive in the objective, not the gradient norm and
+not the realized KL — the early-stopping check is what watches the
+region, and it only checks. (Many implementations *additionally*
+clip raw gradient norms at, say, $0.5$; that is ordinary gradient
+clipping, a distinct mechanism sharing only the name and the
+spirit.) Second, careful replication work (Engstrom et al., 2020;
+Huang et al., 2022; Andrychowicz et al., 2021) found that PPO's
+measured advantage over TRPO owes a great deal to these
+code-level optimizations — advantage normalization, observation
+and reward scaling, learning-rate annealing, initialization —
+rather than to the clip alone.
+
+## In context
+
+PPO **follows TRPO**: same surrogate, same pessimism, same on-policy
+actor-critic skeleton, with the hard constraint replaced by the
+clipped objective and the second-order machinery by Adam. From the
+temporal-difference tradition it **reuses the $\lambda$-weighting**
+of TD($\lambda$) and eligibility traces through GAE — the
+variance/bias knob of the whole actor-critic family. Its
+competitors are its own ancestors and cousins: TRPO (more stable
+per step, far more expensive per step), the off-policy
+actor-critic family (DDPG, TD3, SAC), which buys sample efficiency
+with replay at the price of fragility, and later first-order
+refinements of PPO itself — e.g. Phasic Policy Gradient (Cobbe et
+al., 2020), which separates policy and value training into distinct
+phases to reduce interference between the two objectives.
+
+Its influence outside classical RL is the largest of any policy-
+gradient algorithm: PPO's clipped objective is the standard
+optimizer in **reinforcement learning from human feedback** — the
+InstructGPT recipe of Ouyang et al. (2022), which fine-tunes
+language models against a learned reward model, is a PPO variant
+with a KL penalty toward the reference policy, and it underpins the
+alignment of essentially every RLHF-trained chat model (see the
+*Reinforcement Learning from Human Feedback* and *RL for Language
+Models* nodes). Within deep RL it is the default: OpenAI Five
+(Dota 2) trained with it, and it is the reference algorithm of the
+ProcGen and continuous-control benchmark suites. The blunt summary
+is the honest one: for better and worse — with all the
+implementation folklore it has accumulated — PPO is what everyone
+actually uses.
+
+## Further reading
+
+The defining paper — Schulman, Wolski, Dhariwal, Radford, Klimov,
+*Proximal Policy Optimization Algorithms* (2017) — lives in the
+reinforcement-learning family library; the GAE paper it inherits
+its advantage estimator from sits in this group's library. This
+node's `_literature/` collects the practical literature: the
+reverse-engineering of OpenAI's official implementation (Huang et
+al.'s *37 implementation details*), the large-scale study of
+on-policy design choices (Andrychowicz et al.), and the PPG
+refinement (Cobbe et al.).

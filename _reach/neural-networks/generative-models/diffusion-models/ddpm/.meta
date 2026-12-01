@@ -1,0 +1,252 @@
+---
+id: ddpm
+---
+# DDPM
+
+## What it is
+
+DDPM — the *denoising diffusion probabilistic model* of Ho, Jain, and
+Abbeel (2020) — is the paper that made diffusion a contender. It
+defines generation as a slow walk out of noise: a fixed forward
+process corrupts a training image with small doses of Gaussian noise
+over $T$ steps (say $T = 1000$) until only static remains, and a
+neural network is trained to undo exactly one of those steps at a
+time. Sampling then starts from pure Gaussian noise and applies the
+learned single-step denoisers in sequence, each one nudging the
+current image slightly toward the data. Ho et al.'s contribution was
+not the forward/reverse construction itself (that is Sohl-Dickstein et
+al., 2015) but the training objective that made it work: an exact
+variational bound that decomposes into one tiny, stable regression
+problem per step — predict the noise, not the image. The result
+matched GANs on image quality with none of the adversarial training
+instability, and became the template every later diffusion model
+inherits.
+
+## The idea
+
+The forward process needs no learning at all, and that is its whole
+value. Because the noise added at each step is small and Gaussian, the
+distribution of the image at *any* step $t$ is available in closed
+form — no Markov-chain simulation needed. So a training example at
+every noise level can be manufactured on the spot: mix the true image
+and the true noise with known weights, and the "label" (the noise
+that went in) is known too. Training becomes supervised regression
+with free supervision.
+
+The variational view explains *why* the learned single-step denoiser
+assembles into a generator. Treat the $T$ noised versions of an image
+as $T$ latent variables in a very deep Markov-chain autoencoder — a
+variational autoencoder whose posterior is fixed to the known forward
+process, so only the decoder (the reverse steps) is learned. Its ELBO
+splits into one term per step, and each term is a Gaussian whose mean
+is computable from the *fully denoised* prediction each step can make.
+Minimizing the bound step by step is therefore equivalent — after a
+reparameterization — to regressing the noise $\epsilon$ directly.
+Ho et al.'s decisive finding was that this reweighted, simplified
+objective (predict $\epsilon$, weight all steps equally, ignore the
+learned variance) trains better than the literal bound, the same
+kind of simplification that stabilizes training elsewhere in deep
+learning.
+
+## Formally
+
+Notation follows the diffusion literature (a stated departure from
+the project table): $x \in \mathbb{R}^d$ is a data point from
+distribution $D$; $x_0$ is clean data; $x_t$ its noised version at
+step $t \in \{1, \dots, T\}$; $\epsilon \sim \mathcal{N}(0, I)$ is
+standard Gaussian noise; $\epsilon_\theta(x_t, t)$ is the model
+$f_\theta$ that predicts it.
+
+**The forward process (fixed, no learning).** With a noise schedule
+of small variances $\beta_1, \dots, \beta_T \in (0, 1)$ (a linear ramp
+from $10^{-4}$ to $0.02$ in the original paper), define
+
+$$
+q(x_t \mid x_{t-1})
+  = \mathcal{N}\!\bigl(x_t;\; \sqrt{1 - \beta_t}\, x_{t-1},\;
+     \beta_t I\bigr),
+$$
+
+i.e. each step shrinks the signal slightly (keeping total variance
+bounded) and adds a small Gaussian dose. Write $\alpha_t = 1 -
+\beta_t$ and $\bar\alpha_t = \prod_{s=1}^{t} \alpha_s$. Because
+Gaussians convolve in closed form, the marginal at any step $t$ is
+available directly from the clean image:
+
+$$
+\boxed{\;
+x_t = \sqrt{\bar\alpha_t}\, x_0 + \sqrt{1 - \bar\alpha_t}\,
+\epsilon, \qquad \epsilon \sim \mathcal{N}(0, I).\;}
+$$
+
+With a linear schedule, $\bar\alpha_T \approx 0$, so $x_T$ is
+(essentially) pure noise: the forward chain maps data to a known
+distribution, $\mathcal{N}(0, I)$, in exactly $T$ steps. Two more
+closed forms are needed. The posterior of the previous step given
+both ends of an edge is Gaussian,
+
+$$
+q(x_{t-1} \mid x_t, x_0)
+  = \mathcal{N}\bigl(x_{t-1};\;
+      \tilde\mu_t(x_t, x_0),\; \tilde\beta_t I\bigr),
+\qquad
+\tilde\mu_t
+  = \frac{\sqrt{\bar\alpha_{t-1}}\, \beta_t}{1 - \bar\alpha_t}\, x_0
+  + \frac{\sqrt{\alpha_t}\, (1 - \bar\alpha_{t-1})}{1 - \bar\alpha_t}
+    \, x_t,
+\qquad
+\tilde\beta_t
+  = \frac{1 - \bar\alpha_{t-1}}{1 - \bar\alpha_t}\, \beta_t,
+$$
+
+and a linear combination $a x_0 + b x_t$ of jointly Gaussian
+quantities is again Gaussian, with mean and variance readable off the
+joint distribution in closed form — the identity that makes everything
+above close-form.
+
+**The reverse process (learned).** DDPM parameterizes the reverse of
+each step as a Gaussian whose mean is a neural function of $x_t$:
+
+$$
+p_\theta(x_{t-1} \mid x_t)
+  = \mathcal{N}\bigl(x_{t-1};\;
+      \mu_\theta(x_t, t),\; \sigma_t^2 I\bigr),
+\qquad
+p_\theta(x_T) = \mathcal{N}(0, I),
+$$
+
+with fixed variances $\sigma_t^2 = \beta_t$ (or $\tilde\beta_t$; both
+work). The generative model is the chain
+$p_\theta(x_{0:T}) = p_\theta(x_T) \prod_{t=1}^{T}
+p_\theta(x_{t-1} \mid x_t)$ — start at noise, walk to data.
+
+![The DDPM forward and reverse chains on a toy two-dimensional spiral dataset, from data to noise and back](diagram-ddpm-chain.svg)
+
+*Toy 2-D data under the paper's linear schedule ($T = 1000$), each panel drawn from the closed-form marginal $x_t = \sqrt{\bar\alpha_t}\, x_0 + \sqrt{1 - \bar\alpha_t}\, \epsilon$ on the same axes: the fixed forward chain $q$ (top arrows) blurs the spiral into $\mathcal{N}(0, I)$, and the learned reverse chain $p_\theta$ (bottom arrows) must walk the same path backwards.*
+
+**The variational objective and its decomposition.** The negative ELBO
+of this implicit deep VAE — with the *fixed* forward process serving
+as the variational posterior $q$, so there is nothing to optimize on
+that side — decomposes exactly as
+
+$$
+\mathcal{L}(\theta)
+ = \mathbb{E}_q\Bigl[
+     \underbrace{D_{KL}\bigl(q(x_T \mid x_0)\,\|\,
+       p_\theta(x_T)\bigr)}_{L_T:\; negligible}
+   + \sum_{t=2}^{T}
+     \underbrace{D_{KL}\bigl(q(x_{t-1} \mid x_t, x_0)\,
+       \|\, p_\theta(x_{t-1} \mid x_t)\bigr)}_{L_{t-1}}
+   + \underbrace{-\log p_\theta(x_0 \mid x_1)}_{L_0}
+   \Bigr].
+$$
+
+Each $L_{t-1}$ is a KL divergence between two Gaussians. Using the
+closed-form posterior above, and parameterizing the learned mean
+*through a prediction of the fully denoised $x_0$* (obtained by
+inverting the box: $\hat{x}_0 = (x_t - \sqrt{1-\bar\alpha_t}\,
+\epsilon_\theta(x_t, t))/\sqrt{\bar\alpha_t}$), the learned mean takes the form
+
+$$
+\mu_\theta(x_t, t)
+  = \frac{1}{\sqrt{\alpha_t}}
+    \Bigl( x_t - \frac{\beta_t}{\sqrt{1 - \bar\alpha_t}}\,
+      \epsilon_\theta(x_t, t) \Bigr),
+$$
+
+and — the key algebraic step — since both means are now affine in
+$x_t$, the KL reduces to a squared error between the true noise and
+the predicted noise:
+
+$$
+L_{t-1}
+  = \mathbb{E}_q\Bigl[
+      \frac{\beta_t^2}{2 \sigma_t^2 (1 - \bar\alpha_t)}
+      \bigl\| \epsilon - \epsilon_\theta\bigl(
+        \sqrt{\bar\alpha_t}\, x_0 + \sqrt{1-\bar\alpha_t}\,
+        \epsilon,\; t\bigr) \bigr\|^2
+    \Bigr] + C,
+$$
+
+with $C$ independent of $\theta$. So the variational bound *is*
+denoising: the model sees a sample from the closed-form marginal and
+must say which noise was mixed in.
+
+**The simplification that made it work.** The weights in front of the
+squared error vary strongly with $t$ — largest near the start of the
+chain, where $1 - \bar\alpha_t$ becomes tiny, and small through most of
+it — and the discrete reconstruction term $L_0$ has no tractable closed
+form (DDPM keeps the reverse variance fixed rather than learned). Ho et
+al. found that dropping the weights and $L_0$ entirely and
+minimizing the simple reweighted objective
+
+$$
+\mathcal{L}_{\text{simple}}(\theta)
+  = \mathbb{E}_{t \sim \mathcal{U}\{1,T\},\, x_0 \sim D,\,
+      \epsilon \sim \mathcal{N}(0,I)}
+    \bigl\| \epsilon - \epsilon_\theta
+      \bigl(\sqrt{\bar\alpha_t}\, x_0 + \sqrt{1-\bar\alpha_t}\,
+      \epsilon,\; t\bigr) \bigr\|^2
+$$
+
+trains better than the literal bound. The procedure, whole:
+
+1. **Training.** Repeat: draw $x_0 \sim D$, $t \sim \mathcal{U}\{1,
+   \dots, T\}$, $\epsilon \sim \mathcal{N}(0,I)$; take the stochastic
+   gradient step $\nabla_\theta \|\epsilon - \epsilon_\theta(
+   \sqrt{\bar\alpha_t}\, x_0 + \sqrt{1-\bar\alpha_t}\, \epsilon,
+   t)\|^2$.
+2. **Sampling.** Draw $x_T \sim \mathcal{N}(0, I)$; for $t = T,
+   \dots, 1$: draw $z \sim \mathcal{N}(0,I)$ if $t > 1$ else $z = 0$;
+   set $x_{t-1} = \tfrac{1}{\sqrt{\alpha_t}} (x_t -
+   \tfrac{\beta_t}{\sqrt{1-\bar\alpha_t}} \epsilon_\theta(x_t, t)) +
+   \sigma_t z$. Output $x_0$.
+
+**The denoiser.** $\epsilon_\theta$ is a time-conditioned U-Net: the
+input $x_t$ enters at full resolution, is encoded, and is decoded
+back with skip connections (edge to @u-net); the step index $t$ is
+injected through sinusoidal embeddings, as in the transformer position
+encoding. The skip structure suits denoising because the task is
+detail-preserving. Scaling, per Karras et al. (2024), then adds up:
+with modern training dynamics — normalized weights, bounded
+exponential moving averages of the weights — the same recipe scales
+smoothly to large models, and the fixed-variance choice can be
+replaced by analytic estimates (Bao et al., 2022) for sharper
+samples at no training cost.
+
+## In context
+
+DDPM is the point where three older lineages converge. From
+@variational-autoencoders it inherits the very shape of its objective
+(edge to @variational-autoencoders): the decomposition of
+$\mathcal{L}(\theta)$ is the ELBO of a Markov-chain VAE whose
+inference model is pinned to the known forward process — Kingma and
+Welling's bound with the posterior handed to us for free. From
+@denoising-autoencoders it inherits the training signal: one DDPM
+step *is* a denoising autoencoder problem, and Vincent (2011) proved
+that a Gaussian denoiser estimates the score, which is why DDPM and
+the score-based models of the sibling node are the same machine in
+two notations. And from the U-Net of dense prediction it borrows the
+backbone (edge to @u-net). What it offered over the sibling families
+of its birth year: GAN-level image quality without the minimax
+fragility, and VAE-level stability without VAE blur. Its own children
+fix its weaknesses, and the edges record the lineage: @ddim makes the
+$T$-step walk fast, @classifier-free-guidance gives it a steering
+signal, @latent-diffusion moves it into a compressed space,
+@diffusion-transformers swaps its backbone, and
+@diffusion-language-models ports it to discrete data. The formal
+connection to the score view — $\epsilon_\theta = -\sqrt{1 -
+\bar\alpha_t}\, \nabla_{x_t} \log p(x_t)$ — is developed in the
+sibling node. The founding paper (Ho, Jain, and Abbeel, 2020) is
+filed in the family-level library; Sohl-Dickstein et al.'s 2015
+origin paper, the improved-schedules successor (Nichol and Dhariwal,
+2021), the analytic-variance and training-dynamics refinements, and
+the GANs-beating comparison study live in `_literature/`.
+
+## Further reading
+
+The defining works live in `_literature/`: the 2015 origin of the
+forward/reverse construction, the improved DDPM (cosine schedule,
+learned variance), the analytic reverse-variance estimate, and the
+training-dynamics study — with the 2020 DDPM paper itself filed at
+the family level.

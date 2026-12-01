@@ -1,0 +1,54 @@
+---
+id: nested-cross-validation
+---
+# Nested Cross-Validation
+
+## What it is
+
+Nested cross-validation is cross-validation applied twice, one loop inside the other, with a strict division of labor: the **inner loop** does model selection, the **outer loop** does model assessment. The problem it solves is that the two activities cannot share scores. When you try many models — hyperparameter settings, architectures, preprocessing variants — and pick the one with the best cross-validation score, that score stops being an honest estimate: the winner won partly by fitting the noise of the particular folds, so reporting the winner's own score as its performance is systematically optimistic. Nested CV keeps the bookkeeping honest by construction: selection happens inside each outer fold, on data the outer test fold never influenced, and the outer average therefore estimates the performance of *the whole selection procedure* rather than flattering the particular model it happened to pick.
+
+## The idea
+
+The failure it guards against has a one-sentence anatomy: **the minimum of noisy estimates is not an estimate of the minimum.** Comparing many candidates by cross-validation and reporting the best candidate's CV score is like holding a lottery among noisy measurements and believing the winner's ticket — the winner's number is inflated by exactly the luck that made it win. The more candidates you compare, and the smaller the dataset, the worse the inflation; this is the model-selection overfitting that Cawley and Talbot documented across real evaluation setups (filed at the practice family library) and Varma and Simon measured directly (varma-2006-bias, filed with the parent group). Plain $k$-fold CV is unbiased for *a single fixed* model; the moment its scores steer a choice among many, they inherit selection bias. The cure is structural, not statistical: never let a score both steer and summarize. Nested CV is that principle as an algorithm.
+
+## Formally
+
+**Setup.** Let $\Lambda$ be the set of candidate configurations (each $\lambda \in \Lambda$ specifying model family, hyperparameters, and any preprocessing choices), $A_\lambda$ the fitting procedure for configuration $\lambda$, and let $\text{CV}_k(D, \lambda)$ denote the $k$-fold cross-validation score of configuration $\lambda$ on data $D$.
+
+**Inner loop — selection.** For an outer fold $F_j$, the inner loop runs on $D \setminus F_j$:
+
+$$
+\hat\lambda_j \;=\; \arg\min_{\lambda \in \Lambda}\; \text{CV}_{k_{\text{in}}}\big(D \setminus F_j,\; \lambda\big),
+$$
+
+i.e. full model selection — every candidate evaluated by its own inner $k_{\text{in}}$-fold rotation — using only the data that this fold's test portion never touches. The selected configuration is then refitted on all of $D \setminus F_j$: $\hat f_j = A_{\hat\lambda_j}(D \setminus F_j)$.
+
+**Outer loop — assessment.** The outer estimate is the rotation over the $k_{\text{out}}$ outer folds:
+
+$$
+\hat e_{\text{nested}} \;=\; \frac{1}{k_{\text{out}}} \sum_{j=1}^{k_{\text{out}}} \hat e_j,
+\qquad
+\hat e_j = \frac{1}{|F_j|}\sum_{i \in F_j} \ell\big(\hat f_j(x_i), y_i\big).
+$$
+
+Because $\hat\lambda_j$ was chosen without any knowledge of $F_j$, each $\hat e_j$ is an honest score of a *selected* model; their average estimates the expected error of running the entire selection procedure on $n(1 - 1/k_{\text{out}})$ examples. Note what the number describes: not the single deployed model (which is normally retrained on all of $D$ with a fresh selection), but the procedure — "select from $\Lambda$ by inner CV, fit the winner" — which is the only scientifically meaningful claim when the selection itself is part of the contribution.
+
+**The selection bias, stated.** For candidates with true errors $e_m$ and CV scores $\hat e_m = e_m + \varepsilon_m$, suppose the noise terms $\varepsilon_m$ are independent, zero-mean, sub-Gaussian with scale $\sigma$ (they are not, in fact, independent — fold errors correlate, which only strengthens the point). Writing $\hat m = \arg\min_m \hat e_m$, the reported score is $\hat e_{\hat m}$, and Jensen's inequality applied to the minimum gives the qualitative law
+
+$$
+\mathbb{E}\big[\min_{1 \le m \le M} \hat e_m\big] \;\le\; \min_{1 \le m \le M} e_m \;-\; c\,\sigma\sqrt{\log M}
+$$
+
+(with $c = \sqrt{2}$ in the Gaussian case): even when every individual $\hat e_m$ is unbiased, the winner's score sits on average *below* the best true error by a margin growing with the number of candidates $M$. Reporting $\hat e_{\hat m}$ therefore overstates performance, worse the larger $\Lambda$ and the noisier the scores. This is the same winner's-curse structure that selective inference formalizes for statistics conditioned on having been chosen (Taylor and Tibshirani, taylor-2015-selective) — inference must condition on the selection event, and naive unconditional claims are invalid. Recent work sharpens the estimand itself: Bates, Hastie and Tibshirani (bates-2023-crossvalidation) show that cross-validation estimates a mixture of conditional and unconditional error and that the selection bias persists even across many random training/test splits, because the *estimand* of a post-selection CV score is subtly different from the error of the selected model on new data.
+
+**Cost.** The price of honesty is multiplication: the full procedure fits $k_{\text{out}} \times k_{\text{in}}$ models *per candidate configuration* explored in the inner loops ($\times$ the number of candidates if each inner candidate costs one fit per inner fold — in practice $k_{\text{out}} \cdot |\Lambda| \cdot k_{\text{in}}$ fits when the inner search evaluates every candidate naively, reduced by smart search budgets inside the inner loop). For deep models this multiplies already-expensive training; standard economies are small outer $k_{\text{out}}$ (often 3–5), cheap inner estimates for most candidates (a few folds, or successive-halving style budgets), and nested CV reserved for the final honest audit rather than the exploratory loop.
+
+**When it can be relaxed.** Wainer and Cawley (wainer-2021-nested) give the pragmatic counterweight: when the number of models compared is small and the dataset reasonably large, the selection bias of plain cross-validation is often negligible relative to the noise of the estimate, and the nested machinery is "overzealous" — its cost buys little. The honest default is to run both when feasible: plain CV to select, nested CV to report.
+
+## In context
+
+This node completes the *Cross-Validation* group's selection-versus-assessment discipline: the parent states the principle, the *$k$-Fold Cross-Validation* sibling supplies the estimator both loops run, and this node adds the second rotation that keeps them from contaminating each other. Its declared `informs` edge to *Hyperparameter Optimization* records the dependency: every search strategy in that family — grid, random, Bayesian, bandit — consumes inner-loop-style validation scores, and this node is what makes the *reported* result of such a search an unbiased statement about the search rather than an advertisement for its luck. The selection-bias mathematics is shared with the *Statistical Methodology* family (benchmark overfitting, multiple comparisons, and the corrected resampled tests) and with *Feature Selection*, whose wrapper loops are model selection over input subsets and inherit exactly the same winner's-curse discipline.
+
+## Further reading
+
+The defining works live in `_literature/`: Wainer and Cawley's *Nested Cross-Validation When Selecting Classifiers Is Overzealous for Most Practical Applications* (wainer-2021-nested), the modern cost–benefit analysis of when the machinery is worth it; Bates, Hastie and Tibshirani's *Cross-Validation: What Does It Estimate and How Well Does It Do It?* (bates-2023-crossvalidation), the sharp statement of what the estimate means after selection; and Taylor and Tibshirani's *Statistical Learning and Selective Inference* (taylor-2015-selective), the general statistical framework for inference after selection. Cawley and Talbot's definitive study of model-selection overfitting and Kohavi's foundational comparison are filed at the practice family library; Varma and Simon's bias measurement with the parent group.

@@ -1,0 +1,161 @@
+---
+id: iql
+---
+# IQL
+
+## What it is
+
+**Implicit Q-Learning** (IQL; Kostrikov, Nair and Levine, ICLR 2022) is
+the conservative offline RL algorithm that achieves pessimism by
+avoidance: during its entire training procedure, **no value is ever
+evaluated at an action outside the dataset**. Where CQL penalizes the
+values of out-of-distribution actions, IQL removes the reason to query
+them in the first place. The trick is to replace the max operator of
+Q-learning — the operation that forces out-of-distribution evaluation —
+with an asymmetric **expectile regression** computed only from
+dataset actions, and then to extract the policy by reweighting the
+data toward its high-advantage actions. The improvement over the
+behavior policy happens *implicitly*, inside the data's support, and
+the generalization of the neural network does the rest.
+
+## The idea
+
+Q-learning's Bellman backup needs $\max_{a'} Q(s', a')$: the best
+value at the next state, over *all* actions — including ones the
+dataset never tried, exactly where the Q-function extrapolates
+freely. The IQL insight is that you do not actually need the max; you
+need something *as if* you had computed the max, and you can get it
+by treating the value of the next state as a **quantile-like summary**
+of a random variable. Treat $Q(s, A)$ with $A \sim \pi_\beta(\cdot\mid
+s)$ — the value of a *dataset* action drawn at random — as a random
+variable, and estimate its *upper expectile*: an extreme asymmetric
+average that, as the asymmetry grows, converges to the maximum of the
+actions the data actually contains. Expectile regression is a classical
+tool from econometrics (Newey and Powell, 1987): like quantile
+regression's check loss, it weights errors above and below the
+estimate differently, but with a smooth squared-error loss — errors on
+one side simply matter more, and the estimate slides up toward the
+upper tail.
+
+The learning loop is then three supervised regressions. First, fit
+$V(s)$ to the upper expectile of the dataset's Q-values at that state
+— a smoothed stand-in for "the value of the best actions in the
+data". Second, fit $Q(s,a)$ by ordinary TD learning whose targets use
+$V(s')$ instead of a max — so the backup never leaves the dataset.
+Third, extract the policy not by maximizing $Q$ over the whole action
+space (which would reintroduce the OOD queries) but by
+**advantage-weighted regression**: clone each dataset action with
+weight $\exp(\beta \cdot A(s,a))$, so actions better than the
+expectile baseline get cloned enthusiastically and worse ones are
+ignored. No pessimism penalty is needed because nothing unsafe is
+ever computed; the conservatism is *implicit* in what is and is not
+queried.
+
+## Formally
+
+Notation as in the CQL node: MDP $(\mathcal{S}, \mathcal{A}, p, r,
+\gamma)$, dataset $\mathcal{D} = \{(s_i, a_i, r_i, s_i')\}_{i=1}^n$
+from behavior policy $\pi_\beta$, action-value function $Q_\theta$,
+state-value function $V_\psi$, policy $\pi_\phi(a\mid s)$; $a$ denotes
+an action (stated departure from the project table).
+
+**Expectile regression.** For level $\tau \in (0, 1]$, the $\tau$-expectile
+$u_\tau$ of a random variable $X$ minimizes the asymmetric quadratic
+loss
+
+$$L_2^\tau(\delta) \;=\; \bigl|\tau - \mathbb{1}[\delta < 0]\bigr|\,\delta^2 \;=\; \tau\,\bigl(\max(\delta, 0)\bigr)^2 + (1-\tau)\,\bigl(\max(-\delta, 0)\bigr)^2,$$
+
+$$u_\tau \;=\; \arg\min_{u \in \mathbb{R}}\; \mathbb{E}\bigl[L_2^\tau(X - u)\bigr],$$
+
+whose first-order condition $\tau\,\mathbb{E}[(X-u)^+] = (1-\tau)\,
+\mathbb{E}[(u-X)^+]$
+(with $x^+ = \max(x,0)$) balances the two sides' weighted residual
+masses. At $\tau = \tfrac12$ this is the mean; as $\tau \to 1$ the
+estimate climbs to the essential supremum of $X$. Expectiles are the
+quadratic-loss siblings of quantile regression's check loss (the
+robust-regression node develops that family; Newey and Powell's
+asymmetric least squares is the classical reference) — smooth where
+the check loss is piecewise linear, and — the property IQL exploits —
+a *differentiable* approximation of the maximum for $\tau$ close to 1.
+
+**The three IQL losses.**
+
+1. *Expectile value function.* Regress $V_\psi$ onto the upper
+   expectile of the random variable $Q_{\bar\theta}(s, A)$,
+   $A \sim \pi_\beta(\cdot\mid s)$, realized by the dataset's own
+   actions at $s$:
+
+$$\mathcal{L}_V(\psi) \;=\; \mathbb{E}_{(s,a)\sim\mathcal{D}}\Big[L_2^\tau\big(Q_{\bar\theta}(s,a) - V_\psi(s)\big)\Big].$$
+
+For $\tau$ near 1, $V_\psi(s)$ tracks the value of the best actions
+*present in the data at $s$* — the dataset-restricted stand-in for
+$\max_a Q(s,a)$ — while remaining a smooth regression onto observed
+$(s,a)$ pairs only.
+
+2. *TD learning without the max.* Fit $Q_\theta$ with targets built
+   from $V_\psi$ at the *dataset's* next states:
+
+$$\mathcal{L}_Q(\theta) \;=\; \mathbb{E}_{(s,a,r,s')\sim\mathcal{D}}\Big[\big(r + \gamma\,V_\psi(s') - Q_\theta(s,a)\big)^2\Big].$$
+
+Compare ordinary Q-learning's target $r + \gamma\max_{a'} Q(s',a')$:
+the max would evaluate $Q$ at an action chosen *because it looks
+best*, which is precisely the out-of-distribution query that triggers
+extrapolation error. The expectile backup evaluates nothing outside
+$\mathcal{D}$; targets $\bar\theta$ and Polyak averaging are used as
+usual for stability, and the two losses alternate: $V$ climbs toward
+the data's best actions, $Q$ backs that up through the transitions.
+
+3. *Advantage-weighted policy extraction.* With the advantage
+   $A(s,a) = Q_\theta(s,a) - V_\psi(s)$ (positive only for actions
+   better than the expectile baseline), fit the policy by weighted
+   cloning of dataset actions:
+
+$$\mathcal{L}_\pi(\phi) \;=\; -\,\mathbb{E}_{(s,a)\sim\mathcal{D}}\Big[\exp\big(\beta\,A(s,a)\big)\,\log \pi_\phi(a \mid s)\Big]\;(+\;\alpha_{\text{ent}}\text{ entropy term}),$$
+
+where the exponential weighting (advantage-weighted regression, Peng
+et al., 2019) is clipped or normalized in practice, and the optional
+entropy term — the same entropy bonus SAC's actor maximizes —
+stochasticizes the extracted policy. Note what this step does *not*
+contain: no argmax over $\mathcal{A}$, no gradient through an
+out-of-distribution action, no generative model of the behavior
+policy.
+
+**Why this is conservative.** The improvement step is bounded by the
+data in two nested ways: $V_\psi$ can only rise to the value of the
+best *observed* actions (expectile over the empirical action
+distribution), and $\pi_\phi$ can only be pulled toward *observed*
+actions (weighted cloning). The learned policy improves over
+$\pi_\beta$ on the states $\mathcal{D}$ covers, and generalizes to new
+states only through the network's smoothness — which is safe, being
+interpolation in state space, rather than extrapolation in action
+space. The hyperparameters are two dials of the same trade-off:
+$\tau$ (typically $0.7$–$0.9$) sets how close to the max the
+expectile climbs, and $\beta$ sets how sharply the extractor
+concentrates on the best actions; both too high reintroduce
+greediness (and with it brittleness), too low collapse IQL toward
+behavior cloning.
+
+## In context
+
+IQL follows CQL in the conservative program — same goal, opposite
+mechanism: CQL corrects out-of-distribution overestimation after the
+query, IQL never makes the query — and the pair forms the branch's
+central contrast, which the declared edge records. Its components are
+borrowed with declared gratitude: the expectile is asymmetric least
+squares from the classical quantile/expectile-regression tradition
+(the robust-regression node's territory), and the extraction step is
+advantage-weighted regression with an SAC-style entropy bonus.
+Extreme Q-Learning (Garg et al., 2023) later placed the expectile in
+a unified picture with CQL's log-sum-exp and SAC's softened max as
+three estimators of the same soft-optimal value. Empirically IQL is
+the stronger sibling on the standard benchmarks (D4RL), and its
+simplicity — three regression losses, no penalty weight to tune, no
+generative model — made it the default offline algorithm for
+practical use, including as the offline-pretraining stage of
+subsequent foundation-model-for-control work. The defining paper is
+filed in this node's `_literature/`, together with the
+expectile-regression and advantage-weighted-regression sources.
+
+## Further reading
+
+The defining works live in `_literature/`.

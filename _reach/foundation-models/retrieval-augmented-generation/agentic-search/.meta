@@ -1,0 +1,60 @@
+---
+id: agentic-search
+---
+# Agentic Search and Deep Research
+
+## What it is
+
+Agentic search is retrieval turned into a decision loop: instead of fetching documents once, before answering, the system itself decides *when* to search, *what* to search for, *whether to trust* what came back, and *whether to search again* — interleaving retrieval with reasoning steps across the whole answer. Its most visible form is the "deep research" product: give it a question and it plans, searches, reads, cross-checks, and iterates for minutes before composing a cited report.
+
+## The idea
+
+Single-shot RAG — retrieve top-$k$ once, then read — quietly assumes the question can be answered from one search with one phrasing. Hard questions break every clause of that assumption:
+
+- **One shot is not enough.** "Compare the retirement policies of the two companies" needs *two* retrievals; a multi-hop question ("the advisor of the author of the paper that introduced X") needs each hop's *result* to formulate the *next* query.
+- **One phrasing is not enough.** The corpus speaks a different dialect than the question; embedding mismatch means the first query may just miss.
+- **Trust is not free.** Whatever comes back may be irrelevant, stale, or poisoned — a system that must prepend it regardless is hostage to its first guess.
+- **Retrieval is not always needed.** For "what is 2+2" or "summarize this sentence you already have," searching adds noise, not evidence.
+
+Agentic search fixes these by putting the language model in charge of retrieval as an *action*. The same loop that agents use for tools (see the sibling **agents-and-tools** branch) is applied to search: reason, issue a query, observe results, reason again. The works in this node add the specific control policies:
+
+- **Interleave.** Trivedi and colleagues' IRCoT (trivedi-2023-ircot) alternates chain-of-thought sentences with retrievals — each new reasoning sentence doubles as the next query, so a multi-hop question pulls exactly the document each hop needs, and retrieved facts keep the reasoning on rails.
+- **Retrieve on low confidence.** Jiang and colleagues' FLARE (jiang-2023-flare) generates a *lookahead* sentence; if the model's confidence in it is high, it proceeds without searching — if low, the lookahead sentence is used as the query and the sentence is regenerated from the retrieved evidence.
+- **Decide, then critique.** Asai and colleagues' Self-RAG (asai-2024-selfrag) trains the model to emit special *reflection tokens* — is retrieval needed? is this passage relevant? is my draft supported by it? is it useful? — so the policy of when and how to retrieve is *learned*, not prompt-engineered, and the model can operate with retrieval off, on, or selectively.
+- **Check and correct.** Yan and colleagues' CRAG (yan-2024-crag) runs a lightweight evaluator over the retrieved documents: correct → refine (strip noise, decompose-then-recompose), ambiguous → search more, wrong → fall back to the open web.
+- **Index differently.** Edge and colleagues' GraphRAG (edge-2024-graphrag) attacks the *corpus* side: questions like "what are the main themes of these documents?" are summarization over the whole set, not retrieval of any chunk — so the index becomes an LLM-built entity graph with precomputed community summaries, queried map-reduce style.
+- **Search inside reasoning.** Li and colleagues' Search-o1 (li-2025-searcho1) mounts the loop on a large reasoning model: when the chain of thought hits uncertain knowledge, the model emits a search query; a separate *Reason-in-Documents* module compresses the verbose retrieved text before it re-enters the reasoning chain, keeping the chain coherent.
+
+The frontier of this line is the deep-research system: a planning layer decomposes the question into sub-questions, the loop above executes them in parallel or sequence with many queries, and a synthesis layer composes a cited report. The architecture is genuinely agentic — its quality lives in the loop's policy, not in any single retrieval.
+
+## Formally
+
+Let the corpus be $\mathcal{P}$ with retrieval operator $R_k(q) \to \mathcal{P}_k$ (top-$k$ chunks for query $q$). Single-shot RAG computes $P(y \mid x, R_k(q(x)))$ with one query $q(x)$ derived from the input. Agentic search replaces this with a *trajectory*. At step $t$ the model holds a context of thoughts, actions, and observations, and generates either a final answer or a query:
+
+$$
+q_t \sim P_{f_\theta}\!\left(\cdot \;\middle|\; x, \, \tau_1, a_1, o_1, \dots, \tau_{t-1}, a_{t-1}, o_{t-1}\right), \qquad o_t = R_k(q_t),
+$$
+
+with $\tau_t$ a thought, $a_t \in \mathcal{A} = \{\text{search}(\cdot)\} \cup \{\text{finish}(\cdot)\}$ the action, $o_t$ the observation (retrieved chunks), and the answer emitted by $\text{finish}$. The policies above differ in how the query-generating distribution is steered:
+
+- **IRCoT:** the thought is produced one sentence at a time, $\tau_t = s_t$, and the query is that fresh sentence: $q_t = s_t$ — retrieval follows reasoning, reasoning conditions on $o_t$.
+- **FLARE:** before writing sentence $s_{t+1}$, sample a lookahead $\tilde{s}_{t+1} \sim P_{f_\theta}(\cdot \mid \cdot)$; retrieve iff $\min_{\text{token } v \in \tilde{s}_{t+1}} P_{f_\theta}(v \mid \cdot) < \tau$ — low token probability signals knowledge the model does not have — then set $q_{t+1} = \tilde{s}_{t+1}$ and regenerate from the new context. This makes retrieval *active*: triggered by the model's own uncertainty, not fired unconditionally.
+- **Self-RAG:** the model generates over an extended vocabulary that includes reflection tokens — $\texttt{Retrieve?} \in \{\text{yes}, \text{no}, \text{continue}\}$, $\texttt{Relevant} \in \{\text{relevant}, \text{irrelevant}\}$, $\texttt{Supported} \in \{\text{fully}, \text{partially}, \text{no}\}$, and a usefulness score. The generation factorizes as
+
+$$
+P(y \mid x) \propto \sum_{\text{reflection paths}} \prod_t P_{f_\theta}\!\left(\tau_t, a_t, o_t, \text{refl}_t \mid x, \cdot\right),
+$$
+
+  with the reflection tokens trained by distilling a stronger model's judgments into supervised labels, and decoded either in segments (pick the best retrieved chunk per segment by $\texttt{Supported}$) or as a single constrained chain. Retrieval thus becomes a *controllable* policy: the same model runs with retrieval off (for easy queries) or on (for knowledge-intensive ones).
+- **CRAG:** augment the loop with an evaluator $g(q, \mathcal{P}_k) \in \{\text{correct}, \text{ambiguous}, \text{incorrect}\}$ — in the original, a lightweight T5-based confidence head — mapping to actions: keep-and-refine (decompose retrieved documents into strips, keep only query-relevant ones), or trigger the web-search fallback. The loop gains a *correction* branch: the first retrieval is a draft to be audited, not a verdict.
+- **Search-o1:** the action space is embedded in the reasoning model's token stream — a special query bracket interrupts the chain, the Reason-in-Documents module $C(o_t)$ compresses retrieved text to reasoning-ready evidence, and generation resumes from $(\cdot, C(o_t))$.
+
+**The deep-research composite.** Production deep research stacks a planner (decompose $x \to \{q^{(1)}, \dots, q^{(m)}\}$, possibly recursively), $m$ executions of the loop above (parallelizable), and a synthesizer that merges observations into a cited answer. Nothing in the composite is fundamentally new machinery — it is the agent loop of the sibling branch, with search as the action space; the research contribution of the works here is the *control policy* (when/what/whether), which is exactly what the single-shot pipeline lacked.
+
+## In context
+
+This node is where the RAG branch meets its sibling **agents-and-tools** branch: the loop, the tool-calling format, and the trajectory-level evaluation problem are all defined there; what this node adds is search as the specific action space and the retrieval-specific control signals (confidence, reflection, evaluation). The reasoning-model line (the **reasoning-models** family) is the other parent of deep research: systems like Search-o1 exist because RL-trained long chains of thought ran into their knowledge ceiling, and the fix was to let the chain call out for evidence — so reasoning models supply the inner loop, and this line supplies the retrieval augments. The corpus-side cousins remain relevant inside the loop: every $R_k$ here is still built from the chunking, reranking, and index decisions of the sibling nodes, and CRAG's evaluator is a per-call reranking-like judgment. The failure modes compound honestly: every added decision point (when to search, whether to trust) is a new place to be wrong, and each retrieved document is an injection channel for whatever sits in the corpus — the security ledger is kept in the **model-security** node of the trustworthy-ml family.
+
+## Further reading
+
+The defining works live in `_literature/`: IRCoT (trivedi-2023-ircot) for interleaved retrieval and reasoning; FLARE (jiang-2023-flare) for active, confidence-triggered retrieval; Self-RAG (asai-2024-selfrag) for trained reflection tokens; CRAG (yan-2024-crag) for retrieval evaluation and correction; GraphRAG (edge-2024-graphrag) for corpus-side graph indexing; and Search-o1 (li-2025-searcho1) for the reasoning-model integration. The chain-of-thought prompting technique these build on (wei-2022-cot) is filed with this branch's shared literature.

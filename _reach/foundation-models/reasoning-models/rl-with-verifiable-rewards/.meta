@@ -1,0 +1,54 @@
+---
+id: rl-with-verifiable-rewards
+---
+# RL with Verifiable Rewards
+
+## What it is
+
+RL with verifiable rewards (RLVR) is the training method behind reasoning models: reinforcement learning in which the reward for a response is not guessed by a learned model of human preference, but *computed by a program* — the final answer either matches the known solution or it does not; the code either passes its unit tests or it does not. The problem domains are correspondingly narrow — mathematics, competitive programming, formal proofs, science problems with checkable answers — but within them the reward signal is nearly noiseless, and RL turns out to reliably teach models to reason their way to answers rather than pattern-match to them.
+
+## The idea
+
+InstructGPT-style alignment (RLHF) already trained language models with reinforcement learning, but its reward was a *learned* model of human preference — a second neural network that guesses what humans would approve. That reward is gameable: the policy learns the reward model's quirks (reward hacking), and the signal is noisy, which is why RLHF adjusts style much more readily than it teaches difficult skills.
+
+The RLVR insight is that a large class of hard problems — math and code — come with ground truth for free. A dataset of math problems with final answers (GSM8K; Cobbe and colleagues, 2021, who trained the first verifiers to score candidate solutions and search best-of-$N$ over them) or unit tests (competitive programming) provides a *programmatic* reward $r(x,y) \in \{0,1\}$ that cannot be flattered or gamed at the style level: only the answer counts. RL on that reward does something RLHF could not do at scale: it makes the model measurably better at the task itself, and — strikingly — the long-chain-of-thought behaviors (checking, backtracking, trying another approach) emerge because they *raise the expected reward*, without ever being demonstrated in the training data.
+
+Two design questions dominate the literature. **Where to give the reward**: on the final answer only (outcome supervision) or on each intermediate step (process supervision) — the ORM-vs-PRM debate. **How to run the RL**: the o1-era systems (OpenAI's o1, announced September 2024 as *Learning to Reason with LLMs* — a system report, not a paper; details are undisclosed) and DeepSeek-R1 (Guo and colleagues, 2025, filed with the foundation-model family library) popularized large-scale RL directly on chain-of-thought tokens, with DeepSeek's GRPO algorithm (Shao and colleagues' DeepSeekMath; the algorithm's home is the *RL for language models* node) replacing the value network with group-relative advantages.
+
+## Formally
+
+(RL notation departs from the project's table: $\pi_\theta$ denotes a policy, $r$ a reward.)
+
+**The objective.** Let $D = \{(x_i, y_i^*)\}_{i=1}^n$ be problems with known reference answers. The policy is the language model itself: an autoregressive $\pi_\theta(y \mid x)$ over token sequences $y$ (the full chain of thought followed by the final answer). With a verifiable reward
+
+$$r(x, y) = \mathbb{1}\big[\mathrm{check}(x, y)\big] \in \{0,1\},$$
+
+where $\mathrm{check}$ compares the extracted final answer to $y_i^*$ (exact match, equivalence check) or runs unit tests, RL maximizes
+
+$$J(\theta) = \mathbb{E}_{x \sim D,\; y \sim \pi_\theta(\cdot \mid x)}\big[r(x, y)\big] + \text{(regularizers)}$$
+
+by policy-gradient methods (a KL penalty to a reference policy keeps $\pi_\theta$ near the base model — the same trust-region instinct as RLHF).
+
+**GRPO.** The workhorse algorithm, Group Relative Policy Optimization (introduced by Shao and colleagues, 2024 — the DeepSeekMath paper, whose full treatment lives with the *RL for language models* node), drops the learned value network of PPO. For each prompt $x$ it samples a *group* of $G$ responses $\{y^{(1)}, \dots, y^{(G)}\} \sim \pi_{\theta_{\text{old}}}(\cdot \mid x)$, rewards $r_i = r(x, y^{(i)})$, and normalizes the reward *within the group* to define the advantage:
+
+$$\hat{A}_i = \frac{r_i - \operatorname{mean}(r_1, \dots, r_G)}{\operatorname{std}(r_1, \dots, r_G)},$$
+
+then applies a clipped importance-sampled policy-gradient update with a per-token KL penalty to the reference policy. The group baseline is the whole trick: no critic to train, and the verifiable $r_i$ makes the baseline unbiased and cheap. That this simple loop on answer-checking rewards produces long productive chains of thought is the empirical heart of the o1/R1 era.
+
+**ORM vs PRM.** Both are verifiers used to *search* (best-of-$N$) and to supervise, differing in granularity:
+- An **outcome reward model** scores the complete solution: $v_{\text{ORM}}(x, y) \approx \mathbb{P}(y \text{ correct} \mid x)$, trained on final-answer labels (Cobbe and colleagues, 2021).
+- A **process reward model** scores each step $t$: $v_{\text{PRM}}(x, y_{1:t}) \approx \mathbb{P}(\text{step } t \text{ correct})$, and the solution score is the product of step scores, $v_{\text{PRM}}(x,y) = \prod_t v_{\text{PRM}}(x, y_{1:t})$.
+
+Process labels are expensive, so Lightman and colleagues (2023) generated them by **vote**: multiple human labelers judge each step and the majority vote sets the label — the PRM800K dataset, 800,000 step-level votes over 75,000 solutions to 12,000 MATH problems. Their best-of-$N$ comparison on a held-out MATH subset: PRM 78.2% vs ORM 72.4% vs plain majority voting 69.6% (at $N = 1860$), with the PRM's edge widening in $N$. The honest counterpoint is older and from easier tasks: Uesato and colleagues (2022) found process- and outcome-based feedback reach similar final-answer error on math word problems — the PRM advantage concentrates on hard tasks where wrong-but-plausible chains to right answers (outcome false positives) poison ORM training. The debate remains open.
+
+**The o1/R1 era, modestly stated.** What is *reported by the developers*: OpenAI's o1 was trained with large-scale RL to produce long internal chains of thought, improving smoothly with both training and test-time compute (the announcement gives few technical details); DeepSeek-R1 (Guo and colleagues, 2025) documents that RL *alone* — GRPO on answer-correctness and format rewards, starting from the base model with no supervised fine-tuning ("R1-Zero") — elicits long chains with emergent self-verification and reflection ("aha" moments), and that a standard cold-start pipeline stabilizes and improves the result. R1's open report also carries the era's clearest **distillation** finding: small models fine-tuned on R1's generated reasoning traces beat the same small models trained by RL directly — the expensive-to-learn chain is transferred as supervised data, echoing classical knowledge distillation (Hinton and colleagues, 2015, filed with the self-distillation node of the neural-networks family).
+
+**Self-improvement loops.** RLVR closes a loop that predates it: STaR (Zelikman and colleagues, 2022) bootstrapped reasoning by generating candidate chains, keeping those that reach the correct answer (plus "rationalized" re-tries given a hint), fine-tuning on the survivors, and repeating — a hill-climb on the model's own correct chains. RLVR is the same idea with the survival test made exact (the verifier) and the fine-tuning replaced by policy gradients.
+
+## In context
+
+This node *reuses* the whole apparatus of **RL for language models** — policy gradients, KL-regularized objectives, and the GRPO algorithm — swapping the learned preference reward for a programmatic one; its declared relation to that sibling family records the borrow. The *Long Chain-of-Thought* node owns the trained behavior's phenomenology; *Test-Time Compute Scaling* owns the budget economics; this node is the third facet, the method. It *informs* the evaluation family too: RLVR's domains are exactly the ones where benchmarks are oldest and most contaminated, so its headline gains need the most careful auditing.
+
+## Further reading
+
+The defining works live in `_literature/`: Cobbe and colleagues' *Training Verifiers to Solve Math Word Problems* (cobbe-2021-gsm8k), Uesato and colleagues' process-vs-outcome comparison (uesato-2022-process), Lightman and colleagues' *Let's Verify Step by Step* (lightman-2023-lets-verify), and Zelikman and colleagues' *STaR* (zelikman-2022-star). The era's systems live elsewhere in the project: OpenAI's o1 report (openai-2024-learning-to-reason) is filed with RL for language models, DeepSeek-R1 (guo-2025-deepseekr1) with the foundation-model family library, and GRPO's defining paper (shao-2024-deepseekmath) with the RL-for-language-models node.

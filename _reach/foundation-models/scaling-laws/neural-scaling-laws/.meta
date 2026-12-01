@@ -1,0 +1,58 @@
+---
+id: neural-scaling-laws
+---
+# Scaling Laws
+
+## What it is
+
+A scaling law is an empirical formula that predicts how good a trained model will be from the size of the run that produced it. For language models the measured quantity is the test loss on next-token prediction, and the celebrated finding — systematized by Kaplan and colleagues in 2020 — is that this loss falls as a *power law* in each of the three resources you can buy: the number of parameters $N$, the number of training tokens $D$, and the training compute $C$, with smooth trends holding across more than seven orders of magnitude of each. The practical meaning is enormous: a curve fitted on models small enough to train in an afternoon extrapolates, with useful accuracy, to runs that cost millions of dollars. Loss is not capability — the Emergent Abilities sibling is about exactly that gap — but it is the quantity on which the whole budget science of the Compute-Optimal Scaling sibling stands.
+
+## The idea
+
+Plot the loss against any of the three resources on a log-log scale and you get, remarkably, a straight line. A straight line on a log-log plot is a power law: multiply the resource by $10$ and the loss falls by a *fixed factor*, not a fixed amount — diminishing returns, yes, but perfectly regular ones. Two further regularities complete the picture. First, the line does not go to zero: real text is not fully predictable, so each law floors out at a small irreducible loss that no scale removes. Second, the three resources are not independent knobs — compute buys parameters and data at a roughly fixed exchange rate ($C \approx 6ND$ FLOPs) — so the laws come with a joint form that says when a run is *unbalanced*: a model too big for its data overfits, and the joint contour tells you exactly how much.
+
+The laws earn their keep as a measurement instrument. Since the fit is smooth over decades of scale, you can run cheap experiments at the small end, fit the curve, and extrapolate to the large end before committing the money. This small-model-proxy practice is how frontier runs are budgeted: the small runs predict the big run's loss, the loss-vs-quality relation (usually monotone) predicts the downstream effect, and the whole expenditure becomes a calculated investment rather than a leap of faith. The hyperparameter-transfer node in the training family is the theory-grounded cousin of this habit — it *derives* how learning rates and initialization must scale with width, where the laws here are *fitted* after the fact.
+
+## Formally
+
+Throughout this branch $N$ is the non-embedding parameter count, $D$ the number of training tokens, $C$ the training compute in FLOPs, and $L$ the test cross-entropy loss. This departs from the project-wide convention that $D$ denotes a dataset: here $D$ is a *count*, matching the subfield's established notation (Kaplan et al. 2020; Hoffmann et al. 2022); the dataset itself is the fixed corpus of $D$ tokens.
+
+**Single-resource power laws (Kaplan et al.).** Held at natural settings of the others, the loss follows
+
+$$L(N) = \left(\frac{N_c}{N}\right)^{\alpha_N}, \qquad
+L(D) = \left(\frac{D_c}{D}\right)^{\alpha_D}, \qquad
+L(C) = \left(\frac{C_c}{C}\right)^{\alpha_C},$$
+
+with reported exponents $\alpha_N \approx 0.076$, $\alpha_D \approx 0.095$, $\alpha_C \approx 0.050$, and constants $N_c \approx 8.8\times 10^{13}$, $D_c \approx 5.4\times 10^{13}$ tokens, $C_c \approx 3.1\times 10^{21}$ FLOPs. The exponents being small is the substance: each doubling of a resource shaves only a few percent off the loss, but the factor is the same at every scale. Compute relates the other two resources by
+
+$$C \approx 6\,N\,D \quad \text{FLOPs}$$
+
+(forward pass $\approx 2ND$, backward $\approx 4ND$; embedding-attention corrections neglected at scale).
+
+**Joint law.** Combining the $N$- and $D$-dependences, Kaplan et al. fit the contour form
+
+$$L(N, D) = \left[ \left(\frac{N_c}{N}\right)^{\alpha_N/\alpha_D} + \frac{D_c}{D} \right]^{\alpha_D},$$
+
+whose level sets $L = $ const trace the balanced-model frontier: for every model size there is a data size that just suffices, and beyond it additional data is wasted while short of it the model overfits. Hoffmann et al. (the Chinchilla study) instead fit the *additive* form
+
+$$L(N, D) = E + \frac{A}{N^{\alpha}} + \frac{B}{D^{\beta}},$$
+
+with a positive irreducible term $E$ — the same floor as above, now explicit — and fitted constants around $\alpha \approx 0.34$, $\beta \approx 0.28$, $E \approx 1.69$ nats. The additive form is what makes the compute-optimal allocation derivable in closed form (the Compute-Optimal sibling carries out that derivation).
+
+**Batch as the fourth resource.** A budget is also spent on batch size. The critical batch size — below which more batch is nearly free in quality, above which it is nearly pure waste — is not a constant but scales with the loss itself (Kaplan et al.):
+
+$$B_{\text{crit}}(L) = B_c\, L^{-\alpha_B}, \qquad \alpha_B \approx 8,$$
+
+so as training drives the loss down, the critical batch explodes and any feasible batch sits comfortably below the knee. The concept being reused here is the gradient-noise scale of McCandlish et al., filed with the large-batch-training node, which owns the batch axis of this account.
+
+**Shapes and their theory.** Two idealized regimes explain the curve shapes (Bahri et al. 2021): a *variance-limited* regime, where a finite number of distinguishable data points is being averaged out and error falls as a power law $L \propto c^{-\alpha}$, and a *resolution-limited* regime, where scale sharpens an approximation resolution and error falls exponentially — and power laws arise generically when the data has heavy-tailed structure, which natural language does. Hutter's learning-curve treatment (2021) derives power-law exponent predictions from the tail exponents of the data distribution. These accounts explain *why* power laws are the default shape, without predicting the exponents of a specific architecture family — those are still measured.
+
+**The honest notes.** The laws are empirical regularities, not theorems, and they break at regime boundaries. They are fitted per architecture family — routed (mixture-of-expert) models follow their own curves, per the unified scaling laws of Clark et al. (filed at the sparsely-gated-routing node) — and per data distribution; changes of tokenizer, corpus mixture, or objective shift the constants. They govern the *loss*; downstream scores are monotone but nonlinear transformations of it, and claims about downstream behavior (the Emergent sibling) cannot be read off the curve. Precision, data repetition, and context length each carry their own recent corrections, treated at their homes (see the Compute-Optimal sibling for the data-repetition and inference-era corrections). Used inside their regime, the fits extrapolate usefully; extrapolated across a boundary, they are an extrapolation of a straight line onto a cliff.
+
+## In context
+
+This node is the curves-and-fits child of the Scaling group, and its siblings consume what it measures: Compute-Optimal Scaling minimizes the joint law under a budget constraint, and Emergent Abilities asks what the loss curves hide. Within the family, its measurements are Pretraining's budget tool and the Foundation-Model Paradigm's economic warrant (that node declares the `informs` edge from the group). Outside the family, the declared edges record the two structural kinships: this node **reuses** large-batch training's gradient-noise scale for its batch law, and it is **same-family** with hyperparameter transfer (μP) — the fitted power laws of loss versus the derived transfer rules of hyperparameters, the empirical and theoretical halves of one scaling program. The reward-model scaling laws of Gao et al. (filed with the reward-overoptimization node in the reinforcement-learning family) extend the instrument to a different measured quantity — how far a learned proxy degrades under optimization pressure — and the compression reading of language modeling (the MDL family) reinterprets the loss itself as a code length, which is why scaling curves and compression ratios rhyme.
+
+## Further reading
+
+The defining papers — Kaplan et al.'s *Scaling Laws for Neural Language Models* (kaplan-2020-scaling) and Hoffmann et al.'s *Training Compute-Optimal Large Language Models* (hoffmann-2022-chinchilla) — live in the family `_literature/`; this node's own library adds the theoretical account of the curve shapes (bahri-2021-explaining) and Hutter's learning-curve theory (hutter-2021-learning). The pre-history and the generative-model extension (hestness-2017-predictable, henighan-2020-autoregressive) are filed with the parent group.

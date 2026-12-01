@@ -1,0 +1,172 @@
+---
+id: experience-replay
+---
+# Experience Replay
+
+## What it is
+
+Experience replay is the simple mechanism that fixed deep
+reinforcement learning's data problem: instead of learning from each
+transition exactly once, in the order it arrived, the agent stores
+every experienced transition — state, action, reward, next state —
+in a large **replay buffer** and learns from random samples drawn
+from that buffer, many times each. One idea, three jobs: it breaks
+the temporal correlation of consecutive transitions that would
+otherwise poison stochastic gradient training, it lets each piece
+of experience teach the network many times instead of once, and it
+smooths the data distribution over the agent's whole recent history
+so the network is never fit to a single moment's behavior. Together
+with target networks it is one of the two pillars that made DQN
+stable.
+
+## The idea
+
+Long-Ji Lin introduced replay in 1992, in the days of small
+hand-crafted agents: store experience, and re-learn from it — partly
+to squeeze more learning out of scarce interaction, partly as
+*rehearsal*, mixing old experience with new so that fresh updates
+would not overwrite what was learned long ago. The idea lay mostly
+dormant for twenty years, until DQN (Mnih et al., Nature 2015, filed
+with the reinforcement-learning branch library) made it the center
+of the algorithm: a buffer of the million most recent transitions,
+every training step a minibatch of 32 samples drawn uniformly from
+it.
+
+Why was that the fix that mattered? A network trained by stochastic
+gradient descent wants each minibatch to be a rough, independent
+sample of the data distribution. An agent's stream of experience is
+the opposite: consecutive transitions are nearly identical — frame
+1001 follows frame 1000, the same sprite two pixels to the right —
+and they all come from the *same* current policy. Training on that
+stream makes the network lurch: each batch is effectively one
+repeated data point, and whatever error it induces is amplified a
+thousand times before the data changes. Worse, in a game where the
+agent currently spends all its time in one corner, *all* the data
+describes that corner, and the network forgets the rest. Sampling
+from a large buffer fixes both at once: two transitions drawn at
+random from a million-step history are almost surely far apart in
+time, generated under different versions of the policy, in different
+regions of the state space — approximately independent, exactly what
+the optimizer wanted — and old experience stays in the training mix
+long after it was collected.
+
+But replay is only *possible* because of something deeper about the
+learning rule, and that structure is declared on the graph: the
+`informs` edges into this node, from Q-learning and from the
+on-policy vs off-policy node, say where replay's permission slip
+comes from. A Q-learning update toward $r + \gamma \max_{a'} Q(s',
+a')$ does not care *which policy chose* $a$ — only what the
+transition was. So a transition collected by yesterday's policy is
+still valid data for learning the optimal values today. An on-policy
+method (SARSA-style) has no such freedom: its targets describe the
+policy that generated the data, so old data teaches the values of
+an old policy. Replay, in other words, is the off-policy structure
+of Q-learning cashed in as an engineering technique — and the whole
+buffer-based branch of deep RL (DQN through its refinements,
+off-policy actor-critics, and offline RL, where the buffer is the
+entire dataset) exists on that cashed-in credit.
+
+Replay's price is that the agent's minibatches are no longer from
+the current environment distribution — they are a biased mix of
+history (the off-policy leg of the deadly triad; this node declares
+the `informs` edge to that node, since what the triad destabilizes,
+replay is the standard countermeasure for). And the buffer throws
+data away once full — which raises the two practical questions this
+node's library answers: *how big* the buffer should be, and *which*
+transitions to sample.
+
+## Formally
+
+The buffer is a first-in-first-out set
+$\mathcal{D} = \{(s_i, a_i, r_i, s'_i)\}_{i=1}^{N}$ of the $N$ most
+recent transitions (DQN: $N = 10^6$). DQN's loss is an expectation
+over the uniform distribution on $\mathcal{D}$:
+
+$$\mathcal{L}(\theta) = \mathbb{E}_{(s,a,r,s') \sim
+\mathrm{Uniform}(\mathcal{D})} \bigl[ \bigl( r + \gamma \max_{a'} Q(s',
+a'; \theta^-) - Q(s, a; \theta) \bigr)^2 \bigr],$$
+
+with $\theta^-$ the target-network parameters — the buffer and the
+frozen target are what turn the semigradient step on this loss into
+an approximately sound regression. The **decorrelation argument** in
+one line: an optimizer's step quality depends on the minibatch
+estimating the loss's expectation with low bias and variance; if the
+minibatch elements are drawn i.i.d. from a stationary distribution,
+the average over 32 samples concentrates around it, while 32
+consecutive transitions are one dependent trajectory segment whose
+empirical average says almost nothing about $\mathcal{L}$. Mixing
+the stream through a large buffer turns a highly dependent sequence
+into approximately independent draws — a mixing-time argument — and
+averaging over history approximates a stationary replay
+distribution even though the underlying behavior policy drifts.
+
+**Buffer size.** Capacity trades freshness against coverage: a
+small buffer is nearly on-distribution but correlated and
+forgetting; a large one is decorrelated but off-policy (older data,
+older policies). Fedus, Ramachandran, Agarwal, Bengio, Larochelle,
+Rowland and Dabney (2020, filed here) made this systematic: larger
+capacity can substantially *help* (contrary to folklore, in their
+setup it hurt DQN-style agents little and helped some variants a
+lot), and what makes large buffers usable is the **replay ratio** —
+how many gradient updates are taken per collected transition —
+which turns out to be a first-order design variable across deep RL,
+not a footnote.
+
+**Prioritized experience replay (PER).** Uniform replay re-learns
+each transition at the frequency it was experienced, regardless of
+how much there still is to learn from it. Schaul, Quan, Antonoglou
+and Silver (2016, filed here — this node is the PER home) replay
+transitions *in proportion to how surprised the agent was*: with TD
+error $\delta_i = r_i + \gamma \max_{a'} Q(s'_i, a'; \theta^-) -
+Q(s_i, a_i; \theta)$, the sampling probability is
+
+$$P(i) = \frac{p_i^{\alpha}}{\sum_j p_j^{\alpha}}, \qquad p_i =
+|\delta_i| + \varepsilon,$$
+
+with priority exponent $\alpha \in (0, 1]$ trading greediness
+against uniformity (values around $0.5$–$0.7$ in practice), and
+$\varepsilon$ a small constant so everything retains some chance of
+being replayed. Deliberately biased sampling is no longer sampling
+from the distribution the expectation was taken over — the
+uncorrected loss becomes skewed — so PER adds an **importance
+sampling (IS) correction**: each sampled loss term is weighted by
+
+$$w_i = \frac{\bigl(N \, P(i)\bigr)^{-\beta}}{
+\max_j \bigl(N \, P(j)\bigr)^{-\beta}},$$
+
+with IS exponent $\beta$ annealed from around $0.4$ up to $1$ over
+training, fully undoing the bias asymptotically while keeping
+early-training gradients large (normalizing by the largest weight
+only stabilizes step sizes). The result was state of the art on
+Atari in 2016 — better than uniform DQN on 41 of 49 games — and PER
+became a standard component (Rainbow keeps it).
+
+## In context
+
+This node's declared relations say its position precisely. From
+above, the `informs` edges from Q-learning and from the on-policy
+node mark replay as the *use* of off-policy structure; outward, this
+node `informs` the deadly triad — the triad names the instability
+(off-policy data, bootstrapping, function approximation) that
+replay's decorrelation job exists to manage, and the two nodes read
+as each other's problem statement and standard answer. Replay is
+also borrowed elsewhere wholesale: the continual-learning family's
+replay-based methods declare a `reuses` edge into this node —
+rehearsal buffers there fight forgetting in supervised sequences
+with the same trick Lin invented for agents, now with distillation
+or generative replay in the mix. And it is the ancestor concept of
+offline RL, which replaces the buffer of recent experience with a
+fixed dataset. The one sibling contrast worth carrying: the
+asynchronous methods of Mnih et al. (2016) showed that *parallel
+environments* can substitute for replay — many actors decorrelate
+the data too — a design that later replay-free agents returned to;
+the target-network node below records the same trade-off from the
+targets side.
+
+## Further reading
+
+Filed here: Lin's 1992 origin of replay (*Self-improving reactive
+agents*), the PER paper (Schaul et al. 2016), and the
+systematic buffer-capacity/replay-ratio study (Fedus et al. 2020).
+The DQN result that put replay at the center is Mnih et al. (Nature
+2015), filed with the reinforcement-learning branch library.

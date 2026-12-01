@@ -1,0 +1,52 @@
+---
+id: googlenet
+---
+# GoogLeNet and Inception
+
+## What it is
+
+GoogLeNet (Szegedy et al., 2014) is the 22-layer network that won the ImageNet challenge of 2014 with 6.67% top-5 error — using about twelve times fewer parameters than AlexNet. Its contribution is the **Inception module**: a layer that runs 1×1, 3×3 and 5×5 convolutions plus a pooling branch *in parallel* and concatenates their outputs, so the network processes **multiple scales at every depth** instead of committing to one filter size for the whole stack. The same paper introduced the 1×1 *bottleneck* convolution that keeps such multi-scale layers affordable — a trick the rest of the lineage never gave back.
+
+## The idea
+
+An object's relevant scale is unknown in advance: a dog may fill the frame or hide in a corner. Fixing one kernel size per layer is a bet that features of all kinds live at one spatial granularity — a bet LeNet, AlexNet and VGG all made in different ways. The Inception insight is that the network should not have to choose: cover local correlations with 1×1 convolutions, slightly larger patterns with 3×3, larger still with 5×5, and let the concatenation keep all of them. Each subsequent layer then *chooses* which scales to combine, because its input literally contains every scale's answers side by side. (Szegedy et al. framed this through the lens of sparse connectivity — the earlier theoretical observation that good vision networks should approximate a sparse structure with dense, cheap components: a heuristic, not a proof, and they say so.)
+
+The naive version — four parallel branches concatenated — has an obvious flaw: the 5×5 branch's cost dominates, and stacking modules explodes the channel count and the compute. The fix is the paper's quiet second contribution: put a 1×1 convolution *before* the expensive branches (and after the pooling branch) to project the input down to few channels first. The spatial filtering then runs on a thin tensor, and a final expansion restores width. GoogLeNet is nine such modules on a conventional stem, ending not in giant fully connected layers but in **global average pooling** — a design choice that deleted VGG's 123-million-parameter head, and that every network since has kept.
+
+Two smaller inventions round out the design. **Auxiliary classifiers** — small softmax heads plugged into intermediate layers during training (weight 0.3 each) — helped gradients reach the middle of the very deep network and combat the lingering middle-layer starvation problem, an early form of what is now called deep supervision. And the Inception line continued for three further versions: Inception-v2/v3 (factorized kernels, batch normalization throughout — Ioffe & Szegedy, 2015, filed in the training family, and label smoothing), and Inception-v4/Inception-ResNet, which merged the module with residual shortcuts.
+
+## Formally
+
+Write a convolution mapping $C_{\mathrm{in}}$ input channels to $C_{\mathrm{out}}$ output channels with a $k \times k$ kernel on a feature map of spatial size $D_F$ (the subfield's established notation; a departure from the general table). Its cost in multiply–accumulates is
+$$\mathrm{MAC}(k) \;=\; k^2 \, C_{\mathrm{in}} C_{\mathrm{out}} \, D_F^2 .$$
+
+**The naive module.** Let $\|$ denote channel concatenation. The naive Inception module computes
+$$a^{\mathrm{out}} \;=\; \mathrm{conv}_{1\times1}(x) \;\big\|\; \mathrm{conv}_{3\times3}(x) \;\big\|\; \mathrm{conv}_{5\times5}(x) \;\big\|\; \mathrm{pool}_{3\times3}(x),$$
+each branch producing a fixed number of output channels; the concatenation $\|$ forms the next layer's input, so depth is preserved for the information but width accumulates.
+
+**A worked example.** Take $D_F = 28$ and $C_{\mathrm{in}} = 256$ input channels, with branch outputs 64 (for 1×1), 128 (for 3×3), 32 (for 5×5) and 32 (pool projection). The naive module costs
+$$28^2\big(\underbrace{1\!\cdot\!256\!\cdot\!64}_{16\mathrm{K}} + \underbrace{9\!\cdot\!256\!\cdot\!128}_{295\mathrm{K}} + \underbrace{25\!\cdot\!256\!\cdot\!32}_{205\mathrm{K}}\big) \;\approx\; 405\text{M MACs},$$
+dominated by the 5×5 branch. Inserting 1×1 projections first — 96 channels before the 3×3, 16 before the 5×5 — the same module costs
+$$28^2\big(\!16\mathrm{K} + \underbrace{256\!\cdot\!96 + 9\!\cdot\!96\!\cdot\!128}_{135\mathrm{K}} + \underbrace{256\!\cdot\!16 + 25\!\cdot\!16\!\cdot\!32}_{17\mathrm{K}} + \underbrace{256\!\cdot\!32}_{8\mathrm{K}}\big) \;\approx\; 139\text{M MACs},$$
+almost 3× cheaper *while adding* the 1×1 layers' own nonlinear channel-mixing capacity. This **bottleneck** pattern (project thin, filter spatially, expand) is the construction ResNet's blocks and MobileNet's pointwise mixing descend from; the authors report 2–3× savings of this kind throughout the network.
+
+**The reduction module.** The deployed module is
+$$a^{\mathrm{out}} = \mathrm{conv}_{1\times1}(x) \;\Big\|\; \mathrm{conv}_{3\times3}\big(\mathrm{conv}_{1\times1}(x)\big) \;\Big\|\; \mathrm{conv}_{5\times5}\big(\mathrm{conv}_{1\times1}(x)\big) \;\Big\|\; \mathrm{conv}_{1\times1}\big(\mathrm{pool}_{3\times3}(x)\big).$$
+
+**The architecture.** A short stem (a $7\times7$ stride-2 convolution with 64 channels, then a $3\times3$ convolution with 192) feeds nine modules in three groups at feature sizes $28^2$ (two modules, 256 then 480 channels), $14^2$ (five modules, up to 832 channels) and $7^2$ (two modules, up to 1024 channels). A $7\times7$ **global average pooling** over the final maps produces a 1024-vector, followed by dropout and a 1000-way linear softmax. Counting only layers with parameters the network is 22 deep; the fully connected head holds one million of the roughly five million parameters — AlexNet's comparable head held about 58 million. Two auxiliary classifiers sit on modules 4a and 4d during training only:
+$$\mathcal{L} \;=\; \mathcal{L}_{\mathrm{main}} \;+\; 0.3\,\mathcal{L}_{\mathrm{aux}_1} \;+\; 0.3\,\mathcal{L}_{\mathrm{aux}_2},$$
+each aux head being $5\times5$ average pooling → $1\times1$ convolution (128) → fully connected (1024) → dropout → softmax, discarded at inference time. The final entry reached 6.67% top-5 with a 7-model ensemble over 144 crops per image; a single model with a single crop already reached 10.07%.
+
+**Inception-v3 factorizations.** Two symmetric decompositions cut cost further. An asymmetric $k \times k$ convolution factors as $k \times 1$ then $1 \times k$ at a cost ratio
+$$\frac{2k}{k^2} \;=\; \frac{2}{k}$$
+of the original (for $k = 5$: less than half), with an extra nonlinearity between the passes. And a $5\times5$ convolution factors as two $3\times3$ convolutions — 18 versus 25 coefficients per channel pair for the same receptive field — re-deriving VGG's arithmetic inside a module. Grid-size reduction (strided pooling and convolutions in parallel, concatenated) shrinks feature maps without the representational bottleneck of aggressive striding.
+
+**Label smoothing.** Inception-v3 replaced the one-hot cross-entropy with a smoothed target over the $K$ classes, $\mathcal{L} = -(1-\epsilon)\log \hat{y}_{y} - \frac{\epsilon}{K}\sum_{c=1}^{K}\log \hat{y}_c$ with $\epsilon = 0.1$, a regularization the rest of the field adopted wholesale.
+
+## In context
+
+GoogLeNet follows AlexNet and stands as VGG's same-family contemporary: the same question (what to do with depth after AlexNet) answered with width-at-many-scales rather than uniform depth. Its two inventions outlived it: the 1×1 bottleneck is the ancestor of ResNet's bottleneck blocks and MobileNet's pointwise convolution, and global average pooling over the last feature map replaced the giant fully connected head everywhere. The Inception line itself ends by merging into the residual pattern (Inception-ResNet), and the multi-branch module form itself is the ancestor of the grouped/parallel-transform idea of ResNeXt. Training the very deep 2014 networks also pushed Szegedy toward batch normalization — its co-author — which lives in the training family. The auxiliary-classifier idea (deep supervision) persists in segmentation networks such as U-Net variants.
+
+## Further reading
+
+Szegedy et al.'s *Going Deeper with Convolutions* (CVPR 2015) and *Rethinking the Inception Architecture for Computer Vision* (CVPR 2016) are filed here, together with Szegedy et al. (2017) on Inception-v4 and Inception-ResNet, and Lin, Chen & Yan (2014) — Network in Network, the origin of the 1×1 convolution the module leans on. Batch normalization (Ioffe & Szegedy, 2015) is filed in the training-and-optimization family.

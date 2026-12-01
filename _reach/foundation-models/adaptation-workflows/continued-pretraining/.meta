@@ -1,0 +1,44 @@
+---
+id: continued-pretraining
+---
+# Continued Pretraining
+
+## What it is
+
+Sometimes the gap between a pretrained model and its job is not behavior but *knowledge*: a medical, legal, financial, or code model must read a vocabulary and a document distribution its general pretraining only glimpsed. **Continued pretraining** (also domain-adaptive pretraining) is the bluntest fine-tuning fork: resume the *pretraining objective* — plain next-token prediction, no labels — but on a corpus from the target domain, before any task-specific tuning. Gururangan and colleagues (2020) established the recipe's value in the pre-LLM era with a two-phase study: domain-adaptive pretraining (DAPT) on in-domain unlabeled text and task-adaptive pretraining (TAPT) on the task's own unlabeled data each add measurable gains on top of broad pretraining, in both high- and low-resource settings. In the LLM era it is how BloombergGPT-style domain models are built the *cheap* way — the expensive way being a from-scratch 50B-parameter run on a curated financial corpus, which continued pretraining on an existing open base can approach at a fraction of the cost.
+
+## The idea
+
+The recipe is attractive because it needs no annotators: if you have a domain's raw text — case law, clinical notes, a codebase — you can adapt to it. But two practical discoveries shape when it is the right fork. First, *raw next-token prediction on raw domain text transfers badly to question answering*: Cheng, Huang and Wei (2024) found that naively continued-pretraining a model on domain corpora endows domain knowledge while *drastically hurting its prompting ability* — the model learns to continue documents and forgets how to respond to instructions. Their fix borrows from human pedagogy: turn the corpus into **reading-comprehension exercises**, auto-generating questions and answers about each raw text, so continued pretraining interleaves knowledge acquisition with question-answering behavior; a 7B model trained this way is competitive with far larger domain models across biomedicine, finance, and law. Second, *pure domain immersion invites forgetting*: training exclusively on domain text is exactly the sequential-learning situation where general abilities decay, so practice blends domain data with general data (a replay mixture) — the stability side of the stability–plasticity tradeoff.
+
+The honest boundary with the neighboring forks: if the gap is a handful of facts that change monthly, retrieval beats continued pretraining (weights are a costly, slowly-updatable store); if the gap is style or format, SFT on demonstrations is cheaper and safer; continued pretraining earns its cost exactly when the domain's *distribution* — vocabulary, syntax, notation — is what the model lacks, and there is abundant unlabeled in-domain text to learn it from.
+
+## Formally
+
+Let $f_\theta$ be a pretrained language model and let $D_{\text{dom}} = \{x^{(1)}, \ldots, x^{(m)}\}$ be an unlabeled domain corpus (documents $x$, no labels $y$ — this is self-supervised adaptation). Continued pretraining solves the same objective as pretraining, restricted to a new corpus:
+
+$$
+\min_{\theta} \; \mathcal{L}_{\text{dom}}(\theta)
+\;=\; -\sum_{j=1}^{m} \sum_{t} \log f_\theta\big(x^{(j)}_t \mid x^{(j)}_{<t}\big),
+$$
+
+i.e. next-token prediction over domain text, warmed up from the pretrained $\theta_0$ rather than from random initialization. The **replay mixture** against forgetting replaces the pure objective with
+
+$$
+\mathcal{L}(\theta) \;=\; \lambda \, \mathcal{L}_{\text{dom}}(\theta) + (1-\lambda)\, \mathcal{L}_{\text{gen}}(\theta),
+\qquad \lambda \in (0, 1],
+$$
+
+where $\mathcal{L}_{\text{gen}}$ is the same loss on a sample of the *original* (general) pretraining distribution — replay, the continual-learning defense of retaining old behavior by rehearsing it; $\lambda$ sets the stability–plasticity tradeoff, and practical recipes tune it (or the token-mixing ratio in the data pipeline, which is the same knob) rather than deriving it.
+
+**DAPT vs. TAPT** (Gururangan et al.): DAPT takes $D_{\text{dom}}$ = the target domain's unlabeled corpus at large (e.g. all biomedical publications); TAPT takes $D_{\text{dom}}$ = the unlabeled text of the *task's own training documents* — orders of magnitude smaller, no domain corpus needed — and still improves the task on top of DAPT. Formally both are the same optimization; they differ only in the corpus fed to it.
+
+**Reading-comprehension transformation** (Cheng et al.): replace raw $x$ in $D_{\text{dom}}$ by synthetic exercises $x' = \mathrm{concat}(x, \text{QA}(x))$, where $\mathrm{QA}(x)$ is a set of automatically generated questions about the content of $x$ with their answers, so that each training document mixes domain acquisition with answer-conditioned generation; empirically this preserves prompting ability that pure-domain $\mathcal{L}_{\text{dom}}$ destroys.
+
+## In context
+
+This is the knowledge-hungry fork of the **adaptation workflows** tree, and it is where fine-tuning is most exposed to **catastrophic forgetting** — declared as a reuse of the continual-learning lens: the stability–plasticity framing and the replay defense are borrowed wholesale from that literature (the relation the parent frames as the workflow's standing question). It **follows pretraining**, whose objective and data pipelines it resumes, and it **follows domain adaptation**, transfer learning's older answer to the same shift-of-distribution problem — DAPT is domain adaptation carried out in weight space. Against its sibling forks: instruction-style **SFT and preference tuning** is cheaper when the gap is behavior, and **model merging** is unavailable at this fork because a heavily domain-adapted model has usually moved too far to average with its base. Its cost accounting belongs to the neighboring **efficient adaptation** family: Biderman and colleagues' comparison (filed there) shows this large-distribution-shift regime is exactly where parameter-efficient updates underperform full fine-tuning — continued pretraining is the fork most often run with full-parameter training or high-rank LoRA.
+
+## Further reading
+
+The defining works live in `_literature/`: Gururangan and colleagues' *Don't Stop Pretraining* (gururangan-2020-dontstop), the DAPT/TAPT study; Cheng, Huang and Wei's *Adapting Large Language Models to Domains via Reading Comprehension* (cheng-2024-readingcomprehension); and Wu and colleagues' *BloombergGPT* (wu-2023-bloomberggpt), the from-scratch domain-model counterpoint that continued pretraining mostly replaces.

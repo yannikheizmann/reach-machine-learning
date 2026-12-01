@@ -1,0 +1,58 @@
+---
+id: saliency-and-gradient-methods
+---
+# Saliency and Gradient Methods
+
+## What it is
+
+The fastest way to ask a differentiable model "which parts of this input mattered?" is to differentiate. Saliency and gradient methods explain a prediction $\hat{y} = f_\theta(x)$ using the model's own derivatives: they highlight the input regions whose change would change the output most, producing the familiar heat-maps over pixels, tokens, or features. The family runs from the plain gradient (Simonyan et al., 2013, filed below) through gradient-times-input, SmoothGrad, DeepLIFT and layer-wise relevance propagation to the two methods with actual guarantees: **integrated gradients** and **Grad-CAM**.
+
+## The idea
+
+A neural network is a differentiable function, so at every input it has a gradient — the direction in input space in which the output grows fastest. Read entrywise, that gradient already looks like an explanation: pixels with large derivative are pixels that matter. The family's history is a sequence of repairs to this crude reading. Plain gradients are noisy and saturate (in the flat regions of saturation, the derivative says nothing); SmoothGrad repairs the noise by averaging over jittered copies; DeepLIFT repairs saturation by propagating differences from a baseline instead of derivatives; Grad-CAM adapts the idea to convolutional feature maps, getting class-discriminative maps for free; and integrated gradients repairs the largest defect of all — that a pointwise derivative ignores *how the output was reached along the path from a neutral input to $x$* — by integrating the gradient along that path and thereby satisfying an exact credit-assignment axiom.
+
+The founding method of the axiomatic wing, integrated gradients (Sundararajan, Taly and Yan, *Axiomatic Attribution for Deep Networks*, ICML 2017), is filed at the trustworthy-ml family level and cited here in prose.
+
+## Formally
+
+Let $f_\theta : \mathbb{R}^d \to \mathbb{R}$ be the model and let the scalar output of interest be the score for the class of $x$ (for multi-output models, fix one output). Write $x' \in \mathbb{R}^d$ for a baseline — a "neutral" input (black image, zero embedding, masked token sequence).
+
+**Gradient (vanilla saliency):** $\;\mathrm{sal}_i(x) = \big\Vert \partial f_\theta(x) / \partial x_i \big\Vert$ (Simonyan et al.).
+
+**Gradient $\times$ input:** $\;\mathrm{sal}_i(x) = \big( \partial f_\theta(x) / \partial x_i \big) \cdot x_i$ — sensitive to input scale, but cheap and often sharper than the raw gradient.
+
+**Integrated gradients.** Define the straight path $\gamma(\alpha) = x' + \alpha\,(x - x')$, $\alpha \in [0, 1]$, from baseline to input. The integrated-gradients attribution of coordinate $i$ is
+
+$$
+\mathrm{IG}_i(x) \;=\; (x_i - x'_i) \int_0^1 \frac{\partial f_\theta}{\partial x_i}\Big( x' + \alpha (x - x') \Big) \, d\alpha ,
+$$
+
+in practice approximated by a Riemann sum over a moderate number of steps along $\gamma$. Its defining property is the **completeness axiom**:
+
+$$
+\sum_{i=1}^{d} \mathrm{IG}_i(x) \;=\; f_\theta(x) - f_\theta(x') ,
+$$
+
+the attributions exactly sum to the output's deviation from the baseline — the same budget property SHAP buys from game theory, here bought from calculus. Completeness follows from the fundamental theorem of calculus applied along $\gamma$; sensitivity axioms (if the output changes whenever only coordinate $i$ changes, then $\mathrm{IG}_i \neq 0$) complement it, and Sundararajan et al. show these axioms pin down the method essentially uniquely among path-integral schemes.
+
+**SmoothGrad:** reduce visual noise by averaging gradients over $\tilde{x} = x + \varepsilon$ with $\varepsilon \sim \mathcal{N}(0, \sigma^2 \Sigma)$, $\varepsilon \perp$ per-sample.
+
+**DeepLIFT** replaces gradients with *difference-from-reference* multipliers: each neuron's contribution is $\Delta a = a - a^0$ against a reference activation $a^0$, back-propagated through "rescale" rules that avoid the saturation that kills raw gradients in ReLU networks.
+
+**Grad-CAM:** for convnets, take the feature map $A^{(k)}$ of the last convolutional layer, weight each channel by the spatially-pooled gradient $\alpha_k = \frac{1}{|\mathcal{P}|}\sum_{p} \partial f_\theta(x)/\partial A^{(k)}_p$, and pass the weighted sum through a ReLU:
+
+$$
+\mathrm{GradCAM}(x) \;=\; \mathrm{ReLU}\Big( \sum_k \alpha_k A^{(k)} \Big),
+$$
+
+yielding coarse localization maps that highlight *where* in the image the class evidence was found.
+
+**Layer-wise relevance propagation (LRP)** conserves total relevance layer by layer — a conservation equation like completeness, propagated as message passing over weights $W$ — so that all relevance injected at the output arrives at the input pixels.
+
+## In context
+
+This is the model-specific wing of **Local Post-Hoc Explanations**: everything here needs gradients (or at least activations), in contrast to LIME's and sampling-SHAP's pure query access. Within the family, integrated gradients and SHAP are the two axiomatic poles — completeness is their shared budget property, and Sundararajan and Najmi's *Many Shapley Values* (filed at the SHAP node) treats path-integral and Shapley attributions as members of one baseline-dependent family. Two honest notes frame the whole family. First, the baseline $x'$ is a silent causal assumption — "unbiased" attributions are only unbiased relative to it. Second, the *Faithfulness of Explanations* sibling is largely about this family: Adebayo et al.'s sanity checks (NeurIPS 2018, filed there) showed several of these maps — including guided backpropagation (the paper for which, by Springenberg et al., is filed at the VGG node in the neural-networks family) — are little changed by randomizing the model's weights, proving they visualize *image structure* rather than the model's decision process. The same gradient object powers the **adversarial-examples** literature in this family's robustness branch, though to *attack* rather than to explain. Gradient-style saliency also informs the graph-learning family's GNN attribution methods (an *informs* edge declared below).
+
+## Further reading
+
+Integrated gradients (sundararajan-2017-ig) is filed at the trustworthy-ml family level. This node's bundle holds the rest of the family: vanilla saliency (simonyan-2013-saliency), SmoothGrad (smilkov-2017-smoothgrad), DeepLIFT (shrikumar-2017-deeplift), Grad-CAM (selvaraju-2017-gradcam), and LRP (bach-2015-lrp).

@@ -1,0 +1,48 @@
+---
+id: elastic-net
+---
+# Elastic Net
+
+## What it is
+
+The elastic net (Zou and Hastie, 2005) is the linear model fitted with *both* of this branch's penalties at once: an $\ell_1$ term like the lasso's, which zeroes out weak features, plus a squared $\ell_2$ term like ridge's, which stabilizes the fit. The result inherits the best of both parents — it selects features like a lasso and, unlike a lasso, treats a cluster of correlated features fairly, spreading coefficient weight across the group instead of betting arbitrarily on one member. A single mixing parameter slides the method continuously between pure ridge on one end and pure lasso on the other, so the elastic net is not so much a third method as the whole segment between the two — and, fit by coordinate descent over a two-parameter grid, it is the default regularized linear model of modern practice (the engine of the `glmnet` software).
+
+## The idea
+
+The lasso has two celebrated failure modes on correlated features. First, a *cap*: with $n$ samples it can never select more than $n$ variables, so genuinely many-signal problems (genomics is the canonical case, with $p \sim 10^4$ candidates and tens of truly relevant genes) are structurally out of reach. Second, an *arbitrariness*: among two nearly identical features the lasso picks one — whichever — and zeroes the other, so its selected support is unstable under resampling, scientifically misleading, and occasionally worse in prediction than plain ridge. Yet what one usually *wants* from correlated features is the "grouping" a domain expert expects: if several measures of the same underlying quantity are in the pool, they should enter together and share the credit.
+
+Ridge already groups — it spreads weight across correlated features — but it never selects. The elastic net's insight is that the two behaviors compose: add the penalties. The $\ell_1$ corner still produces exact zeros (selection); the $\ell_2$ ball restores strict convexity, which both stabilizes the solution and pulls correlated twins toward *equal* coefficients (grouping). The master trick that makes the whole thing analyzable is that the combined penalty is still, after a change of variables, an $\ell_1$ penalty alone: the elastic net is *secretly a lasso on an augmented dataset* — the original rows plus $\sqrt{\lambda_2}$-scaled identity rows that pull every coefficient toward zero. Every theorem about the lasso transfers, and the cap of $n$ selected variables lifts, because the augmented data has $n + p$ rows.
+
+## Formally
+
+Notation as in the sibling nodes: standardized design matrix $X \in \mathbb{R}^{n \times p}$, targets $y$, coefficient vector $\beta$, intercept unpenalized.
+
+**The estimator.** The (naive) elastic net solves
+
+$$\hat{\beta} \;=\; \arg\min_\beta \;\Bigl\{ \frac{1}{2n}\lVert y - X\beta\rVert_2^2 \;+\; \lambda_1 \lVert\beta\rVert_1 \;+\; \frac{\lambda_2}{2}\,\lVert\beta\rVert_2^2 \Bigr\}, \qquad \lambda_1, \lambda_2 \geq 0 .$$
+
+$\lambda_2 = 0$ is the lasso; $\lambda_1 = 0$ is (up to scaling) ridge. In the software-standard parametrization (Friedman, Hastie and Tibshirani's glmnet) one writes $\lambda\bigl(\alpha\lVert\beta\rVert_1 + \tfrac{1-\alpha}{2}\lVert\beta\rVert_2^2\bigr)$, sweeping the path strength $\lambda$ and the mixing fraction $\alpha \in [0,1]$ separately.
+
+**The augmented-data identity.** Define
+
+$$\tilde{X} = \frac{1}{\sqrt{1+\lambda_2}}\begin{pmatrix} X \\[2pt] \sqrt{\lambda_2}\, I_p \end{pmatrix} \in \mathbb{R}^{(n+p)\times p}, \qquad \tilde{y} = \begin{pmatrix} y \\ 0 \end{pmatrix} \in \mathbb{R}^{n+p} .$$
+
+Then a short computation shows the elastic-net objective equals, up to the constant factor $(1+\lambda_2)/2n$, a *lasso* problem on $(\tilde{X}, \tilde{y})$ with penalty $\lambda_1/\sqrt{1+\lambda_2}$. Three consequences follow immediately. First, all lasso machinery — soft thresholding logic, coordinate descent, LARS-style paths — applies verbatim. Second, since $\tilde{X}$ has full column rank thanks to the identity block, the problem is *strictly convex* and the solution is unique even when $p > n$. Third, the lasso's cap of $n$ selected variables dissolves: the augmented data carry $p$ extra rows, so up to $p$ features can enter. (The augmented solution corresponds to the "naive" elastic net; Zou and Hastie's rescaled estimate $\hat{\beta}^{*} = \sqrt{1+\lambda_2}\,\hat{\beta}$ compensates the double shrinkage so that the coefficients are comparable to the lasso's — the correction glmnet-era practice absorbed into its parametrization.)
+
+**The grouping effect.** The theorem that names the method's virtue: *correlated features receive similar coefficients, and identical features receive identical ones*. The core argument is short enough to keep. Suppose features $i$ and $j$ are duplicated, $x_i = x_j$, and relabel their shared coefficient pair $(\beta_i, \beta_j)$. The data term depends only on $\beta_i + \beta_j$; the $\ell_1$ term likewise (by convexity of $|\cdot| + |\cdot|$, it is minimized by any split); but the $\ell_2$ term, being *strictly* convex, is uniquely minimized at the symmetric split $\beta_i = \beta_j$. Hence the unique minimizer satisfies $\hat{\beta}_i = \hat{\beta}_j$: credit is shared exactly. For features at correlation $\rho < 1$ the equality softens into a bound: the coefficient difference is controlled by a constant proportional to $\sqrt{1-\rho}\,/\,\lambda_2$ (with the precise constant depending on data scaling; Zou and Hastie, 2005) — so the higher the correlation and the stronger the ridge part, the closer the coefficients are forced together, with ridge's known tendency to spread weight evenly over a correlated group as the limiting case.
+
+**Coordinate descent.** The glmnet algorithm loops over coordinates. Holding all but $\beta_j$ fixed, with partial residual $r_{-j} = y - \sum_{k \neq j} x_k \beta_k$, the objective is a one-dimensional lasso-with-shrinker, and the exact update is a soft threshold followed by a shrink:
+
+$$\beta_j \;\leftarrow\; \frac{S\bigl(\tfrac{1}{n}\, x_j^\top r_{-j},\; \lambda\alpha\bigr)}{\tfrac{1}{n}\lVert x_j\rVert^2 \;+\; \lambda(1-\alpha)} ,$$
+
+where $S(z,\gamma) = \operatorname{sign}(z)(|z|-\gamma)^{+}$ (for standardized features, $\tfrac{1}{n}\lVert x_j\rVert^2 = 1$). Interior coefficients are shrunk by the ridge denominator; weak ones are zeroed by the numerator. The full fit sweeps a log-spaced path of $\lambda$ values, warm-starting each from the previous solution, with $\alpha$ chosen by cross-validation on a coarse grid — the computational pattern that made regularized GLMs a routine desktop operation (Friedman, Hastie and Tibshirani, 2010).
+
+**When to choose it.** As a rule of thumb from practice and the papers' analysis: pure lasso when features are nearly independent and a short support is expected; pure ridge when prediction is all that matters and signals are dense and correlated; elastic net when features come in correlated groups — which, on real tabular data, is the common case, and the reason the elastic net is the practitioner's default.
+
+## In context
+
+The elastic net extends the lasso (its `follows` edge) and borrows ridge's penalty (its `reuses` edge): in the family's dial language it is the penalty dial set between the two. Its grouping-by-correlation is *data-driven*, distinguishing it from the group lasso, the child node that groups features by *predefined* structure; the sparse-group lasso in that node combines both notions. On the theory side, the sparsity machinery of the lasso node carries over intact via the augmented-data identity, and the comprehensive treatment of the whole $\ell_1$-plus world is Hastie, Tibshirani and Wainwright's *Statistical Learning with Sparsity*, filed here. Zou and Hastie's 2005 JRSS-B paper is the defining work; Friedman–Hastie–Tibshirani (2010) the defining implementation-and-algorithm paper, whose coordinate-descent engine also powers the lasso and lasso-penalized GLMs across the branch.
+
+## Further reading
+
+The defining works live in `_literature/`: Zou and Hastie (2005), Friedman–Hastie–Tibshirani (2010), and Hastie–Tibshirani–Wainwright (2015). Tibshirani's original lasso paper and Hoerl–Kennard's ridge papers live in the classical-models family library.

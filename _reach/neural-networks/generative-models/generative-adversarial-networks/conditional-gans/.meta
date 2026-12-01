@@ -1,0 +1,60 @@
+---
+id: conditional-gans
+---
+# Conditional GANs
+
+## What it is
+
+A conditional GAN (cGAN) is a generative adversarial network you can *steer*. The original GAN learns to imitate the data distribution as a whole — ask it for a face and it gives you whatever face it likes. A conditional GAN learns to imitate the data *given a description*: both the generator and the discriminator additionally receive a piece of side information — a class label ("generate a zebra, not a horse"), a source image ("generate the map corresponding to this aerial photo"), or a text caption — and the game is played over *pairs* of (description, output) rather than over outputs alone. The result is generation on demand, and, in the paired-image form pix2pix made famous, image-to-image translation: turning sketches into photos, day into night, labels into street scenes.
+
+## The idea
+
+The unconditional game asks only "does this look like data?" — which mixes all the varieties of data together and gives the user no handle on which variety comes out. The conditional refinement, due to Mirza and Osindero (2014), is to give both players the same extra input $y$: the generator must produce an example *consistent with* $y$, and the discriminator must judge the *joint plausibility* of the pair — a real zebra image presented with the label "horse" is now a fake as surely as a generated one. Learning then targets the conditional distribution: the generator is trained toward "the distribution of data *among those matching the description*," and the description acts as a lever.
+
+The lever becomes transformative when $y$ is itself an image. Isola, Zhu, Zhou and Efros's **pix2pix** (2017) set the template for paired translation: collect examples of corresponding images $(x, y)$ — aerial photo $x$ and its map $y$ — and train the generator $G(x)$ to produce $y$ from $x$, judged by a conditional discriminator that sees both. Purely regressive training on such pairs (minimize the pixel error to the true $y$) is known to produce blurry averages, because many valid outputs correspond to one input and pixel error's optimum is their mean. The adversarial term fixes exactly this: the discriminator demands *a* plausible, sharp sample, while a pixel-wise $L_1$ term keeps the output tied to the right *content*. The design pattern — regression loss for content, adversarial loss for realism — underlies essentially every conditional generator since, up to and including modern text-to-image systems.
+
+## Formally
+
+*Notation departure:* the GAN literature reserves $D$ for the discriminator (kept here; the dataset symbol $D$ of the project's table does not appear), and $z$ for the generator's seed, not a pre-activation. The conditioning variable is $y$, and $\theta$ are the generator's parameters.
+
+**The conditional game.** Mirza and Osindero's objective augments both expectations with the condition $y$:
+
+$$
+\min_{G}\;\max_{D}\;\; \mathbb{E}_{(x, y) \sim p_d}\bigl[\log D(x, y)\bigr] \;+\; \mathbb{E}_{z \sim p_z,\; y}\bigl[\log\bigl(1 - D(G(z, y),\, y)\bigr)\bigr],
+$$
+
+where $(x, y)$ ranges over true description–example pairs, $G(z, y)$ is the generated example for condition $y$, and $D(\cdot, y)$ judges pairs. At the equilibrium the generator samples from the conditional distribution of data given $y$ — the direct analogue of the unconditional case, with every distribution replaced by its conditional. How $y$ enters the networks is a modeling choice: early cGANs concatenate the condition (as an embedding vector) into the inputs of both networks; the two refinements below replaced concatenation with better mechanisms.
+
+**pix2pix: paired image-to-image translation.** Here the condition is a source image $x$, real targets $y$ exist for each $x$ (the *paired* setting), and the objective mixes the conditional game with a regression term:
+
+$$
+\mathcal{L}_{\text{pix2pix}}(\theta) \;=\; \mathcal{L}_{\text{cGAN}}(\theta) \;+\; \lambda\, \mathbb{E}_{(x, y)}\bigl[\lVert y - G(x) \rVert_1\bigr],
+$$
+
+with $\mathcal{L}_{\text{cGAN}}$ the two-player term above (the seed $z$ only as dropout noise, or omitted) and typically $\lambda = 100$. Two architecture decisions carried the method: the generator is a **U-Net** — the skip connections of the segmentation branch preserve the low-level structure of $x$ that the output should share with it — and the discriminator is a **PatchGAN**: rather than one real/fake verdict for the whole image, it outputs a grid of verdicts, each judging whether a $70 \times 70$ patch looks real, realness being mostly a local property (texture, edges) while global structure is the regression term's job. The $L_1$-vs-adversarial division of labor is the mathematical heart: pixel regression alone gives the conditional mean of the target distribution (blurry where outputs vary), the adversarial term alone drifts freely among plausible outputs (content unanchored); together they pick one sharp, on-content sample.
+
+**Auxiliary-classifier conditioning (ACGAN).** Odena, Olah and Shlens (2017) move the label out of the discriminator's input and into its *output*: the discriminator both judges real-vs-fake and classifies the label of what it sees. The generator, fed $z$ and class $y$, is trained by the gradient that flows back through the classification head, which conditions generation more effectively than input concatenation and yields better image quality at scale.
+
+**Projection discriminator.** Miyato and Koyama (2018) make label conditioning a *linear* inner product inside the network: with feature map $\phi(x)$ and per-class embedding $\psi(y)$, the discriminator's logit is
+
+$$
+\log D(x, y) \;=\; \phi(x)^{\top} V \psi(y) \;+\; \psi_c(y),
+$$
+
+with $V$ learned — the natural conditioning for one-hot labels, more stable and higher-quality than concatenation, and the standard discriminator of the high-resolution conditional GAN lineage.
+
+**Conditioning without labels: InfoGAN.** Chen, Duan, Houthooft, Sutskever and Abbeel (2016) invert the direction: instead of conditioning on a given $y$, *discover* factors by maximizing the mutual information $I(c; G(z, c))$ between a latent code $c$ and the generated image. Since $I$ is intractable, a variational lower bound is maximized with an auxiliary network $Q(c \mid x)$ that predicts the code from the image:
+
+$$
+I(c; G(z, c)) \;\ge\; \mathbb{E}_{x, c}\bigl[\log Q(c \mid x)\bigr] + H(c),
+$$
+
+added to the GAN objective; the codes self-organize into interpretable factors (digit style, rotation). **Scaling the lever.** StackGAN (Zhang et al., 2017) conditions on text embeddings in two stages, sketching a low-resolution image first and refining it — the direct ancestor of text-to-image synthesis; StarGAN (Choi et al., 2018) conditions a *single* generator on a target-domain label among many, so one model translates into every domain instead of one model per pair.
+
+## In context
+
+This node follows the original adversarial game directly (declared edge to @generative-adversarial-networks): it keeps the two-player objective and adds a lever to it. Its paired-translation form is the direct ancestor of text-to-image synthesis — StackGAN's text conditioning and pix2pix's content-plus-adversarial recipe prefigure the objective structure of the diffusion era's guided generators (declared edge to @text-to-image-tasks) — and it competes there with conditional diffusion models, which inherited the same regression-plus- critic thinking. Its unpaired sibling is CycleGAN (same-family edge, declared there): pix2pix needs correspondences that are expensive or impossible to collect (which Monet painting corresponds to *this* photograph?); CycleGAN removes the pairing requirement by adding cycle consistency, at the price of a less controlled match. The conditional idea also rhymes with the VAE branch's conditional variants and with classifier guidance: in every case the generation is steered by information injected into both the model and its training signal. What the cGAN machinery still cannot promise is exactly what its parent cannot: stable convergence of the underlying game and full coverage of the conditional distribution — the levers steer the equilibrium, they do not guarantee one.
+
+## Further reading
+
+The defining works live in `_literature/`: Mirza and Osindero's conditional GANs (2014), Isola et al.'s pix2pix (2017), Odena et al.'s auxiliary classifier GANs (2017), Chen et al.'s InfoGAN (2016), Miyato and Koyama's projection discriminator (2018), Zhang et al.'s StackGAN (2017), and Choi et al.'s StarGAN (2018).

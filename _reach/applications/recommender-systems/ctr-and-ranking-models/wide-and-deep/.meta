@@ -1,0 +1,126 @@
+---
+id: wide-and-deep
+---
+# Wide and Deep
+
+## What it is
+
+Wide & Deep learning is Google's 2016 recipe for recommender
+models that must do two contradictory jobs at once: **memorize**
+— keep the exact, idiosyncratic co-occurrence patterns the
+business runs on ("this app, on this device, for this
+demographic, converts") — and **generalize** — connect features
+that never co-occurred in the logs through learned embeddings.
+One linear "wide" part memorizes; one embedding-based "deep" part
+generalizes; they share an output unit and train jointly. It is
+the second of this family's two canonical CTR architectures, and
+its stated enemy is feature engineering: the crosses the wide
+part needs were, until then, hand-crafted by experts.
+
+## The idea
+
+The diagnosis behind the design: a *purely wide* model (a
+logistic regression over raw and hand-crossed sparse features)
+trains fast, serves in microseconds, and nails frequent,
+specific patterns — but a pattern absent from the training data
+is invisible to it. A *purely deep* model (embeddings + MLP, as
+in Deep Crossing, below) generalizes to unseen combinations
+through its embeddings — but struggles to pin down the sharp,
+high-frequency, quasi-look-up patterns that dominate logged
+click data, and can be hard to trust on the head of the
+distribution. Joint training over shared raw inputs lets each
+half cover the other's blind spot: the wide part anchors the
+model on what is proven, the deep part extrapolates to what is
+new.
+
+The accompanying doctrine — *joint training, not ensembling* —
+is what makes the pair a single model: the gradients of one
+logistic loss flow into both parts simultaneously, so the halves
+learn to divide labor rather than each approximating the whole
+problem.
+
+## Formally
+
+Write the impression's sparse features as $x$ (raw categorical
+and continuous blocks). The **wide part** is a generalized
+linear model over the raw features plus **cross-product
+transformations**,
+
+$$
+\phi_k(x) \;=\; \prod_{i \in S_k} x_i ,
+$$
+
+one per hand-chosen feature subset $S_k$ (e.g.\ gender ×
+installed-app-category); $\phi_k$ is 1 when all its ingredients
+are 1 (one-hot blocks), so each active cross behaves as its own
+sparse indicator. The **deep part** embeds each categorical
+block into $d$ dimensions, concatenates them with the continuous
+features into $a_0$, and runs a standard MLP —
+$z_\ell = W_\ell a_{\ell-1} + b_\ell$, $a_\ell = \varphi(z_\ell)$
+in this encyclopedia's network notation — to a final activation
+$a_L$. The two parts meet in a single logistic output:
+
+$$
+P(y = 1 \mid x) \;=\;
+\sigma\bigl(
+\; \underbrace{w_{\text{wide}}^{\!\top} [\,x,\ \phi(x)\,]
+ + \; b}_{\text{memorization}}
+\;+\;
+ \underbrace{w_{\text{deep}}^{\!\top} a_L}_{\text{generalization}}
+\bigr),
+$$
+
+trained by mini-batch stochastic optimization of the logistic
+loss $\mathcal{L} = -\sum_D \bigl[y \log p + (1-y)\log(1-p)\bigr]$.
+For serving, the trained network is factorized so the wide
+weights ship to one sparse-serving path and the deep tower to a
+dense one — the model class exists because it maps cleanly onto
+the serving constraints of a 100-millisecond page request.
+
+**The explicit-cross successor.** The Wide & Deep recipe leaves
+the crosses $\phi_k$ manual. The Deep & Cross Network (Wang and
+colleagues, below) automates exactly that: each *cross layer*
+$\ell$ computes, elementwise in input space,
+
+$$
+x_{\ell+1} \;=\; x_0 \odot (W_\ell x_\ell + b_\ell) \;+\; x_\ell ,
+$$
+
+with $\odot$ the elementwise (Hadamard) product, so after $L$
+layers the network contains every polynomial interaction of
+degree $\le L{+}1$ of the input coordinates, each residual
+connection ($+\,x_\ell$) keeping optimization tractable. A
+parallel MLP sees the same $x_0$; the two are summed at the
+output. This is the wide-and-deep *pattern* with the wide part
+made learnable — the same trajectory that, from the other
+direction (starting at FM), produced xDeepFM in the sibling node.
+
+## In context
+
+Within the family, the wide-and-deep lineage is the second of
+the two neural-era CTR architectures, sibling to the
+factorization-machine lineage: DeepFM is, in its authors'
+framing, Wide & Deep with the hand-crafted wide part replaced by
+a shared-embedding FM — the same-family edge records the
+head-to-head. Upstream, it inherits the GBDT+LR and
+logistic-regression baselines from the parent, and it had to
+beat the pure-deep Deep Crossing architecture (Shan and
+colleagues, below) to justify keeping a wide part at all.
+Downstream it is the canonical shape of the *ranker* stage in
+the two-stage architecture, and its
+memorize-vs-generalize vocabulary reappears whenever a
+production system argues about how much of the model may be
+idiosyncratic look-up table. In the wider encyclopedia it is
+applied logistic regression (the wide half) welded to the
+embedding-lookup MLP pattern of the neural-networks family —
+its originality is the *weld*, not either half.
+
+## Further reading
+
+The defining works live in `_literature/`: Cheng and colleagues'
+*Wide & Deep Learning for Recommender Systems*
+(cheng-2016-widedeep), the Google Play production system that
+named the pattern; Shan and colleagues' *Deep Crossing*
+(shan-2016-deepcrossing), the pure-deep counterpoint it was
+measured against; and Wang and colleagues' *Deep & Cross
+Network* (wang-2017-dcn), the learnable-cross successor.

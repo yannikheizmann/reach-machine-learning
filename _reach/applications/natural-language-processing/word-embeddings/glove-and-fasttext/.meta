@@ -1,0 +1,48 @@
+---
+id: glove-and-fasttext
+---
+# GloVe and fastText
+
+## What it is
+
+GloVe and fastText are the two refinements that followed word2vec and, together with it, closed out the static word-embedding era. **GloVe** ("global vectors") keeps word2vec's goal — fixed vectors whose geometry mirrors meaning — but replaces the local prediction objective with a direct, global objective: factorize the logarithm of the whole corpus's word–word co-occurrence count matrix. **fastText** keeps the skip-gram objective but replaces the atomic word with the sum of vectors for its character n-grams — "whereabouts" becomes the sum of pieces like "wh", "her", "abo" — which fixes the two defects a lookup table cannot: words the model never saw, and words whose meaning is transparently composed of pieces ("un-ethical", "computer-s").
+
+## The idea
+
+The count-vs-predict debate of the mid-2010s was settled diplomatically by GloVe: prediction-based word2vec, run to optimality, implicitly factorizes a shifted PMI matrix (the Levy–Goldberg result treated under the parent node), so why not factorize the global count statistics directly and explicitly? GloVe builds the giant sparse table $X$ of how often word $j$ appears in the context of word $i$, and fits vectors $w_i, \tilde w_j$ so that a dot product reconstructs $\log X_{ij}$ — with a weighting function that lets frequent-but-uninformative pairs ("the" near everything) matter less. The result matched word2vec on the analogy benchmarks and, being a least-squares problem on precomputed counts, trained in hours on a well-known count matrix — which made GloVe vectors the standard downloadable artifact of the era.
+
+fastText's move answers the lookup table's hardest limitation. A word2vec or GloVe model assigns *no* vector to a word absent from training — the unknown-word problem — and gives every word one monolithic vector, blind to internal structure. If instead every n-gram of characters has a vector, and a word's vector is the sum of its pieces, then any new word is representable ("misspellings", product codes, Turkish agglutinations decompose automatically), and morphologically related words *share* most of their pieces, so regularities come for free: "running" and "run" overlap without any supervision. The cost is a larger piece vocabulary and a slightly diluted representation of short words — and the same trick powers fastText's famous classifier (a bag of subword vectors with a linear layer, trained in seconds — treated under the text-classification node, where its paper is filed).
+
+## Formally
+
+Notation follows the subfield's established convention (a departure from the encyclopedia's table, as under the parent node): each word type $w$ carries vectors $w_w$ (word) and $\tilde w_w$ (context), $d$-dimensional.
+
+**GloVe.** From a corpus, compute the co-occurrence count matrix $X$, where $X_{ij}$ counts occurrences of word $j$ in a context window around word $i$ (weighted by inverse distance). The objective is weighted least-squares regression of inner products onto log counts:
+
+$$
+\mathcal{L}(\theta) \;=\; \sum_{i,j \in V} f(X_{ij}) \left( w_i^{\!\top} \tilde w_j + b_i + \tilde b_j - \log X_{ij} \right)^2,
+$$
+
+with biases $b_i, \tilde b_j$ absorbing the unigram marginals. The weighting function $f$ is the design decision that makes the regression work:
+
+$$
+f(x) \;=\; \begin{cases} (x / x_{\max})^{\alpha} & x < x_{\max}\\ 1 & x \ge x_{\max} \end{cases}
+$$
+
+with $x_{\max} = 100$, $\alpha = 3/4$ in the original: rare co-occurrences (noisy evidence) are down-weighted toward zero, very common ones saturate at weight 1, and $f(0) = 0$ keeps the (huge) zero part of the matrix out of the sum — making the objective effectively sparse. At the optimum, $w_i^{\!\top} \tilde w_j + b_i + \tilde b_j \approx \log X_{ij}$, and since $\log X_{ij}$ is a log-count ratio that decomposes into PMI plus marginals, the geometry is the same shifted-PMI geometry word2vec approximates — the two methods land on one family of matrices, from opposite directions.
+
+**fastText.** For each word $w$ let $G_w$ be the set of its character n-grams (of lengths 3–6, with boundary markers $\langle$ and $\rangle$), each n-gram $g$ carrying a vector $z_g \in \mathbb{R}^d$. The word's representation is the sum
+
+$$
+v_w \;=\; \sum_{g \in G_w} z_g,
+$$
+
+and the whole skip-gram-with-negative-sampling objective of the parent node runs unchanged with $v_w$ in place of the atomic $v_w$: score $\sigma(u_o^{\!\top} v_c)$ for observed pairs against negatives from the noise distribution. Two consequences are immediate: **no out-of-vocabulary word exists** — any string hashes to its n-grams and inherits their sum — and **morphology is shared structure**, since the sum for "computer" contains the same piece vectors that appear in "computers", "computing", "supercomputer". This is exactly the subword move that the *tokenization* node performs upstream of modern models, done at the representation layer instead; fastText's later work (filed below) analyzed which n-gram orders carry the signal in different languages.
+
+## In context
+
+GloVe is the count-based tradition's last word — with the matrix-factorization analysis of SGNS it closed the count-vs-predict debate by showing the two camps were solving the same least-squares problem with different sampling schemes. Its vectors, and fastText's, were the standard pretrained artifacts until contextual embeddings arrived (ELMo, BERT — the parent node's closing story) and remain in production wherever a small, static, offline representation is wanted: hashing tricks, cold-start features, edge devices, and the seed layers of the sentence-embedding methods of the sibling node. fastText's second life — text classification at extreme speed — is documented under the text-classification node, where the bag-of-tricks paper is filed; the declared edge records the direct lineage: fastText keeps word2vec's objective and replaces its atomic unit.
+
+## Further reading
+
+The defining works live in `_literature/`: the GloVe paper, the fastText subword paper, and Mikolov and colleagues' analysis of subword orders across languages.

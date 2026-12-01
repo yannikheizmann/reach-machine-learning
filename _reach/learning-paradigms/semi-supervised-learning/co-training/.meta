@@ -1,0 +1,45 @@
+---
+id: co-training
+---
+# Co-Training
+
+## What it is
+
+Co-training (Blum & Mitchell, 1998) is self-training with a partner. Suppose every object comes described in **two independent ways at once** — a web page is both its own text *and* the text of the links pointing to it; a lecture is both its slides *and* its audio. Train **two classifiers, one per view**, on the few labeled examples. Then let each one label the unlabeled examples *it* is most confident about — and hand those pseudo-labels to the *other* classifier as extra training data. The two learners bootstrap each other, each supplying the other with the examples where its own information is strongest.
+
+The point of the partnership is what it fixes: a learner teaching itself tends to reinforce its own blind spots (the confirmation bias of the sibling node *Self-Training and Pseudo-Labeling*). Two learners built on *independent* information sources have, in a precise sense, different blind spots — so each one's confident mistakes are unlikely to be confirmed by the other, and errors dilute instead of amplifying.
+
+## The idea
+
+**The theoretical bet.** Blum and Mitchell's guarantee rests on two assumptions. Each view must be **sufficient**: the target concept is learnable from view 1 alone *and* from view 2 alone (each view contains enough signal for the whole task). And the views must be **conditionally independent** given the class: once you know what an example *is*, view 1 and view 2 tell you nothing about each other. Under both, the confident regions of the two classifiers' expertise overlap in a very particular way: an example that view 1 finds easy tends to be one that view 2 finds *hard* (and vice versa), so each teacher supplies exactly the examples the other learner is missing — unlabeled data acts as a substitute for labeled data. This is the cleanest positive result in semi-supervised learning theory: a large unlabeled pool, exploited through redundancy between views, provably turns two weak learners into a strong one.
+
+**The practical reality.** Natural independent splits are rare, and Nigam & Ghani's follow-up (2000) is the field's honest audit: with a natural split, co-training beats methods that ignore the split; with a *randomly manufactured* split, it still beats no-split self-training — though less reliably — because a forced split acts as a regularizer, and even partially independent views still disagree usefully on each other's mistakes. When the two views are strongly correlated, both teachers share the same blind spots and co-training degenerates into self-training with extra machinery.
+
+## Formally
+
+**Setting.** Each input is a pair of views: $x = \bigl(x^{(1)}, x^{(2)}\bigr)$, drawn with label $y$ from the usual dataset split — labeled $D_L = \{(x_i, y_i)\}_{i=1}^{l}$, unlabeled pool $D_U = \{x_j\}_{j=l+1}^{n}$ — where $x^{(v)}$ denotes view $v$'s description of the point.
+
+**Assumptions.** There are hypothesis spaces $\mathcal{H}^{(1)}, \mathcal{H}^{(2)}$, one per view, each containing a version of the target concept (view sufficiency), and
+$$x^{(1)} \perp x^{(2)} \;\mid\; y$$
+(conditional independence). The second assumption is the load-bearing one: it makes an example's difficulty in one view uninformative about its difficulty in the other.
+
+**The algorithm.** Repeat until the pool is exhausted or performance stops improving:
+
+1. Train $f^{(1)}$ on the current view-1 labeled set, $f^{(2)}$ on the view-2 labeled set (both initialized from $D_L$).
+2. Each classifier $f^{(v)}$ predicts on the remaining pool $D_U$, with confidence $\pi_j^{(v)} = \max_c f^{(v)}_c\bigl(x_j^{(v)}\bigr)$.
+3. Add to classifier $f^{(v')}$'s training set (the *other* view $v' \ne v$) the examples $\bigl(x_j^{(v')},\, \hat{y}_j\bigr)$ for the top-confidence selections of $f^{(v)}$, where $\hat{y}_j = \arg\max_c f^{(v)}_c(x_j^{(v)})$ — full features, predicted label. Crucially, each learner never trains on *its own* confident guesses, only on the partner's.
+4. Remove the selected examples from the pool and repeat.
+
+**The Blum–Mitchell guarantee, informally.** If each view alone suffices to PAC-learn the target even from *noisily labeled* examples, then — under conditional independence — co-training with a polynomial number of unlabeled examples and the $l$ labeled ones learns to arbitrarily small error. The mechanism is the complementarity above: high-confidence errors of one view are unlikely to coincide with high confidence in the other, so the pseudo-labels each learner receives are cleaner than its own would be. In the idealized case, the unlabeled data carries, through the redundancy between views, information that neither view's labeled data alone contains.
+
+**The agreement bound (Dasgupta, Littman & McAllester).** A second, complementary lens: judge the pair of classifiers by how often they *disagree* on unlabeled data. Under (approximate) conditional independence, for classifiers $f^{(1)}, f^{(2)}$ with true errors $e_1, e_2$ and disagreement rate $d$ on the input distribution,
+$$e_1 + e_2 \;\lesssim\; d\bigl(f^{(1)}, f^{(2)}\bigr) + \text{(noise terms)}.$$
+The striking part is what $d$ is made of: it is computable **without any labels** — just run both classifiers on the unlabeled pool and count. A label-free observable that bounds the total error turns "make the two views agree" into a semi-supervised training objective in its own right, and the bound formally justifies the confidence-based selection strategy (low-confidence-exchange regimes are exactly where disagreement concentrates).
+
+## In context
+
+Co-training is the multi-view member of this branch's method families, sitting beside self-training (its one-view ancestor: same pseudo-label loop, one learner playing both teacher and student) and beside label propagation (Dasgupta et al.'s agreement objective is the same smoothness-of-predictions idea over an implicit similarity structure). When no natural split exists, single-view imitations — randomly splitting features, or training several learners on bootstrap resamples so they disagree by construction — carry the idea forward; Nigam & Ghani's audit says to treat them as regularized self-training rather than guaranteed independence. The modern descendants live where redundant descriptions are genuinely available — multimodal learning, where image and audio (or image and text) views of the same scene make the assumption plausible again — and in every method that minimizes disagreement between two learners' predictions on unlabeled data. The failure mode to respect is the assumption itself: correlated views share blind spots, and co-training then amplifies them exactly as self-training does.
+
+## Further reading
+
+The founding COLT paper of Blum & Mitchell, the PAC analysis of Dasgupta, Littman & McAllester, and the empirical audit of Nigam & Ghani live in `_literature/`.

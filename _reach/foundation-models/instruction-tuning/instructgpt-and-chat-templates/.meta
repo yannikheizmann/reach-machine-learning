@@ -1,0 +1,42 @@
+---
+id: instructgpt-and-chat-templates
+---
+# InstructGPT and Chat Templates
+
+## What it is
+
+InstructGPT (Ouyang and colleagues, 2022) is the recipe that turned language models from completion engines into assistants, and the paper that fixed the industry's post-training pipeline: a pretrained model is first fine-tuned on human-written demonstrations, then trained on human preferences until its outputs are the kind people actually choose. The same paper and its successors fixed the *interface*: today every chat model reads and writes through a template — system prompt, user turn, assistant turn, special tokens — so that "the model follows instructions" means something precise both to the user and to the software wrapping the model. This node tells the pipeline story at workflow level and the template story; the mathematics of the preference stages lives in the RLHF subtree, which this node feeds.
+
+## The idea
+
+**From demonstrations to preferences.** OpenAI's diagnosis in 2021 was that pretrained GPT-3 completed requests *plausibly* but not *usefully* — verbose, hedging, continuing the text instead of answering. Fine-tuning on labeler-written demonstrations (the SFT stage, the previous nodes) fixed the format but not the taste: many valid responses exist, and labelers disagreed about which was better in ways the demonstration data could not express. The second move made InstructGPT the hinge of the field: collect *comparisons* — for one prompt, several model outputs, ranked by humans — fit a reward model to those rankings, and then optimize the model against that reward with reinforcement learning, tethered to the SFT model so it cannot drift into degenerate text. A 1.3B InstructGPT produced outputs that human evaluators preferred over the 175B GPT-3's — behavior, not scale, was the bottleneck. The three stages (SFT → reward model → RL) became the canonical post-training pipeline, and its alignment-stage machinery is the entire subject of the sibling family; the pipeline summary here is deliberately the map, not the math.
+
+**Chat templates.** The second half of this node is smaller but everywhere: a *chat template* is the fixed serialization convention that turns a conversation into the single token sequence the model actually conditions on — system message ("You are a helpful assistant..."), then alternating user and assistant messages, wrapped in special tokens (ChatML's `<|im_start|>` style, Llama-2's `[INST] ... [/INST]` style, and their relatives). What the model "knows" about turn-taking is entirely learned inside this format: during training, loss is computed only on assistant spans, so the template's role markers are the difference between "text about a conversation" and "participating in a conversation." The convention is load-bearing in practice — a model fine-tuned with one template degrades badly when served with another, which makes templates a compatibility layer of the ecosystem, much like an instruction set: open chat models (Llama 2-Chat, OpenAssistant, the Tülu line) ship their template as part of the model's contract, and serving frameworks hard-code per-family formats.
+
+**How the results were measured.** The evaluation story in prose, because it defines what "better" meant: InstructGPT was judged by human preference rates — labelers comparing outputs head-to-head — not by academic benchmarks; the field's leaderboards grew from exactly this (MMLU-style multiple-choice suites to track knowledge, then MT-Bench-style LLM-judged conversations and Chatbot-Arena-style crowd preferences to track assistant quality). The honest footnote to that story: instruction-following *benchmarks* saturate early and partly measure test-taking, while instruction *following* in the wild (obeying "answer in JSON, under 100 words, citing the passage") fails in ways leaderboards miss — the gap that verifiable-instruction benchmarks (IFEval) were built to expose, and that the evaluation family treats in depth.
+
+**The alignment tax.** The paper's own honest note: on public-NLP benchmarks (language modeling, some QA), InstructGPT was slightly *worse* than GPT-3 — helpfulness-as-preferred-by-humans traded against benchmark-style capability. The "alignment tax" debate (does alignment cost capability, and is the tax an artifact of what benchmarks measure versus what users want?) started here and remains unsettled; the modern view is that the tax is mostly a measurement mismatch, but the phenomenon of optimizing for one notion of good while quietly losing another is a recurring theme in the alignment family.
+
+## Formally
+
+**The pipeline as an algorithm** (stage-2 and stage-3 objectives are derived in the RLHF subtree; stated here only to fix the workflow):
+
+1. **SFT:** starting from pretrained $f_\theta$, minimize cross-entropy on demonstration responses: train $\pi_{\text{SFT}}$ on labeler-written (prompt, response) pairs.
+2. **Reward model:** fit $r_\phi(x, y)$ — a scalar score of response $y$ to prompt $x$ — by Bradley–Terry maximum likelihood on human pairwise comparisons.
+3. **RL:** optimize $\pi_\theta$ to maximize $r_\phi$ with a Kullback–Leibler penalty keeping $\pi_\theta$ close to $\pi_{\text{SFT}}$: the objective $\mathbb{E}[r_\phi(x,y)] - \beta\, \mathrm{KL}(\pi_\theta(\cdot|x)\,\|\,\pi_{\text{SFT}}(\cdot|x))$, run with PPO over sampled responses.
+
+**Loss masking under a template.** Concretely, the template defines an injective map from a conversation $C = ((\text{role}_1, m_1), \dots, (\text{role}_k, m_k))$ to a token sequence $s(C)$; the training loss is the SFT cross-entropy computed **only on tokens belonging to assistant messages**:
+
+$$
+\mathcal{L}(\theta) \;=\; -\sum_{t \,\in\, \text{assistant spans of } s(C)} \log \pi_\theta\!\left(s(C)_t \,\middle|\, s(C)_{<t}\right),
+$$
+
+so the model learns to *generate* assistant turns while merely *conditioning* on system and user turns. At inference, decoding appends the assistant header (e.g. the tokens that open an assistant span) and stops at the closing special token; the template's stop markers are what make a stream of tokens terminate as a turn.
+
+## In context
+
+This node is the industrialization child of the Instruction Tuning group: it assumes the multitask child's discovery (instruction formats transfer) and adds the preference stage that selects *which* instruction-following behavior is good — the hand-off point to the RLHF subtree, recorded by the `informs` edge. Llama 2 (Touvron and colleagues) is the open-weights replication of exactly this pipeline (its paper popularized rejection-sampling-based RLHF and the safety-focused chat template); OpenAssistant (Köpf and colleagues) the community-built demonstration of the same; Tülu 3 (Lambert and colleagues) the modern fully-open recipe's reference. The template side connects to the prompting family (the system prompt is a prompt like any other) and to the agents family (tool APIs ride on the same turn markup). The evaluation prose connects to the llm-evaluation family; the alignment-tax note foreshadows the reward-overoptimization child of RLHF.
+
+## Further reading
+
+The defining works live in `_literature/`: Llama 2 (Touvron and colleagues), OpenAssistant Conversations (Köpf and colleagues), and Tülu 3 (Lambert and colleagues). InstructGPT itself (Ouyang and colleagues) is filed at the family level; the RLHF pipeline papers (Ziegler, Stiennon, Bai and colleagues) live in the reinforcement-learning family's libraries.

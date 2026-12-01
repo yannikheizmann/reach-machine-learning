@@ -1,0 +1,26 @@
+---
+id: decoding-strategies
+---
+# Decoding Strategies
+
+## What it is
+
+Decoding is the step that turns a language model into a text generator. A trained model, given a prompt, does not produce text: it produces a **probability distribution over the vocabulary** — the numbers for every possible next token. Something outside the model must decide what to do with those numbers: always take the most probable token? Track several candidates in parallel? Roll dice, weighted by the probabilities? That decision procedure is a decoding strategy, and it is *not part of the model*: the same weights, run under different decoding rules, produce text of measurably different character and quality. This group collects the strategies and the theory of choosing between them — the field's most counterintuitive empirical finding lives here, in the discovery that the "best" text by the model's own measure is some of the worst text a human will read.
+
+## The idea
+
+Every strategy begins from the same object — the softmax distribution $f_\theta(\,\cdot \mid x_{<t})$ over the vocabulary at each step — so the whole group **reuses** the softmax (its own machinery is the *Softmax* node of the neural-networks family). The strategies then split along one axis: **deterministic versus stochastic**.
+
+The deterministic family takes high-probability paths. Greedy decoding picks the single most probable token each step and commits; beam search keeps the $B$ most promising partial sequences open and returns the highest-scoring complete one — the *Beam Search* child. This family feels correct: the model was trained on likelihood, so its modal continuation should be its best work. For translation and other tasks with a short, verifiable target it is. But for open-ended generation — stories, dialogue, essays — it fails spectacularly: maximum-likelihood text is bland, repetitive, and degenerate (the "likelihood trap," documented in the child).
+
+The stochastic family embraces randomness — but *controlled* randomness. Pure sampling from the model's own distribution eventually wanders into the long tail of low-probability tokens and derails the text, so every practical scheme truncates the distribution before sampling: temperature rescales the logits from sharp to flat; top-k keeps only the $k$ most probable tokens; top-p (nucleus) keeps the smallest set whose probabilities sum to $p$; the *Temperature, top-k, and top-p* child formalizes all three. Why truncation is needed at all has a deep answer (the Hewitt truncation-as-desmoothing view, filed with that child): the softmax must place nonzero probability everywhere to have finite perplexity, so the tail contains mass the model itself does not believe in — truncation is the act of removing that involuntary smoothing before rolling the dice.
+
+A third way — deterministic but not likelihood-maximizing — completes the group: contrastive search balances model probability against discriminative novelty, and training-side fixes such as unlikelihood training attack the same degeneration from inside the loss. Both are filed at this level. The group's practical conclusion: there is no universal best; the right decoding rule is a property of the *task* — beam search for constrained, verifiable outputs; temperature-controlled nucleus sampling for open-ended generation; and the steering knobs of the prompting branch for everything in between.
+
+## In context
+
+The group is the fourth face of the *Language Modeling* subtree: the objective (*Next-Token Prediction*) trains the distribution, *Perplexity* scores it, and the strategies in this group spend it. The gap that decoding exposes — training with teacher forcing on true prefixes, generation on the model's own output — is the structural reason decoding is a decision at all, and the degeneration phenomena it produced feed directly into this family's failure-mode branch (Hallucination's fluency-without-truth discussion) and its evaluation branch (why open-ended quality resists automatic scoring — the metrics discussion in the practice family). Historically, the strategies arrived in two waves: beam search entered neural generation from statistical machine translation and speech decoding, wholesale; the sampling family is native to the foundation-model era, born when open-ended generation made the likelihood trap visible. The two children of this group cover those waves respectively.
+
+## Further reading
+
+The group's flagship paper — Holtzman's *The Curious Case of Neural Text Degeneration* (holtzman-2020-nucleus), the likelihood-trap and nucleus-sampling reference — is filed in the family `_literature/`. This group's own `_literature/` holds the two works that complete the picture beyond its children's papers: the contrastive framework that made deterministic decoding competitive again (su-2022-contrastive), and the training-side companion attack on degeneration (welleck-2020-unlikelihood). The children hold the beam-search and sampling-specific papers themselves.

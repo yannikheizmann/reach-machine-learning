@@ -1,0 +1,49 @@
+---
+id: industrial-visual-inspection
+---
+# Industrial Visual Inspection
+
+## What it is
+
+Finding the defective parts on a production line with cameras instead of human eyes — the dents, scratches, misassemblies and wrong-weave errors that quality control must catch before products ship. It is anomaly detection's cleanest industrial success story and its most distinctive regime: there is *no adversary and no drift to speak of*, but there are a handful of defect-free example images per product (a factory cannot schedule thousands of broken parts for training), and there is a hard requirement the consumer-facing domains never face — *pixel-level localization*: not only "this part is bad" but "here is the flaw," so the operator can decide rework versus scrap. Under those constraints, the field converged in a few years on a recipe — pretrained features plus a model of normality — whose benchmark paper (MVTec AD, bergmann-2019-mvtec, this node's library) became one of computer vision's most-used datasets, and whose best-known methods (PaDiM, PatchCore — both in this node's library) made unsupervised inspection a deployed reality in manufacturing.
+
+## The idea
+
+**The few-normal-samples regime.** Supervised defect detection dies on a paradox: defective parts are precisely what a well-run line doesn't produce, so labeled defects are scarce, and every new product restarts the data problem from zero. The applied answer inverts the task: learn only what *good* looks like — from a few dozen OK images, which the line produces by definition — and flag deviations. This is the classical anomaly-detection idea (model the normal class) transplanted to images, with a modern twist: instead of modeling raw pixels, model the activations of a network pretrained on ImageNet, because those features already encode texture, edge and object structure — the deviation-sensitivity a defect needs. The deep-anomaly literature (Ruff and colleagues' one-class line, filed with the classical branch's one-class node and cited in prose) supplied the theory; industrial QA supplied the constraints that picked the winners.
+
+**The recipe that won.** PaDiM (defard-2021-padim): chop the image into patches, record where each patch's pretrained features sit, fit a per-position Gaussian, and score new patches by their Mahalanobis distance from it — a per-pixel map of "how unusual is this piece of the image, given what this position normally looks like." PatchCore (roth-2022-patchcore): skip the Gaussians, keep a memory bank of *normal* patch features (coreset-sampled to stay fast), and score by the distance to the nearest normal neighbor — nearest-neighbor normality, which with strong features turned out to beat everything trained. The shared structure is the field's takeaway: *frozen pretrained features + simple normality model* beat end-to-end trained autoencoders (whose reconstruction error, the earlier idea, is famously led astray — a network trained to reconstruct can reconstruct the defect too).
+
+**From structural to logical.** The MVTec line's own follow-up (bergmann-2022-loco) drew the honest boundary: all methods above catch *structural* anomalies — local deviations from texture — but fail *logical* ones: the right components, in the wrong count, position or arrangement (a missing screw, a miswired harness, a correct component sequence that's simply wrong for this variant). Nothing local-deviation-based catches "this part is present but shouldn't be"; that recognition (and the benchmark built for it, MVTec LOCO) set the research agenda, and the current survey (liu-2024-industrial, this node's library) maps how methods grew constraints, masks and global reasoning to chase it.
+
+## Formally
+
+**1. Setup.** Per product category: a small set of normal training images (typically $n \approx 2$–$30$), test images $x \in \mathbb{R}^{H \times W \times 3}$ with anomalies at unknown locations, and pixel-level ground-truth masks for evaluation. The deliverable is an anomaly map $A: \mathbb{R}^{H \times W} \to \mathbb{R}_{\geq 0}$ plus an image-level score $S(x) = \max_{u,v} A(u, v)$.
+
+**2. Frozen features.** A pretrained backbone (an ImageNet CNN or its successor) supplies feature maps $\phi(x) \in \mathbb{R}^{h \times w \times d}$; patch position $(i, j)$ in feature space corresponds to a receptive-field patch of the image, giving $N = hw$ patch embeddings per image. Pretraining is the load-bearing choice: $\phi$ must be sensitive to the *kinds* of deviation the product exhibits (texture faults, deformations), and multi-layer features (shallow for texture, deep for semantics) are combined to cover both.
+
+**3. PaDiM: per-position Gaussians.** For each patch position $c = (i,j)$, collect the training set's features $\{\phi_k(x_m)(c)\}_{m=1}^n$ and fit
+
+$$
+\mu_c, \Sigma_c \;=\; \text{sample mean, regularized covariance}, \qquad
+A_{\text{PaDiM}}(c) \;=\; \big(\phi(x)(c) - \mu_c\big)^\top \Sigma_c^{-1} \big(\phi(x)(c) - \mu_c\big),
+$$
+
+a Mahalanobis distance per position (dimension reduction of the features controls $\Sigma_c$'s estimation with tiny $n$). The position-conditioning is the trick: position $c$ is compared only with *what this position looked like across normal images*, so a legitimately unusual-but-normal pattern in one corner isn't flagged by comparison with a different corner.
+
+**4. PatchCore: coreset nearest-neighbor.** Pool all training patch features into a memory bank $\mathcal{M} \subset \mathbb{R}^d$, subsample to a coreset $\mathcal{M}'$ (greedy $k$-center: iteratively add the point farthest from those chosen — $\mathcal{M}'$ keeps covering $\mathcal{M}$'s span at a fraction of the size), and score
+
+$$
+A_{\text{PC}}(c) \;=\; \min_{m \in \mathcal{M}'} \;\|\phi(x)(c) - m\|_2,
+$$
+
+with a neighborhood-aggregated max for the image score. The decision geometry is explicit: normal patches live inside $\mathcal{M}'$'s span; a defect's embeddings leave it — no reconstruction, no training at all at deployment, and the coreset keeps inference within factory-cycle latency budgets.
+
+**5. Evaluation, honestly.** Image-level detection and pixel-level localization are reported separately — image AUROC and per-region overlap (the *sPRO* measure integrates per-connected-component recall over false-positive rates) — because a method can rank images well while its maps are useless to a rework decision. The MVTec AD categories (15: textures and objects; bergmann-2019-mvtec) and the LOCO categories (logical constraints; bergmann-2022-loco) partition the problem precisely along the structural/logical line of §"The idea," and the survey's (liu-2024-industrial) cross-method tables show the field's open gap: structural anomaly AUROC is effectively saturated at >99%; logical anomalies remain far from solved.
+
+## In context
+
+The node is the deep-anomaly lineage's industrial triumph, and its `reuses` edges record the lineage: **autoencoders** (the reconstruction-based first generation — still the textbook deep-AD method, and the baseline the PaDiM/PatchCore generation displaced), **one-class-svm** (the classical normality-model geometry — SVDD's spherical boundary and its deep descendant Deep SVDD, whose paper is filed with that node and cited in prose), and **classical-anomaly-detection** (the model-the-normal paradigm itself, plus the isolation-forest baseline every benchmark table includes). Within this family it is the benign-twin of fraud and intrusion detection (no adversary, but extreme precision and per-instance localization), and in the applications family it is the computer-vision domain's anomaly-detection branch at manufacturing scale — the vision family owns the feature extractors this recipe's success stands on.
+
+## Further reading
+
+The defining works live in `_literature/`: the MVTec AD dataset and benchmark (bergmann-2019-mvtec), the logical-anomaly follow-up benchmark (bergmann-2022-loco), PaDiM (defard-2021-padim), PatchCore (roth-2022-patchcore), and the survey of deep industrial image anomaly detection (liu-2024-industrial). The Deep SVDD lineage is filed with the classical branch's one-class SVM node, cited in prose.

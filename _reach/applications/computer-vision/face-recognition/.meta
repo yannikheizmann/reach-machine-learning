@@ -1,0 +1,40 @@
+---
+id: face-recognition
+---
+# Face Recognition and Verification
+
+## What it is
+
+Face recognition is the machine learning behind "your photo, your name": given a picture of a face, either say *whose* face it is (identification) or answer *is this the same person as this other picture?* (verification). It is one of the oldest applied vision problems, and one of the few that changed from a research benchmark to something in every phone and airport within a decade. Its scientific importance is that it forced a specific lesson into the open: for open-set problems — where the people encountered at test time were never seen in training — a classifier is the wrong output, and the right output is an *embedding*, a vector whose distances measure similarity. Face recognition is the cleanest industrial case study of metric learning.
+
+## The idea
+
+The modern pipeline has three stages, and only the middle one is interesting ML: **detection** finds the face in the image and roughly aligns it (generic detection machinery, below), **embedding** maps the aligned face crop to a vector $\hat{y} \in \mathbb{R}^d$ (today $d$ is 128–512), and **matching** compares embeddings by cosine similarity or Euclidean distance against a threshold. The whole history of the field is the history of how to *train* the embedder:
+
+- **DeepFace** (Taigman et al., 2014) and **FaceNet** (Schroff et al., 2015) established the recipe — a deep CNN trained so that same-identity images land close and different-identity images land far. FaceNet trained directly with a triplet loss (@contrastive-and-triplet-losses) on hundreds of millions of faces, reaching near-human verification accuracy on the Labeled Faces in the Wild (LFW) benchmark (huang-2007-lfw).
+- **VGGFace** (parkhi-2015-vggface) showed a smaller dataset, built cleverly with human-in-the-loop curation, could get the same results with a simple classification loss plus a light fine-tune — a reminder that *data engineering* is half the discipline.
+- **ArcFace** (deng-2019-arcface) ended the loss-function debate for a while: train with a classification loss where each identity's weight defines a direction on the hypersphere, and an additive angular margin pushes same-class features together and different-class features apart by a fixed geodesic angle — more stable than triplet mining, geometrically transparent, and still the default backbone of production systems.
+
+The honest notes are unusually serious here, because the deployment is biometric: demographic accuracy gaps across gender and skin tone, spoofing by print or mask, and the privacy fact that faces cannot be re-issued like passwords. These belong to the **trustworthy-ml** family; the engineering practice of this node is that face recognition is the standard cautionary tale of deploying an accurate model where accuracy is not the only requirement.
+
+## Formally
+
+Let an aligned face image be $x$, and the embedder $f_\theta$ produce a unit-normalized vector $\hat{y} = f_\theta(x) \in \mathbb{R}^d$ with $\|\hat{y}\| = 1$, so that inner products are cosines. **Verification** compares a probe $x_p$ to a claimed reference $x_r$:
+
+$$s(p, r) \;=\; \langle f_\theta(x_p),\, f_\theta(x_r) \rangle \;\in\; [-1, 1], \qquad \text{accept iff } s(p, r) > \tau,$$
+
+with threshold $\tau$ chosen on held-out pairs for a target false-accept rate — verification is thus a binary classification on pairs, evaluated with ROC curves; the community reports TAR (true accept rate) at a fixed FAR (false accept rate) — e.g. TAR at FAR $10^{-4}$ — because a phone-unlock failure is annoying but a false accept is a security breach. **Identification** (1:N search) compares the probe against a gallery $\{f_\theta(x_j)\}_{j=1}^N$ and ranks by similarity; its metrics are cumulative match characteristic curves (rank-1 rate).
+
+**ArcFace's objective.** With identity labels, let $W \in \mathbb{R}^{K \times d}$ be the classification head's weight matrix, rows normalized. For sample $i$ of class $y_i$, the angle between feature and its class prototype is $\theta_{iy} = \arccos\langle \hat{y}_i, W_{y_i}\rangle$. The ArcFace loss replaces the standard softmax's logit $\langle \hat{y}_i, W_{y_i}\rangle$ with
+
+$$\mathcal{L}(\theta) \;=\; -\, \log \frac{\exp\!\big(s \cdot \cos(\theta_{i y_i} + m)\big)}{\exp\!\big(s \cdot \cos(\theta_{i y_i} + m)\big) + \sum_{k \neq y_i} \exp\!\big(s \cdot \cos\theta_{ik}\big)},$$
+
+where $s$ rescales logits (typically 64) and $m$ is the additive angular margin (typically 0.5 radians). The margin adds a fixed geodesic penalty on the correct class: to be classified correctly, a sample must sit at least $m$ *closer* in angle to its prototype than the decision boundary requires — pulling intra-class features into tight angular clusters and opening a gap between identities that plain softmax never enforces. This is the angular instance of the margin-loss family at @contrastive-and-triplet-losses; FaceNet's triplet loss is its ancestor, run on distance rather than angle and requiring hard-pair mining instead of a full label matrix.
+
+## In context
+
+Face recognition is the application that industrialized @metric-learning: the losses at @contrastive-and-triplet-losses (contrastive, triplet, and the margin-softmax family including ArcFace and its multiplicative cousin SphereFace, filed with the **proxy-based-losses** library), the two-tower training picture at @siamese-networks, and the zero-shot logic of embedding-based generalization all meet here. It consumes detection from @object-detection (faces must be found before they are embedded) and backbone weights from @image-classification-cv and @vision-foundation-backbones. The lesson it exports — classification losses with margins are how you train open-set embeddings — is reused by @vision-language-pretraining for image-text alignment and, with distance replaced by cosine, by every retrieval system in the encyclopedia.
+
+## Further reading
+
+The defining works live in `_literature/`: the LFW benchmark that made the field measurable (huang-2007-lfw), the VGGFace study of large-scale data assembly (parkhi-2015-vggface), and the additive angular margin loss that became the production standard (deng-2019-arcface). DeepFace (filed with the **siamese-networks** library) and FaceNet (filed with the **metric-learning** family library) are discussed in prose above.

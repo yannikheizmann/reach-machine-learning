@@ -1,0 +1,36 @@
+---
+id: transformer-detectors
+---
+# DETR and Transformer Detection
+
+## What it is
+
+Transformer detection is the branch of @object-detection that replaced the detector's plumbing — anchors, region proposals, non-maximum suppression — with a transformer that treats detection as **set prediction**. This node is the application-side treatment: what DETR and its descendants did to real pipelines and benchmarks, and where the lineage went after convergence was fixed (into language). The architecture itself — object queries, bipartite matching, the Hungarian loss — is treated in full at @detection-transformer in the **neural-networks** family; read that first if the mechanism is unfamiliar, because this page deliberately does not re-derive it.
+
+## The idea
+
+**What DETR deleted.** A pre-2020 detector was a swarm: thousands of box hypotheses, hand-designed label-assignment rules, and NMS to mop up duplicates. DETR (Carion et al., 2020, filed with the applications-family library) replaced all three with one idea — a fixed set of learned query slots, matched one-to-one to ground-truth objects during training — and the applications-side consequence was immediate: *no post-processing*. A DETR-family model's output is its prediction; the deployment story simplifies, the failure mode changes character (a missing object is a slot that matched nothing, not a box NMS wrongly deleted), and the parts count of "what can I tune when it's wrong" shrinks from a checklist to the matching loss.
+
+**The convergence problem, and the repair genre.** DETR's cleanliness cost 500 COCO epochs. The diagnosis and the fixes — deformable sparse attention, content/position decoupling (Conditional, DAB), denoising queries (DN-DETR), and RT-DETR's real-time endpoint — are engineering history's cleanest example of a conceptually simple design needing a research program of repairs before it ships; all of these are filed with @detection-transformer's library and told there. The application-side summary: by RT-DETR the lineage was *faster than YOLO at the same accuracy*, and the choice between detector families became purely a deployment decision.
+
+**The language turn.** The lineage's most consequential application step was absorbing detection into vision–language pretraining. **GLIP** (zhang-2022-glip) reformulated detection *as* grounding: a box prediction is scored not by a class softmax over 80 categories but by alignment between region features and the token embeddings of the class's name — so "detect objects described in this text" and "detect these 80 classes" become the same computation, and vocabulary stops being a training-time constant. **Grounding DINO** (liu-2023-groundingdino) fused that objective with a DINO-style pretraining backbone and became the default detector inside open-vocabulary pipelines (it is what text-driven segmentation systems call to find their boxes). The lineage thus ended by dissolving the boundary this family started with: a detector whose classes are arbitrary English phrases is a retrieval system, not the closed-set classifier that @detection-components' mAP protocol assumes — and its benchmark culture (zero-shot AP, referring-expression detection) is inherited from @vision-language-pretraining rather than from COCO's fixed vocabulary.
+
+## Formally
+
+The full mechanism — encoder over flattened backbone features, learned object queries in a decoder, one-to-one matching via the Hungarian algorithm, the class-plus-GIoU loss evaluated at the matched assignment — is derived at @detection-transformer; the two pieces worth restating here are the ones the application story turns on. First, the **set-level objective**: with $N$ query slots and the ground-truth set padded with "no object" $\varnothing$ to size $N$,
+
+$$\hat\sigma = \arg\min_{\sigma \in \mathfrak{S}_N} \sum_{i=1}^{N} \mathcal{L}_{\mathrm{match}}\big(y_i, \hat{y}_{\sigma(i)}\big), \qquad \mathcal{L}_{\mathrm{match}} = -\mathbb{1}\{c_i \neq \varnothing\}\,\hat{p}_{\sigma(i)}(c_i) + \mathbb{1}\{c_i \neq \varnothing\}\,\mathcal{L}_{\mathrm{giou}}(b_i, \hat{b}_{\sigma(i)}),$$
+
+which is what removes NMS: duplicate suppression is enforced *by the loss* (two slots can never both be matched to the same object), not by post-hoc deletion. Second, **GLIP's grounding score**, the equation that turned detection into language: with region embedding $r$ and the token embeddings $w_1, \dots, w_T$ of the prompt's words, the detection score for word $k$ is
+
+$$s(r, k) \;=\; \langle r, w_k \rangle,$$
+
+maximized over the object's region tokens — identical in form to the box-to-class logits of a detector head, but with $w_k$ coming from a text encoder, so the vocabulary is whatever the prompt says. Training merges detection data (class names as a text prompt) and grounding data (caption boxes) in one objective; the bipartite-matching machinery from DETR does the assignment. This is @contrastive-and-triplet-losses' alignment logic wearing a detection head — the same cross-modal scoring that @vision-language-pretraining built for retrieval, now producing boxes.
+
+## In context
+
+This node reuses the mechanism treatment at @detection-transformer and stands to @two-stage-detectors and @one-stage-detectors as the third branch of @object-detection — the one that no longer shares @detection-components' anchors or NMS. Its language-era members (GLIP, Grounding DINO) import their training signal from @vision-language-pretraining and @contrastive-and-triplet-losses' alignment losses, and export open-vocabulary boxes to everything downstream: @promptable-segmentation's text-prompted variants, @instance-and-panoptic-segmentation, and the visual grounding stack of the **multimodal-learning** family. The honest note: zero-shot detectors are graded on benchmarks whose annotations are *closed-set*; their reported AP systematically undercounts what they can name, and their errors concentrate where text is ambiguous — a metric mismatch the field is still negotiating.
+
+## Further reading
+
+The defining works live in `_literature/`: GLIP (zhang-2022-glip) and Grounding DINO (liu-2023-groundingdino). The founding DETR paper and the convergence-fix line — Deformable, Conditional, DN-, and DAB-DETR plus RT-DETR — are filed with the applications-family and @detection-transformer libraries respectively, and are discussed in prose above.

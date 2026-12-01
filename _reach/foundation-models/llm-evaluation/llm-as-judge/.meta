@@ -1,0 +1,60 @@
+---
+id: llm-as-judge
+---
+# LLM-as-a-Judge
+
+## What it is
+
+**LLM-as-a-judge** is the practice of using a strong language model as an evaluator: instead of a human (expensive, slow, inconsistent) or a program (rigid, blind to quality), a *model* reads a candidate answer — alone against a rubric (*reference-free scoring*), against a reference answer (*reference-guided*), or against another model's answer (*pairwise comparison*) — and emits a grade. It is the evaluation engine behind reward modeling at scale, automated leaderboard suites (MT-Bench, AlpacaEval), and thousands of research papers that could never have paid for human graders. Its documented bias taxonomy is the field's most-cited evaluation result of the decade: judges favor the *first* answer, the *longer* answer, their *own* family's answers — and each of those biases can be measured, and therefore corrected. The node covers the protocols, the biases, and the correction techniques.
+
+## The idea
+
+The founding result (Zheng and colleagues, 2023, "Judging LLM-as-a-Judge with MT-Bench and Chatbot Arena" — filed with *Language and Generation Metrics*) established both feasibility and bias in one paper: GPT-4 as judge agrees with expert humans over 80% of the time on open-ended QA (comparable to human-human agreement), *and* it has systematic failure modes. The protocols it standardized:
+
+- **Single-answer grading** — answer, rubric, 1–10 score. Cheap, no second model needed; but scores drift and absolute numbers mean nothing without anchoring.
+- **Pairwise comparison** — two answers, "A / tie / B". More reliable than absolute scores, which is why arenas and win-rates became the reporting currency.
+- **Reference-guided grading** — a gold answer in the prompt stabilizes the scale.
+
+The bias taxonomy. **Position bias**: swap the order of A and B and the verdict flips at high rates — GPT-4-era judges strongly favor the *first* answer (Wang and colleagues, 2023, showed whole rankings invert under reordering). **Verbosity bias**: longer answers win more, regardless of content — the same length confound the arena measures and corrects for. **Self-preference bias**: judges score answers from their own model family higher — an LLM evaluator systematically recognizes and favors its own generations (Panickssery and colleagues, 2024), which makes provider-run judge leagues suspect by construction. **Knowledge bias / information asymmetry**: a judge fails an answer it doesn't understand (benchmark authors build hard items *precisely* so a strong judge fails them too). The corrections mirror the taxonomy: swap orders and average (position), length-controlled scores (verbosity), diversity of judge families or human spot-audits (self-preference), and *judge-ensembles*. The judge can itself be *trained* for the job — Prometheus (Kim and colleagues, 2023) fine-tunes an open model on rubric-scored feedback data, producing a transparent, self-hostable judge — and Gu and colleagues (2024) survey the whole reliability engineering program.
+
+## Formally
+
+**The grading function.** A judge is a prompt $\pi$ (rubric $c$, candidate answer $a$, optionally reference $\tilde a$ and comparison target $a'$) plus a decoding of a structured verdict $v$:
+
+$$
+\hat v = f^{\mathrm{judge}}_\psi\big(\pi(c, a)\big), \qquad \hat v \in [1,10] \;\text{or}\; \{\texttt{A}, \texttt{tie}, \texttt{B}\},
+$$
+
+with a *different* model $f^{\mathrm{judge}}_\psi$ than the candidates under test. Formally the judge is an estimator of a latent quality $q: \mathcal{Y} \to \mathbb{R}$, and every result in this literature is a statement about its error $\hat v - q$.
+
+**Position bias as a defined estimator property.** Let $\rho(a, a')$ be the judge's declared winner. *Order-consistency* requires
+
+$$
+\rho(a, a') = \texttt{A} \iff \rho(a', a) = \texttt{B};
+$$
+
+empirically the violation rate is large (Wang and colleagues report headline disagreement rates when answers are swapped), and the standard repair is the **symmetrized estimator**
+
+$$
+\hat\rho(a, a') = \begin{cases} \texttt{A} & \text{if } \rho(a,a') = \texttt{A} \text{ and } \rho(a',a) = \texttt{B} \\ \texttt{B} & \text{if } \rho(a,a') = \texttt{B} \text{ and } \rho(a',a) = \texttt{A} \\ \texttt{tie} & \text{otherwise,} \end{cases}
+$$
+
+which halves effective sample size in exchange for unbiasedness — the direct analog of averaging a paired test both directions.
+
+**Self-preference as a regression effect.** Following Panickssery and colleagues: model a latent "self-resemblance" $s(a \mid \psi)$ of an answer to the judge's own output distribution (measured, e.g., by the judge's perplexity of the answer, or its family membership). The judging score is then
+
+$$
+\mathbb{E}[\hat v \mid a] = q(a) + \beta\, s(a \mid \psi) + \varepsilon,
+$$
+
+and self-preference is the claim $\beta > 0$ — estimated empirically by scoring answers from the judge's own family vs. matched others, with the striking corollary that *judge performance and self-preference co-vary*: better models self-prefer harder. The arena-facing version is the same model with $s$ = style, and length-controlled AlpacaEval (filed under *Reward Overoptimization*) is its $\beta$-correction.
+
+**Judge reliability.** Against a small human-labeled gold set $G$ with outcomes $v^*_g$, judge quality is reported as agreement rate $\frac{1}{|G|}\sum \mathbb{1}[\hat v_g = v^*_g]$ (with ties mapped generously, which inflates it — read agreement definitions carefully), Cohen's $\kappa$ correcting for chance, or — for continuous scores — Spearman correlation of rankings. The field's honest convention: report agreement *on the difficult slice* where models disagree, because on easy items every judge and every human agree, and that is where the number comes from.
+
+## In context
+
+Within *Evaluating LLMs*, this node is the scalable middle sibling: cheaper than *Chatbot Arena* (no humans at all), richer than *Benchmark Families* (grades open-ended text), and — through its failure modes — the reason agentic, outcome-based evaluation exists: when the thing being graded has an objective outcome (tests pass, task completes), no judge and no bias is needed. The declared `reuses` edge to *Language and Generation Metrics* is deliberate: the judge protocols were born there (MT-Bench, AlpacaEval, the Zheng et al. paper all filed in that node) and this node treats the judge itself as an object of study rather than a tool; a second `reuses` edge to *Prompting* marks that a judge *is* a prompt — its verdict is as sensitive to rubric wording and format as any other completion. Self-preference ties the node to the trustworthy-ml family's auditing concerns, and the judge-as-trained-model (Prometheus) is the evaluation-side mirror of the RLHF reward model — same Bradley-Terry comparison substrate, different application.
+
+## Further reading
+
+`_literature/` collects the four judge-science works: the position-bias and calibration study (Wang and colleagues), the self-preference analysis (Panickssery and colleagues), the trained open judge Prometheus (Kim and colleagues), and the reliability survey (Gu and colleagues). The founding MT-Bench paper (zheng-2023-judging) is filed with *Language and Generation Metrics*.

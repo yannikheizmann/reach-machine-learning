@@ -1,0 +1,193 @@
+---
+id: lbfgs
+---
+# L-BFGS
+
+## What it is
+
+L-BFGS (limited-memory Broyden–Fletcher–Goldfarb–Shanno) is the
+quasi-Newton method: it builds a curvature model for the loss not
+by measuring second derivatives, but by *watching what happens as it
+optimizes* — when the parameters move by a step and the gradient
+changes by a corresponding amount, the loss surface must curve in a
+computable way — and it keeps only the last few such observations
+instead of the full curvature matrix. The result is a deterministic
+optimizer with Newton-like convergence on smooth problems, using a
+handful of extra vectors of memory, at the cost of one gradient per
+step. It is the default optimizer of classical numerical analysis
+(and of `scipy.optimize`), and inside deep learning it is the
+specialist for the settings where the objective can be evaluated
+*exactly*: full-batch fine-tuning, physics-informed networks,
+surrogate fitting — not the noisy minibatch regime of the rest of
+this family.
+
+## The idea
+
+Newton's method needs the Hessian; for a network that is hopeless.
+But there is a second way to learn the curvature: measure it. If you
+moved from $\theta_k$ to $\theta_{k+1}$ and observed the gradient
+change from $g_k$ to $g_{k+1}$, then whatever the Hessian $H$ is, it
+must satisfy $H s \approx y$, where $s$ is your displacement and $y$
+the gradient change — that is what a second derivative *means*. This
+is the **secant condition**, and the BFGS update is the unique
+"smallest change" to a running curvature estimate $B$ that makes it
+satisfy the latest observation while staying positive definite.
+BFGS itself stores $B$ — still a full matrix. The limited-memory
+insight (Nocedal, 1980) is that you never need $B$ itself, only its
+product with the current gradient, and that product can be
+reconstructed on demand from the raw observation pairs $(s, y)$ of
+the last few steps, in time proportional to the number of stored
+pairs. So the curvature model rides along as $2m$ vectors ($m$
+pairs, $m \approx 5\text{–}20$), costing nothing when idle.
+
+The catch — the reason this node is the *deterministic* member of
+the family — is that everything above assumes the observations are
+truthful. The pairs $(s, y)$ must be two exact measurements of the
+*same* function, and the line search must be able to compare
+function values honestly. Minibatch noise destroys both: measured
+on different random subsets, $s$ and $y$ are two samples from two
+different functions, their secant information is mostly noise, and
+the line search is comparing coin flips.
+
+## Formally
+
+Let $\mathcal{L}: \mathbb{R}^d \to \mathbb{R}$ be a smooth
+deterministic objective with gradient $g_k = \nabla\mathcal{L}(\theta_k)$,
+and let $m$ be the memory size.
+
+**Curvature pairs.** After each accepted step, store
+
+$$s_k = \theta_{k+1} - \theta_k, \qquad
+y_k = g_{k+1} - g_k, \qquad \rho_k = \frac{1}{y_k^{\top} s_k}.$$
+
+The secant condition demands the implicit curvature model
+$B_{k+1} s_k = y_k$; positive definiteness of $B$ requires
+$y_k^{\top} s_k > 0$ — guaranteed in BFGS by the line search below,
+and the first thing noise breaks.
+
+**The implicit model.** L-BFGS defines $B_k$ *implicitly*: start
+from $B_k^{(0)} = \gamma_k I$ with the standard scaling
+$\gamma_k = s_{k-1}^{\top} y_{k-1} / (y_{k-1}^{\top} y_{k-1})$
+(a positive scalar estimate of the curvature magnitude) and apply
+the last $m$ BFGS updates to it. The full matrix is never formed;
+only its action on a vector is needed, and the **two-loop
+recursion** computes $d_k = -B_k^{-1} g_k$ from the stored pairs:
+
+```
+q ← g_k
+for i = k−1, …, k−m:            (backward loop)
+    α_i ← ρ_i · s_i^⊤ q
+    q    ← q − α_i y_i
+r ← γ_k · q                      (initial scaling)
+for i = k−m, …, k−1:            (forward loop)
+    β ← ρ_i · y_i^⊤ r
+    r ← r + s_i (α_i − β)
+d_k ← −r                          (search direction)
+```
+
+Cost: $O(md)$ time, $O(md)$ memory — versus $O(d^2)$ memory for the
+full BFGS matrix. The step is $\theta_{k+1} = \theta_k + \alpha_k
+d_k$ with $\alpha_k$ chosen by line search.
+
+**The strong Wolfe line search.** Because the curvature model is
+only a local guess, the step length is not trusted; it is chosen by
+an inexact line search along $d_k$ satisfying the **strong Wolfe
+conditions** — sufficient decrease and a curvature bound:
+
+$$\mathcal{L}(\theta_k + \alpha d_k) \;\le\;
+\mathcal{L}(\theta_k) + c_1\, \alpha\, g_k^{\top} d_k,
+\qquad
+\bigl| g(\theta_k + \alpha d_k)^{\top} d_k \bigr| \;\le\;
+c_2\, \bigl| g_k^{\top} d_k \bigr|,$$
+
+with $0 < c_1 < c_2 < 1$ (typically $c_1 = 10^{-4}$, $c_2 = 0.9$).
+The second condition is the load-bearing one here: it forces the
+new gradient's projection to have shrunk along the search
+direction, which *implies* $y_k^{\top} s_k > 0$ and therefore keeps
+the whole implicit curvature model positive definite. The line
+search is also what makes the method robust: a bad curvature
+estimate is rescued by a short step, because only steps that
+actually decrease the (exactly measured) loss are accepted. This is
+the precise sense in which a memory-bounded, observation-based
+curvature model beats a stored exact one: it is *self-correcting*
+against the local model being wrong, at the price of a few extra
+function evaluations per step.
+
+**Convergence.** For deterministic, smooth $\mathcal{L}$, L-BFGS
+inherits BFGS's local superlinear convergence (each stored pair
+tightens the model toward the true Hessian near a minimizer; Liu and
+Nocedal, 1989), and with the Wolfe line search it converges
+globally on convex and on general smooth objectives — the
+classical theory is the Nocedal–Wright text filed with the
+calculus-essentials library.
+
+**Why it fails under minibatch noise.** Run L-BFGS on a stochastic
+objective and every assumption dies at once. (i) *Corrupted
+curvature*: $s_k$ and $y_k$ are measured on different minibatches;
+$y_k = H s_k$ holds only up to a noise term whose size is set by
+the gradient variance, and $y_k^{\top} s_k \le 0$ happens routinely,
+forcing the method to discard pairs or abandon the model. (ii) *A
+meaningless line search*: comparing $\mathcal{L}(\theta_k + \alpha
+d_k)$ with $\mathcal{L}(\theta_k)$ evaluated on different random
+subsets measures the noise, not the loss; shrinking batches to
+compare honestly makes each step a full dataset pass. (iii) *Stale
+curvature*: damping the accumulation (averaging many noisy pairs)
+makes the model reflect where the optimizer was many steps ago.
+The classic remedies are all partial: increase the batch size until
+the objective is effectively deterministic, or use
+variance-reduction techniques, or repair the pairs. The most
+principled repair is Byrd, Hansen, Nocedal and Singer's stochastic
+quasi-Newton method (2016): do not estimate curvature from
+differences of noisy *gradients* at all; instead collect curvature
+pointwise and at regular intervals from (sub-sampled)
+Hessian–vector products — for which forward-over-reverse automatic
+differentiation supplies cheap machinery — and apply the L-BFGS
+recursion to those cleaned pairs, with averaging to control their
+variance.
+
+**Where it is the right tool.** L-BFGS shines whenever the objective
+is evaluated in full and exactly: it is the standard optimizer for
+classical statistical fitting (the IRLS/Newton-flavored models of the
+linear-models family), for acquisition-function maximization inside
+Bayesian optimization (multi-start L-BFGS on the GP surrogate — the
+gp-surrogate-models node), and for the deterministic wing of deep
+learning. There, the 2006-era deep autoencoders — the testbeds on
+which Hessian-free optimization was benchmarked against carefully
+tuned L-BFGS (Martens, 2010) — and modern physics-informed neural
+networks are the canonical examples: PINN training typically warms
+up with Adam and then switches to full-batch L-BFGS for the final
+polish, exactly because the smooth, low-noise regime lets the
+curvature pairs and the line search do their work (Raissi et al.,
+2019, filed with the applications family). Bound-constrained
+variants (L-BFGS-B) add box constraints via gradient projections
+and are the practical default in scientific computing libraries.
+
+## In context
+
+L-BFGS is this family's representative of the deterministic
+numerical-analysis tradition — the theory of Newton and quasi-Newton
+methods that the calculus-essentials node and its library
+(Nocedal and Wright) carry — imported into machine learning
+essentially unchanged. Its declared relation records that debt: the
+curvature machinery it runs on was shaped by that classical theory.
+Within the family it occupies the corner opposite K-FAC and
+Shampoo: those methods *embrace* the stochastic minibatch regime
+and pay for it with approximate, statistics-based curvature, while
+L-BFGS refuses to compromise the quality of its curvature
+information and pays for *that* with a regime restriction — full
+batch or nothing. The Hessian-free line (Martens, 2010, filed with
+the parent group's library) is its closest competitor in the same
+deterministic regime, solving the true Newton system by conjugate
+gradients where L-BFGS approximates it from memory; historically the
+two defined the "deterministic second-order deep learning" era
+before the stochastic-friendly preconditioners took over.
+
+## Further reading
+
+The founding limited-storage recursion (Nocedal, 1980), the
+canonical convergence analysis and practical study (Liu and
+Nocedal, 1989), and the stochastic-repair line (Byrd, Hansen,
+Nocedal and Singer, 2016) live in `_literature/` here; the Dennis
+and Moré survey of quasi-Newton theory is filed with the parent
+group node, and the full treatment (Nocedal and Wright, 2006) with
+the calculus-essentials library.

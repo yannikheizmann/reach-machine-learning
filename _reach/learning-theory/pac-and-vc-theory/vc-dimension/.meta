@@ -1,0 +1,60 @@
+---
+id: vc-dimension
+---
+# The VC Dimension
+
+## What it is
+
+The VC dimension — Vapnik–Chervonenkis dimension — is the fundamental measure of the capacity of a hypothesis class: the size of the largest set of data points that the class can *shatter*, that is, label in every one of the $2^m$ possible ways. Defined by Vapnik and Chervonenkis in their 1971 uniform-convergence work and independently discovered in 1972 by Sauer (answering a question of Erdős) and by Shelah (inside a model-theory stability argument), it is the quantity that decides, on its own, whether a binary classification class is PAC-learnable and how many samples learning it takes. It measures not how many parameters a model has, but on how many *points* the model's behavior can be chosen freely.
+
+## The idea
+
+Overfitting is flexibility aimed at the wrong target. To control it one must measure flexibility in a way that does not depend on how a model is written down — a linear threshold over a million features and a one-parameter sine sweep can both be dangerous, and a count of knobs is not the point. The right measure is behavioral: take actual points and ask which label patterns the class can produce on them. If some set of $m$ points can be labeled arbitrarily — the class shatters it — then on those points the class is indistinguishable from a lookup table: it can memorize anything, including noise, and no sample can discipline it. A class whose shatterable sets have bounded size has only finitely many behavioral degrees of freedom, no matter how it is parametrized: its number of distinct behaviors on $m$ points grows only polynomially in $m$, not like $2^m$, and that slow growth is exactly what lets training error track true error across the whole class at once.
+
+## Formally
+
+Notation as in the PAC Learning node: instance space $\mathcal{X}$, labels $\{0,1\}$, hypothesis space $\mathcal{H}$, and the learning-theory convention $S = \{(x_i, y_i)\}_{i=1}^m$ for samples (a stated departure from the project's $D$/$n$ table).
+
+For a finite set $C = \{x_1, \dots, x_k\} \subseteq \mathcal{X}$, the **trace** of $\mathcal{H}$ on $C$ is the set of labelings the class can realize:
+
+$$\mathcal{H}_C = \big\{(h(x_1), \dots, h(x_k)) : h \in \mathcal{H}\big\} \subseteq \{0,1\}^{k}.$$
+
+$C$ is **shattered** by $\mathcal{H}$ if $|\mathcal{H}_C| = 2^{k}$: every labeling is realizable. The **growth function** counts the worst case over point sets,
+
+$$\Pi_{\mathcal{H}}(m) = \max_{|C| = m} \,|\mathcal{H}_C| \;\le\; 2^{m},$$
+
+and the VC dimension is the last point of maximal growth:
+
+$$\mathrm{VCdim}(\mathcal{H}) = \max\{\, m : \Pi_{\mathcal{H}}(m) = 2^m \,\} \;\in\; \{0, 1, 2, \dots\} \cup \{\infty\}.$$
+
+**Worked examples.**
+
+- *Thresholds on $\mathbb{R}$*: $h_a(x) = \mathbb{1}[x \ge a]$. One point is shattered (slide $a$ across it to flip the label). Two points $x_1 < x_2$ are not: the pattern $(1, 0)$ — include $x_2$, exclude $x_1$ — is impossible, since any threshold containing $x_2$ contains $x_1$. VC dimension $1$.
+- *Intervals on $\mathbb{R}$*: $h_{a,b}(x) = \mathbb{1}[x \in [a, b]]$. Two points are shattered: the empty set ($b < a$), each singleton, and the pair are all realizable. Three points $x_1 < x_2 < x_3$ are not: the pattern $(1, 0, 1)$ — include the outer points, exclude the middle — cannot be produced by a single interval. VC dimension $2$.
+- *Axis-aligned rectangles in $\mathbb{R}^2$*: VC dimension $4$. Four points placed near the corners of a square are shattered: any subset can be fenced in by a rectangle that leaves the others outside. Five points are never shattered: at most four points attain the extreme values (minimal/maximal $x$- and $y$-coordinates), so some point $p$ is non-extreme and lies inside the axis-aligned bounding box of the four extremes; label the extremes positive and $p$ negative, and any rectangle containing the extremes contains $p$. VC dimension $4$.
+- *Hyperplanes (affine halfspaces) in $\mathbb{R}^d$*: VC dimension $d+1$. Any $d{+}1$ affinely independent points are shattered (each can be sliced off alone). No $d{+}2$ points are: by Radon's theorem they split into two disjoint groups whose convex hulls intersect, and that split labeling cannot be realized by any hyperplane. Halfspaces through the origin: VC dimension $d$.
+- *Convex sets in $\mathbb{R}^2$*: VC dimension infinite. Any $m$ points on a circle are shattered: for any labeling, the convex hull of the positively labeled points is a convex set containing exactly those points among the sample. Geometrically innocent-looking classes can be behaviorally enormous.
+- *The sine subtlety*: the one-parameter class $\{x \mapsto \mathbb{1}[\sin(ax) \ge 0] : a \in \mathbb{R}\}$ has *infinite* VC dimension — a sufficiently large frequency $a$ can place enough oscillations to realize any labeling of a given finite sample (this is the standard example from the Kearns–Vazirani book). A single parameter can buy unbounded capacity: parameter count is not complexity, VC dimension is.
+- *Real-valued functions*: the definition is for binary classes; for real-valued $f$ (e.g. the raw output of a network) one passes to subgraphs — the **pseudodimension**, which thresholds $f$ at all offsets. For neural networks with smooth (Pfaffian, e.g. sigmoid) activations, Karpinski and Macintyre (1997) proved the VC dimension is bounded by a polynomial in the architecture — $O((\ell m)^2)$ in the number $\ell$ of programmable parameters and $m$ of nodes — so infinite-looking smooth classes are still combinatorially tame; for piecewise-polynomial activations the familiar $O(w \log w)$-type bounds in the weight count $w$ hold (Anthony and Bartlett's monograph, filed under model capacity, develops this).
+
+**Sauer's lemma** (Sauer 1972; Shelah 1972; a close relative already in Vapnik–Chervonenkis' work). If $d = \mathrm{VCdim}(\mathcal{H})$, then for every $m$,
+
+$$\Pi_{\mathcal{H}}(m) \;\le\; \sum_{i=0}^{d} \binom{m}{i} \;\le\; \left(\frac{e\, m}{d}\right)^{d} \quad \text{for } m \ge d.$$
+
+*Proof sketch (the double-counting induction).* Induct on $d$ and $m$. Fix a set $C$ with $|C| = m$, a point $x \in C$, and write $C' = C \setminus \{x\}$. Split the labelings of $\mathcal{H}$ on $C$ into two groups: those whose restriction to $C'$ extends to only one label at $x$, and those extending to *both* labels. The first group is bounded by the trace on $C'$, $|\mathcal{H}_{C'}| \le \sum_{i \le d} \binom{m-1}{i}$, by induction on $m$ (same $d$). The second group is small because its restrictions cannot shatter any $d$ points of $C'$ — jointly with $x$ those points would form $d{+}1$ shattered points, contradicting the definition of $d$ — so by induction on $d$ (the effective dimension dropped by one) it contributes at most $\sum_{i \le d-1} \binom{m-1}{i}$. Adding the two counts and applying Pascal's identity $\binom{m-1}{i} + \binom{m-1}{i-1} = \binom{m}{i}$ gives the claim; the base cases are $d = 0$ (the class realizes a single labeling: $\Pi \le 1$) and $m = 0$. $\square$
+
+The lemma carries three names because two communities needed the same statement independently; learning theory inherited it as the bridge between the shattering definition and every quantitative bound — no separate node exists for it; it lives here.
+
+**The VC bound.** Combining Sauer's lemma with the uniform-convergence machinery of the sibling node: in the realizable case, any learner consistent with the sample (ERM among consistent hypotheses) PAC-learns $\mathcal{H}$ with
+
+$$m \;=\; O\!\left(\frac{d \ln \tfrac{1}{\epsilon} + \ln \tfrac{1}{\delta}}{\epsilon}\right),$$
+
+and no algorithm can beat $\Omega\big(\tfrac{d}{\epsilon} + \tfrac{1}{\epsilon}\ln\tfrac{1}{\delta}\big)$. Hanneke (2016) closed this long-standing logarithmic gap: the optimal realizable sample complexity of a class of VC dimension $d$ is $\Theta\big(\tfrac{1}{\epsilon}(d + \ln\tfrac{1}{\delta})\big)$, achieved by a majority vote of consistent learners trained on overlapping subsamples. In the agnostic case the complexity is $\Theta\big(\tfrac{1}{\epsilon^2}(d + \ln\tfrac{1}{\delta})\big)$. Together with the converse — learnable $\Rightarrow$ finite VC dimension — this is the fundamental theorem of statistical learning (see the uniform-convergence node). A practical caveat: computing the VC dimension of a given finite family is computationally hard ($\Sigma_3^p$-complete, Schaefer 1999), so the theory is applied mainly through known dimensions of structured classes, not by computing them from scratch.
+
+## In context
+
+The VC dimension is the combinatorial core of this group's story: it characterizes PAC learnability (definition node), it is what Sauer's lemma tames into a polynomial growth bound, and it sets the worst-case sample price that the Rademacher refinement then undercuts on real data. It informs the model-capacity node, of which it is the canonical instance — the prototype of a capacity measure that predicts generalization; and it informs model selection and capacity control, where Vapnik's structural risk minimization balances empirical error against a VC-type complexity penalty over nested hypothesis classes. For modern networks, nearly-tight VC-dimension bounds for ReLU architectures (Bartlett and colleagues, 2019, filed under model capacity) give the classical theory's best account of when capacity alone does and does not explain generalization — and its limits, which the margins-stability-PAC-Bayes and modern generalization groups take up with algorithm-dependent tools.
+
+## Further reading
+
+The founding works — Vapnik and Chervonenkis (1971, filed with empirical risk minimization) and Blumer et al. (1989, family library) — are already filed project-wide, as are the standard book treatments (Vapnik 1995, Devroye et al. 1996, Anthony and Bartlett 1999, Mohri et al. 2018, Shalev-Shwartz–Ben-David 2014). The library of this node adds the three papers that complete the record: Sauer's and Shelah's 1972 lemmas, and Karpinski–Macintyre's polynomial bounds for sigmoidal networks.

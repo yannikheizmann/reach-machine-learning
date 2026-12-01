@@ -1,0 +1,27 @@
+---
+id: bayesian-optimization
+---
+# Bayesian Optimization
+
+## What it is
+
+Some functions can only be *asked*, not inspected: the accuracy of a machine-learning model as a function of its hyperparameters, the yield of a chemical reaction as a function of temperature and concentrations, the performance of a rocket engine as a function of its design parameters. Each query — one training run, one experiment, one wind-tunnel test — costs minutes, days, or millions of dollars, gradients are unavailable, the response is noisy, and the landscape is riddled with local optima. **Bayesian optimization** is the machine-learning answer to this problem class: treat the expensive black-box function as a random function, learn a probabilistic model of it from every evaluation made so far, and use that model's beliefs to decide — by explicit expected-utility reasoning — where the *next* precious evaluation should go. It is optimization by intelligent experiment design, and it routinely finds excellent settings of such functions in tens of evaluations where random or grid search would need thousands.
+
+## The idea
+
+The loop has two components, and they are exactly the two children of this folder:
+
+1. A **surrogate model** — almost always a Gaussian process — replaces the expensive function with a cheap probabilistic stand-in: given the evaluations so far, it returns, for any candidate point, a belief about the function's value *there*, consisting of a mean (best guess) and a variance (how unsure). The *GP Surrogate Models* node carries the mathematics of this belief.
+2. An **acquisition function** turns those beliefs into a decision: a scoring rule $\alpha(x)$ defined on the whole search space that combines "the model predicts a good value here" (exploitation) with "the model is ignorant here" (exploration), so that maximizing $\alpha$ picks the point whose *expected value as an experiment* is highest — not merely where the model predicts the maximum, but where an evaluation would teach the most or pay off most. The *Acquisition Functions* node carries the formulas, from probability of improvement to expected improvement, upper-confidence bounds, and information-theoretic criteria.
+
+Then iterate: evaluate the expensive function at the chosen point, update the surrogate, recompute the acquisition, choose again. Each round of the loop is a full Bayesian update followed by a one-step decision — which is why the method wears "Bayesian" in its name — and the whole field's progress consists of smarter beliefs (better surrogates, structured kernels, uncertainty that survives high dimensions — the third child, *High-Dimensional Bayesian Optimization* — and the noise of real experiments) and smarter decisions (acquisitions that provably balance exploration and exploitation, parallel batches, constraints, and many objectives).
+
+A third component is organizational rather than mathematical: Bayesian optimization's most conspicuous everyday application is tuning machine-learning pipelines, and that deployment story — where the objective is a validation score, budgets are in wall-clock time, and tooling like BoTorch and Ax packages the loop — is told by the *Bayesian Optimization for HPO* node in the Practice family, which this folder's content feeds directly.
+
+## In context
+
+The problem class is old: Kushner (1964) optimized noisy one-dimensional curves in control engineering by asking where an observation was most likely to reveal a higher maximum; Mockus, Tiesis and Žilinskas (1978) — the Vilnius school of global optimization — formalized the expected-improvement principle; Jones, Schonlau and Welch (1998) assembled the modern loop — GP surrogate plus expected improvement — as *Efficient Global Optimization* for deterministic computer experiments. The field then waited a decade for compute to catch up, and after Snoek et al. (2012, filed in the Practice family library) showed it beats human experts at hyperparameter tuning, it became a workhorse of AutoML, materials discovery, robotics, drug design, and A/B testing infrastructure. Structurally, the family relations run wide: the surrogate is *Gaussian Process Regression* borrowed wholesale (the *Bayesian Nonparametrics* branch supplies it); the exploration–exploitation trade-off and its theory of regret were imported from the *Multi-Armed Bandits* branch, where GP-UCB recasts the entire loop as a bandit algorithm over a continuum of arms; and the acquisition logic is the same expected-utility experiment selection that *Active Learning* applies to choosing which *label* to request — the two fields are siblings from the Bayesian experimental-design tradition (Chaloner & Verdinelli's review is the shared ancestor). What competes: for cheap or gradient-accessible functions, classical optimizers win outright — Bayesian optimization earns its complexity only when evaluations are expensive and few; for very high dimensional or massively parallel problems, random search, evolution strategies, and successive-halving methods (the Hyperband family) become serious rivals, which is precisely the frontier the high-dimensional child addresses.
+
+## Further reading
+
+The surveys live in `_literature/` (Brochu et al., 2010; Shahriari et al., 2016; Garnett, 2023 — the field's first textbook); Frazier's tutorial (2018) is filed in the family library one level up.

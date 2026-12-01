@@ -1,0 +1,46 @@
+---
+id: convnext
+---
+# ConvNeXt
+
+## What it is
+
+ConvNeXt (Liu, Mao, Woo, Feichtenhofer, Xie & Girshick, CVPR 2022) is a standard ResNet rebuilt, one change at a time, with the **training recipes and macro-design choices that the vision-transformer era introduced** — until it matches and beats Swin Transformers with nothing but convolutions. Its message, arrived at by ablation rather than argument: when a pure convolutional network is given the same data scale, the same 300-epoch recipe, the same large-kernel depthwise mixing, and the same normalization and activation choices, essentially nothing about attention itself is left over as the advantage. The largest ConvNeXt reaches 87.8% ImageNet top-1 — the high-water mark of the pure-CNN lineage this folder traces, and its closing statement: the *recipe* matured as much as the architecture.
+
+## The idea
+
+By 2021 the uncomfortable fact was that ViT — a transformer with almost no vision-specific structure — beat CNNs at scale (Dosovitskiy et al., 2021, filed at the family level). The question ConvNeXt poses: was the win attention, or everything else that came along — the modern augmentation-heavy training recipe (DeiT; Touvron et al., 2021), larger effective receptive fields, different normalization, patchified stems? ConvNeXt answers by *conversion*: start with a ResNet-50 trained with the modern recipe (itself worth +3 points over the 90-epoch original), then walk toward Swin's design step by step, keeping score at each step:
+
+- **Macro design.** Change the stage-depth ratio (from ResNet's 3:4:6:3 to Swin-like 1:1:3:1), and replace the 7×7-stride-2-conv-plus-pool stem with a 4×4 stride-4 patchify stem.
+- **ResNeXt-ify.** Use grouped — in the limit, *depthwise* — convolutions, the conv analogue of attention's per-channel spatial mixing, and widen the network to hold compute constant.
+- **Invert the bottleneck.** Wide-inside, narrow-outside, like an inverted residual (MobileNetV2's shape).
+- **Enlarge the kernel.** Move the depthwise convolution to the front of the block and grow its kernel from 3×3 through 5×5 to 7×7 — where gains saturate; 9 and 11 add nothing.
+- **Micro design.** ReLU → GELU, then *fewer* activations and *fewer* normalizations (one, not several, per block); batch norm → layer norm; and separate 2×2-stride-2 downsampling layers with their own normalization between stages.
+
+The endpoint is a plain convolutional network — no attention, no windowing, no shifted windows — that outscores Swin at every scale. Two years later ConvNeXt V2 (Woo et al., 2023) closed the last gap to the transformer world by co-designing with masked-autoencoder-style pretraining (He et al.'s MAE, filed at the family level).
+
+## Formally
+
+**The ConvNeXt block.** With feature maps $a^{(l)}$ and $[\cdot]$ denoting per-position application over all spatial locations:
+$$a^{(l+1)} \;=\; a^{(l)} \;+\; \mathrm{MLP}\Big( \mathrm{LN}\big( \mathrm{DWConv}_{7\times7}(a^{(l)}) \big) \Big),$$
+where $\mathrm{DWConv}_{7\times7}$ is a **depthwise** convolution (one 7×7 filter per channel — no channel mixing), $\mathrm{LN}$ is layer normalization, and $\mathrm{MLP}(x) = W_2\,\mathrm{GELU}(W_1 x)$ is the 1×1-convolution pair expanding channels 4× and projecting back — the same shape as a transformer block with attention replaced by the depthwise convolution. Three remarks make the design legible:
+
+- *Why 7×7 depthwise is affordable:* a depthwise layer costs $k^2 C$ per position ($k$ the kernel, $C$ channels) rather than the standard convolution's $k^2 C^2$ — channel mixing is delegated to the cheap 1×1s — so the receptive field can grow from ResNet's 3×3 to 7×7, Swin's effective window, at constant budget.
+- *Layer norm:* $\mathrm{LN}(z) = \gamma \odot \frac{z - \mu}{\sqrt{\sigma^2 + \epsilon}} + \beta$, with $\mu, \sigma^2$ computed per position over the channel dimension — batch-independent statistics, matching how ViT normalizes each token.
+- *GELU:* $a = z\,\Phi(z)$ with $\Phi$ the standard normal CDF, a smooth rectifier (the activation family node treats it); ReLU works nearly as well, but the transformer-recipe point is fidelity to it.
+
+**The downsampling layers.** Between stages, a standalone $\mathrm{LN} \to 2\times2$-stride-2-convolution layer halves resolution; placing the normalization *before* the downsampling convolutions (pre-norm) preserved training stability — the post-norm variant destabilized optimization in their experiments.
+
+**The stage ratios.** ConvNeXt-T's blocks per stage are $(3, 3, 9, 3)$ — the middle stage dominant, Swin's allocation — versus ResNet-50's $(3, 4, 6, 3)$; widths $96, 192, 384, 768$.
+
+**The recipe.** AdamW, 300 epochs, 20-epoch warmup, cosine decay, label smoothing 0.1, Mixup 0.8, CutMix 1.0, RandAugment, random-erasing probability 0.25, EMA of weights, at 224²; models pre-trained on ImageNet-22K add a fine-tuning stage at 384². The recipe — *not* any architectural change — was the first and largest single gain: the same ResNet-50 moved from 76% to over 79% top-1 when trained the modern way.
+
+**The score.** ConvNeXt-T: 82.1% top-1 (224², ImageNet-1K training), ahead of Swin-T's 81.3%; with ImageNet-22K pretraining the family scales to 87.8% top-1 (ConvNeXt-XL at 384²), above the comparable Swin and ViT models — every number achieved by a network whose layers would be recognizable to 2012.
+
+## In context
+
+ConvNeXt follows ResNet — it *is* a ResNet, modernized — and reuses the vision-transformer side's design targets and recipes (the vision-transformer node; Dosovitskiy et al. and the MAE paper are filed at the family level, DeiT here), with recipe components owned by their own families: augmentation (Mixup/CutMix/RandAugment) in the data-augmentation branch, AdamW and layer norm in the training family, GELU with the activation family. Its verdict settles the question this lineage's endgame posed — *operator or recipe?* — in favor of recipe plus scale, and its blocks (with ConvNeXt V2's masked pretraining) are first-class citizens of the modern backbone zoo that the vision-foundation-backbones node surveys.
+
+## Further reading
+
+Filed here: the defining paper (Liu et al., 2022), the DeiT recipe study it builds on (Touvron et al., 2021), and ConvNeXt V2 (Woo et al., 2023). Dosovitskiy et al.'s ViT and He et al.'s MAE are filed at the neural-networks family level.

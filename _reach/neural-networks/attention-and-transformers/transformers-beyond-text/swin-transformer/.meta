@@ -1,0 +1,46 @@
+---
+id: swin-transformer
+---
+# Swin Transformer
+
+## What it is
+
+The Swin Transformer ("Shifted WINdow transformer") is the vision transformer redesigned for dense prediction and large resolutions. The original Vision Transformer computes attention globally over a flat, single-scale grid of patches: every patch attends to every other patch, at one resolution only. That works for classifying a small image, but it costs $O(n^2)$ in the number of tokens and produces no multi-resolution feature maps — while segmentation, detection, and anything on a big image need exactly those. Swin's two moves: compute attention **inside small local windows only**, and **shift the window grid** back and forth between consecutive layers so information can cross window borders. Between stages, a patch-merging layer fuses neighboring tokens, giving a CNN-style pyramid: the model sees the image at successively coarser resolutions with successively richer channels. The result is a general-purpose vision backbone whose cost is linear in image resolution, which made it the standard transformer backbone for detection and segmentation when it appeared.
+
+## The idea
+
+Two observations drive the design. First, full attention across a high-resolution token grid is quadratic: a $1024\times1024$ image at patch size 4 has 65,536 tokens, and a $65{,}536 \times 65{,}536$ attention matrix is not a matrix anyone can afford. But vision rarely needs every patch to attend to every other patch directly; local interactions carry most of the work, and long-range interaction can be routed through a few hops. So confine each attention operation to a small window of $M\times M$ tokens — inside a window, attention is full attention; across windows, nothing is exchanged. The cost becomes proportional to the number of tokens times the window area: linear in image size.
+
+Second, if windows are frozen in place, the model fragments: patches in different windows could never communicate. Swin's namesake fix is to *shift* the window grid between layers. One layer partitions the token grid into the regular tiling of $M\times M$ windows; the next layer displaces the grid by $\lfloor M/2\rfloor$ in each direction, so the new windows straddle the borders of the old ones, and each shifted window's attention carries a mix of patches that previously lived in up to four separate windows. Two layers — regular, shifted — and information has crossed one window border; repeat through depth and the whole image is connected, one window step at a time. This is the transformer's version of the stacked-receptive-field trick: like a CNN, Swin's effective receptive field grows with depth, and like a CNN it halves resolution and doubles channels between stages (patch merging, the attention analogue of pooling).
+
+The hierarchical design also solves the dense-prediction mismatch: stage 3 and 4 feature maps plug straight into the same heads a Mask R-CNN expects from a ResNet — Swin is a drop-in backbone replacement, which no flat ViT is.
+
+## Formally
+
+*Notation: $n$ = token count, $d$ = hidden dimension, as elsewhere in this branch; image $x \in \mathbb{R}^{H\times W\times 3}$, window size $M$ (canonical $M=7$).*
+
+**Patchify and stages.** The input is cut into $4\times4$-pixel patches and linearly embedded: $C = 96$ channels, token grid $\frac{H}{4}\times\frac{W}{4}$. The network has four stages; stage $s \in \{1,2,3,4\}$ operates on a grid of $\frac{H}{2^{s+1}} \times \frac{W}{2^{s+1}}$ tokens with $2^{s-1}C$ channels. Between consecutive stages, **patch merging** concatenates each $2\times2$ neighborhood of tokens (giving $4 \cdot 2^{s-1}C$ channels), applies a linear map to $2^s C$, and halves the grid: resolution down by $2\times$, channel depth up by $2\times$ — the pyramid.
+
+**Window partition.** In a stage with a $h\times w$ token grid, partition into $\frac{hw}{M^2}$ windows of $M^2$ tokens each (padding the grid if $M$ does not divide it). Attention is computed *within each window independently* — each window is a tiny full-attention problem.
+
+**Window attention with relative position bias.** For a window of $M^2$ tokens with $Q, K, V$ its local queries, keys, values:
+
+$$\mathrm{Attn}(Q,K,V) = \mathrm{softmax}\!\left(\frac{Q K^\top}{\sqrt{d_\mathrm{head}}} + B\right)V, \qquad B \in \mathbb{R}^{M^2 \times M^2},$$
+
+where $B$ is a *relative position bias*, a learnable table indexed by the relative 2D offset $(\Delta x, \Delta y) \in [-(M-1), M-1]^2$ between two tokens' coordinates (one table per head, shared across all windows). Swin's ablations rank this bias as its single most valuable positional ingredient — a stated departure from ViT's absolute embeddings.
+
+**Cost.** Full attention over the grid: $\Theta\big((hw)^2 d\big)$. Window attention: $\frac{hw}{M^2}$ windows, each $\Theta\big(M^4 d_\mathrm{head}\big)$ per head for the score and value products — total $\Theta\big(hw \, M^2 d\big)$: **linear in the image resolution** $hw$, the paper's central complexity claim, and the property that lets attention scales to arbitrarily large inputs (and variable input sizes) without retraining the grid structure.
+
+**The shift and its mask.** Layer $\ell$ uses the regular partition; layer $\ell{+}1$ partitions the same grid displaced by $\left(\lfloor M/2\rfloor, \lfloor M/2\rfloor\right)$ — e.g. $(3,3)$ for $M=7$ — implemented efficiently as a cyclic shift of the token map so the shifted partition again tiles perfectly into $M^2$ windows. The cyclic shift glues together tokens from different original windows, so a boolean **attention mask** forbids cross-border pairs: for each shifted window, the attention logits of pairs originating in different original windows receive $-\infty$ before the softmax, making their weights exactly zero. The effective computation per shifted window is thus a small *sparse* pattern: several attention blocks, none spanning the border. After a regular and a shifted block, the receptive field has grown by $M$ tokens in each direction; global connectivity is reached in $O\big(\frac{h+w}{M}\big)$ block pairs.
+
+**The window as the unit of sparsity.** Formally, window attention is masked attention with a block-diagonal adjacency (the mask $S \in \{0,1\}^{hw \times hw}$ selecting in-window pairs), and the shifted layer's mask is a second block-diagonal pattern in a displaced basis — Swin is a fixed sparse attention pattern chosen so that two alternating patterns compose to a connected graph, a point connecting it to @sparse-and-sliding-window-attention.
+
+**Variants.** Swin-T/S/B/L use $C=96/96/128/192$ with block counts $\{2,2,6,2\}$ or $\{2,2,18,2\}$. SwinV2 (post-norm instead of pre-norm, scaled cosine attention, log-spaced continuous position bias) trained 3B parameters at $1536\times1536$; Video Swin lifts the windows to 3D space-time.
+
+## In context
+
+Swin amends the flat Vision Transformer (@vision-transformer) — same block skeleton, new token economy — and belongs with the same family of pyramid attempts: PVT (Wang et al.) built the pyramid first with global attention and linear projections, and Twins (Chu et al.) explored locally-grouped versus global attention mixes. It reuses the plain transformer block (@the-transformer) but is closer in spirit to the CNN hierarchy it displaces, which is why it served as the backbone of choice for @object-detection and @instance-and-panoptic-segmentation pipelines and extended to @video-understanding (Video Swin), and why its closest rival was a modernized CNN, ConvNeXt (filed with the parent group's library). Its window masks are a fixed sparse attention pattern — kin to the long-document sparse attention of @sparse-and-sliding-window-attention — and its linear-in-resolution claim is the vision-side instance of the efficiency program of @efficient-attention. The declared `.edges` record these relations.
+
+## Further reading
+
+The defining works live in `_literature/`: the original Swin paper (Liu et al., ICCV 2021), its scaling sequel SwinV2, Video Swin, and the sibling pyramid designs PVT and Twins.

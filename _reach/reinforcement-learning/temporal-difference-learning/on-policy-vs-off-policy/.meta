@@ -1,0 +1,153 @@
+---
+id: on-policy-vs-off-policy
+---
+# On-Policy vs Off-Policy
+
+## What it is
+
+This is the axis that splits every temporal-difference algorithm —
+and much of reinforcement learning — in two. In an **on-policy**
+method, the policy whose values are being learned is the same policy
+that generates the data: the agent learns about what it is doing
+while doing it. In an **off-policy** method, the two are separate:
+a **behavior policy** (sometimes denoted $\mu$ or $b$) collects the
+data by acting in the world, while a different **target policy**
+(denoted $\pi$) is the one being evaluated or improved. SARSA is the
+on-policy exemplar; Q-learning is the off-policy exemplar. Almost
+every large-scale success of RL — replay buffers, learning from human
+demonstrations, offline RL from fixed datasets — exists because
+off-policy learning exists.
+
+## The idea
+
+Why would anyone separate the two policies? Because each freedom
+buys something irreplaceable.
+
+*Off-policy learning enables data reuse.* If updates depend only on
+the transition, not on who chose the action, then *any* data about
+the environment is admissible: transitions collected by an earlier
+version of the agent can be replayed many times each; a human expert's
+demonstrations can teach the value of what *the human* did while the
+agent learns to do better; a fixed dataset gathered once (by a robot
+fleet, by logged users) can train policies forever without further
+interaction. This is exactly what Lin's 1992 *experience replay*
+brought to Q-learning agents — and what DQN scaled up — and what
+offline RL takes to its logical extreme. An on-policy method can
+afford none of this: the moment its data comes from a policy other
+than the one being evaluated, its update target is about a life the
+agent is not living, and the values it learns are simply wrong for
+the questions it is asking.
+
+*On-policy learning buys stability.* The deep result of the branch is
+asymmetric: on-policy TD with linear function approximation converges
+(Tsitsiklis and Van Roy, 1997 — the proof, in essence, shows the
+expected update direction is a contraction *with respect to the very
+distribution of states the behavior policy visits*, so the data
+distribution and the update cooperate). Off-policy TD with function
+approximation has no such theorem; instead it has the **deadly triad**
+— bootstrapping plus off-policy data plus function approximation,
+whose joint presence can make updates diverge in practice and, in
+Baird's famous counterexample, provably so. Off-policy learning also
+needs **importance sampling** to correct for the mismatch — reweighting
+each update by the ratio of the probability the target policy assigns
+to the taken action to the probability the behavior policy assigned —
+and those ratios multiply into products whose variance explodes. This
+is the instability tax on data reuse: every sample of someone else's
+experience is a sample from the wrong distribution, and correcting
+the distribution is expensive.
+
+## Formally
+
+Let $\mu(a \mid s)$ be the behavior policy generating the data and
+$\pi(a \mid s)$ the target policy being learned about. The two
+coincide in the on-policy case.
+
+**The mismatch, and the importance-sampling correction.** The states
+the agent visits are distributed according to $\mu$'s state-visitation
+distribution $d_\mu$, but the values being estimated are expectations
+under $\pi$. A transition $(s_t, a_t, r_{t+1}, s_{t+1})$ sampled
+under $\mu$ appears with density $p_{\pi \mid \mu} = \pi(a_t \mid
+s_t)/\mu(a_t \mid s_t)$ times "too rarely" relative to what a
+$\pi$-average needs. The ordinary importance-sampling ratio
+
+$$\rho_t \;=\; \frac{\pi(a_t \mid s_t)}{\mu(a_t \mid s_t)}$$
+
+corrects one step. The full off-policy TD(0) update for the value of
+the current policy is then
+
+$$V(s_t) \leftarrow V(s_t) + \alpha\, \rho_t \bigl[ r_{t+1} + \gamma
+V(s_{t+1}) - V(s_t) \bigr],$$
+
+and multi-step corrections multiply a whole product $\prod_{k=t}
+^{t+n-1} \rho_k$ in front of each reward in the $n$-step return —
+products whose variance grows with the horizon (the
+importance-sampling node of the Monte-Carlo family develops the
+estimators, including per-decision and weighted variants that tame
+this). Precup, Sutton and Dasgupta (2001) analyze this off-policy
+TD-with-function-approximation setting and show both when the
+corrections save the estimate and when the updates diverge —
+originally with importance-sampling-corrected TD($\lambda$), whose
+traces version (Precup, Sutton and Singh 2000, filed with the
+eligibility-traces node) introduced the weighted variant.
+
+**Why Q-learning gets the correction for free.** Q-learning's
+off-policyness is structural rather than corrective: its target
+$\max_{a'} Q(s', a')$ does not reference $\pi$'s choice of action at
+the *next* state at all, so no next-action ratio is needed. The
+behavior policy enters only through which state-action pairs get
+updated (which states are visited at all) — the covering condition of
+the Q-learning convergence theorem — and through the *state*
+distribution $d_\mu$ under which the expected update is taken. In
+the tabular case this is enough (the theorem holds for any covering
+$\mu$). With function approximation it is exactly $d_\mu$ that
+fails to cooperate: the off-policy update is a contraction-like
+operator measured in the wrong norm, the fixed point drifts, and
+instability follows — the deadly triad in one sentence. The modern
+repairs all re-price the update instead of the data: gradient-TD
+methods minimize a Bellman-error objective whose true gradient is
+stable off-policy (the function-approximation family's deadly-triad
+node develops them), and **emphatic TD($\lambda$)** (Sutton, Mahmood
+and White, 2016) restores on-policy-like stability by re-weighting
+*when* updates apply — an "emphasis" that makes the effective state
+distribution follow the target policy rather than the behavior
+policy.
+
+**The tabular contrast, in one line each.** On-policy TD converges
+under the conditions of the TD error node's contraction story;
+off-policy tabular Q-learning converges by the same contraction story
+(the Q-learning node's theorem); off-policy *prediction* with
+function approximation is the setting with no general guarantee.
+
+## In context
+
+This node names the axis that its siblings instantiate: SARSA
+(through a `reuses` edge from that node) is on-policy, Q-learning is
+off-policy, and the eligibility-traces node carries both variants
+(forward-view $\lambda$-returns need importance sampling off-policy;
+the backward view then propagates the corrected error). The declared
+edges trace where the distinction does the most work downstream: the
+`informs` edge to the experience-replay node — replay exists because
+Q-learning divorced learning from behavior; the `informs` edge to the
+deadly-triad node — off-policy training is one of the three
+instability factors, the tax side of the trade; and the `reuses` edge
+to the importance-sampling node — the machinery that corrects the
+distribution mismatch, at the price of variance. Beyond the branch:
+actor-critic methods choose a convention on this axis (the critic's
+data policy vs the actor's target policy), policy-gradient methods
+are on-policy almost by construction (their gradient is an
+expectation under the current policy's own state distribution —
+which is why their data cannot be replayed and their sample
+efficiency is poor), and offline RL is the off-policy idea with the
+behavior policy frozen in a dataset forever.
+
+## Further reading
+
+The three works filed here span the axis: Tsitsiklis and Van Roy's
+1997 convergence theorem for on-policy TD with function approximation
+(the positive result), Precup, Sutton and Dasgupta's 2001 ICML
+analysis of off-policy TD with function approximation (the
+divergence results and corrections), and Sutton, Mahmood and White's
+2016 emphatic-TD($\lambda$) paper (the modern repair). The textbook's
+treatment of the distinction and of Q-learning's special position is
+Sutton and Barto (2018), filed with the reinforcement-learning
+branch library.

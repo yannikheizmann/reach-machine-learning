@@ -1,0 +1,42 @@
+---
+id: the-deep-learning-era
+---
+# The Deep Learning Era
+
+## What it is
+
+From roughly 2006 to the early 2020s, machine learning was remade by **deep networks**: stacks of dozens to hundreds of simple, adjustable transformations, trained end to end on raw data to learn their own internal representations, powered by GPUs and enormous datasets. The landmarks define a decade: Hinton's layer-wise pretraining of deep belief networks (2006), which made "deep" trainable again; **AlexNet** (2012), which halved the image-recognition error of the best hand-engineered systems and started the gold rush; ResNet (2015), whose 152-layer architecture surpassed human-level accuracy on ImageNet; DQN (2013–15) and **AlphaGo** (2016), which reached superhuman game play from raw pixels and board states; the **transformer** (2017), which replaced recurrence in language modeling with attention and became the template for nearly everything after; then the scaling turn — BERT (2018), GPT-3 (2020), scaling laws, and RLHF-tuned assistants (2022) — by which the era's task-specific training gave way to the pretrain-once-adapt-everywhere world of **foundation models**. This node tells that whole arc; the transformer's architecture and the foundation-model paradigm have their own branches, which take over where this history hands them the story.
+
+## The idea
+
+The era's one idea, stated plainly: **if every layer learns a slightly more abstract representation of the layer below it, then features can be learned rather than designed — and the whole stack can be trained at once by backpropagation.** Edge detectors feed shape detectors feed object parts; letters feed words feed meaning. This removes the bottleneck that ended the statistical turn: no more hand-crafted features for images or speech, because the first layers of the network *are* the feature extractor, optimized for the same objective as the rest. Backpropagation (1986) already supplied the mathematics — the credit assignment problem of the perceptron era had been solved for two decades — so the honest question is: **why 2012 and not 1986?** The answer is the era's second lesson: ideas are often correct early and merely waiting for their enablers. Three enablers arrived together — hardware (GPUs turned out to be ideal for network arithmetic), data (the ImageNet competition supplied millions of labeled images), and craft (ReLU activations, dropout, better weight initialization, batch normalization — a bag of tricks that made hundred-layer stacks trainable in practice, with the residual connection as the crowning one: let each layer learn a *correction* to the identity, and gradients flow even through 152 layers).
+
+Once the recipe — differentiable stack, backpropagation, stochastic gradient descent, big data — was seen to work, it was applied to everything. Vision (classification, detection, segmentation), then speech (2012-era systems put neural speech recognition in phones), then translation (sequence-to-sequence models, 2014), then games: DQN learned Atari video games from pixels, and AlphaGo — combining deep networks with tree search and learning from expert games plus self-play — beat Lee Sedol in 2016 at Go, a milestone predicted to be a decade away, becoming the era's public hinge moment. Language modeling traveled the farthest: word embeddings (2013) gave words geometry; attention (2015) let a decoder look back at the relevant source words; the transformer (2017) showed that attention alone, with no recurrence, trained faster and scaled better; BERT (2018) and GPT showed that **pretraining** on unlabeled text, then adapting, beat task-specific training everywhere. From there the era pivoted to scale: GPT-3 (2020, 175 billion parameters) demonstrated few-shot behavior from instructions in the prompt; scaling laws made capability a *predictable* function of compute, data and parameters; RLHF (2022) aligned the predictions with helpfulness — the assistant behind ChatGPT; diffusion models (2020) did for image generation what transformers did for text; and AlphaFold 2 (2020) solved protein-structure prediction, a scientific problem of fifty years' standing. By the mid-2020s the field's center of gravity — reasoning models, multimodal and agentic systems — has moved fully into the foundation-model paradigm, and this history hands off to that branch.
+
+Why call this a *closed* era at all? Because its defining economic unit — one model, trained from scratch for one task — stopped being how the frontier works. What replaced it is not a smaller idea but a bigger one: train one enormous model on everything, adapt it cheaply to everything else. That turn, and everything after 2018's first hints, belongs to the foundation-models branch.
+
+## Formally
+
+**The model.** A deep network is a composition
+$$f_\theta(x) \;=\; f_L \circ f_{L-1} \circ \cdots \circ f_1(x),$$
+where each layer computes a pre-activation and an activation
+$$z_l = W_l\, a_{l-1} + b_l, \qquad a_l = \sigma(z_l), \qquad a_0 = x,$$
+with parameters $\theta = \{(W_l, b_l)\}_{l=1}^L$ (the activation $\sigma$ acts componentwise; the residual variant adds $a_l = \sigma(z_l) + a_{l-1}$, letting gradients bypass layers and enabling large $L$). The prediction is $\hat{y} = f_\theta(x)$; the intermediate activations $a_1, \ldots, a_{L-1}$ *are* the learned representation.
+
+**Training.** Minimize the empirical risk $\mathcal{L}(\theta) = \frac{1}{n}\sum_i \ell(f_\theta(x_i), y_i)$ — or, for the unlabelled corpora of the pretraining era, a self-supervised likelihood such as next-token prediction — by stochastic gradient descent on minibatches $B$:
+$$\theta \leftarrow \theta - \eta\, \nabla_\theta \mathcal{L}_B(\theta),$$
+with the exact gradients $\nabla_\theta$ supplied by backpropagation (the chain rule applied through the composition; see the backpropagation node). Nothing in this loop is new mathematics: it is the statistical turn's ERM, run at a scale its theory never contemplated — and famously *beyond* its theory, since these overparameterized models generalize well where classical capacity control said they should not (see double descent and the modern generalization nodes).
+
+**Scaling laws** (Kaplan et al. 2020; refined by compute-optimal analyses in 2022). Test loss obeys smooth power laws in parameters, data, and compute; for the training-compute budget $C$,
+$$\mathcal{L}(C) \;\approx\; L_\infty + \left(\tfrac{C_0}{C}\right)^{\alpha_C},$$
+with $L_\infty$ the irreducible loss of the task and $\alpha_C$ a small positive exponent measured across many orders of magnitude. The practical consequence defined the era's economics: capability is predictable, so "train bigger" is a rational investment rather than a gamble.
+
+**Pretrain, then adapt.** Pretraining maximizes likelihood on a huge unlabeled corpus; adaptation (fine-tuning, prompting, RLHF against a human-preference objective) changes behavior with little or no task data. The full treatment of both, and of the scaling economy, lives in the foundation-models branch.
+
+## In context
+
+This era follows the statistical turn — it never abandoned ERM or SGD; it substituted learned representations for designed ones — and reuses backpropagation, the answer the perceptron era had waited for. Each of its landmarks has a full technical treatment elsewhere in the encyclopedia: the architectures under neural-networks (deep-belief networks for the 2006 pretraining revival, the CNN lineage for AlexNet through ResNet, attention-and-transformers for 2017 onward, recurrent networks for the LSTM-era systems it displaced), the game-playing line under reinforcement-learning (DQN, AlphaGo), and the closing scale-and-adapt turn under foundation-models. Declared edges record the handoffs: the era follows the statistical turn, reuses backpropagation, and informs the deep-belief-network, AlexNet, AlphaGo, attention-and-transformers, and foundation-models nodes with its historical context.
+
+## Further reading
+
+The defining works live in `_literature/`: the 2006 pretraining papers, AlexNet, dropout, batch normalization, ResNet, the AlphaGo paper, the Nature deep-learning review, the transformer, BERT, GPT-3, the scaling-laws paper, the RLHF paper, and the foundation-models report — plus the two textbooks that bridge from the previous era.

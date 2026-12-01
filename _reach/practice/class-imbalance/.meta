@@ -1,0 +1,30 @@
+---
+id: class-imbalance
+---
+# Class Imbalance
+
+## What it is
+
+Most datasets are not fair. In fraud detection, legitimate transactions outnumber fraudulent ones by thousands to one; in medical screening, disease-positive images are a percent of the archive; on a factory line, defective parts are rare *because the process works*. **Class imbalance** is this situation: a classification dataset $D = \{(x_i, y_i)\}_{i=1}^n$ in which one or more classes hold a tiny fraction of the examples — routinely 1%, sometimes 0.01%. This is not an exotic corner case. It is the *normal* condition of detection problems (fraud, disease, defects, churn, intrusion), precisely because the class worth detecting is the one that rarely happens.
+
+The imbalance regime breaks two things at once. The **metric** breaks: accuracy becomes meaningless, because predicting the majority class always scores 99% while being useless — a classifier that never says "fraud" is a perfect fraud *non*-detector and a 99%-accurate classifier in the same breath. And the **method** breaks: ordinary training treats every example equally, so a class holding 1% of the data contributes 1% of the gradient signal, and the model can ignore it entirely and still look well-trained. The children of this family exist to fix the second problem, and they lean on the evaluation-metrics family's instruments to fix the first.
+
+## The idea
+
+There are exactly three places to intervene in a trained classifier, and the children map onto them one to one:
+
+- **Resampling Techniques** change *what the model sees*: duplicate or synthesize minority examples, drop or clean majority ones, so the training distribution looks more balanced. The classic technique, SMOTE, manufactures synthetic minority points by interpolation; its descendants clean and target the boundary.
+- **Cost-Sensitive Learning** changes *what the model optimizes*: keep the data untouched, but make mistakes on the rare class expensive — per-class weights in the loss, specialized losses such as the focal loss, or a full cost matrix with predictions made by expected-cost minimization.
+- **Threshold Tuning** changes *how the model commits*: train as usual, then move the score cutoff that turns scores into labels. Under imbalance the default cutoff of $0.5$ is almost never the right operating point, and moving it is free — a post-hoc decision with no retraining.
+
+These three are not rivals; they compose, and a mature pipeline often uses several (the systematic CNN study by Buda, Maki and Mazurowski, filed under *Resampling*, found oversampling plus threshold tuning among the most reliable combinations). What never works is the naive hope that accuracy will sort things out: the metric consequences must be handled explicitly, which is why Saito and Rehmsmeier's result that precision–recall curves are more informative than ROC curves on imbalanced data (filed in the family library) is this family's working assumption.
+
+One warning belongs at the group level because every child inherits it: **resampling and reweighting change the effective base rate** — and any evaluation performed on resampled data measures a world that does not exist. Fraud does not become more frequent because it was duplicated in a data frame. Every intervention here is a *training-time* intervention; the test set always keeps the natural, imbalanced distribution.
+
+## In context
+
+This family sits inside *Practice, Evaluation, and Data* because imbalance is fundamentally a data-and-measurement condition, not a model defect: the same architecture that fails at 1:1000 fraud detection works fine at 1:1. It borrows its measurement instruments from **Evaluation Metrics** — the whole diagnosis ("accuracy lies here") is a statement about metrics, and ROC analysis and precision–recall curves are its reference frames. It feeds the sibling **Data Augmentation** (label-preserving oversampling *is* augmentation), and its loss-reweighting child is the direct ancestor of the focal loss, which grew up in the loss-functions family. The deeper theory of cost-optimal decisions is shared with the probabilistic-ML family's decision theory. Outside the encyclopedia's practice families, imbalance research is its own large literature — surveys and textbooks are filed below.
+
+## Further reading
+
+The three anchors live in `_literature/`: He and Garcia's *Learning from Imbalanced Data* (he-2009-learning), the canonical synthesis of the classical era; Johnson and Khoshgoftaar's *Survey on Deep Learning with Class Imbalance* (johnson-2019-survey), its modern continuation; and Fernández, García, Galar, Prati, Krawczyk and Herrera's book *Learning from Imbalanced Data Sets* (fernandez-2018-learning), the encyclopedic treatment. SMOTE itself (chawla-2002-smote) is filed in the family library one level up.

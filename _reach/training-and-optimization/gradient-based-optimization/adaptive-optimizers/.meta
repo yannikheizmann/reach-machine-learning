@@ -1,0 +1,119 @@
+---
+id: adaptive-optimizers
+---
+# Adaptive Optimizers
+
+## What it is
+
+Adaptive optimizers are gradient-descent variants in which every parameter
+gets its own learning rate, computed automatically from the history of that
+parameter's gradients. Where stochastic gradient descent applies one global
+step size to all coordinates, AdaGrad, RMSProp, AdaDelta and their relatives
+divide each coordinate's gradient by a running estimate of that coordinate's
+gradient magnitude — steep coordinates are damped, starved coordinates are
+amplified. The effect is to remove the most painful sensitivity in deep
+learning: one global number that had to fit thousands of parameters whose
+gradient scales differ by orders of magnitude.
+
+## The idea
+
+The gradients of different parameters of a deep network live on wildly
+different scales — sparse features get rare but large contributions, early
+layers propagate differently than late ones — so no single learning rate is
+right for all of them at once. The adaptive idea is a per-coordinate
+normalization: track how big each coordinate's gradients have been, and scale
+its step so every coordinate moves by roughly the same amount per step
+regardless of its raw gradient scale. This is exactly a *diagonal
+preconditioner* estimated online from data the algorithm already computes.
+The limiting case is instructive: if a coordinate's gradient magnitude is
+roughly constant over the averaging window, dividing by its estimated size
+leaves only the gradient's *sign* — the adaptive methods are close cousins of
+sign descent, whose ancestor in the neural-network world is RPROP
+(Riedmiller and Braun, 1993).
+
+## Formally
+
+Let $g_t \in \mathbb{R}^d$ be the stochastic (minibatch) gradient of the
+empirical risk at step $t$, with coordinates $g_{t,j}$. **AdaGrad** (Duchi,
+Hazan, and Singer, 2011 — the defining paper is filed in the
+training-and-optimization family library) accumulates, per coordinate, the
+squared gradients seen so far and divides by their square root:
+
+$$G_{t,j} = \sum_{s=1}^{t} g_{s,j}^2, \qquad
+\theta_{t+1,j} = \theta_{t,j} - \frac{\eta}{\sqrt{G_{t,j}} + \epsilon}\, g_{t,j},$$
+
+with a global learning rate $\eta$ and numerical safeguard $\epsilon$. The
+full-matrix version, preconditioning by $G_t = \sum_s g_s g_s^\top$, is the
+theoretical statement; the diagonal version is what is used in practice.
+
+**Scale invariance.** The decisive property is what per-coordinate scaling
+removes. If a coordinate's gradients are rescaled, $g_{s,j} \mapsto c\,
+g_{s,j}$ — equivalently, if the parameter is reparametrized in different
+units, $\theta_j \mapsto \theta_j / c$ — the update is unchanged:
+
+$$\frac{\eta \, c\, g_{t,j}}{\sqrt{c^2 G_{t,j}} + \epsilon}
+\;\approx\; \frac{\eta\, g_{t,j}}{\sqrt{G_{t,j}} + \epsilon}.$$
+
+SGD has no such invariance: its step in a rescaled coordinate changes by the
+factor $c$, so one $\eta$ cannot serve differently scaled coordinates. The
+regret analysis makes the same point quantitatively: diagonal AdaGrad enjoys
+a regret bound of order $\sum_j \|g_{1:T,j}\|_2$ — a sum of *per-coordinate*
+$\ell_2$ norms — which improves on SGD's $\sqrt{T}$-type bound whenever the
+gradient signal is sparse or its mass is spread unevenly across coordinates.
+AdaGrad thereby adapts not only to scale but to sparsity.
+
+**From cumulative sums to moving averages.** AdaGrad's cumulative sum only
+grows, so the effective step size decays toward zero at a rate fixed from
+step one — a good fit for convex problems that terminate, but a poor one for
+the non-convex, long-horizon training of deep networks, where the right step
+scale changes as the loss landscape drifts. **RMSProp** (Tieleman and
+Hinton, 2012, lecture notes) replaces the sum with an exponential moving
+average of the squared gradient,
+
+$$\bar{g}^{\,2}_{t,j} = \rho\, \bar{g}^{\,2}_{t-1,j} + (1 - \rho)\,
+g_{t,j}^2, \qquad
+\theta_{t+1,j} = \theta_{t,j} - \frac{\eta}{\sqrt{\bar{g}^{\,2}_{t,j}} + \epsilon}\, g_{t,j},$$
+
+with $\rho \approx 0.9$: the normalizer tracks the *recent* gradient scale
+and forgets the distant past. **AdaDelta** (Zeiler, 2012) goes one step
+further and additionally normalizes the step by the RMS of recent updates,
+which removes the need to choose a global learning rate at all.
+
+**The sign view.** When a coordinate's gradient magnitude is stable over the
+window, $\eta\, g_{t,j}/\sqrt{\bar g^2_{t,j}} \approx
+\eta\,\operatorname{sign}(g_{t,j})$: the adaptive update is a sign step of
+size $\eta$. Plain **signSGD**, $\theta_{t+1} = \theta_t - \eta\,
+\operatorname{sign}(g_t)$, is the pure form; Bernstein et al. (2018) analyze
+when sign-based optimization matches SGD's convergence rate and show its
+momentum version matches Adam on deep image models — also making signSGD a
+1-bit communication scheme for distributed training.
+
+**Consequences.** (i) Robustness: a single default $\eta$ works across
+problems and layers, which is largely why these methods spread. (ii)
+Automatic annealing: in AdaGrad steps shrink as statistics accumulate,
+without an external schedule. (iii) A different inductive bias: when a
+coordinate's gradient is consistent, $|g_{t,j}|/\sqrt{\bar g^2_{t,j}}
+\approx 1$, so the per-step step size stays near $\eta$ even as the gradient
+itself vanishes — updates do not shrink near convergence the way SGD's do.
+Empirically this bias is associated with solutions that generalize worse
+than well-tuned SGD on some vision problems (Wilson et al., 2017 — the
+critique and its evidence are discussed at the Adam and AdamW node, where
+the paper is filed).
+
+## In context
+
+Adaptive optimizers keep the entire skeleton of stochastic gradient descent
+and change only the step-size rule, per coordinate. The per-coordinate
+scaling is the diagonal special case of preconditioning — the second-order
+and natural-gradient family computes richer, full-matrix preconditioners,
+and the 2020s optimizers (Lion, Muon, and successors) continue the search
+for better ones. Adam reuses RMSProp's second-moment estimator wholesale and
+adds momentum with bias correction; the sign view connects this family to
+gradient compression in distributed training.
+
+## Further reading
+
+AdaGrad's defining paper (Duchi et al., 2011) is filed in the
+training-and-optimization family library; RMSProp's lecture notes (Tieleman
+and Hinton, 2012), AdaDelta (Zeiler, 2012), and the signSGD analysis
+(Bernstein et al., 2018) live in `_literature/`.

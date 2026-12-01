@@ -1,0 +1,24 @@
+---
+id: gradient-pathologies
+---
+# Gradient Pathologies
+
+## What it is
+
+Training a deep network means asking the backward pass to deliver a learning signal through every layer, from the loss all the way back to the earliest parameters. This group collects the recognized ways that delivery fails: gradients that shrink to numerical zero before reaching the early layers (*vanishing gradients*), gradients that blow up exponentially along the chain (*exploding gradients*), and units that stop listening altogether (*dead ReLU units*) — together with *gradient clipping*, the field's standard first-aid measure. All four entries are symptoms of one structural fact about deep learning: backpropagation multiplies, and long products of many factors are exponentially unstable.
+
+## The idea
+
+The chain rule sends the error signal from the loss back to a parameter of layer $\ell$ as a **product** of the local scaling factors of every layer crossed on the way. Each crossing contributes a factor whose size is set by the activation function's slope and by the weight matrix's gain. A product is multiplicative, not additive: with a hundred factors, an average factor of $0.9$ shrinks the signal to about $10^{-5}$ of its original size, while an average factor of $1.1$ amplifies it ten-thousand-fold. The boundary between the two regimes is a knife edge at exactly $1$: a network stacking dozens of these factors must keep every one of them calibrated near $1$, or the backward signal either dies or detonates. That is why depth makes gradients fragile — shallow networks never run the chain long enough for the product to matter.
+
+What belongs in this group, and why: the three pathologies differ only in *which side of one* the multiplicative chain falls, and at what scale it acts. Vanishing gradients are the regime where the per-layer factors are too small — the chain-level disease, killing the signal for early layers and distant timesteps. Exploding gradients are the dual regime, factors too large — rarer, but each occurrence is catastrophic. Dead ReLU units are the local, unit-level case: one factor that is exactly zero for a whole region of inputs, so a single unit's gradient is silenced permanently rather than a whole chain's. Gradient clipping is not a pathology but the emergency response: it caps the size of the update whenever the chain has blown up, and it lives here because it exists to treat the acute phase of the exploding branch.
+
+Historically, the diagnosis came first: recurrent networks of the early 1990s could not learn dependencies spanning more than a few timesteps, and the product-of-Jacobians analysis (Bengio, Simard & Frasconi, 1994, filed in the training family's library) explained why. The pre-2012 workaround was to avoid depth; the modern answer is to fix the factors — variance-preserving initialization, rectifier activations, gated recurrence, residual connections, normalization layers — keep a guard running (clipping), and diagnose the residue (dead units). The pathologies are quiet today, not solved: they resurface at scale as loss spikes in large language-model runs, and they explain why modern architectures normalize every layer and why every serious training pipeline clips.
+
+## In context
+
+Within training-and-optimization, this group is the disease catalog sitting next to the preventive-medicine families: parameter initialization and normalization layers exist precisely to hold the multiplicative factors near $1$, and the optimizer lineage adapts around whatever remains. The mechanism itself belongs to backpropagation and its fundamentals in the neural-networks family, and the longest chains in the field are recurrent — backpropagation-through-time unrolls a loop into exactly the kind of product analyzed here — which is why the classic analyses are recurrent ones. The children declare those connections structurally: vanishing gradients reuses the BPTT Jacobian analysis and the rectifier remedy, and the exploding entry informs the clipping entry it is treated by.
+
+## Further reading
+
+Survey-grade starting points live in `_literature/`: the empirical study of training strategies for deep networks by Larochelle et al. (2009), Raiko et al.'s (2012) training-easing transformations, and the second edition of the *Neural Networks: Tricks of the Trade* volume; Bengio's practical-recommendations chapter from that volume is filed in the learning-rate-schedules entry of this family, and the founding diagnosis (Bengio, Simard & Frasconi, 1994) in the family's library. Each child keeps the defining papers of its specific topic in its own `_literature/` folder.

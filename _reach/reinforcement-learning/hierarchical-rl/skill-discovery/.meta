@@ -1,0 +1,54 @@
+---
+id: skill-discovery
+---
+# Skill Discovery
+
+## What it is
+
+Skill discovery is reinforcement learning without a task: an agent is dropped into an environment and asked to build a *library of behaviors* — skills, options, "things it can do" — before anyone tells it what the reward will be. The learned repertoire is a set of policies, each identified by a latent skill variable $z$: the agent samples $z$, then behaves as skill $z$, in a way that makes different $z$'s do recognizably different things. The objective cannot be task reward (there is none), so it must reward the behaviors themselves: the dominant formalization is a diversity criterion — skills should be **distinguishable** (you can tell which skill ran, from where it took you) and **diverse** (they cover the reachable behavior space) — expressed as a mutual information between the skill variable and the resulting states. This is the unsupervised-learning wing of hierarchical RL, and its wager is that a good skill library is the pre-training that later, sparse-reward tasks will inherit.
+
+## The idea
+
+What makes a behavior worth having, absent a task? The field's answer: one you can *find again*. A skill whose end-state is predictable from its label is controllable — the agent can reliably *choose* where it ends up — and a set of skills whose end-states are spread out and disjoint is a menu of distinct choices. This gives the discriminator reading: train a classifier $q(z \mid s)$ to guess which skill produced a state; skills that are hard to tell apart get merged (the classifier's reward for them is low, the policies drift apart), skills that crowd a region compete, and the equilibrium is a repertoire of distinguishable behaviors tiling what the environment affords. No teacher, no reward: just "make your identity legible in the world".
+
+The lineage runs from **Variational Intrinsic Control** (Gregor, Rezende and Wierstra, 2016), which maximizes the mutual information between a latent option and the state where it ends, through **DIAYN** ("Diversity is All You Need", Eysenbach, Gupta, Ibarz and Levine, 2018), which made the recipe practical and gave it its canonical form, to objectives that replace the state classifier with learned dynamics. The deep connection is **empowerment**: the channel capacity from an agent's choices to its perceivable consequences, treated as an intrinsic drive (the empowerment formalization is filed at the intrinsic-motivation node, in the exploration family). A diverse, distinguishable skill set is precisely the actionable part of that capacity — a discretized, learnable approximation of "everything I could make happen". Stochastic Neural Networks for hierarchical RL (Florensa, Duan and Abbeel, 2017) added the pre-training story: learn the skills first, then reuse them as initialization and as primitives for a high-level policy.
+
+## Formally
+
+Notation (departures from the global table, as throughout this branch): $s$ is a state, $a$ an action, and — overriding the table's meaning — $z$ is a **skill latent**, drawn once per episode from a fixed prior $p(z)$ (uniform over a discrete set, or a continuous distribution); $\pi_\theta(a \mid s, z)$ is the skill-conditioned policy. $I(\cdot\,;\,\cdot)$ is mutual information; $H$ entropy.
+
+**DIAYN: the mutual-information objective.** Write $S$ for the state (or a statistic of the visited states) and $Z$ for the skill. The goal is
+
+$$
+\max_\theta \; I(S ; Z) \;=\; H(Z) - H(Z \mid S) \;=\; \mathbb{E}_{z \sim p}\; \mathbb{E}_{s \sim p_\theta(\cdot \mid z)}\big[\, \log p(z \mid s) - \log p(z) \,\big],
+$$
+
+with $p_\theta(s \mid z)$ the (unknown) state distribution induced by running skill $z$. Two terms, two readings: $-H(Z \mid S)$ pushes *distinguishability* — the posterior over skills given the state should be peaked (each state is claimed by some skill); $H(Z)$ pushes *diversity* — every skill stays in use, and (with a maximum-entropy skill policy, whose per-step entropy bonus is part of the full objective) each skill commits hard to one region so its states stop being ambiguous.
+
+**The variational bound.** The true posterior $p(z \mid s)$ is unavailable, so DIAYN introduces a **discriminator** $q_\phi(z \mid s)$ and lower-bounds the objective by Jensen's inequality:
+
+$$
+I(S; Z) \;\ge\; \mathcal{J}(\theta, \phi)
+\;=\; \mathbb{E}_{z \sim p}\; \mathbb{E}_{s \sim p_\theta(\cdot \mid z)}
+\big[\, \log q_\phi(z \mid s) - \log p(z) \,\big],
+$$
+
+tight exactly when $q_\phi = p(z \mid s)$. Maximizing over $\phi$ trains the classifier (cross-entropy: show it states labeled by their skills); maximizing over $\theta$ is *reinforcement learning* once the bound is read as reward: the agent is paid
+
+$$
+r_z(s) \;=\; \log q_\phi(z \mid s) - \log p(z)
+$$
+
+for visiting states that betray its skill, and any policy-gradient algorithm (with the maximum-entropy variants preferred) learns the skills. The alternation is adversarial in flavor — policies seek states their skill owns, the classifier keeps re-splitting territory — and the discriminator is the whole "task": nothing in the loop knows what a useful behavior is.
+
+**VIC, empowerment, and the dynamics-aware variant (in prose).** Gregor and colleagues' variational intrinsic control predates and subsumes this: it maximizes $I(z ; S_T)$ between the latent and the *terminal* state of an option, with a variational posterior over the latent given the trajectory, and shows the quantity is an explicit, state-wise measure of empowerment — the number of reliably reachable, distinguishable end-states. The DADS line (Sharma, Gu, Levine, Kumar and Hausman, 2020) swaps the discriminator for a **skill-conditioned forward model** $p(\Delta s \mid s, a, z)$ of state *changes*: the bound becomes a mutual information between the skill and the *transition statistics*, so skills are drawn along directions in which the world behaves simply and predictably — behaviors along which the dynamics have, in effect, a symmetry the model can exploit. The payoff is that zero-shot planning composes the learned dynamics over skills: pick a goal, chain the skills whose predicted transitions lead there. This transition-level view, and the use of learned skills as *priors* — initialization, primitives for a learned high level, a repertoire to condition downstream policies on — is the second generation of the field: less "what is distinguishable", more "what is composable".
+
+**The honest question: does discovered structure transfer?** The evidence is genuinely mixed, and it is worth saying so. On the positive side: DIAYN's skills emerge as walking, jumping and flipping without any reward; a skill whose region contains the task goal can solve sparse-reward benchmarks; and skill pre-training has worked as initialization in some robotic settings. On the negative side: the objective rewards distinguishability, not usefulness — a large fraction of discovered skills are behaviors (spinning in place, contortions) that no downstream task wants; initializing from them can be *worse* than training from scratch when the task conflicts with the learned repertoire; and the benefits concentrate in exactly the sparse-reward exploration problems where any structured behavior might have helped. Careful evaluations find that the objective is easy to satisfy with degenerate, task-irrelevant diversity, and no method yet reliably closes the gap between "interesting to a discriminator" and "useful to a planner". The honest summary: skill discovery is the best existing answer to *what should an unsupervised agent practice?* — it produces reusable, composable structure in domains that afford it — but "diverse and distinguishable implies transferable" remains a hypothesis, not a theorem, and the field's own papers say so.
+
+## In context
+
+The node is the supply-side child of the hierarchical-RL family: skills *are* options whose intra-option policy and termination function are learned rather than designed, and the option-critic's gradient machinery (filed at the sibling options node) is exactly what optimizes them once the diversity reward is in hand — the two nodes are the two halves of one pipeline, options giving the formal container, skill discovery the objective that fills it. The goal-conditioned sibling is the mirror image: both make one policy serve many masters, but goals parametrize *where to go* while skills parametrize *how to behave*, and hindsight relabeling (the goal side's key trick) has no counterpart here because the skill latent is given, not relabeled. The declared edges record the two imports: the diversity reward is an **intrinsic reward**, so the node reuses intrinsic motivation — with the same family's pathology in new clothes (a behavior that is maximally discriminable yet useless is this branch's noisy TV) — and the objective itself is a **mutual information** with a variational bound, reusing the information-theoretic toolkit. The representation-driven alternative — eigenoptions, whose terminations come from the successor representation rather than a discriminator — is filed at the state-representation node, and the large-scale "learn everything, then select" attitude of the field connects to the curriculum and transfer questions of the learning-paradigms family.
+
+## Further reading
+
+The defining works live in `_literature/`: variational intrinsic control (Gregor, Rezende and Wierstra, 2016), DIAYN (Eysenbach et al., 2018), the skill-pre-training architecture SNN (Florensa, Duan and Abbeel, ICLR 2017), and the dynamics-aware successor DADS (Sharma et al., ICLR 2020). The empowerment formalization that underlies the objective is filed at the intrinsic-motivation node, in the exploration family.

@@ -1,0 +1,52 @@
+---
+id: k-fold-cross-validation
+---
+# k-Fold Cross-Validation
+
+## What it is
+
+$k$-fold cross-validation is the standard rotation scheme for estimating a learning procedure's out-of-sample performance. Split the dataset $D = \{(x_i, y_i)\}_{i=1}^n$ into $k$ disjoint, roughly equal parts ("folds") $F_1, \dots, F_k$. For each round $j$, fit the model on the other $k-1$ folds and score it on $F_j$; average the $k$ scores. Every point is thus scored exactly once, by a model that never saw it, while every point also participates in $k-1$ rounds of training. The scheme is the workhorse of the whole practice family: it is what hyperparameter search optimizes, what "we cross-validated" means in a paper, and the substrate on which the nested and structure-aware variants build.
+
+## The idea
+
+The rotation kills the luck of a single split. A one-off train/test division gives an estimate whose value depends on which rows happened to fall on which side; averaging $k$ complementary divisions cancels much of that partition luck, because every row is in the test side exactly once. What remains are two levers, and they pull against each other:
+
+- **How many folds?** With small $k$ (say 2), each round trains on only half the data — the models being scored are substantially worse than the final model will be after training on everything, so the estimate is *pessimistically biased*. With large $k$, each round trains on almost all $n$ points, so the bias shrinks — but the $k$ training sets overlap heavily (any two share about $\tfrac{k-2}{k}$ of the data), the fold scores become strongly correlated, and the average of correlated scores is a poor way to reduce variance. The bias–variance tradeoff across $k$ is the scheme's central design decision; empirically, $k = 5$ or $10$ sits at the sweet spot for most tasks (Kohavi's study, filed at the family library), with stratification — forcing each fold to preserve the class proportions — a near-free extra guard for classification.
+
+- **How many repetitions?** One partition of $n$ points into folds is itself one random draw. *Repeated* $k$-fold CV re-partitions with a different random seed and averages over repetitions, trimming the partition noise further; it reduces the variance of the estimate but cannot remove the pessimistic bias, which comes from training-set size, not from which rows were chosen.
+
+## Formally
+
+**The rotation and its estimator.** For fold $F_j$ with indicator function, define the round-$j$ error
+
+$$
+\hat e_j \;=\; \frac{1}{|F_j|} \sum_{i \in F_j} \ell\big(\hat f^{(-j)}(x_i),\, y_i\big),
+$$
+
+where $\hat f^{(-j)} = A\big(D \setminus F_j\big)$ is the model fitted on all data outside fold $j$ and $\ell$ a per-example loss. The $k$-fold estimate is the average
+
+$$
+\hat e_{\text{CV}} \;=\; \frac{1}{k} \sum_{j=1}^{k} \hat e_j \qquad \Big(\text{exactly } \tfrac{1}{n}\sum\nolimits_i \text{when folds are equal-sized}\Big).
+$$
+
+Each $\hat e_j$ is an honest out-of-sample score; the average is not $\sqrt{k}$-times more precise than one round, because the $\hat e_j$ are *not independent*: the $k$ training sets share rows. This dependence is the formal heart of the scheme's statistical subtleties — Bengio and Grandvalet proved there exists **no unbiased estimator of the variance of $\hat e_{\text{CV}}$** from the fold errors alone (bengio-2004-no): any formula built from the $\hat e_j$ must smuggle in assumptions about how the folds correlate.
+
+**Leave-one-out: the $k = n$ extreme.** With $k = n$, each fold is a single point: round $j$ trains on $D \setminus \{x_j\}$ and tests on $x_j$ alone. The training sets have size $n - 1$ — nearly the full data — so the pessimistic training-size bias essentially vanishes: leave-one-out (LOO) is (for stable algorithms) nearly unbiased for the error of the algorithm trained on $n-1$ points. But the variance behaves badly: the $n$ models differ from each other by a single example, so their errors are maximally correlated, and one noisy prediction per round propagates unaveraged into the estimate; LOO also costs $n$ full fits. LOO is thus the extreme point of the bias–variance tradeoff across $k$: minimal bias, poor variance control, maximal cost — the right choice for smooth, stable learners (it is standard for ridge-type regression, where it is even computable in closed form), and a poor one for unstable ones. Geisser's predictive sample reuse (geisser-1975-predictive) is the earliest systematic treatment of exactly this family of rotate-and-average schemes.
+
+**Repeated $k$-fold and the corrected variance.** With $R$ independent re-partitions, $\hat e_{\text{CV}}$ is averaged over $Rk$ rounds; the empirical spread across repetitions estimates the partition noise. For comparing two algorithms, Dietterich (1998) showed the fold errors are too correlated for a naive paired $t$-test and proposed the $5 \times 2$-fold protocol — two folds, five repetitions — as a variance-stable alternative; Nadeau and Bengio (2003) derived the correction the fold correlation demands: the variance of the $k$-fold mean must be inflated by the factor
+
+$$
+\Big( \frac{1}{k} + \frac{n_{\text{te}}}{n_{\text{tr}}} \Big)
+$$
+
+relative to the naive independent-folds calculation (fold size $n_{\text{te}} = n/k$, training size $n_{\text{tr}}$), the correction behind the "corrected resampled $t$-test" used for honest algorithm comparison.
+
+**The rotation's fine print.** Two rules keep the average honest. First, *everything that learns must rotate*: scalers, encodings, imputations, and feature selection are fitted inside each round's training data only, then applied to the held-out fold — a pipeline object, not a preprocessing step run once on all of $D$ (the *Data Leakage* node's contract). Second, *the estimate describes a procedure, not a model*: $\hat e_{\text{CV}}$ estimates the expected error of "run algorithm $A$ on $n(1 - 1/k)$ points" — the final deployed model is normally retrained on all $n$ and is expected to be slightly better.
+
+## In context
+
+This node is the mechanics core of the *Cross-Validation* group: the parent states the selection-versus-assessment discipline; this child defines the estimator everyone actually runs; *Nested Cross-Validation* adds a second rotation whenever the scores were used to choose among models; and *Group- and Time-Aware Splits* replaces the random partition when rows are dependent or ordered. The scheme is the objective function of the *Hyperparameter Optimization* family (every search there maximizes a $k$-fold score) and the input to the *Statistical Methodology* family's comparison tests — which is precisely where the corrected-variance and $5 \times 2$ protocols above live. Its known limits — optimistic bias after selection, correlated folds, no free variance estimate — are the reasons its siblings exist.
+
+## Further reading
+
+The defining works live in `_literature/`: Geisser's *The Predictive Sample Reuse Method with Applications* (geisser-1975-predictive), the origin of the rotate-and-average estimator; and Picard and Cook's *Cross-Validation of Regression Models* (picard-1984-crossvalidation), the early systematic study of cross-validated model selection and repeated splitting; and Burman's *A Comparative Study of Ordinary Cross-Validation, v-Fold Cross-Validation and the Repeated Learning-Testing Methods* (burman-1989-vfold), which measures directly what the fold count buys over single splitting. Bengio and Grandvalet's impossibility result (bengio-2004-no) is filed at the parent group's library; Stone's founding paper and the Arlot–Celisse survey likewise live with the parent. The comparison protocols this node borrows — Dietterich's $5 \times 2$-fold paper and Nadeau and Bengio's corrected variance — are filed with the *Paired Significance Tests* sibling's library in the statistical-methodology group, and Kohavi's empirical study of the choice of $k$ lives at the practice family library.

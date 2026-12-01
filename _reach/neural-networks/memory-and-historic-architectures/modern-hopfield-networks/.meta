@@ -1,0 +1,58 @@
+---
+id: modern-hopfield-networks
+---
+# Modern Hopfield Networks
+
+## What it is
+
+A **Hopfield network** is the physicist's model of memory: a recurrent network of $N$ binary neurons whose symmetric connections store a set of patterns as *attractors* — presenting a noisy or partial cue and letting the network settle retrieves the stored pattern it most resembles. John Hopfield's 1982 network could store only about $0.14\,N$ patterns before recall collapsed, and for decades the model lived in the neuroscience-and-statistical-physics literature while deep learning moved on. The **modern** Hopfield network, built in three steps — Krotov and Hopfield's dense associative memory (2016), Demircigil and colleagues' exponential-capacity model (2017), and Ramsauer and colleagues' continuous-state version (2020/2021) — fixes the capacity problem and then delivers a surprise with the status of a theorem: the new update rule, which retrieves a stored pattern in a **single step**, is *exactly the scaled dot-product attention mechanism of transformers*. Keys and values are the stored patterns, the query is the current state, and retrieval is attention's softmax-weighted read. In Ramsauer and colleagues' reading, every transformer attention layer is a modern Hopfield network, and the equivalence explains what attention heads across a network's depth are doing: early heads average over many patterns (global fixed points), later heads retrieve sparsely (single-pattern fixed points), with metastable mixtures in between.
+
+## The idea
+
+Why does the 1982 network fail at scale? Stored patterns interfere: with quadratic (Hebbian) interactions, each pattern's basin of attraction is eroded by the crosstalk of all the others, and past $\sim 0.14N$ patterns the memories merge into a spin glass. Krotov and Hopfield's insight is that the interaction energy is a design choice: raise it from quadratic to polynomial degree $n$ and the capacity climbs to order $N^{n-1}$, because a sharper energy well per pattern dominates the crosstalk. Demircigil and colleagues pushed the degree to infinity — exponential interaction — and proved capacity grows *exponentially* in the number of feature neurons, with basins of attraction still large enough to correct linear numbers of errors. The remaining problem was dynamics: binary asynchronous settling takes many steps. Ramsauer and colleagues move to continuous states and find the right energy function, whose update rule turns out to converge in **one step**, with exponentially small retrieval error — and to be, symbol for symbol, the attention operation. The implication runs both directions. For the history of memory: associative memory is back, with usable capacity. For transformers: attention is not an arbitrary trick but the solution to the retrieval problem an energy function must solve — which is why the modern Hopfield framework now serves as an analysis tool for transformer behavior (head characterization, prototype formation, outlier handling) and as a building block (Hopfield layers for pooling, association, and immune-receptor analysis).
+
+## Formally
+
+**The 1982 network.** Neurons $\sigma \in \{-1, +1\}^{N}$, symmetric synaptic matrix $J_{ij} = \sum_{\mu=1}^{M} \xi_i^{\mu} \xi_j^{\mu}$ built Hebbianly from $M$ stored patterns $\xi^{\mu} \in \{-1,+1\}^N$ (the synaptic matrix uses $J$ rather than the project's $W$ to mark that it stores memories, not learned weights). Dynamics: asynchronous sign flips $\sigma_i \leftarrow \operatorname{sgn}\bigl(\sum_j J_{ij} \sigma_j\bigr)$, which strictly descend the energy
+
+$$
+E(\sigma) \;=\; -\tfrac{1}{2} \sum_{i \ne j} J_{ij}\, \sigma_i \sigma_j ,
+$$
+
+so the network converges to a local minimum — ideally the stored pattern nearest the cue. Capacity: at most $\approx 0.138\, N$ random patterns store reliably (crosstalk between patterns otherwise destroys the minima), the limitation the whole modern line exists to remove.
+
+**Dense associative memory** (Krotov and Hopfield, 2016). Generalize the energy to
+
+$$
+E(\sigma) \;=\; -\sum_{\mu=1}^{M} F\!\bigl(\xi^{\mu} \cdot \sigma\bigr),
+\qquad F(x) = x^{n},
+$$
+
+with integer interaction order $n \ge 2$. The storage capacity rises to $M \sim N^{n-1}$, and the model is dual to a one-hidden-layer network whose activation functions are rectified polynomials of degree $n$ — associative memory and deep learning meet in the same algebra.
+
+**Exponential capacity** (Demircigil et al., 2017). Take $F(x) = e^{x}$: then $M = e^{\alpha N}$ patterns store with $\alpha < \tfrac{\log 2}{2}$, and — the remarkable part — the basins of attraction remain of linear size, so retrieval still corrects a constant fraction of flipped bits. Capacity becomes exponential *without* destroying associativity.
+
+**The modern update rule and the attention equivalence** (Ramsauer et al., 2021). With continuous states $\xi \in \mathbb{R}^{d}$ and $M$ stored patterns as rows of a matrix $\Xi \in \mathbb{R}^{M \times d}$, define the energy
+
+$$
+E(\xi) \;=\; -\operatorname{logsumexp}\!\bigl(\beta\, \Xi \xi\bigr) \;+\; \frac{\beta}{2}\, \lVert \xi \rVert_2^2 \;+\; \frac{\beta}{2}\, \operatorname{Tr}\bigl(\Xi \Xi^\top\bigr),
+$$
+
+whose local minima are the retrieval states. The descent step on this energy is
+
+$$
+\xi^{\text{new}} \;=\; \Xi^\top \operatorname*{softmax}\!\bigl(\beta\, \Xi\, \xi\bigr)
+\;=\; \sum_{\mu=1}^{M}
+\underbrace{\frac{\exp\!\bigl(\beta\, {\xi^{\mu}}^\top \xi\bigr)}{\sum_{\mu'} \exp\!\bigl(\beta\, {\xi^{\mu'}}^\top \xi\bigr)}}_{\text{attention weights}}
+\;\; \xi^{\mu} :
+$$
+
+the query is the current state $\xi$, the keys are the stored patterns (via $\Xi$), the values are the same patterns, and $\beta$ is attention's inverse temperature — this is scaled dot-product attention, discovered from the memory side. For large enough $\beta$ this update *converges in one step*, with retrieval error exponentially small in the pattern separation. The energy landscape has three kinds of fixed point, giving the retrieval taxonomy: (1) the **global fixed point** averaging over all patterns (attention that mixes everything), (2) **metastable states** averaging over a subset (attention that mixes related tokens), and (3) **single-pattern fixed points** (sparse, selective retrieval) — and the ordering of these regimes explains why early transformer layers attend broadly and later layers attend sparsely. Krotov and Hopfield's companion result (2021) derives the same model class from a biologically plausible two-body theory with hidden neurons, unifying the variants; Lucibello and Mézard's exact statistical-mechanics analysis (2024) confirms the phase diagram — exponential capacity with sharp retrieval and interference thresholds.
+
+## In context
+
+This node sits at the junction of three families, and its declared edges record all three. To the past: the `follows` edge to the perceptron era — Hopfield's 1982 paper was the physicists' entry into neural computation, contemporary with the connectionist revival, and the classic network's capacity ceiling is what the modern line removes, from $0.14N$ to $e^{\alpha N}$. To the generative side: the `reuses` edge to energy-based models (the memory *is* an energy function, retrieval is descent) and the `same-family` edge to Boltzmann machines — the other connectionist energy-based memory, which *learns* its energy by stochastic sampling where a Hopfield network writes patterns into a closed-form energy and studies the dynamics; the restricted Boltzmann machine is also the deep-belief-network node's building block, tying this branch to the 2006 pretraining story. To the present: the `informs` edges to the attention mechanism and the transformer carry the Ramsauer equivalence — one-step retrieval *is* the attention update, making attention layers literal associative memories and explaining observed head behavior (prototype averaging, metastable mixing, sparse retrieval). Nothing here was superseded: the family is the rare case in this branch of an idea absorbed by recognition rather than replaced — attention did not beat the modern Hopfield network, attention *is* one.
+
+## Further reading
+
+The defining works live in `_literature/`: the 1982 founding paper, the graded-response bridge to continuous states, the dense-associative-memory and exponential-capacity papers, the Ramsauer et al. attention-equivalence paper, the Krotov–Hopfield unification, and the exact capacity analysis.

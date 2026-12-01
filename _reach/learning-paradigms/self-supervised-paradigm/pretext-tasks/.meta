@@ -1,0 +1,63 @@
+---
+id: pretext-tasks
+---
+# Pretext Tasks
+
+## What it is
+
+A **pretext task** is a made-up homework problem that a machine generates for itself about unlabeled data, with the answer attached for free. Take an image, cut it into pieces, shuffle them, and ask: "which of these thousand arrangements was applied?" The answer is known — the shuffler knows it — so the question comes with a perfectly correct label, obtained without any human effort. The trick is that solving such puzzles well seems to require *understanding* the data: recognizing object parts, spatial layout, color statistics, temporal continuity. The invented puzzle is never used for anything; it exists purely as an excuse to force a network to learn meaningful internal representations from data that no one labeled. Pretext tasks were the dominant form of self-supervised learning roughly between 2015 and 2019, and although the specific puzzles were later outperformed by contrastive and masked approaches, their central legacy — and the theory of "views" they seeded — still defines how self-supervised learning is practiced.
+
+## The idea
+
+The reasoning goes: a model that can tell *where* a patch belongs in an image must know something about how scenes are composed; a model that can *recolor* a grayscale photo must know that grass is green and sky is blue, which requires recognizing grass and sky; a model that can tell *which way is up* must recognize objects despite their orientation. So one designs an automatic corruption or transformation of the data, keeps the answer to "what was done?" as a label, and trains a standard supervised classifier on the result. The classifier's head is thrown away afterward; the deep feature extractor in front of it, having absorbed something structural about the data, is kept and fine-tuned on real tasks.
+
+The name is honest: *pretext* means a professed reason that conceals the true one. The professed reason is "classify rotation angles"; the true purpose is "learn visual representations." This creates the field's characteristic pathology: if the puzzle can be solved by shortcuts — low-level cues like chromatic aberration or boundary continuity between adjacent patches — the network will happily learn the shortcut and no semantics. Designing a good pretext task therefore became the art of making shortcuts impossible, and the science of which transformations destroy *irrelevant* information while preserving *task-relevant* information — what later work formalized as the choice of "views." In modern contrastive learning, data augmentation pipelines are exactly this: the pretext question has silently changed from "what was done to this image?" to "are these two images the same image?", but the machinery of transformation-plus-known-answer is unchanged. The pretext era thus did not die; it was absorbed.
+
+## Formally
+
+A **pretext task** over an unlabeled dataset $D = \{x_i\}_{i=1}^n$ (a departure from the notation table's labeled $D$: no $y_i$ exist, which is the whole point) is a pair of maps computed from each input alone:
+
+- a stochastic **transform** $t$ that produces the network's input, $x' = t(x)$;
+- a deterministic **labeler** $s$ that produces the target, $c = s(x) \in \{1,\dots,K\}$ for a classification pretext or $c \in \mathbb{R}^m$ for a regression pretext.
+
+Because $s$ is part of the task construction, the manufactured dataset
+
+$$
+\tilde{D} \;=\; \big\{\,\big(t(x_i),\; s(x_i)\big)\,\big\}_{i=1}^n
+$$
+
+is a fully labeled, ordinary supervised dataset, and any supervised pipeline applies to it. With a model $f_\theta$ and a discardable task head $h$, training minimizes
+
+$$
+\mathcal{L}(\theta) \;=\; \frac{1}{n}\sum_{i=1}^n \ell\!\big(h(f_\theta(t(x_i))),\; s(x_i)\big),
+$$
+
+where $\ell$ is cross-entropy for classification pretexts and squared error for regression pretexts. The classical instantiations are all choices of $(t, s)$:
+
+- **Relative position** (Doersch et al., 2015): $t$ extracts two patches; $s$ says which of $K=8$ relative locations the second patch came from.
+- **Jigsaw** (Noroozi and Favaro, 2016): $t$ cuts the image into a $3\times 3$ grid, extracts the nine tiles, and permutes them by some $\pi$ from a curated set of $K \le 1000$ permutations (out of $9! = 362{,}880$); $s(\pi) = $ the permutation's index.
+- **Rotation** (Gidaris et al., 2018): $t$ rotates by $k \cdot 90°$; $s = k \in \{0,1,2,3\}$.
+- **Colorization** (Zhang et al., 2016): $t$ keeps the luminance channel; $s$ is the hue/chroma ($ab$) channels to regress — a *generative* pretext whose target is withheld content rather than an invented class.
+- **Temporal tracking** (Wang and Gupta, 2015): $t$ presents patches tracked through a video; $s$ = "same object or not."
+
+Two design questions dominate the theory.
+
+**Shortcuts.** Let the input decompose into semantic content $\sigma(x)$ and nuisance variables $\nu(x)$ (low-level statistics, edges, aberrations). The pretext is *degenerate* if $s$ is predictable from the nuisance alone, i.e. if the conditional mutual information $I\big(s;\,\sigma(x) \mid \nu(x)\big) = 0$: the loss is then minimized without any semantics being learned. Countermeasures are construction rules for $t$: gaps between jigsaw tiles (destroys edge continuity), grayscale conversion (destroys chromatic aberration), heavy jitter. The labeler $s$ must be difficult *exactly in the ways that demand understanding*.
+
+**View quality.** Tian et al. (2020) formalize what the transform should preserve, in information-theoretic terms. Call $v_1, v_2$ two *views* of $x$ (the pretext's transformed inputs, or the augmentations of contrastive learning). For a downstream task with label $y$, the *InfoMin principle* says the best views solve
+
+$$
+(v_1^\*, v_2^\*) \;=\; \arg\min_{v_1, v_2}\; I(v_1;\, v_2)
+\quad\text{subject to}\quad
+I(v_1;\, y) = I(v_2;\, y) = I(x;\, y),
+$$
+
+where $I(\cdot;\cdot)$ is mutual information: share as little as possible between views, so long as nothing task-relevant is lost. Too much shared information (weak augmentation) leaves nuisance in the representation; too little destroys what the downstream task needs. View design is thus a search for this sweet spot — and the empirical finding that stronger augmentation monotonically helped, up to a point, is what converted the hand-crafting of pretext tasks into the augmentation pipelines of modern contrastive learning.
+
+## In context
+
+Pretext tasks are the earliest child of *Self-Supervised Learning* and its bridge to plain *Supervised Learning*: each pretext task literally is a supervised classification problem, manufactured. The line of work began in language (word2vec's skip-gram predicts a word from its context, filed under *Word Embeddings*) and was carried into vision by Doersch et al.'s 2015 relative-position task, followed by the jigsaw, colorization, split-brain, and rotation tasks above. Its limit was empirical: carefully tuned tasks on AlexNet-era backbones closed only part of the gap to supervised features, and Kolesnikov et al. (2019) showed that some pretexts (patch location) were not worth their cost, while instance-level discrimination was. That finding marks the handover: *Contrastive Self-Supervision* replaced "what was done to the input?" with "are these two views of the same input?", and *Masked Modeling* replaced "classify the corruption" with "reconstruct the corrupted part" (Pathak et al.'s 2016 inpainting task, *Context Encoders*, is the direct hinge between the two — a pretext task that is already masked prediction). What survives of the pretext era is its deepest lesson, formalized in the InfoMin work: the transformation pipeline, not the puzzle, is the design surface that decides what a self-supervised representation contains; those pipelines are now studied as data augmentation in the *Practice* branch.
+
+## Further reading
+
+The defining works live in `_literature/`: Doersch et al. (2015) for the founding relative-position task, Noroozi and Favaro (2016) and Gidaris et al. (2018) for the classic jigsaw and rotation pretexts, Zhang et al. (2016) for colorization, Kolesnikov et al. (2019) for the critical re-evaluation, and Tian et al. (2020) for the InfoMin theory of what makes good views.

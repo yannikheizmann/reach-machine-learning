@@ -1,0 +1,174 @@
+---
+id: tsne
+---
+# t-SNE
+
+## What it is
+
+t-distributed Stochastic Neighbor Embedding (t-SNE; van der Maaten &
+Hinton, 2008) is the method that turned dimensionality reduction into the
+default way of *looking* at high-dimensional data. It takes the
+neighborhood structure of the data — which points are near which — and
+builds a low-dimensional picture in which those same points are near
+each other with the same *probabilities*, using an iterative optimizer
+rather than a spectral theorem. Its honest contract is deliberately
+narrow: t-SNE preserves local neighborhoods and the visual separation
+of clusters, and it does not preserve distances, densities, or global
+geometry. Within that contract it is so much better at making pictures
+than everything before it that for a decade "plot the data with t-SNE"
+was practically a fixed phrase in every field drowning in
+high-dimensional measurements — none more so than single-cell biology,
+where t-SNE maps became the standard first figure of a whole discipline.
+
+## The idea
+
+t-SNE begins with a change of currency. Instead of distances, every
+pair of points gets a **neighbor probability**: in the high-dimensional
+space, $p_{j|i}$ is the probability that $x_i$ would pick $x_j$ as its
+neighbor, a Gaussian of the ambient distance whose width $\sigma_i$ is
+tuned per point so that each point has a fixed effective number of
+neighbors — the **perplexity**, the method's one main knob. This
+currency is probabilistic on purpose: real neighborhoods are
+scale-ambiguous, and a soft, adaptive Gaussian lets each point pay
+attention to as many others as the data warrant. The embedding then
+gets its own neighbor probabilities $q_{ij}$, computed from the
+low-dimensional distances with one crucial modification — a
+**Student-$t$ distribution with one degree of freedom** (a Cauchy) in
+place of the Gaussian — and the method searches, by gradient descent,
+for the coordinates $z_i$ that make $q$ match $p$ as closely as
+possible, as measured by the Kullback–Leibler divergence of information
+theory.
+
+The Student-$t$ is the trick that names the method. Its predecessor,
+Hinton and Roweis's SNE, used Gaussians in both spaces and suffered for
+it: a two-dimensional map has nowhere near the *room* of a
+high-dimensional one — the area available at distance $r$ grows only as
+$r^2$ downstairs, while a high-dimensional neighborhood of the same
+radius commands volume growing like $r^{10}$ or $r^{1000}$ upstairs.
+Fit all the moderately-distant points at their "proper" distances into
+the plane and the near neighbors are crushed into each other; keep the
+near neighbors comfortable and the far points cannot be placed at all.
+This is the **crowding problem**, and the heavy Cauchy tail is its
+escape: distant points may sit *much* farther away in the map than the
+distance-matching ideal without the loss noticing, because the
+Student-$t$ probability of separation decays so slowly that the
+repulsion between different neighborhoods fades gently instead of
+fighting to the end. Clusters get room to separate, gaps open, and the
+picture reads like the data feel.
+
+The loss is nonconvex, so the picture is also the product of an
+optimization drama with a known script: initialize (PCA coordinates are
+the modern recommendation, not the classical random noise), briefly
+**exaggerate** the attractive forces so clusters condense and pull
+apart, then anneal, with a learning rate scaled to the dataset size.
+Fifteen years of practice have taught exactly which parts of the output
+to believe — and which not: distances *between* clusters and relative
+cluster *sizes* are artifacts of the schedule and the perplexity, and
+must never be read as biology. The theory now exists for what the
+practitioner sees: with well-separated clusters in the source data, the
+optimizer's output provably consists of separated blobs, one per
+cluster.
+
+## Formally
+
+**High-dimensional affinities.** With the branch's data
+$D = \{x_i\}_{i=1}^n \subset \mathbb{R}^d$, define
+$$
+p_{j|i} \;=\; \frac{\exp\!\bigl(-\|x_i - x_j\|^2 / 2\sigma_i^2\bigr)}
+{\sum_{k \neq i} \exp\!\bigl(-\|x_i - x_k\|^2 / 2\sigma_i^2\bigr)},
+\qquad p_{i|i} = 0 ,
+$$
+with each bandwidth $\sigma_i$ found by binary search so that the
+perplexity
+$$
+\operatorname{Perp}(p_{\cdot|i}) \;=\; 2^{H(p_{\cdot|i})}, \qquad
+H(p_{\cdot|i}) = -\sum_{j \neq i} p_{j|i} \log_2 p_{j|i}
+$$
+equals a user-chosen value (typically 5–50): perplexity is the
+effective neighbor count, the Softmax analogue of choosing $k$ in a
+$k$-nearest-neighbor graph. Symmetrize to
+$$
+p_{ij} \;=\; \tfrac{1}{2n}\bigl( p_{j|i} + p_{i|j} \bigr), \qquad
+\sum_{i \neq j} p_{ij} = 1 .
+$$
+
+**Low-dimensional affinities — the Student-$t$.** For embedding
+coordinates $z_i \in \mathbb{R}^m$ (usually $m = 2$),
+$$
+q_{ij} \;=\; \frac{\bigl(1 + \|z_i - z_j\|^2\bigr)^{-1}}
+{\sum_{k \neq l} \bigl(1 + \|z_k - z_l\|^2\bigr)^{-1}},
+\qquad q_{ii} = 0 .
+$$
+
+**The objective.** Minimize the KL divergence of the embedding's
+neighborhoods from the data's:
+$$
+\mathcal{C}(Z) \;=\; \mathrm{KL}(P \,\|\, Q) \;=\; \sum_{i \neq j}
+p_{ij} \, \log \frac{p_{ij}}{q_{ij}} ,
+$$
+which charges a large penalty where $p_{ij}$ is large but $q_{ij}$
+drifts small (missed neighbors) and almost none for distant pairs that
+stay distant. The gradient has the now-canonical spring form
+$$
+\frac{\partial \mathcal{C}}{\partial z_i} \;=\; 4 \sum_{j \neq i}
+(z_i - z_j)\,\bigl(p_{ij} - q_{ij}\bigr)\bigl(1 + \|z_i - z_j\|^2
+\bigr)^{-1} :
+$$
+each pair pulls ($p_{ij} > q_{ij}$) or pushes ($p_{ij} < q_{ij}$)
+with strength given by the probability mismatch, damped by the heavy
+Cauchy tail. The asymmetry of KL — attraction enforced, repulsion
+cheap — plus the $\sim r^{-3}$ decay of the repulsive force is exactly
+what solves crowding: close pairs are defended to the death, distant
+pairs quarrel only weakly.
+
+**Optimization and practice.** $\mathcal{C}$ is nonconvex; the standard
+script (settled by the single-cell literature, this node's library) is:
+initialize with PCA coordinates — random initialization measurably
+fabricates global structure that PCA init does not; run a short phase
+of **early exaggeration** ($p_{ij} \leftarrow \alpha\, p_{ij}$,
+$\alpha \approx 4$–$12$) to nucleate clusters; anneal with momentum,
+learning rate around $n/12$, and several hundred to a thousand
+iterations; interpret with perplexity run at several values (low
+perplexity resolves fine local structure, high perplexity recovers
+coarser organization). Naive evaluation is $O(n^2)$ per step in both
+the affinities and the normalization sum; **FIt-SNE** (van der Maaten,
+2014) — Barnes–Hut trees on the repulsion and interpolated
+$K$-nearest-neighbor kernels on the $p_{ij}$ — brings the method to
+$\mathcal{O}(n \log n)$ and millions of points. **What the output
+means** — the theory: Arora, Hu and Kothari (2018) prove that when the
+data are a mixture of well-separated clusters and perplexity is
+moderate, every optimum of a certain idealization of the objective
+embeds each cluster inside a bounded-diameter blob, with different
+clusters far apart — the clusters on the screen are real, their
+*diameters*, mutual distances and densities are not.
+
+## In context
+
+t-SNE descends from SNE (Hinton & Roweis, 2002, this node's library)
+and shares the older lineage's move away from MDS's metric fidelity:
+where classical scaling matches distances and nonmetric MDS matches
+their ranks, the SNE family matches *neighbor probabilities* — a softer
+currency, and one that made the crowding problem, invisible in the
+distance-matching formulations, suddenly the whole game. Its sibling
+under the Manifold Learning group is UMAP, which replaces the
+Gaussian/Cauchy pair with a fuzzy graph and the KL divergence with
+binary cross-entropy; the two are best understood as one family —
+neighbor embeddings — whose shared mechanics (attraction–repulsion
+spectrum, true loss functions) is worked out in papers filed in the
+UMAP library. The KL divergence itself is imported from Information
+Theory, and the method's standard preprocessing and initialization are
+borrowed from Principal Component Analysis — the linear branch's
+compositional contribution to the nonlinear one. The founding 2008
+paper is filed at the Classical Models family level; this node's
+library holds the method's own lineage and its user's manual: the SNE
+original, the FIt-SNE scaling, the Arora–Hu–Kothari theory, and the
+Kobak–Berens practical guide that made "responsible t-SNE usage" a
+teachable subject — with the initialization study that explains why.
+
+## Further reading
+
+The defining works live in `_literature/`: the SNE paper that
+introduced the neighbor-probability formulation, van der Maaten's
+tree-based acceleration, the COLT analysis that grounds cluster
+separation, the Kobak–Berens field guide for applied use, and the
+initialization study for global structure.

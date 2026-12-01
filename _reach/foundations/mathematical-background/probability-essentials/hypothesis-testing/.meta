@@ -1,0 +1,64 @@
+---
+id: hypothesis-testing
+---
+# Hypothesis Testing
+
+## What it is
+
+Hypothesis testing is the branch of statistics that answers the question "is this pattern real, or could it be luck?" with an actual number. You observe a finite, noisy sample — scores of two models on a benchmark, outcomes of a drug trial, click rates of two designs — and you want to decide between two competing claims about the world that generated it: a default claim ("nothing special is going on", the *null hypothesis*) and an alternative ("there is a real difference", the *alternative hypothesis*). A test is a rule that looks at the data and either rejects the default claim or does not, together with a guarantee of how often it cries wolf when nothing is there. Machine learning inherits the machinery directly: every benchmark comparison that reports "significant", every A/B test deployed in production, and every claim that a new method beats its baseline is a hypothesis test, whether or not it is run like one.
+
+## The idea
+
+The deep move is to flip the question. Instead of asking "how likely is my hypothesis, given the data?" — which requires a prior belief about every possible world — the classical test asks the reverse: "if the boring hypothesis were actually true, how surprising would data like mine be?" You compute the probability, under the null hypothesis, of seeing something as extreme as (or more extreme than) what you saw. That probability is the **p-value**. If it is tiny, the data would be a near-miracle under the null, so you reject the null — never with certainty, but with a controlled error rate.
+
+Two things can go wrong, and the theory names both. Rejecting the null when it is true is a **Type I error** (a false positive, a false alarm); the test's tolerance for it is the **significance level** $\alpha$ — typically $0.05$, meaning at most a 5% false-alarm rate. Failing to reject when the alternative is true is a **Type II error** (a miss); the probability of avoiding it is the **power** of the test, the subject of its own node. Designing a good test means maximizing power while holding the false-alarm rate fixed — and the Neyman–Pearson lemma below says exactly which test does that.
+
+## Formally
+
+Let the data be a sample $X = (X_1, \dots, X_n)$ with joint distribution $P_\theta$ from a family $\{P_\theta : \theta \in \Theta\}$ — for ML, the i.i.d. dataset $D = \{(x_i, y_i)\}_{i=1}^n$ is the running example. The **null hypothesis** is $H_0 : \theta \in \Theta_0$ and the **alternative** is $H_1 : \theta \in \Theta_1$ (usually $\Theta_0 \cup \Theta_1 = \Theta$, disjoint). A (non-randomized) **test** is a function $\varphi(X) \in \{0, 1\}$: $\varphi = 1$ means "reject $H_0$". Its **size** and **power** are
+
+$$\operatorname{size}(\varphi) = \sup_{\theta \in \Theta_0} \mathbb{E}_\theta[\varphi(X)], \qquad \operatorname{power}_\theta(\varphi) = \mathbb{E}_\theta[\varphi(X)] \text{ for } \theta \in \Theta_1.$$
+
+A test has **level** $\alpha$ if $\operatorname{size}(\varphi) \le \alpha$. A test of level $\alpha$ is **most powerful** if no other level-$\alpha$ test has larger power (at a given alternative, or uniformly over $\Theta_1$).
+
+### The Neyman–Pearson lemma
+
+For **simple** hypotheses — $H_0: \theta = \theta_0$ against $H_1: \theta = \theta_1$, with densities $p_0$ and $p_1$ — the optimal test has a beautifully simple form. Let $k \ge 0$ be chosen so that the **likelihood-ratio test**
+
+$$\varphi_k(X) = 1 \quad \text{iff} \quad \frac{p_1(X)}{p_0(X)} > k, \qquad \mathbb{E}_{\theta_0}[\varphi_k] = \alpha$$
+
+has exactly level $\alpha$. The lemma states: $\varphi_k$ is the most powerful level-$\alpha$ test. The proof sketch is three lines of algebra that deserve to be seen once. For any competitor $\psi$ with $\mathbb{E}_{\theta_0}[\psi] \le \alpha$, consider the integral
+
+$$\int (\varphi_k - \psi)(p_0 - k\, p_1)\, dx \le 0,$$
+
+because the integrand is pointwise non-positive: where $\varphi_k = 1$ and $\psi = 0$ the likelihood ratio exceeds $k$, so $p_0 - k p_1 < 0$; where $\psi = 1$ and $\varphi_k = 0$ the ratio is at most $k$, so $p_0 - k p_1 \ge 0$ and the factor $(\varphi_k - \psi)$ is $-1$. Expanding the integral gives
+
+$$\mathbb{E}_{\theta_0}[\varphi_k] - \mathbb{E}_{\theta_0}[\psi] \;\le\; k \big( \mathbb{E}_{\theta_1}[\varphi_k] - \mathbb{E}_{\theta_1}[\psi] \big).$$
+
+The left side is $\ge 0$ (the competitor has the smaller size), and $k \ge 0$, so the right side is $\ge 0$: the likelihood-ratio test's power is at least the competitor's. Reading: *among all tests that cry wolf at most $\alpha$ of the time under the null, the one that watches the likelihood ratio — how much better the alternative explains the data than the null — hears the most real alarms.* Everything else in classical testing is this lemma plus bookkeeping.
+
+For **composite** alternatives, the same shape survives: the **likelihood-ratio test** rejects $H_0$ when
+
+$$\Lambda(X) = \frac{\sup_{\theta \in \Theta_0} p_\theta(X)}{\sup_{\theta \in \Theta} p_\theta(X)} \le c,$$
+
+comparing the best explanation the null allows with the best explanation overall. Wilks-type theorems give $\Lambda$ an approximate $\chi^2$ distribution under regularity conditions, which is why the likelihood-ratio test, Wald test, and score test all appear with the same $\chi^2$ asymptotics in the statistics literature.
+
+### p-values, precisely
+
+Fix a test statistic $T(X)$ where larger values count as "more extreme" under $H_0$, and let $t = T(x)$ be the observed value. The **p-value** is
+
+$$p(t) = \sup_{\theta \in \Theta_0} P_\theta\big( T(X) \ge t \big):$$
+
+the largest probability, over worlds consistent with the null, of a result at least as extreme as the one observed. Equivalently, $p(t)$ is the smallest level $\alpha$ at which the test would reject. Key facts, each routinely violated in the wild: the p-value is *not* the probability that $H_0$ is true; it is a probability about *data*, computed *assuming the null*. For continuous statistics, $p(T)$ is exactly uniform on $[0,1]$ under the null — so a p-value of $0.04$ is no more "almost significant" evidence than $0.06$ is "almost refuted": under the null every p-value is equally unsurprising, and the threshold $\alpha$ is a decision rule, not a measure of belief. And failing to reject is not evidence of absence: an underpowered non-rejection (see the Statistical Power node) is exactly what a null world and a too-small experiment have in common.
+
+### The honest failure modes
+
+The machinery is sound; its everyday use is not, in documented ways. Running many tests and reporting only the small p-values multiplies the false-alarm rate — the *garden of forking paths* — which is the subject of the Multiple Comparisons Correction node in the practice family (Benjamini–Hochberg false-discovery-rate control lives there, and is the right default when an ML paper compares many models across many benchmarks). Measuring many outcomes and selecting after looking at the data, optional stopping ("collect until p < 0.05"), and treating $p = 0.049$ versus $p = 0.051$ as a bright line are all pathologies surveyed in the ASA's statement on p-values (Wasserstein & Lazar, 2016): a p-value is one noisy number about one test's false-alarm rate, not a verdict, a replication probability, or a measure of effect size (Goodman, 1999). The classical literature's own warning is Fisher's: a significance test is a tool for drawing conclusions from a *pre-planned* comparison, and it decays quickly under post-hoc selection.
+
+## In context
+
+Hypothesis testing sits on Probability Essentials (distributions, likelihoods, concentration — the size and power of any test are probabilities of events under distributions defined there) and is the load-bearing concept for the two nodes beside it: Confidence Intervals, which are inversions of tests (every level-$\alpha$ test defines a $1-\alpha$ confidence set, and vice versa), and Statistical Power, which quantifies the Type II side that this node names but does not develop. The declared edges point outward to the practice family: the methodology of comparing model scores — paired designs, appropriate test choices, and multiple-comparison correction — is developed there in Paired Significance Tests and Multiple Comparisons Correction, and the replication crisis in empirical ML is substantially a story of the failure modes listed above (see Reproducibility and Variance). Historically the field is a documented split: Fisher advocated significance testing with p-values and no explicit alternative; Neyman and Pearson (1933) built the decision-theoretic frame of size, power, and optimality; modern practice is the (often incoherent) blend of both, which is precisely why the misuse notes above are necessary.
+
+## Further reading
+
+One line: Neyman & Pearson (1933) is the founding optimality result, Fisher (1925) the founding practice text, Lehmann & Romano's *Testing Statistical Hypotheses* the modern canonical treatment, and Wasserstein & Lazar (2016) plus Goodman (1999) the correctives every practitioner should read before trusting a p-value — the defining works live in `_literature/`.

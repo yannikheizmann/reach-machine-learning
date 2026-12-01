@@ -1,0 +1,186 @@
+---
+id: classifier-free-guidance
+---
+# Classifier-Free Guidance
+
+## What it is
+
+Classifier-free guidance (Ho and Salimans, 2022) is the steering
+mechanism of diffusion models — the trick that lets you *ask* the
+model for what you want. An unconditional diffusion model generates
+plausible images of anything; a *conditional* one is trained to
+generate images matching a description $y$ ("a corgi in an astronaut
+suit"). Naively sampling the conditional model gives images that are
+merely consistent with $y$; guided sampling demands more: images that
+scream $y$. Guidance achieves this with a single arithmetic
+operation. Because the model is trained — by randomly dropping the
+condition — to act both as a conditional model
+$\epsilon_\theta(x_t, y)$ and as an unconditional one
+$\epsilon_\theta(x_t, \varnothing)$, the *difference* between its
+two predictions measures exactly what the description contributes.
+Sampling then extrapolates along that difference, beyond the honest
+conditional prediction, with a guidance scale $w$ that says how far.
+$w = 1$ is ordinary conditional sampling; $w \gg 1$ is the
+over-driven adherence that made text-to-image systems famous. The
+cost is a deliberate narrowing: pushing toward the prompt trades the
+full diversity of the data distribution for fidelity to the request.
+
+## The idea
+
+Bayes' rule splits a conditional distribution into two factors, and
+the split is visible in the score. For a description $y$ and image
+$x$,
+
+$$
+p(x \mid y) \;\propto\; p(x)\; p(y \mid x)
+\quad\Longrightarrow\quad
+\nabla_x \log p(x \mid y)
+  = \nabla_x \log p(x) + \nabla_x \log p(y \mid x):
+$$
+
+the conditional score of the image is the unconditional score plus
+the score of "does this image match the description" — the gradient
+of a discriminator, in the original sense of the word. The first
+attempt to exploit this, *classifier guidance* (Dhariwal and Nichol,
+2021), used exactly that reading: sample with the unconditional
+diffusion model while a *separately trained image classifier*
+supplies the extra term $\nabla_x \log p(y \mid x)$, added with a
+weight. It worked — it is what first beat GANs — but the
+architecture is awkward: a classifier trained on clean images must
+be evaluated on heavily noised ones, its gradients can be steered
+toward adversarial-looking artifacts, and every new conditioning
+domain needs a new classifier.
+
+Ho and Salimans' observation is that the difference between the two
+scores is computable *inside one model*, with no classifier anywhere.
+Rewrite the conditional score as
+
+$$
+\nabla_x \log p(x \mid y)
+  = \nabla_x \log p(x)
+  + \bigl[\nabla_x \log p(x \mid y)
+    - \nabla_x \log p(x)\bigr],
+$$
+
+where the bracketed term — the *guidance direction* — is the
+difference between the conditional and unconditional scores. Train
+the diffusion model sometimes with the condition, sometimes with it
+dropped (replaced by a null token $\varnothing$), and both scores
+are available from the same weights. Extrapolating past the
+conditional score along this difference, with scale $w$, produces a
+distribution whose conditional *is sharpened*: the sampler keeps
+moving in the direction the description prefers, long after honest
+inference would have stopped. The sampler does this by guiding on
+the noise predictions (equivalently scores; the two differ by the
+fixed factor of @score-based-generative-models), which is why
+guidance slots into any DDPM/DDIM-style sampler unchanged.
+
+## Formally
+
+Notation is that of @ddpm: $\epsilon_\theta$ is the noise predictor,
+$x_t$ the noised sample, $y$ the conditioning input (class label,
+text prompt, embedding), $\varnothing$ the null condition, and
+$w \ge 1$ the guidance scale.
+
+**Training.** One model, one objective, randomized condition: with
+probability $p_{\text{uncond}}$ (10–20% in practice) replace $y$ by
+$\varnothing$ during training, and minimize the usual loss
+
+$$
+\mathcal{L}(\theta) = \mathbb{E}_{t, x_0 \sim D,\, y,\,
+  \epsilon \sim \mathcal{N}(0,I)}
+  \bigl\| \epsilon - \epsilon_\theta\bigl(x_t,\; t,\;
+    c \odot y\bigr) \bigr\|^2,
+\qquad c \sim \text{Bernoulli}(1 - p_{\text{uncond}}),
+$$
+
+where $c \odot y$ is $y$ when $c = 1$ and $\varnothing$ otherwise.
+The model learns a two-place function: what the noise looks like
+*given* the request, and what it looks like *without* one.
+
+**Guided sampling.** At each reverse step, run the model twice — once
+conditioned, once not — and extrapolate:
+
+$$
+\tilde\epsilon_\theta(x_t, t, y)
+  = \epsilon_\theta(x_t, t, \varnothing)
+  + w\,\bigl[\epsilon_\theta(x_t, t, y)
+    - \epsilon_\theta(x_t, t, \varnothing)\bigr],
+$$
+
+then substitute $\tilde\epsilon_\theta$ for $\epsilon_\theta$ in the
+DDPM or DDIM update. In score form (dividing by $-\sqrt{1 -
+\bar\alpha_t}$) the same update reads
+
+$$
+\tilde{s}(x_t \mid y)
+  = s(x_t) + w\,\bigl[s(x_t \mid y) - s(x_t)\bigr]
+  = s(x_t \mid y) + (w - 1)\,\nabla_{x_t} \log p(y \mid x_t),
+$$
+
+the last equality by the Bayes split: extrapolating the conditional
+score with weight $w$ is *exactly* the conditional score plus
+$(w-1)$ copies of the classifier term — classifier guidance without
+the classifier. As $w$ grows, the sampled distribution concentrates
+on the level sets of $p(y \mid x)$ that the conditional model finds
+easiest — typical, unmistakable examples of the prompt.
+
+**What $w$ does.** $w = 1$: the honest conditional model. $w > 1$:
+higher prompt fidelity, better FID/CLIP-style scores up to a point,
+then over-saturation, contrast inflation, and diversity collapse as
+$w$ grows further (the extrapolated distribution is *not* a
+normalized conditional; its evidence is spent unevenly). $w < 1$:
+softer, more diverse, less faithful samples. In text-to-image
+practice, $w$ around 5–10 became the default look — the reason
+generated images read as hyper-clear illustrations rather than
+photographs of scenes. **Negative prompts** fall out of the same
+formula: replacing $\epsilon_\theta(\cdot, \varnothing)$ by
+$\epsilon_\theta(\cdot, y_{\text{neg}})$ steers *away* from an
+explicitly unwanted attribute, since the subtraction now measures
+"toward $y$, minus toward $y_{\text{neg}}$". The cost at inference
+is the doubled forward pass per step (conditional plus
+unconditional); the amortized classifier is the price paid for
+portability across every conditioning modality.
+
+**Pedigree.** Classifier guidance (Dhariwal and Nichol, 2021) adds
+$\lambda\, \nabla_{x_t} \log p_\phi(y \mid x_t)$ from a *noisy-input
+classifier* $p_\phi$ to the unconditional score; classifier-free
+guidance replaces the external classifier with the model's own
+conditional/unconditional gap — one network, no adversarial
+exploits, any modality that can be dropout-ed. GLIDE (Nichol et al.,
+2022) and Imagen (Saharia et al., 2022) showed the
+classifier-free version dominates at the text-to-image scale, and
+every production system since has used it.
+
+## In context
+
+Guidance is the hinge between diffusion as a likelihood model and
+diffusion as a product: unguided diffusion matches the data
+distribution, guided diffusion *answers a request* at the expense of
+the tails (edge to @ddpm — the trick is a modification of its
+sampler, and its objective through condition dropout). Its family
+history: it supersedes the classifier-guidance formulation of
+Dhariwal and Nichol, whose GAN-beating result first proved
+diffusion's quality crown; its Bayes-split algebra is the score
+view of @score-based-generative-models applied to conditioning,
+with the "discriminator" $p(y \mid x)$ left implicit in the
+difference of two predictions. The idea travels: it is used
+essentially unchanged in latent (@latent-diffusion) and
+transformer-backed (@diffusion-transformers) systems, and the same
+extrapolation appears in discrete diffusion for text (the
+classifier-free masked-modeling analogue of
+@diffusion-language-models) and in flow matching samplers
+(@flow-matching), where the velocity field is extrapolated the same
+way. Against conditioning rivals from the wider field — retrieval,
+encoder-decoder inversion — guidance remains the default because it
+needs one extra forward pass and one scalar. The paper (Ho and
+Salimans) plus the classifier-guidance predecessor and the two
+text-to-image systems that validated the choice live in
+`_literature/`.
+
+## Further reading
+
+The defining works live in `_literature/`: the classifier-free
+guidance paper, the classifier-guided GAN-beating study it replaces
+in practice, and GLIDE and Imagen, the text-to-image systems that
+established it as the standard.

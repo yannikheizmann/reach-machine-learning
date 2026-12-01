@@ -1,0 +1,58 @@
+---
+id: model-collapse
+---
+# Model Collapse
+
+## What it is
+
+The degradation that occurs when each generation of a generative model is trained substantially on the outputs of the previous generation. Shumailov and colleagues' Nature paper (2024) gave the phenomenon its name and its canonical demonstration: in a recursive loop where models learn from their own synthetic data, the *tails of the original distribution disappear first*, the remaining distribution contracts toward a narrower and narrower caricature of itself, and after enough self-consuming generations the models converge to outputs with very little variance — functionally, to saying the same thing over and over. The finding matters because it is not hypothetical: web-scale corpora are increasingly full of machine-generated text, so every future crawl trains, in part, on the outputs of models like the ones being trained. The one-sentence version: **fitting to samples of samples loses the rare and keeps the typical, and the loss is irreversible if no fresh real data enters the loop.**
+
+## The idea
+
+The mechanism is easiest to see in the loop's smallest version. Take a true distribution, sample a finite dataset from it, fit a generative model to the dataset, then *resample* the next training set from the fitted model. A fitted model with finite data overestimates probability near the modes and underestimates it in the tails (finite samples simply do not visit rare regions), so the model's samples under-represent the tails; refitting to those samples compounds the bias. Each generation is a slightly distorted copy of the last, and the distortions accumulate — Shumailov and colleagues show the errors compound additively over generations, and that in mixture models the low-weight components vanish entirely.
+
+Crucially, collapse is a *phase*, not a fate. Alemohammad and colleagues' "Self-Consuming Generative Models Go MAD" (ICLR 2024) mapped the regimes: the **fully synthetic loop** (no real data retained) goes mad — loses both quality and diversity — within a few generations; the **synthetic augmentation loop** (real data fixed, synthetic added) degrades slowly; the **fresh data loop** (new real data keeps entering) is stable as long as the synthetic fraction stays below a phase-transition threshold. Bertrand and colleagues then proved a stability result of the same shape: iterative retraining is stable if the initial model approximates the data distribution well enough and the proportion of clean data is large enough. The practical reading is precise: **retaining or refreshing real data is the control variable.** Shumailov and colleagues' own language-model experiments make the same point — with 10% of the original data preserved across retraining runs, degradation stayed minor.
+
+Two honest clarifications. First, collapse is about *closed* recursion — training on samples from your own or equally capable models without fresh real data — not about synthetic data in general; one round of training on outputs from a *stronger* teacher is distillation, which can help (see the sibling node). Second, the empirical debate is live: whether realistic pipelines (which dedup, filter, and mix fresh data at every step) sit far from the unstable regime is exactly what the stability theory is for.
+
+## Formally
+
+**The self-consuming loop.** Let the true data distribution be $p_0$. Generation 0 draws a dataset $D_0 = \{x_i\}_{i=1}^{M_0}$ of samples $x_i \sim p_0$. Each round fits a generative model $f_{\theta_t}$ by approximate maximum likelihood on the current corpus $D_t$:
+
+$$
+\theta_t \;=\; \arg\min_{\theta}\; \mathcal{L}(\theta)
+\;=\; \arg\min_{\theta}\; -\frac{1}{|D_t|}\sum_{x \in D_t} \log f_\theta(x),
+$$
+
+(the likelihood factorizes over tokens for autoregressive language models — this is the pretraining objective itself, pointed at whatever $D_t$ contains). The next corpus replaces a fraction $\beta$ of real data with samples from the model:
+
+$$
+D_{t+1} \;=\; \{\text{$(1-\beta) M_{t+1}$ points drawn from the retained real data}\}
+\;\cup\;
+\{\text{$\beta M_{t+1}$ points } x \sim f_{\theta_t}\},
+$$
+
+with $\beta = 1$ the fully synthetic loop, $\beta = 0$ ordinary training, and intermediate $\beta$ the mixed loops of the MAD taxonomy.
+
+**Why resampling loses tails.** For any measurable set $A$ with true mass $p_0(A) = \epsilon$, the probability that $M$ i.i.d. samples contain *no* point of $A$ is $(1-\epsilon)^M \approx e^{-\epsilon M}$: a region of the distribution whose mass falls below the sampling resolution $\sim 1/M$ effectively disappears from the empirical corpus, and the model refit to that corpus assigns it (smoothed toward) zero. Since each generation's model density is fit to the previous generation's *samples*, the surviving mass shrinks per generation — this is the sense in which the tail loss is irreversible within the loop.
+
+**Why errors compound.** In the analytically tractable Gaussian case (Shumailov and colleagues' supplement), fitting $\mathcal{N}(\mu_{t+1}, \sigma_{t+1}^2)$ by maximum likelihood to $M_t$ samples from $\mathcal{N}(\mu_t, \sigma_t^2)$ gives sampling error $\mathrm{Var}(\hat\mu_{t+1}) = \sigma_t^2 / M_t$ per step; propagating the recursion, the variance of generation-$n$ samples is
+
+$$
+\mathrm{Var}(X^{(n)})
+\;=\; \sigma^2\Big(1 + \sum_{t=0}^{n-1} \frac{1}{M_t}\Big) + \mathcal{O}(M_t^{-2}),
+$$
+
+so each recursive round contributes an additional additive slice of estimation noise that the next fit cannot distinguish from genuine spread — the distribution's effective entropy drifts even in the well-specified case, and in the misspecified case (mixtures with small components) the loss is catastrophic rather than gradual.
+
+**Resampling versus reweighting.** The loop above *resamples*: it draws new points from $f_{\theta_t}$. Training instead by reweighting the *original* real data with model-derived weights is importance weighting — it reshapes the corpus without deleting regions, and does not exhibit tail loss in the same way. The distinction matters for interpreting the result: collapse is a consequence of using model *samples* as if they were data, not of models merely informing data selection.
+
+**Stability.** Bertrand and colleagues formalize the mixed loop as training each generation on a mixture of clean data (fraction $\beta$) and synthetic data (fraction $1-\beta$) and prove: if the initial model approximates $p_0$ well (small initial error $\varepsilon_0$) and $\beta$ exceeds a threshold $\beta^\star(\varepsilon_0)$, the error $\varepsilon_t$ of successive generations stays bounded and can even contract; below the threshold, errors grow geometrically and the run diverges from $p_0$ — collapse as a phase transition in the clean-data fraction.
+
+## In context
+
+This node is the cautionary sibling of **Synthetic Training Data and Self-Instruct** — the declared `limits` edge records that the collapse literature bounds the practice it celebrates: it says *how much* of a corpus can be machine-generated before the loop begins eating itself, and identifies fresh real data as the control variable. The mitigation it points at is owned elsewhere: retaining original data and deduplicating aggressively is exactly the machinery of the pretraining family's **deduplication-and-filtering** node, and the *implicit* version of the loop — the web quietly filling with machine text — is the data-side reason that node's contamination auditing matters. Its theory leans on nothing more exotic than maximum likelihood and finite-sample bias, which is why the result generalizes across model families (Gaussian mixtures, VAEs, GANs, diffusion models and LLMs all exhibit it in the cited experiments).
+
+## Further reading
+
+The defining works live in `_literature/`: Shumailov, Shumaylov, Zhao, Papernot, Anderson and Gal's *AI models collapse when trained on recursively generated data* (shumailov-2024-collapse, Nature 2024), the theory-and-experiment paper that named the phenomenon; Alemohammad and colleagues' *Self-Consuming Generative Models Go MAD* (alemohammad-2024-mad, ICLR 2024), the regime map of fully-synthetic, augmented and fresh-data loops; and Bertrand, Bose, Duplessis, Jiralerspong and Gidel's *On the Stability of Iterative Retraining of Generative Models on their own Data* (bertrand-2023-stability), the stability analysis showing collapse is a phase transition rather than an inevitability.

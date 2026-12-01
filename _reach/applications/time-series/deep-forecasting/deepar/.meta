@@ -1,0 +1,127 @@
+---
+id: deepar
+---
+# DeepAR
+
+## What it is
+
+DeepAR is Amazon's 2017 autoregressive recurrent forecaster — the
+model that established *global* probabilistic forecasting: one LSTM
+trained jointly across thousands of related series, emitting a
+full predictive distribution at every step instead of a point
+forecast. It was the first deep model to beat the classical
+per-series toolkit convincingly on large panels of real demand and
+electricity data, and it is the direct ancestor of most
+probabilistic forecasters in production today.
+
+## The idea
+
+Two ideas fuse here. From the recurrent side: process the series
+one step at a time, maintaining a hidden state that summarizes the
+past. From the probabilistic side: at every step, don't predict a
+value — predict a *distribution*, parameterized by the hidden
+state, and learn by maximizing the likelihood of what actually
+happened. Training then works like language modeling for time: walk
+through the history, at each time step require the model to assign
+high probability to the true next value, and let the recurrence
+share statistical strength across all series it walks through.
+
+The subtlety is the word *autoregressive*: to forecast past the
+training data, the model must consume its own predictions. DeepAR
+does this by *sampling* — draw a next value from the predicted
+distribution, feed it back in, repeat for the whole horizon. Run a
+few hundred times, the draws form an empirical forecast
+distribution: quantiles, intervals, and the probability that
+demand exceeds any threshold, all from one model.
+
+Making one network serve series of wildly different scales — sales
+in the millions, others in single digits — is what nearly killed
+early attempts. DeepAR's fix is mundane and decisive: divide each
+series by a data-derived scale before it enters the network, and
+use a *negative binomial* output for count-like data (demand in
+units is skewed, zero-heavy, and definitely not Gaussian — a
+likelihood mismatch that had quietly ruined neural demand
+forecasters before it).
+
+## Formally
+
+A notation departure, standard in this subfield: the data is a
+panel of ordered series rather than the encyclopedia's table
+$D = \{(x_i, y_i)\}_{i=1}^n$; write one series as $y_1, \dots,
+y_T$ indexed by time $t$, with the innovations never observed
+directly.
+
+**Model.** For each training series with scale $v$ (set from the
+series' average magnitude), and with $z_t = y_t / v$ the scaled
+value and $x_t$ a vector of covariates (calendar flags, and an
+embedding of the series' identity), the network computes
+
+$$
+h_t \;=\; \mathrm{LSTM}_\theta\big(h_{t-1},\; z_{t-1},\; x_t\big),
+\qquad
+\ell_t \;=\; W\, h_t + b,
+$$
+
+and the output layer $\ell_t$ parameterizes a likelihood family —
+Gaussian for real-valued series, negative binomial for counts:
+
+$$
+p_\theta(y_t \mid h_t) \;=\;
+\mathrm{NB}\!\big(y_t;\, \mu_t, \alpha_t\big),
+\quad (\mu_t, \alpha_t) = g(\ell_t),
+$$
+
+with mean $\mu_t$ and dispersion $\alpha_t$ produced by a softplus
+head $g$. (A stated reuse of the encyclopedia's $W, b$ letters for
+weights and biases, and $z$ for the input into the cell — the
+notations align.)
+
+**Training.** On a conditioning range $t_0..T$, DeepAR maximizes
+the log-likelihood of the observations, teacher-forced — the true
+scaled values are fed as inputs:
+
+$$
+\mathcal{L}(\theta) \;=\; -\sum_t \log p_\theta\big(y_t \mid h_t\big).
+$$
+
+Training windows are sampled so the model sees many starting
+offsets, and one minibatch mixes many different series.
+
+**Forecasting.** Past the end of the data, the model is unrolled
+autoregressively: at each step draw $\tilde{y}_{t} \sim
+p_\theta(\,\cdot \mid h_t)$, feed $z_t = \tilde{y}_t / v$ back
+in, and continue for the horizon length $H$. Repeating $B$ times
+(for a few hundred $B$) yields trajectories
+$\{\tilde{y}^{(b)}_{T+1..T+H}\}_{b=1}^{B}$, whose empirical
+quantiles are the forecast: the median for a point forecast, the
+$\tau$-quantiles for intervals. This is the recursive strategy in
+its probabilistic form — the model is trained one step ahead on
+real data and rolled out on its own samples at inference, which
+keeps the training objective well-behaved while paying rollout
+error only once.
+
+## In context
+
+DeepAR is the source of this branch in more than name: it fixed
+the scaling and likelihood problems once, and everything after it
+reuses that recipe. Its immediate successors in the same group —
+Deep State Space Models, which put classical state-space dynamics
+*inside* a learned network, and the Gaussian-copula multivariate
+model GP-Copula, which gave the RNN a low-rank cross-series
+covariance — are filed below and define the two directions the
+recipe was pushed. The paper that defines it (Salinas and
+colleagues, *DeepAR: Probabilistic Forecasting with Autoregressive
+Recurrent Networks*, 2020 in the *International Journal of
+Forecasting*) is filed at this family's top level, alongside the
+other domain anchors. Against the classical branch, DeepAR wins
+exactly where cross-learning has material to learn from — large
+panels of similar series — and not on the single short series
+where a tuned ETS still rules; its declared kinship with the
+state-space family records that its Gaussian forms and the
+classical linear-Gaussian models are two ends of one spectrum, and
+its descendants in the foundation-model entry push the same
+sampling-based probabilistic rollout to web scale.
+
+## Further reading
+
+The defining works live in `_literature/`.

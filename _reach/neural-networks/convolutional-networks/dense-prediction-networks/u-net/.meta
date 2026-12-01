@@ -1,0 +1,79 @@
+---
+id: u-net
+---
+# U-Net
+
+## What it is
+
+The **U-Net** is a fully convolutional network shaped like the letter U: a downsampling half (the *encoder* or contracting path) that repeatedly halves the spatial resolution while raising the number of feature channels, and a mirror-image upsampling half (the *decoder* or expanding path) that reverses the process — joined at every level by **skip connections** that copy the encoder's fine-grained feature maps straight across to the decoder. The output is a per-pixel prediction map, so the U-Net is a dense prediction architecture in exactly the sense of its parent group; its signature is that it recovers spatial resolution not by enlarging one coarse map, as the original FCN does, but by rebuilding it level by level with the encoder's high-resolution features on hand at every step. Introduced by Ronneberger, Fischer, and Brox (MICCAI 2015) for biomedical microscopy segmentation, the U-Net became the most re-used architecture in medical imaging — and, improbably, the denoising backbone of modern diffusion models.
+
+## The idea
+
+The original problem was biomedical and harsh: segment neurons' membranes in electron-microscopy images with only ~30 annotated training images. Two constraints shaped the design. First, with so little data, the network must be trainable from scratch and must exploit every labeled pixel — hence a per-pixel loss (following the fully convolutional idea) instead of one label per image. Second, biological structures are defined by fine local appearance — membranes a few pixels thick, cell boundaries that must not bleed — so the network must locate edges *exactly*, not just roughly know what is where.
+
+The encoder half solves the *what*: repeated convolutions and pooling build up increasingly abstract features with large receptive fields, so each position's representation knows what kind of structure it sits in. But pooling is lossy — each 2×2 max pool keeps one value out of four and halves the grid — so after four poolings the network knows a lot about each location and almost nothing about precisely where, within a $32 \times 32$-pixel block, the boundary falls. In a plain encoder–decoder this information is gone forever: the decoder must reconstruct fine detail from semantics alone (@encoder-decoder-pattern discusses exactly this bottleneck).
+
+The U-Net's move is the skip connection: *before* pooling at level $l$, set the encoder's feature map aside; when the decoder climbs back to that resolution, concatenate the saved map to the upsampled features. The decoder never has to re-invent fine detail from a coarse summary — it is handed the raw high-resolution evidence and learns only what to make of it. Semantics flow down the U; localization flows across it. The FCN had already fused shallow and deep scores by addition; the U-Net generalizes this into a systematic, symmetric structure and concatenation instead of addition, giving the decoder the full high-resolution channel stack to work from rather than a pre-collapsed score map.
+
+## Formally
+
+**The architecture and its exact channel arithmetic.** The original network processes a single-channel input $x \in \mathbb{R}^{572 \times 572}$ (the paper's figure) with $C_{\text{out}} = 2$ classes. All convolutions are **unpadded** $3 \times 3$ (each shrinks the map by 2 pixels per dimension), all activations are ReLU, and downsampling is a $2 \times 2$ max pooling with stride 2. Write $a^{(l)}$ for the feature map after the two convolutions ("double conv") of level $l$:
+
+$$
+\text{conv3}\times\text{3} \;\rightarrow\; \text{conv3}\times\text{3} \;\rightarrow\; \underbrace{a^{(l)}}_{H_l \times W_l \times C_l} \;\rightarrow\; \text{pool } 2\times2,
+\qquad
+C_l = 2^{6+l}, \; H_{l+1} = H_l / 2 .
+$$
+
+The contracting path is then:
+
+| level $l$ | input size | $C_l$ channels | map after double conv |
+|---|---|---|---|
+| 0 | $572 \times 572$ | 64 | $568 \times 568$ |
+| 1 | $284 \times 284$ | 128 | $280 \times 280$ |
+| 2 | $140 \times 140$ | 256 | $136 \times 136$ |
+| 3 | $68 \times 68$ | 512 | $64 \times 64$ |
+| 4 (bottleneck) | $32 \times 32$ | 1024 | $28 \times 28$ |
+
+The bottleneck carries the network's most abstract representation — a $28 \times 28$ grid of 1024 channels: enormous semantic bandwidth per position, almost no spatial resolution.
+
+Each decoder step applies an up-convolution with stride 2 (the transposed convolution of @fully-convolutional-networks) with kernel $2 \times 2$: it doubles the map and *halves* the channels, $\,28 \rightarrow 56$ with 512 channels, and so on. Then comes the signature move. Let $a^{(l)}$ be the saved encoder map and $\hat{a}^{(l)}$ the up-convolved decoder map at the same scale. Because the encoder's unpadded convolutions left the decoder map smaller than the saved map, the encoder map is **center-cropped** to match, and the two are concatenated channel-wise:
+
+$$
+\bar{a}^{(l)} = \mathrm{concat}\big[\, \mathrm{crop}\big(a^{(l)}\big),\; \hat{a}^{(l)} \,\big] \in \mathbb{R}^{h_l \times w_l \times 2 C_l},
+$$
+
+followed by the level's double $3 \times 3$ convolutions, which map $2C_l$ channels down to $C_{l-1}$ — halving the concatenated width back to the encoder's channel count. The decoder thus mirrors the encoder: 512, 256, 128, 64 channels at successively finer resolutions, and a final $1 \times 1$ convolution maps the last 64-channel map to the $C_{\text{out}} = 2$ class scores:
+
+| decoder step | up-conv output | crop per side of $a^{(l)}$ | concat channels | after double conv |
+|---|---|---|---|---|
+| 4 → 3 | $56 \times 56$, 512 | $64 \rightarrow 56$ (4 px) | $512{+}512 = 1024$ | $52 \times 52$, 512 |
+| 3 → 2 | $104 \times 104$, 256 | $136 \rightarrow 104$ (16 px) | $256{+}256 = 512$ | $100 \times 100$, 256 |
+| 2 → 1 | $200 \times 200$, 128 | $280 \rightarrow 200$ (40 px) | $128{+}128 = 256$ | $196 \times 196$, 128 |
+| 1 → 0 | $392 \times 392$, 64 | $568 \rightarrow 392$ (88 px) | $64{+}64 = 128$ | $388 \times 388$, 64 |
+
+so a $572 \times 572$ input yields a $388 \times 388$ segmentation — the lost border is the price of the unpadded convolutions, which is why the authors mirror-pad inputs at tile boundaries and predict only each tile's center region. The crop sizes follow the border loss accumulated across levels: each deeper level's two unpadded convolutions cost 4 pixels at that level's scale, and the cost doubles at every up-convolution on the way back up. Modern implementations use zero-padded ("same") convolutions, which make every map align exactly and the crops unnecessary — but the channel arithmetic $C_l = 2^{6+l}$, halve-then-concatenate-then-double-conv, is still the U-Net being referred to wherever the name is used.
+
+**Why the skips restore what the encoder destroys.** Each pooling operation is a many-to-one map: four numbers in, one out. Information about *which* of the four positions was strongest survives only as position-dependent detail in the pre-pooling map $a^{(l)}$ — which is exactly what the skip preserves. Formally, the decoder's reconstruction of level-$l$ detail does not have to pass through the bottleneck at all; it receives $a^{(l)}$ directly, so the gradient of the per-pixel loss with respect to early encoder weights also bypasses the deep path, short-circuiting vanishing gradients as a side effect. What the decoder must learn per level is only the *fusion*: how to combine "here is a boundary at pixel-level evidence" (from $a^{(l)}$) with "this region is a nucleus" (from the decoder stream) — a far easier function than reconstructing the boundary from a $28 \times 28$ summary.
+
+**The objective.** The output is a softmax map $\hat{y} = f_\theta(x) \in [0,1]^{388 \times 388 \times C_{\text{out}}}$ and the loss is a *weighted* per-pixel cross-entropy,
+
+$$
+\mathcal{L}(\theta) = -\sum_{p} w(x_p)\, \log \hat{y}_{p, y_p},
+$$
+
+with two ingredients tailored to microscopy: $w_c$ balances the rare class (membrane pixels are a small minority), and for pixels near the border between two touching cells an extra distance-based bump,
+
+$$
+w(x) = w_c(x) + w_0 \exp\!\left( -\frac{(d_1(x) + d_2(x))^2}{2\sigma^2} \right),
+$$
+
+where $d_1(x), d_2(x)$ are the distances from pixel $x$ to the boundary of the nearest and second-nearest cell ($w_0 = 10$, $\sigma \approx 5$ px). The point is architectural as much as statistical: the network is explicitly rewarded for the thin separations where localization matters most. Training uses heavy data augmentation — notably elastic deformations, betting that tissue deforms and cells do not — single-image batches with high momentum (0.99), and no pretraining: the U shape and the per-pixel loss made 30 images enough.
+
+## In context
+
+The U-Net is the FCN's skip idea promoted to a structural principle, and the encoder–decoder pattern's most influential instance (@encoder-decoder-pattern; the FCN that inspired it is @fully-convolutional-networks). In medical imaging its afterlife is without parallel in deep learning architecture: the volumetric 3D U-Net (Çiçek et al., 2016) and V-Net (Milletari, Navab, and Ahmadi, 2016 — which also introduced the Dice loss) lifted it to full 3D volumes; Attention U-Net (Oktay et al., 2018) learned attention gates on the skips, borrowing from @attention-mechanism; UNet++ (Zhou et al., 2018) replaced single skips with nested, dense skip pathways and deep supervision to close the semantic gap between the maps being concatenated; Falk et al. (2019) packaged it for non-expert use in cell analysis; and nnU-Net (Isensee et al., 2021) showed that a *self-configured, aggressively vanilla* U-Net pipeline beat specialized architectures across 23 public biomedical benchmarks — a verdict that the shape, not the ornamentation, is what works. This dominance is the medical half of the story told in @healthcare-machine-learning. The other half is generative: the denoiser at the heart of denoising diffusion models (Ho, Jain, and Abbeel, 2020) is a U-Net with time-conditioned blocks, and latent diffusion (Rombach et al., 2022) runs a 2D U-Net over the latent grid — a job the skip structure suits perfectly, since the model's task is to preserve input detail while removing noise, exactly what skip connections are for. Its defining paper (Ronneberger, Fischer, and Brox, 2015) is filed at the neural-networks family level; the variants and descendants live in this node's `_literature/`.
+
+## Further reading
+
+The defining works live in `_literature/`.

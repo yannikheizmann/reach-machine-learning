@@ -1,0 +1,26 @@
+---
+id: long-context
+---
+# Long Context
+
+## What it is
+
+A language model reads and writes through a fixed-size **context window**: the list of tokens it can attend to at once — the prompt, the documents, the conversation history so far. Everything outside the window is invisible to the model, full stop. Long context is the branch of research that asks how to make that window big — from the 2,048 tokens of GPT-3 to the hundreds of thousands or millions of today's frontier models — and, just as importantly, how to make a bigger window actually *useful*, because the two goals are disturbingly separate: a model can technically accept 128,000 tokens while effectively using only the first and last few thousand of them. The branch covers the cost wall that makes windows expensive (attention's quadratic arithmetic and the inference memory it drags along), the positional techniques that let a trained window be stretched, and the measurement science that checks whether stretched windows actually work.
+
+## The idea
+
+The obstacle is arithmetic, not ambition: in a transformer, every token's representation is formed by attending to every other token, so doubling the window roughly quadruples the work of a forward pass and squares the memory — the **quadratic wall**. The children split the response to that wall into three comparable questions:
+
+- **The KV Cache** is the *inference-side cost* of the window: at generation time, every new token's attention needs the keys and values of all past tokens, and recomputing them each step would be ruinous, so they are cached — and the cache grows by a fixed number of bytes per token per layer, until it outgrows the model weights themselves. The child explains the growth arithmetic, the query-head-grouping tricks (MQA, GQA) that shrink it by an order of magnitude, and the eviction and quantization methods that fight it at extreme lengths.
+- **RoPE Scaling and Context Extension** is the *positional method*: the way most transformers encode token order (rotary position embeddings) is only valid over the window seen in training, so extending a window means rescaling the positional signal — position interpolation, NTK-aware scaling, YaRN — and brief fine-tuning. The child gives the mathematics of the rescaling family.
+- **Needle-in-Haystack and Lost-in-the-Middle** is the *measurement*: the retrieval-style tests that probe whether a long window is actually used, and the uncomfortable finding that performance depends on *where* in the window the relevant information sits.
+
+What the group deliberately does *not* re-own is the attention-machinery side of the wall: the kernel work that made long-context training affordable (FlashAttention) and the approximation programs (sparse, sliding-window, and linear attention) live in the neural-networks family's efficient-attention group, and the constant-state alternative architectures in its beyond-the-transformer group — this branch consumes their results and points to them.
+
+## In context
+
+Within the family, long context is the capacity sibling of Retrieval-Augmented Generation — the standing strategic question is whether to *put the documents in the window* (this branch) or to *fetch them into a short window* (that one) — and its economics interact with the scaling branch: window size trades against the compute-optimal account, since attention's quadratic term is part of every pretraining FLOP budget, and inference-aware scaling prices the KV cache into the ledger. The machinery comes from the neural-networks family: the transformer's attention mechanism is where the wall is built; the positional-encodings node (with its RoPE and ALiBi children) owns the *representation* side of position, and this branch owns the *extension* practice built on RoPE; the efficient-attention family owns the *cost* side (the declared edges record the reuses). The compression-and-serving branch owns the systems that keep long contexts cheap at deployment (paged KV management, quantized serving), and the family `_literature/` already holds the two anchors of the measurement story: Liu et al.'s *Lost in the Middle* (liu-2024-lost) and Kwon et al.'s *PagedAttention* paper (kwon-2023-vllm).
+
+## Further reading
+
+The group's own library holds the field's survey of context-extension techniques (wang-2024-beyondlimits) and the streaming/attention-sink discovery (xiao-2024-streaming); the children's libraries hold their defining works — the cache-cost and compression papers with the KV-cache child, the needle-in-haystack protocol and benchmark suite with the evaluation child, and the position-interpolation family with the RoPE-scaling child. Liu et al.'s *Lost in the Middle* (liu-2024-lost) and Kwon et al.'s vLLM paper (kwon-2023-vllm) are filed with the family `_literature/`.

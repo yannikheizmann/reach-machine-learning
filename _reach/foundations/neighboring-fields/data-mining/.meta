@@ -1,0 +1,48 @@
+---
+id: data-mining
+---
+# Data Mining and KDD
+
+## What it is
+
+Data mining is the practice of extracting useful, previously unknown patterns from large datasets — typically data that accumulated for some other purpose and lives in a database: sales transactions, click streams, insurance claims, medical records. KDD — *Knowledge Discovery in Databases* — is the name for the whole process around the mining step: assembling and cleaning the data, choosing and running the mining algorithms, filtering and interpreting what they return, and acting on it. The field crystallized in the early 1990s among database researchers and industry practitioners rather than AI or statistics labs, and it is machine learning's industrial-strength sibling: the mining step of KDD is to a large extent machine-learning algorithms — clustering, classification, rule induction, anomaly detection — run at database scale. The neighboring-fields entry on the two cultures concerns statistics; this one concerns the database world, whose questions ("what sells with what?", "which transactions are fraudulent?") drove a distinct tradition.
+
+## The idea
+
+Data mining arose from a business situation, not a scientific theory. Through the 1980s organizations computerized their record-keeping, ending up with terabytes of transactional data nobody had asked a question of. Classical statistics was built for studies with dozens of carefully collected observations, not millions of rows logged as a side effect of doing business; classical machine learning was built to be trained on modest labeled datasets. The new field asked: what patterns live in this pile, and how do we find them at scale?
+
+The KDD framing insists that the mining algorithm is only one step in a pipeline — a fact the name encodes. Select the data (which slice of the warehouse?), clean it (missing values, inconsistent codes), transform it (aggregation, encoding), run the mining algorithm, then interpret and evaluate the results — most of what a mining run returns is spurious or boring, and a human must sift it. This process-consciousness is the field's distinctive inheritance, and it is why KDD culture surfaced some of machine learning's chronic failure modes *first*: if you search a million candidate patterns, thousands will look impressive by pure chance, so anything found must be checked on data that did not produce it — held-out evaluation, guard against snooping, beware leakage between the data used to search and the data used to confirm.
+
+The signature problems are also the field's signatures. **Association rules** — "customers who buy A tend to also buy B in the same basket" — became the emblematic task, with the (possibly apocryphal) diapers-and-beer story as its folklore; the Apriori algorithm made it tractable by exploiting a simple combinatorial fact about frequency. **Clustering at scale** — customer segmentation — popularized density-based methods like DBSCAN that find arbitrary-shaped groups and mark outliers. **Anomaly detection** — fraud, faults, intrusions — asks for the few weird records rather than the dominant structure. And **decision-tree induction**, developed in ML, became data mining's favorite predictive tool precisely because it scales and its output reads like rules a business can act on.
+
+What machine learning **borrowed from data mining/KDD**: scale-first habits (sampling, streaming, feature hashing); a large family of workhorse algorithms (Apriori, DBSCAN, isolation forests); benchmark culture built on real-world databases; and hard-won methodology about leakage and multiple comparisons. What machine learning **lent to KDD**: its estimation core — clustering, classification, and their theory — which the mining step redeploys; and later, deep learning's answers to perception-flavored tasks like click prediction.
+
+Where the boundary runs **today**: thin and mostly historical. "Data science" as a job absorbed both communities; the KDD conference is now a leading machine-learning venue; and the industrial pipeline around models (feature stores, monitoring, pipelines) is recognized inside ML as MLOps. What remains distinct is an emphasis, not a method boundary: KDD takes the *dataset* as given and asks what is in it — an exploratory, database-shaped question — while machine learning usually starts from a *task* and asks what model to fit and whether it generalizes.
+
+## Formally
+
+The emblematic formalization is association rule mining. Let $I = \{i_1, \dots, i_m\}$ be a universe of items (the products a store sells). The dataset is a set of transactions, $D = \{T_1, \dots, T_n\}$, each a subset $T \subseteq I$ (the contents of one basket) — note the departure from the encyclopedia's usual $D = \{(x_i, y_i)\}_{i=1}^n$: here the records carry no labels. An **association rule** is an implication $A \Rightarrow B$ with $A, B \subset I$ and $A \cap B = \emptyset$. Two numbers rate it: the **support**
+
+$$
+\mathrm{supp}(A \Rightarrow B) \;=\; \frac{1}{n} \sum_{t=1}^{n} \mathbb{1}\big[A \cup B \subseteq T_t\big],
+$$
+
+the fraction of baskets containing both $A$ and $B$ (an estimate of $\Pr(A \cup B)$), and the **confidence**
+
+$$
+\mathrm{conf}(A \Rightarrow B) \;=\; \frac{\mathrm{supp}(A \Rightarrow B)}{\mathrm{supp}(A)} \;\approx\; \Pr(B \mid A),
+$$
+
+the fraction of baskets containing $A$ that also contain $B$. Mining means enumerating all rules whose support and confidence exceed thresholds $\mathrm{minsup}$ and $\mathrm{minconf}$.
+
+The combinatorial explosion is the whole difficulty: with $m$ items there are $2^m$ candidate itemsets. **Apriori's** pruning rests on the *anti-monotonicity* of frequency: every subset of a frequent itemset is frequent — equivalently, if $A$ is infrequent, every superset of $A$ is infrequent too. This lets the search proceed level by level over the itemset lattice, discarding entire branches at each level: only frequent itemsets of size $k$ are extended to candidates of size $k+1$, whose frequency must then be counted.
+
+The other signature tasks map onto standard ML problems with database-scale twists: clustering wants partitions of the rows, with density-based methods defining a cluster as a maximal set of points each having at least $\mu$ neighbors within radius $\varepsilon$ (so that arbitrary shapes emerge and lone points are flagged as noise rather than absorbed); anomaly detection scores each record by how *isolable* it is — an isolation forest measures how few random feature splits suffice to separate it from the rest, with anomalies needing very few. And the KDD process itself, formally, is a pipeline whose evaluation stage enforces the separation that makes a discovered pattern *knowledge*: the search runs on one partition of the data, the confirmation on another — the same held-out discipline that pervades this encyclopedia's evaluation nodes.
+
+## In context
+
+This node marks the database-side boundary of machine learning. Its declared edges say where its contents flow in the graph: it *informs* the unsupervised-learning family, where clustering and density methods — largely popularized through KDD applications — are treated as core ML topics, and it *informs* the data-leakage node, whose dangers the KDD process model anticipated. The exploratory-versus-predictive contrast it draws with statistics is developed in the two-cultures node, its sibling; the tree-induction algorithms it popularized are treated under the classical-models families; and its modern descendant — the industrial pipeline around deployed models — is the subject of the practice nodes on deployment and monitoring.
+
+## Further reading
+
+The defining works live in `_literature/`.

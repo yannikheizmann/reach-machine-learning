@@ -1,0 +1,50 @@
+---
+id: causal-discovery
+---
+# Causal Discovery
+
+## What it is
+
+The do-calculus node assumes the causal graph is handed to you; this node is the research program that infers it from data. Given samples from a distribution over variables, **causal discovery** asks: which arrows exist, and which way do they point? The question sounds impossible — any joint distribution factorizes along many graphs — and the field's whole content is cataloguing the *extra* assumptions (independencies, non-Gaussian noise, nonlinearity, invariance across environments) under which the data pins the structure down, at least up to a declared equivalence class. It is the inverse problem of the whole causal branch: run from data to mechanism instead of from mechanism to prediction, with the honest uncertainty of "here is the class of worlds compatible with what we saw" rather than a single guessed DAG.
+
+## The idea
+
+Why is the problem hard? Observational data determines only the set of conditional independencies (the graph's *Markov equivalence class*, in the graphical-models language the do-calculus node reuses). Arrow flips that preserve the skeleton and v-structures are invisible: $X \to Y$ and $Y \to X$ generate the same unstructured dependence between two variables. So every discovery method lives or dies by an assumption that breaks the symmetry. Three great families, each breaking it differently:
+
+**Constraint-based.** Treat the graph as a machine that *implied* certain independencies (d-separation) and test for them. The PC algorithm starts from a complete undirected graph and deletes edges whose variables are independent given some conditioning set, then orients the surviving v-structures and propagates orientations by Meek's rules; FCI generalizes it to settings with hidden confounders, outputting graphical annotations that distinguish certain, possible, and definite confounding. The assumptions are the **causal Markov condition** (parents screen off non-effects) and **faithfulness** (all independencies in the data come from the graph, not from coincidental parameter cancellations) — the latter untestable and the family's known soft spot: a belief that luck never cancels dependencies.
+
+**Score-based.** Search the space of DAGs for the one maximizing a penalized likelihood — BIC/BDeu-style scores balancing fit against edge count. The combinatorial explosion (super-exponential in the number of variables) is tamed by Chickering's key result: greedy equivalence-class search (GES) provably finds an optimal equivalence class under standard assumptions (that optimality is why the learning-graphical-models node, which holds the structure-learning classics, is this node's declared dependency). Score-based and constraint-based agree asymptotically; they differ in finite samples, where independence tests are noisy and scores accumulate it.
+
+**Functional / asymmetry-based.** If the *mechanism* is not arbitrary, direction leaves a fingerprint in the data's algebra. LiNGAM (Shimizu and colleagues 2006): with linear mechanisms and non-Gaussian independent noise, $X \to Y$ generates a joint density whose two factorizations differ, and only the causal direction yields independent residuals — identifiability from ICA-style machinery. Additive-noise models (Hoyer and colleagues 2008) carry the same idea to the nonlinear case: if $Y = f(X) + \varepsilon$ with $\varepsilon$ independent of $X$, then regressing $X$ on $Y$ leaves residuals dependent on $Y$ — the *asymmetry* of cause and effect made testable. These methods assume the mechanism class; they reward the assumption with oriented arrows observational statistics alone cannot give.
+
+The modern turn treats discovery as **optimization**: NOTEARS (Zheng and colleagues 2018) relaxes the combinatorial acyclicity constraint of score-based search into a smooth function of a weighted adjacency matrix, so continuous optimization — deep-learning machinery — searches over DAGs, scaling to tens of variables. And the newest family — invariance-based discovery, the sibling **invariant-causal-learning** node — uses *multiple environments*: the mechanism of a causal parent is stable across interventions on other variables, so the set of predictors whose coefficients stay put across environments is exactly the set of its causes (Peters, Bühlmann and Meinshausen's ICIP).
+
+**The honest limits.** Every family outputs structure *given* its assumptions: constraint-based needs faithfulness, score-based needs a prior over graphs, functional needs a mechanism class, invariance needs enough varied environments. Markov equivalence is the unbreakable ceiling of single-environment, mechanism-free inference, and finite samples blur even that. The discipline the field teaches: report equivalence classes, not point graphs; test the testable; and remember that a "discovered" graph is a hypothesis powerful enough to be worth trying to kill.
+
+## Formally
+
+Let $x_1, \dots, x_d$ be variables with joint distribution $P$ generated by an unknown DAG $g$ via $P(x_1, \dots, x_d) = \prod_j P(x_j \mid \mathrm{pa}_g(x_j))$.
+
+**Constraint-based (PC sketch).** Under the causal Markov condition and faithfulness, d-separation in $g$ equals conditional independence in $P$. PC: (1) form the complete undirected graph; (2) for each pair $(x_i, x_j)$, remove the edge if some subset $S$ of the remaining vertices has $x_i \perp x_j \mid S$ (tests ordered by $|S|$); (3) orient v-structures $x_i \to x_k \leftarrow x_j$ (with $x_i, x_j$ non-adjacent); (4) propagate with Meek's rules (e.g. $x_i \to x_k, x_k - x_j$ nonadjacent to $x_i$ orients $x_k \to x_j$). Output: the CPDAG, the equivalence class's canonical member — undirected edges are genuinely ambiguous directions, not missing decisions.
+
+**Score-based (GES objective).** For a candidate DAG $g'$ with parameter MLE $\hat\theta_{g'}$,
+$$\mathrm{score}(g') = \log P(D \mid \hat\theta_{g'}) - \tfrac{\log n}{2}\,\dim(g'),$$
+(BIC); Chickering's GES starts from the empty graph and greedily applies equivalence-class-preserving insertions/deletions, with the guarantee that under the model class and sample-size conditions, the search's fixed point is the equivalence class with the highest score in the limit.
+
+**Functional (LiNGAM / ANM).** LiNGAM: $x_j = \sum_k b_{jk}\, x_k + \varepsilon_j$, $\varepsilon_j$ jointly independent and *non-Gaussian*, $B$ permutable to strictly lower triangular (acyclicity). Then $B$ is identifiable up to row order by ICA: the mixing-model indeterminacies that usually plague ICA (permutation and scaling) are removed by the triangularity + independence structure. ANM: for the pair case, test whether $Y = f(X) + \varepsilon$ admits independent $\varepsilon$ while $X = \tilde f(Y) + \tilde\varepsilon$ does not; independence of residuals is the asymmetry evidence.
+
+**NOTEARS.** Parametrize a weighted adjacency $W \in \mathbb{R}^{d \times d}$ with a linear-Gaussian-style score and replace acyclicity with the smooth characterization "traces of $\exp$ of the weighted matrix are $d$":
+$$\min_W \;\; \tfrac{1}{2n}\big\|X - XW\big\|_F^2 + \lambda\|W\|_1 \quad\text{s.t.}\quad h(W) = \mathrm{tr}\big(e^{W \circ W}\big) - d = 0,$$
+then $h(W) = 0$ forces $W$ acyclic, and the constrained problem is attacked by augmented-Lagrangian gradient methods; the discrete search over graphs becomes a continuous one over matrices.
+
+**Invariance (ICIP).** Given data from environments $e \in \mathcal{E}$ where $P(x \mid \mathrm{pa}(x))$ is the same mechanism and only interventions elsewhere vary: the set $S^* = \mathrm{pa}(x)$ is characterized by
+$$Y^e \mid (X^{S^*}, e) \;\;\text{invariant across } e,$$
+and testing each candidate $S$'s residual distribution for cross-environment stability yields both a parent set and effect confidence intervals — discovery and estimation fused.
+
+## In context
+
+This node inverts the work of the sibling **causal-graphs-and-do-calculus** node: that node reasons from graph to distribution, this one from distribution to graph. It **reuses** the probabilistic-ML family's **learning-graphical-models** machinery — the declared edge records that the structure-learning classics (Spirtes, Glymour and Scheines' *Causation, Prediction, and Search* and Chickering's optimal-equivalence-class search, both filed there) are this node's direct ancestors — and borrows the **independent-component-analysis** identifiability tools for the functional family. Downstream, everything the branch does needs its output: do-calculus needs a graph to compute on, treatment-effect estimation needs an adjustment set that a discovered graph licenses, and the trustworthy-ML family's fairness, shift, and robustness arguments lean on causal structure whenever they claim to have found *the* cause. The sibling **invariant-causal-learning** node is the family's newest member — discovery via environments instead of independencies — and the **causal-representation-learning** node is the field's current frontier: discovering structure over *latent* variables, where identifiability is far harder and the algebra above has only begun to be rebuilt.
+
+## Further reading
+
+The defining works not already filed live in `_literature/`: LiNGAM (shimizu-2006-lingam), the nonlinear additive-noise identifiability (hoyer-2008-anm), the continuous-relaxation breakthrough (zheng-2018-notears), and the review that maps the whole field (glymour-2019-review). The constraint- and score-based foundations — Spirtes, Glymour and Scheines (spirtes-2000-causation) and Chickering (chickering-2002-optimal) — are filed with the learning-graphical-models node in the probabilistic-ML family; the invariance-based line lives with the invariant-causal-learning sibling.

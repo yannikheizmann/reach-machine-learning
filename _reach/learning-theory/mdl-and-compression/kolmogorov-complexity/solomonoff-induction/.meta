@@ -1,0 +1,54 @@
+---
+id: solomonoff-induction
+---
+# Solomonoff Induction
+
+## What it is
+
+Solomonoff induction is the mathematically ideal solution to the oldest problem in learning: given a sequence of observations — text, sensor readings, anything — what is the probability of what comes next? Ray Solomonoff (1964) defined a "universal prior": a probability distribution over *all computable explanations of the data*, weighting each explanation by its simplicity, and proved that predicting with this mixture converges to the truth for *every* computable world, with a total number of prediction errors bounded by the complexity of the world being predicted. It is Occam's razor turned into a theorem: simple hypotheses get exponentially more prior mass, and that bias alone — no assumptions about the world beyond that it is computable — is provably enough to learn. It is also uncomputable, which makes it the *limit* that practical learning approximates rather than an algorithm anyone can run: Bayesian inference, MDL compression, and much of learning theory are best read as computable shadows of this construction. Its parent is Kolmogorov complexity, whose formalism (universal machines, prefix programs, the invariance theorem) this node uses throughout.
+
+## The idea
+
+How do you assign a probability to the next symbol of a sequence without assuming what kind of process produced it? Any single assumed model — a Markov chain, a neural network, a grammar — would be wrong for all the worlds it excludes. Solomonoff's move is to hedge over *everything at once*: put every possible computable generator of the data into a giant mixture, and let evidence do the sorting. Prior weight for each generator is $2^{-|p|}$, where $|p|$ is the length of its program: doubling a program's length halves its weight, so simple explanations start with exponentially more mass, but nothing computable gets zero — no possible world is excluded in advance. Prediction is then just Bayesian updating in this mixture: after seeing a prefix, the probability of each possible continuation is its share of the mixture's remaining mass. Worlds that fit the observed prefix inherit its probability; when several fit, the simple ones dominate.
+
+Two consequences give the construction its status. First, the convergence theorem: the mixture's predictions are provably almost-as-good-as, and asymptotically as good as, the true generating distribution's own predictions, with the total regret bounded by the *complexity of the true world* — a fixed finite number, so the learner eventually makes no more errors, in any computable environment, however hostile. No practical learner achieves this (it would require solving the halting problem), but every practical learner can be measured against it. Second, the incomputability is itself informative: it locates *precisely* what perfect learning costs — and the entire practical side of the field (MDL, PAC, deep learning) is the study of what survives when you refuse to pay it.
+
+## Formally
+
+Fix a universal *monotone* prefix machine $U$ — a machine that reads a self-delimiting program and streams output bits forever; $U(p) = x^{\ast}$ means $U$, run on $p$, prints a string with prefix $x$ and continues. The monotone (never-revising) requirement is what makes the object a *predictor* rather than a one-shot printer. All statements are relative to this fixed machine, up to the usual additive constants (the parent node's invariance theorem).
+
+### The universal prior
+
+Because $U$'s domain is prefix-free, the weights $2^{-|p|}$ are a valid probability mass (Kraft's inequality — see the parent node). The **universal a priori probability** of a string $x$ is the mixture over all programs that output something starting with $x$:
+
+$$M(x) = \sum_{p \,:\, U(p) = x^{\ast}} 2^{-|p|},$$
+
+and the **Solomonoff predictor** for the next symbol $a$ after prefix $x$ is the conditional
+
+$$M(a \mid x) = \frac{M(xa)}{M(x)}.$$
+
+Strictly, $M$ is a *semimeasure*: the mass $\sum_a M(xa)$ over continuations can fall short of $M(x)$, the defect corresponding to programs that print $x$ and then never output another bit (halting or diverging), so the conditionals $M(a \mid x)$ sum to at most $1$. It is lower semicomputable — programs that produce $x$ can be enumerated, so $M(x)$ can be approximated from below — but not computable, and not even approximable within a fixed constant (the parent node's uncomputability theorems apply unchanged). The **Levin–Schnorr coding theorem** identifies the mixture with the parent node's prefix complexity: $-\log M(x) = K(x) + O(1)$ — the universal prior *is* shortest-description length, probability and compression coincide at the limit.
+
+### Dominance: no computable world is excluded
+
+The property that makes $M$ a universal prior rather than merely a large mixture is **dominance**: for every lower semicomputable semimeasure $\mu$ — in particular, for every computable data-generating distribution over sequences (every computable world you might be trying to learn) —
+
+$$M(x) \;\ge\; 2^{-K(\mu) - O(1)} \, \mu(x) \quad \text{for all } x.$$
+
+The mixture contains a stand-in for $\mu$ — a shortest program for $\mu$'s generator, of length about $K(\mu)$, contributing $2^{-K(\mu)}\mu(x)$ — so $\mu$'s mass survives inside $M$, suppressed only by the constant cost of *describing* $\mu$. Note the shape of the suppression: worlds pay for their own complexity, in bits, once — not per observation.
+
+### The convergence results
+
+Prediction with $M$ then inherits Bayes' theorem's property of concentrating on whichever generator matches the data. The central theorem (Solomonoff, 1978; refined by Hutter, 2003): for every computable $\mu$ and every computable loss $d_t \in [0,1]$ measuring the gap between $M(\cdot \mid x_{<t})$ and $\mu(\cdot \mid x_{<t})$ — e.g. squared Hellinger distance — the *cumulative* expected loss is finite and bounded by the complexity of the world:
+
+$$\sum_{t=1}^{\infty} \mathbb{E}_\mu\big[ d_t \big] \;\;\le\;\; \frac{K(\mu)}{2} \ln 2 \;+\; O(1).$$
+
+Read it as a learning-theoretic statement: one fixed learner, running forever, in any computable environment, suffers total prediction loss bounded by a constant proportional to the environment's description length. Since the cumulative sum is finite, the per-step loss $d_t \to 0$ with $\mu$-probability one: $M(\cdot \mid x_{<t}) \to \mu(\cdot \mid x_{<t})$ — posterior predictive convergence, the "k\*" result that the fast part of the convergence is governed by the complexity of the world (simple worlds are learned quickly; the bound says nothing about *when* the errors stop, only how many there can be, and the incomputability means even the count's realization is not extractable). Comparisons: any learner that *commits* to a model class that excludes $\mu$ can be forced to err forever; $M$ errs only a $K(\mu)$-bounded number of times because it never excludes anything. This is the ideal-learner limit of the inductive-bias story: Occam's preference is not an aesthetic but a provable near-optimality, and the no-free-lunch escape clause (no distribution-free guarantees) is dodged here *not* by assuming a distribution, but by assuming only computability — the price being that the optimal learner exists only as a mathematical object.
+
+## In context
+
+Everything here descends from the parent, **Kolmogorov complexity**, whose universal machines, prefix-free program weighting, and uncomputability results this node reuses; the parent node states the same results in compressed form, and this child develops the prediction half in full. The declared edges record where the idealization lands in the rest of the graph: it *informs* **inductive bias** (the universal prior is preference bias at its limit — Occam's razor as an actual prior distribution), it *informs* **PAC learning** (a single fixed learner eventually correct in any computable world is the no-hyperparameter, non-statistical pole that the distribution-free-but-restricted PAC program approximates computably), and it is *same-family* with **minimum description length**, the statistician's branch of the same idea: MDL keeps the shortest-description criterion but restricts to encodable model classes so that the resulting procedure can be run. The continuation beyond prediction into action — Hutter's **AIXI**, the sequential-decision agent that plugs Solomonoff's mixture into expectimax planning, giving an optimal-but-uncomputable reinforcement learner and a theoretical gold standard for general intelligence — is developed in Hutter (2005, filed with the parent) and is discussed in the encyclopedia's AI-safety branch, where the behavior of ideal universal agents grounds the agent-foundations side of the safety literature. The readable modern survey of the whole construction is Rathmanner & Hutter (2011).
+
+## Further reading
+
+One line: Solomonoff (1978) proves the convergence program in his own terms, Hutter (2003) gives the sharp loss-bound form stated above, and Rathmanner & Hutter (2011) is the standard modern survey — with Solomonoff (1964), Hutter (2005) and the Li & Vitányi textbook filed with the parent node, where the rest of the defining works live in `_literature/`.

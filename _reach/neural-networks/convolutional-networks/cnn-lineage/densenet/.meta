@@ -1,0 +1,38 @@
+---
+id: densenet
+---
+# DenseNet
+
+## What it is
+
+DenseNet (Huang, Liu, van der Maaten & Weinberger, CVPR 2017) takes the residual idea to its logical limit. A ResNet block adds one shortcut around a small stack of layers; a **DenseNet block connects every layer to every later layer inside the block**, so an $L$-layer block has $L(L+1)/2$ direct connections instead of $L$. And where ResNet's shortcut *sums* the old features into the new, DenseNet's connections *concatenate* them: each layer receives all preceding feature maps as its input and appends its own small contribution. The idea is **feature reuse**: nothing learned is ever thrown away or overwritten, so layers can stay narrow and parameters are few — DenseNet-121 matches ResNet-50's ImageNet accuracy with about a third of the parameters and roughly three-quarters of the compute.
+
+## The idea
+
+A plain network, and to a large extent a ResNet, treats its layers as a *state* that is passed along and progressively rewritten. Features discovered early — edges, corners, simple textures — are repeatedly re-mixed into later representations, and there is a lot of implicit re-learning of things the network already knew. The DenseNet observation: if short connections are good because they preserve information and improve gradient flow, then the extreme version is simply to *keep everything*. Inside a block, layer $l$ sees the outputs of layers $0, 1, \dots, l-1$ concatenated together, and contributes only $k$ new channels (the **growth rate**, typically 12–32). The network grows its feature vocabulary additively rather than transforming a fixed-size state.
+
+Three consequences follow. *Implicit deep supervision*: every layer is at most a few concatenation steps from the loss, so gradients arrive early and strong — vanishing gradients essentially disappear inside a block. *Parameter efficiency*: layers are narrow (a handful of channels), and none re-learns what earlier layers already provide; on CIFAR and ImageNet the same accuracy is reached with several times fewer parameters than the ResNet baselines. *Regularity*: features are used at multiple depths, and the network is robust to overfitting on small datasets — part of why DenseNets found lasting work in medical imaging, where data is scarce. The price is **memory**: concatenation keeps every feature map alive across the block (mitigated in later implementations by sharing storage), which limited adoption at ImageNet scale.
+
+## Formally
+
+**The dense block.** Let $a^{(0)}$ be the block's input tensor with $C_0$ channels, and let $[\cdot\,\|\,\cdot]$ denote channel concatenation. Layer $l$ computes
+$$a^{(l)} \;=\; H_l\big(\,[\,a^{(0)} \,\|\, a^{(1)} \,\|\, \cdots \,\|\, a^{(l-1)}\,]\,\big), \qquad l = 1, \dots, L,$$
+where $H_l$ is a composite unit — batch norm, ReLU, then a 3×3 convolution — producing exactly $k$ channels, the **growth rate**. After $L$ layers the block outputs $C_0 + Lk$ channels: width grows linearly in depth, and *every* layer's output survives to the block's end.
+
+**Parameter accounting.** Layer $l$'s convolution sees $C_0 + (l-1)k$ input channels and produces $k$, so its weight tensor has $9k\,(C_0 + (l-1)k)$ entries, and a whole block costs
+$$\sum_{l=1}^{L} 9k\,\big(C_0 + (l-1)k\big)$$
+parameters — quadratic in $L$, but with a small $k$ this is still far below the fixed-width stacks of ResNet, where every block re-mixes a constant, large channel count. The bottleneck refinement (1×1 convolution to $4k$ channels before the 3×3) roughly halves even this.
+
+**Gradient flow.** Because $a^{(l)}$ appears as an input to *every* subsequent layer, the loss gradient reaches it through $L - l$ separate short paths rather than one long composition — the DenseNet authors' shorthand is that a ResNet preserves information by *adding* (a running sum that can still blur its early terms), while a DenseNet preserves information *exactly* (concatenation never rewrites a term).
+
+**Transitions.** Between blocks, a **transition layer** compresses and downsamples: batch norm, a 1×1 convolution reducing channels by a compression factor $\theta$ (so $C_{\mathrm{out}} = \lfloor \theta C_{\mathrm{in}} \rfloor$, with $\theta = 0.5$ in the standard models), and 2×2 average pooling.
+
+**The ImageNet instantiation.** DenseNet-121 is four dense blocks with $L = 6, 12, 24, 16$, $k = 32$, $\theta = 0.5$, on a stem of two convolutions, ending in global average pooling and a softmax head: about 8.0M parameters and 2.9 GMACs per 224×224 image — against ResNet-50's 25.6M and 4.1 GMACs at comparable error. The journal version (TPAMI 2022, with Liu and Pleiss added) consolidates the design and its analyses.
+
+## In context
+
+DenseNet follows ResNet: shrink a residual block's span from a few layers toward one and you arrive at dense connectivity — it is the every-layer limit of the residual-connections pattern, which the sibling node treats in general form (DenseNet informs it as the concatenative endpoint of the connectivity spectrum, with sum-based ResNet at the other end). Against its own era, it traded accuracy-per-parameter for memory and stayed a niche at ImageNet scale, but its "never throw features away" argument resonated: squeeze-and-excitation and the reuse-heavy designs that followed inherit the vocabulary. The architecture remains a standard choice where parameters or data are the binding constraint — small-data medical segmentation in particular. Within this lineage, it is the last link whose idea is purely about *connectivity*; the next link (MobileNet) turns to the operator itself.
+
+## Further reading
+
+The defining paper, Huang et al.'s *Densely Connected Convolutional Networks* (CVPR 2017), and its extended journal version, Huang et al., *Convolutional Networks with Dense Connectivity* (IEEE TPAMI, 2022), are filed here.

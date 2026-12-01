@@ -1,0 +1,56 @@
+---
+id: gelu-and-modern-activations
+---
+# GELU and Modern Activations
+
+## What it is
+
+GELU, SiLU (Swish), Mish and the gated linear units are the smooth, probabilistically-motivated activations that contemporary large models standardized on after the ReLU decade. Their shared idea: instead of ReLU's hard gate — output the input, or kill it — multiply the input by a *smooth function of itself*, so that the decision "keep or suppress" is graded and differentiable everywhere. The Gaussian error linear unit (GELU) weighs an input by the probability that a standard Gaussian falls below it; Swish/SiLU weighs it by a sigmoid; the GLU family multiplies one learned linear branch by a gated version of another. These choices keep everything that made ReLU trainable — unbounded positive side, no saturation of the main path — while adding curvature on the negative side, so that the region ReLU flattens to dead flat still passes gradient. BERT and the GPT line run on GELU; the LLaMA-generation decoder stacks run their feed-forward blocks on SwiGLU.
+
+## The idea
+
+ReLU's output is a decision: $z > 0$ keep, else discard. Read probabilistically, that is "keep with probability $\mathbb{1}\{z > 0\}$" — a coin flip with a step-function probability. The modern family's move is to replace the indicator with a smooth probability curve: keep $z$ with probability $\Phi(z)$, the chance a standard normal is below $z$. For strongly positive inputs that probability is $\approx 1$ and GELU is ReLU; for strongly negative ones it is $\approx 0$; but in between — where training spends its time — the unit outputs a smooth blend and, crucially, has a small but nonzero derivative even for negative inputs. No dead flat region, no kink. Swish arrives at the same shape from the opposite direction: not a probability argument but a *self-gating* one — the unit computes $z \cdot \sigma(z)$, the input multiplying its own sigmoid gate, a design that automatic activation search (Ramachandran et al., 2017) independently surfaced after SiLU's debut in reinforcement-learning function approximation (Elfwing et al., 2018). The gated linear units take the gating idea and apply it to whole learned projections, turning the feed-forward block of a transformer from a plain MLP into a product of two of its branches.
+
+Why do smoothness and curvature matter? The honest answer is partly empirical: at scale these activations train at least as well as ReLU and somewhat better in the regimes that were measured, and the smoothness arguments (better local curvature, information-preserving negative inputs) are plausible rather than decisive. The cleanest structural statement is negative-side gradient: everything in this family leaks gradient where ReLU is exactly zero, inheriting the leaky-family's insurance against dead units while remaining smooth.
+
+## Formally
+
+**GELU (Hendrycks & Gimpel, 2016).** With $\Phi$ the standard normal CDF,
+
+$$a \;=\; \operatorname{GELU}(z) \;=\; z\,\Phi(z) \;=\; z \cdot \tfrac{1}{2}\Big[1 + \operatorname{erf}\big(z/\sqrt{2}\big)\Big],$$
+
+approximated in practice by the tanh form
+
+$$\operatorname{GELU}(z) \;\approx\; 0.5\,z\,\Big[1 + \tanh\big(\sqrt{2/\pi}\,(z + 0.044715\, z^3)\big)\Big]$$
+
+(the cubic term inside corrects the bell's shape; a cruder sigmoid approximation is $0.5z(1 + \sigma(1.702 z))$). Properties: $a \sim z$ as $z \to +\infty$; $a \to 0^-$ (dipping to about $-0.17$) as $z \to -\infty$; *non-monotonic* — it decreases on a small negative interval — which no member of the classical families is; smooth, so $\phi'$ is continuous and nonzero on the negative side.
+
+**SiLU / Swish.**
+
+$$a \;=\; \operatorname{SiLU}(z) \;=\; \frac{z}{1 + e^{-z}} \;=\; z\,\sigma(z), \qquad \phi'(z) \;=\; \sigma(z)\big(1 + z\,(1 - \sigma(z))\big),$$
+
+introduced with a steepness parameter $z\sigma(\beta z)$ (limiting cases: $\beta \to 0$ gives the identity, $\beta \to \infty$ gives ReLU; $\beta = 1$ is the standard SiLU). Same asymptotics as GELU — linear above, a shallow dip below (minimum $\approx -0.278$) — because the two are near-twins: $\Phi(z) \approx \sigma(1.702 z)$.
+
+**Mish** (Misra, 2019): $a = z \tanh(\operatorname{softplus}(z))$ with $\operatorname{softplus}(z) = \log(1 + e^z)$ — the same shape philosophy, one step smoother; used in niche vision models.
+
+**Gated linear units and the modern feed-forward block** (Shazeer, 2020). GLU replaces the plain MLP layer by a product of two affine branches,
+
+$$h \;=\; \big(W_1 x\big) \odot \sigma\big(W_2 x\big),$$
+
+whose variants swap the sigmoid for other elementwise gates: SwiGLU uses SiLU, GeGLU uses GELU. The feed-forward block of modern decoder stacks is thereby
+
+$$\operatorname{FFN}(x) \;=\; W_{\text{down}}\Big( \operatorname{SiLU}\big(W_{\text{gate}} x\big) \odot W_{\text{up}} x \Big),$$
+
+with three matrices instead of the classical two — which is why these stacks size the hidden dimension at $\tfrac{2}{3} \cdot 4d$ (or $\tfrac{8}{3} d$): to hold parameter count and FLOPs constant against the classical $4d$ MLP.
+
+**Where used.** GELU: BERT and the GPT lineage's attention and feed-forward layers, ViT and most transformer encoders. SwiGLU: the LLaMA-lineage and most post-2022 decoder stacks. The stability of choices here is as much convention as benchmark: once one smooth activation is wired into a pretrained lineage, everyone who continues that lineage inherits it.
+
+**Failure modes.** The classical ones are absent — no positive-side saturation, no dead-flat region, both outputs and derivatives bounded reasonably on the negative side. What remains is the honest empirical footnote: measured differences against well-tuned ReLU are modest and shrink with scale, so the choice is now mostly a matter of lineage and cost (a GELU/SwiGLU call is a few more FLOPs than a ReLU).
+
+## In context
+
+This node is the smooth continuation of the ReLU family — its members are probabilistic softenings of the rectifier hinge — and it reuses the sigmoid family's curve as its gate (SiLU is literally $z\sigma(z)$). Its structural footprint in the graph is where these activations became infrastructure: the BERT entry (GELU is hardwired into it), and the LLaMA lineage (SwiGLU defines its feed-forward blocks). The general surveys in the parent activation-functions node cover the comparative evidence. The deeper "why smooth helps" question — optimization geometry on the loss landscape — connects to the training family's loss-landscape analyses but has no settled answer; this node's library holds the four defining papers of the family.
+
+## Further reading
+
+One line: Hendrycks & Gimpel (GELU), Elfwing et al. (SiLU), Ramachandran et al. (Swish), Misra (Mish) and Shazeer (GLU variants) — the defining papers live in `_literature/`.

@@ -1,0 +1,54 @@
+---
+id: detection-transformer
+---
+# DETR
+
+## What it is
+
+DETR (DEtection TRansformer) is the architecture that reframed object detection as **set prediction with a transformer**. Before DETR, a detector was a hand-engineered pipeline: a CNN proposed a dense swarm of candidate boxes (anchors, or region proposals), classified each, and then a post-processing step — non-maximum suppression — cleaned up the duplicates. DETR replaces the swarm with a fixed set of $N$ learned embedding vectors, the **object queries**: each query is a slot that looks into the image (via cross-attention over the output of a CNN+transformer encoder) and produces exactly one prediction — a class and a box. The predictions are matched one-to-one with the ground-truth objects by solving an optimal assignment problem, and training under that matching forces the queries to divide the work without ever producing duplicates — so the post-processing disappears. DETR is also the emblem of a practical reality in deep learning: a conceptually clean design can be badly slow to train, and the DETR line is as much about the diagnosis and repair of slow convergence as about the set-prediction idea itself.
+
+## The idea
+
+Three reframings define the model. First, the image becomes a sequence: a CNN backbone extracts a feature map, the map is flattened so that each spatial cell is one token, and a standard transformer encoder lets every cell exchange information with every other — the encoder's job is the coarse reasoning about "what is where" that detection needs.
+
+Second, the output becomes a set of query slots. The decoder holds $N$ learned vectors, the object queries. Think of them as empty boxes asking questions: each attends over the encoder's image tokens (cross-attention), coordinates with the other queries (self-attention among queries, so two slots don't grab the same object), and is read out by a small head into a class label plus a box. One of the $N$ outputs is the "no object" class $\varnothing$; the number $N$ just has to exceed the maximum object count in an image, and unfilled slots output $\varnothing$.
+
+Third, the loss becomes an assignment. A detection is *supposed* to come out in arbitrary order with no duplicates — that's what a set is — so "which prediction corresponds to which ground-truth object" is itself a decision. DETR makes that decision optimally, every step: a bipartite matching between the $N$ predictions and the (padded) ground-truth set, found with the Hungarian algorithm from combinatorial optimization. Under this one-to-one matching, two queries can never be rewarded for describing the same object — duplicate suppression is achieved *by the loss*, not by post-processing. Anchors, region-proposal heuristics, and NMS all vanish.
+
+**The slow-convergence problem, and its fixes.** DETR trained beautifully but took absurdly long to get there — about 500 epochs on COCO, versus a dozen for CNN detectors. The diagnosis: at initialization, each query's cross-attention is nearly uniform over the whole feature map, so a query receives a globally averaged image feature and the gradient toward "look near box center $(x,y)$" is weak; and dense global attention on high-resolution maps is expensive precisely where it is least useful. The repair line became a genre: **Deformable DETR** replaces dense cross-attention with a sparse, learned pattern — each query attends only to a few sampled points around a reference point; **Conditional DETR** and **DAB-DETR** decouple a query's *content* (what) from its *position* (where), the latter by making the queries literally anchor-box coordinates updated layer by layer; **DN-DETR** adds an auxiliary task that injects noised ground-truth boxes as extra queries with a known, precomputed matching — a dense and stable localization signal early in training. With these, DETR-family models converge in tens of epochs, and RT-DETR eventually closed the speed gap to real-time YOLO-class detectors.
+
+## Formally
+
+*Notation: $n$ = number of image tokens, $d$ = hidden dimension; $N$ = number of object queries (a fixed budget, e.g. $N=100$); the image has ground-truth objects with classes $c_i$ and boxes $b_i$.*
+
+**From image to tokens.** A CNN backbone $f_{\mathrm{cnn}}$ (DETR used a dilated ResNet-50, stride 32) yields $x_f \in \mathbb{R}^{C \times \frac{H}{32} \times \frac{W}{32}}$; a $1\times1$ convolution projects to $d$ channels; the grid flattens to $n = \frac{HW}{32^2}$ tokens. Fixed positional encodings (the @positional-encodings machinery, injected at every encoder and decoder layer, since attention is permutation-equivariant) tag each token with its location.
+
+**Encoder, decoder, heads.** The encoder is the standard block. The decoder starts from the learned query embeddings $\{e_i\}_{i=1}^N \subset \mathbb{R}^d$; each decoder layer runs self-attention over the $N$ queries, then cross-attention from queries to the encoder output, then an MLP, producing output embeddings $o_i \in \mathbb{R}^d$. Two heads read each $o_i$: a class head giving a distribution $\hat p_i$ over $K+1$ classes (the extra class is the no-object $\varnothing$), and a box head giving $\hat b_i = \sigma(W_b o_i) \in [0,1]^4$, the box as normalized center-and-size $(c_x, c_y, w, h)$, sigmoid-bounded — the @encoder-decoder-pattern in its detection instance.
+
+**The bipartite matching loss.** Pad the ground-truth set $y = \{(c_i, b_i)\}$ with $\varnothing$ to length $N$. The optimal assignment is
+
+$$\hat\sigma = \arg\min_{\sigma \in \mathfrak{S}_N} \sum_{i=1}^{N} \mathcal{L}_{\mathrm{match}}\big(y_i,\; \hat{y}_{\sigma(i)}\big),$$
+
+where $\mathfrak{S}_N$ is the symmetric group (all $N!$ assignments) and the pairwise matching cost is
+
+$$\mathcal{L}_{\mathrm{match}}\big(y_i, \hat{y}_{\sigma(i)}\big) = -\, \mathbb{1}\{c_i \neq \varnothing\}\; \hat{p}_{\sigma(i)}(c_i) \; + \; \mathbb{1}\{c_i \neq \varnothing\}\; \mathcal{L}_{\mathrm{box}}\big(b_i, \hat{b}_{\sigma(i)}\big),$$
+
+with class likelihood and box quality competing in one cost. The box loss combines scale and overlap — $\ell_1$ alone is scale-sensitive, IoU alone has blind spots:
+
+$$\mathcal{L}_{\mathrm{box}}(b, \hat b) = \lambda_1 \lVert b - \hat b \rVert_1 + \lambda_2\, \mathcal{L}_{\mathrm{giou}}(b, \hat b),$$
+
+where $\mathcal{L}_{\mathrm{giou}} = 1 - \mathrm{IoU} + \text{(smallest-enclosing-box penalty)}$; normalized box coordinates keep $\ell_1$ comparable across image scales. $\hat\sigma$ is computed exactly by the **Hungarian algorithm** (Kuhn 1955; the classical $O(N^3)$ solution of the assignment problem), every training step. The training loss evaluated at the matched assignment is
+
+$$\mathcal{L}(\theta) = \sum_{i=1}^{N} \Big[ -\log \hat{p}_{\hat\sigma(i)}(c_i) \; + \; \mathbb{1}\{c_i \neq \varnothing\}\, \mathcal{L}_{\mathrm{box}}\big(b_i, \hat{b}_{\hat\sigma(i)}\big) \Big],$$
+
+with the $\varnothing$ class-log term down-weighted (factor 0.1) against the overwhelming imbalance of empty slots. Inference is a single forward pass: take the $N$ (class, box) outputs, keep those whose class isn't $\varnothing$ — no NMS, because one-to-one matching means the queries learned never to double-report.
+
+**Why convergence was slow, formally.** At initialization the cross-attention weights from a query to the $n$ image tokens are near-uniform, so the query's gathered feature is $\approx$ the mean over the whole map; the gradient signal that ties a query to a *location* must emerge against this averaging, and the encoder's dense attention over high-resolution maps spends $O(n^2)$ compute where only local structure is accessible early. Deformable attention replaces the dense pattern with a learned sparse one: the query predicts a few $(\Delta x, \Delta y)$ offsets around a reference point and attends only there — a content-dependent, parameterized pattern, kin of the learned-sparse attention of @sparse-and-sliding-window-attention.
+
+## In context
+
+DETR reuses the transformer encoder-decoder (@the-transformer, @encoder-decoder-pattern) on top of a CNN backbone — deliberately hybrid: the backbone keeps the CNN's locality bias, the transformer adds global set-level reasoning. Against the detector landscape it is the third way: neither the dense anchor swarm of @one-stage-detectors nor the proposal cascade of @two-stage-detectors, but a fixed-size slot set trained by assignment — a direct transplant of the structured-prediction view that detection outputs are sets, not lists. Its application-side twin — the detector-family landscape, COCO benchmarking, and modern deployments — lives at @object-detection and @transformer-detectors in the applications branch; attaching a mask head to the query outputs extended the idea to @instance-and-panoptic-segmentation. The founding paper (Carion et al., ECCV 2020) is filed with the applications family library; this node's library carries the convergence-fix line — Deformable DETR, Conditional DETR, DN-DETR, DAB-DETR — plus the real-time endpoint RT-DETR. The declared `.edges` record these relations.
+
+## Further reading
+
+The defining works live in `_literature/`: the Deformable, Conditional, DN-, and DAB-DETR convergence analyses, Efficient DETR's dense prior, and RT-DETR for the real-time era; the founding DETR paper (Carion et al., ECCV 2020) is filed with the applications family library and is discussed throughout.

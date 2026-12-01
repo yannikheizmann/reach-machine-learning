@@ -1,0 +1,52 @@
+---
+id: distribution-transformations
+---
+# Distribution Transformations
+
+## What it is
+
+Real columns are rarely shaped the way models would like them. Incomes, populations, response times, word counts pile up near zero with a long right tail; a few enormous values dominate means, variances, and gradients. Distribution transformations are monotone re-expressions of a column — $\log$, square roots, the Box–Cox power family, quantile (rank) transforms — that reshape its distribution while preserving the *order* of the values. The goal is usually to symmetrize or Gaussianize: turn skewed, heavy-tailed data into something closer to a symmetric, well-behaved bell, because the machinery downstream — least squares, Gaussian likelihoods, neural-network optimization — implicitly assumes it. Whether the work is necessary depends sharply on the model: trees are provably indifferent, while linear models and neural networks are not.
+
+## The idea
+
+A transformation can change *how a column measures reality* without changing *how it ranks reality*. Because every transform in this family is strictly increasing, "Alice's income is above Bob's" survives unchanged — the order statistics are preserved — but the spacing changes: $\log$ compresses the top of the income scale, so a doubling of income always means the same increment. That single move fixes two problems at once: extreme values stop dominating averages and gradients, and multiplicative effects (salary × 1.05) become additive ones (log-salary + 0.05), which is precisely the shape linear models and Gaussian assumptions want.
+
+The second motivation is **variance stabilization**: when the spread of a column grows with its level (counts get noisier as they get bigger), the transformed column has approximately constant variance — an assumption behind classical least squares.
+
+The third is the **quantile/rank transform**, the most radical member of the family: it discards the numeric values entirely and keeps only their ranks, mapping the column exactly onto any chosen target distribution — uniform, or Gaussian ("rank-Gauss"). Nothing is more robust to outliers, and nothing destroys absolute distance information more thoroughly.
+
+And then there is the model-dependent punchline: a decision tree asks only "is feature $j$ above threshold $t$?" — a question about *order*. Any strictly monotone transform just moves the threshold to $g(t)$ and produces the identical tree. Gradient-boosted trees therefore shrug at skew. Linear models and neural networks do not: least-squares fits are dragged by influential tail points, and optimizers struggle when one column's gradient scale dwarfs another's. The rule of thumb: **trees don't care; linear models and networks do.**
+
+## Formally
+
+Let $x > 0$ be a strictly positive column (the positivity requirement will itself need fixing below).
+
+**The logarithm.** $g(x) = \log x$, and $g(x) = \log(1 + x)$ ("log1p") when zeros occur. Since $y^a \cdot y^b = y^{a+b}$, multiplicative structure becomes additive; a heavy right tail is compressed from above.
+
+**The Box–Cox power family.** For a parameter $\lambda \in \mathbb{R}$ (Box & Cox, 1964):
+
+$$y^{(\lambda)} \;=\; \begin{cases} \dfrac{y^\lambda - 1}{\lambda} & \lambda \neq 0,\\[2mm] \log y & \lambda = 0. \end{cases}$$
+
+The $\lambda \to 0$ limit is not a definition by fiat: by the first-order expansion $y^\lambda = e^{\lambda \log y} = 1 + \lambda \log y + O(\lambda^2)$, so $\frac{y^\lambda - 1}{\lambda} \to \log y$ continuously. The single dial $\lambda$ interpolates the standard toolbox: $\lambda = 1$ (identity), $\lambda = 1/2$ (square root), $\lambda = 0$ (log), $\lambda = -1$ (reciprocal) — with the shifts and scalings inside the formula keeping the family continuous in $\lambda$ and comparable across values. **Choosing $\lambda$:** treat $y^{(\lambda)}$ as the response of a Gaussian linear model and maximize the profile log-likelihood over $\lambda$ — equivalently, pick the $\lambda$ whose transformed residuals look most Gaussian, which is exactly the transformation's stated goal. **Variance stabilization made precise:** if the variance of a measurement grows with its mean as $\operatorname{Var}(Y \mid \mu) \propto \mu^{2p}$, the delta method says the transform $g$ with $g'(\mu) \propto \mu^{-p}$ yields constant variance — so Poisson-like counts ($p = 1/2$) ask for the square root ($\lambda = 1/2$) and constant-of-variation scales ($p = 1$) ask for the log ($\lambda = 0$). The power transforms' goal — symmetrize, stabilize, Gaussianize — is thus one goal seen from three angles.
+
+**Yeo–Johnson.** Box–Cox demands $y > 0$; the Yeo–Johnson family (Yeo & Johnson, 2000) extends it to $\mathbb{R}$ by gluing two power maps at zero:
+
+$$\psi_\lambda(y) = \begin{cases} \dfrac{(y+1)^\lambda - 1}{\lambda} & y \geq 0,\ \lambda \neq 0, \quad\ \log(y+1) \text{ if } \lambda = 0,\\[2mm] \dfrac{1 - (1-y)^{2-\lambda}}{2-\lambda} & y < 0,\ \lambda \neq 2, \quad\ -\log(1-y) \text{ if } \lambda = 2. \end{cases}$$
+
+The two branches share the sign convention that larger $\lambda$ stretches the right tail harder while the mirrored branch handles negatives.
+
+**Quantile / rank transforms.** Let $x_{(1)} \leq \cdots \leq x_{(n)}$ be the sorted observed values and let $F$ be a chosen target CDF (uniform, or Gaussian $\Phi$). The transformed value of the $i$-th ordered observation is
+
+$$x_{(i)} \;\longmapsto\; F^{-1}\!\left(\frac{i - a}{n + 1 - 2a}\right),$$
+
+with offset $a \in (0, 1)$ keeping the result finite (e.g. $a = 3/8$, Blom's formula). The mapping is the empirical quantile function followed by $F^{-1}$: the transformed column's *marginal* distribution is exactly $F$, whatever the raw column looked like — the strongest possible Gaussianization, achieved without any parameter to tune. What is lost: all information except rank. Two datasets with identical order statistics transform identically; absolute distances, which a linear model uses, are gone. The transform is therefore best suited to heavy-tailed columns whose values are only meaningful relative to the population — scores, follower counts, prices across heterogeneous markets.
+
+**Why trees are invariant, formally.** A regression tree partitions the feature axis by thresholds. If $g$ is strictly increasing, then for every split $\{x_j \leq t\} = \{g(x_j) \leq g(t)\}$ — every partition reachable in the transformed column is reachable in the raw one and vice versa, so the tree's hypothesis space is unchanged. This is an exact invariance of the model class, not an approximation: for gradient-boosted trees, distribution transformations of features are essentially cosmetic (target transforms can still matter for the regression loss's curvature). **Why linear models and networks care:** least squares minimizes squared residuals, so a single $10^6$-scale point exerts leverage $\propto$ its distance from the mean — heavy tails directly warp the fit; and the Gaussian likelihood that justifies least squares is misspecified under skew, so the efficient, symmetric-likelihood rationale evaporates. In networks, a saturated activation region (sigmoid/tanh) yields vanishing gradients precisely where extreme inputs land, and one heavy-tailed column dominates the first layer's pre-activation scale $z = Wx + b$, making the optimization ill-conditioned.
+
+## In context
+
+This node is one of the *Preprocessing* children, and the boundary with its siblings is sharp: *Feature Scaling* fixes a column's location and spread; the *Outlier Treatment* sibling *caps* the tail (discarding information beyond a fence); this node *re-expresses* the whole column, keeping every value's identity but changing its spacing. Winsorization and the log transform are alternative answers to the same heavy tail — one amputates, one compresses. The family's statistical roots are older than machine learning: Box–Cox belongs to the design-of-experiments tradition, and Johnson's translation systems (Johnson, 1949) are the general "Gaussianize by monotone map" program of which Box–Cox, the lognormal, and the quantile transform are special cases. The leakage discipline of the parent applies here too: $\lambda$ and the empirical quantiles are *learned from the training split*, then applied unchanged to validation and test data.
+
+## Further reading
+
+The defining works live in `_literature/`: Box and Cox's 1964 *An Analysis of Transformations* (box-cox-1964), the founding paper of the power-transform family; Johnson's 1949 translation systems (johnson-1949-curves), the broader Gaussianizing family; and Yeo and Johnson's 2000 extension to real-valued data (yeo-johnson-2000-power). Tukey's *Exploratory Data Analysis* (tukey-1977-eda), which systematized re-expression as a first-class data-analysis move, is filed at the *Robust Regression* node in classical models.

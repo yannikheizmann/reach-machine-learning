@@ -1,0 +1,150 @@
+---
+id: locally-linear-embedding
+---
+# Locally Linear Embedding
+
+## What it is
+
+Locally Linear Embedding (LLE; Roweis & Saul, 2000) is the founding
+method of the *local* school of manifold learning. It computes, in the
+high-dimensional space, how each point is assembled from its nearest
+neighbors — a small set of reconstruction weights — and then asks only
+one thing of the low-dimensional embedding: that those *same* weights
+do the assembling there. Nothing global is ever measured: no distances
+between distant points, no table to reproduce, no geodesics. The local
+recipes, pasted together into one sparse matrix, weave themselves into
+a global embedding via a single eigenproblem. It is the manifold method
+with the fewest moving parts, and in the same *Science* issue as Isomap
+(the two papers sit on consecutive pages) it launched the
+manifold-learning era from the opposite end of the global–local divide.
+
+## The idea
+
+A smooth manifold is locally indistinguishable from its tangent plane:
+zoom in on any point and its neighbors lie on (nearly) a flat patch, so
+each point can be written as a small weighted sum — an average — of its
+neighbors, with weights that fit the patch's local shape. The crucial
+observation is that these weights are **intrinsic**: because they sum
+to one, they are unchanged by translation; because they solve a
+least-squares problem, they are unchanged by any linear map of the
+data. Slide, rotate, stretch or fold the space — the recipe "this point
+is 40% that neighbor and 60% this one" survives. In particular it
+survives the one transformation we care about: whatever mapping
+compresses a curved, high-dimensional manifold down to its flat
+low-dimensional coordinates. So LLE proceeds in two clean steps:
+measure the weights upstairs, then solve for the coordinates downstairs
+that satisfy them. The weights carry all the geometry LLE will ever
+use; the embedding step never looks at the original data again.
+
+Downstairs, "satisfy the same recipes" means minimizing the total
+reconstruction error of the low-dimensional coordinates — a quadratic
+form in the unknown embedding, whose solutions are the bottom
+eigenvectors of a sparse matrix. The method ends as LLE's whole family
+does: a neighborhood graph, a symmetric matrix built from it, a
+spectral theorem doing the assembly. And like every embedding that
+minimizes a locality penalty, it needs guard rails against the
+degenerate answer: a constant embedding reconstructs every point
+perfectly from its neighbors, so scale and centering constraints are
+imposed to push the solution apart.
+
+## Formally
+
+**Step 1 — local weights in the ambient space.** With the branch's
+notation $D = \{x_i\}_{i=1}^n \subset \mathbb{R}^d$, let $N(i)$ be the
+$k$ nearest neighbors of $x_i$ (Euclidean). Solve, for each $i$,
+$$
+\min_{\{w_{ij}\}_{j \in N(i)}} \Bigl\| x_i - \sum_{j \in N(i)} w_{ij}
+x_j \Bigr\|^2 \qquad \text{s.t.} \quad \sum_{j \in N(i)} w_{ij} = 1 ,
+$$
+a tiny least-squares problem with the sum-to-one constraint built into
+the objective by centering: subtract $x_i$ from the neighbors,
+$X_i = (\dots,\; x_j - x_i,\; \dots) \in \mathbb{R}^{d \times k}$, and
+solve the linear system through the local Gram matrix
+$$
+C^{(i)} = X_i^\top X_i \in \mathbb{R}^{k \times k}, \qquad
+w^{(i)} = \frac{(C^{(i)})^{-1} \mathbf{1}}{\mathbf{1}^\top
+(C^{(i)})^{-1} \mathbf{1}} ,
+$$
+with the standard Tikhonov repair $C^{(i)} \leftarrow C^{(i)} + \epsilon
+\,\operatorname{tr}(C^{(i)}) I$ when $k$ exceeds the local rank
+(regularization that quietly biases the weights toward the uniform
+average, stabilizing thin patches). Collect the weights in the sparse
+row-stochastic matrix $W$ — $w_{ij} = 0$ outside $N(i)$, rows summing
+to one. The affine invariance is exact: any affine map applied to $x_i$
+and its neighbors leaves $w^{(i)}$ untouched, which is the license to
+reuse $W$ in $\mathbb{R}^m$.
+
+**Step 2 — global coordinates that reuse the weights.** Seek
+$z_1, \dots, z_n \in \mathbb{R}^m$ minimizing the same reconstruction
+error, now downstairs:
+$$
+\Phi(Z) \;=\; \sum_{i=1}^n \Bigl\| z_i - \sum_{j} w_{ij} z_j
+\Bigr\|^2 \;=\; \operatorname{tr}\!\bigl( Z^\top M Z \bigr), \qquad
+M \;=\; (I - W)^\top (I - W) ,
+$$
+with $Z \in \mathbb{R}^{n \times m}$ stacking the coordinates as rows.
+$M$ is symmetric, positive semidefinite, and sparse — nonzeros only
+wherever two rows of $W$ share a neighbor — and it is Laplacian-like:
+$\operatorname{tr}(Z^\top M Z)$ is a weighted Dirichlet-type sum over
+the neighborhood graph, the local school's sibling of the graph
+Laplacian's energy. The constant vector $\mathbf{1}$ spans the null
+space ($\Phi(\mathbf{1}\mathbf{c}^\top) = 0$: the degenerate collapse),
+so impose the standard constraints
+$$
+\sum_i z_i = 0, \qquad \tfrac{1}{n} Z^\top Z = I_m ,
+$$
+which turn the minimization into an ordinary eigenproblem on $M$:
+discard the bottom eigenvector $\mathbf{1}$ (eigenvalue $0$) and set
+$$
+z_i \;=\; \bigl( v_2(i),\, v_3(i),\, \dots,\, v_{m+1}(i) \bigr)
+\;\in\; \mathbb{R}^m ,
+$$
+the next-smallest eigenvectors of the sparse matrix. The eigengap or
+spectrum elbow chooses $m$; out-of-sample points embed afterwards via
+the Nyström approximation, viewing the eigenproblem as a kernel method
+(Bengio and colleagues, this node's library).
+
+**Behavior, limits, and the variant lineage.** LLE never *measures*
+anything between distant points, so it cannot be short-circuited the
+way Isomap can — holes and folds distort its output far less
+catastrophically. Its failure modes are quieter: the reconstruction
+weights become ill-conditioned when the neighborhood count $k$ exceeds
+the local dimension or the data are unevenly sampled, and the basic
+algorithm fixes this only by shrinking toward uniform weights. Three
+successors in this node's library sharpen the idea: **Hessian LLE**
+(Donoho & Grimes) replaces LLE's implicit local-constancy penalty with
+a local-linearity (Hessian quadratic form) one, restoring isotropy and
+correct recovery on curved manifolds; **LTSA** (Zhang & Zha) makes the
+tangent geometry explicit, aligning local tangent-plane coordinates
+into one global chart; **MLLE** (Zhang & Wang) repairs Step 1 with
+multiple weight vectors per point, letting curved or uneven patches
+express themselves through several reconstructions instead of one
+ill-conditioned one.
+
+## In context
+
+LLE is the local pole of the Manifold Learning group, the companion
+paper — same journal, same issue, adjacent pages — to Isomap's global
+manifesto, and the de Silva–Tenenbaum global-versus-local analysis in
+the Isomap library prices the trade between the two. Its quadratic form
+$M = (I-W)^\top(I-W)$ is the local school's Laplacian: Laplacian
+Eigenmaps minimizes a Dirichlet energy over the same kind of
+neighborhood graph, and reading the two together is the cleanest way to
+see the local school as one idea — a smoothness penalty on the graph —
+in two coordinate systems. The Nyström out-of-sample bridge joins the
+whole spectral family (LLE, Isomap, MDS, spectral clustering) into the
+kernel-method view developed in the Kernel PCA branch. Hessian LLE's
+and LTSA's local-geometry refinements, and MLLE's robustified weights,
+constitute the method's working lineage; the modern
+neighbor-probability embeddings (t-SNE, UMAP) keep LLE's instinct —
+trust only local relationships, and let the global picture be a
+consequence, not a constraint — while replacing the quadratic form with
+a probabilistic loss.
+
+## Further reading
+
+The defining works live in `_literature/`: Roweis and Saul's founding
+*Science* paper, the Hessian and MLLE refinements of the basic
+algorithm, the tangent-alignment reformulation, and the Nyström
+out-of-sample extensions that join the spectral family to kernel
+methods.

@@ -1,0 +1,74 @@
+---
+id: bayesian-decision-theory
+---
+# Bayesian Decision Theory
+
+## What it is
+
+Bayesian decision theory is the doctrine that turns beliefs into actions: given a **posterior** distribution describing what you believe, and a **loss function** describing what each mistake costs, the optimal action is the one that minimizes the **posterior expected loss**. It is the "so what?" of the entire Bayesian program — the answer to *what is a posterior actually for*. The recipe is astonishingly general: classification (which label to predict), rejection (when to send the case to a human), estimation (which number to report), experiment selection (which data to collect next), and Bayesian optimization's acquisition rules (where to evaluate next) are all the same one-line principle instantiated with different loss functions. This node states the principle, proves the two workhorse special cases — the Bayes classifier and Bayes estimators — and follows the theory to its machine-learning border: cost-sensitive learning, abstention, and the decision view of active sampling.
+
+## The idea
+
+A posterior is not an answer; it is a *commitment device* for answers. Suppose a model says a hospital patient has a 30% chance of a dangerous condition. What should be *done*? That is not determined by the number 0.3 — it depends on the costs: treating a healthy patient, missing a sick one, running a further test. Decision theory says: lay out the possible actions, look up the loss of each action under each state of the world, average the losses against the posterior probabilities, and pick the action with the smallest average. The posterior supplies the weights; the loss function supplies the values; the *product* is the decision. Change the loss and the same posterior yields a different action — which is exactly why the two must be kept separate: probabilities describe the world, utilities describe the decider.
+
+This division of labor is why the classical-models branch insists its classifiers output honest posteriors rather than bare labels: a label-argmax machine cannot tell you that 51% confidence is different from 99%, so it cannot trade a false positive against a false negative on principled grounds. The decision-theoretic machine can, because expected loss does the trading. The second classical consequence is a sanity theorem: if you use the 0–1 loss (all mistakes cost the same), the expected-loss-minimizing action is simply *the most probable class* — the familiar argmax rule is not a folk heuristic but a Bayes-optimal decision. Third, the theory extends from actions to *policies and experiments*: before collecting data you can compute the expected value of the information it will bring — the expected loss reduction — and decide whether the data is worth its cost. That single extension is the seed of active learning, of optimal experimental design, and of Bayesian optimization's acquisition step.
+
+## Formally
+
+**The primitives.** An action space $\mathcal A$, a state of the world $\theta$ (or class label $y$) unknown but carrying a posterior $p(\theta \mid D)$ given observed data $D = \{(x_i, y_i)\}_{i=1}^n$, and a **loss function** $\ell(a, \theta) \ge 0$ — the price of taking action $a$ when the truth is $\theta$ (a negative loss, or utility, is the reward convention).
+
+**The Bayes action.** Define the **posterior expected loss** of action $a$ and choose the action minimizing it:
+
+$$
+\rho(a \mid D) \;=\; \mathbb E_{\theta \sim p(\theta \mid D)}\big[\, \ell(a, \theta) \,\big],
+\qquad
+a^*(D) \;=\; \arg\min_{a \in \mathcal A}\; \rho(a \mid D).
+$$
+
+A **decision rule** $\delta$ maps observations to actions; its **Bayes risk** averages over both prior and data,
+
+$$
+r(\pi, \delta) \;=\; \mathbb E_{\theta \sim \pi}\, \mathbb E_{D \mid \theta}\big[\, \ell(\delta(D), \theta) \,\big],
+$$
+
+and the Bayes action rule $\delta^*(D) = a^*(D)$ minimizes it — averaging over the posterior first is optimal by construction (the tower property of conditional expectation). The classical statistics of Wald and Savage built the deeper guarantees on top: suitable Bayes rules are *admissible* — no rule beats them everywhere — which is why "Bayesian" is also a decision-theoretic optimality claim, not only a belief-management claim.
+
+**The Bayes classifier.** Specialize to classification: state $y \in \{1, \dots, C\}$, actions the $C$ labels, loss $\ell(a, y) = \mathbb 1[a \ne y]$. With posterior class probabilities $p(y = c \mid x, D)$,
+
+$$
+\rho(a \mid x, D) = \sum_{c=1}^{C} \mathbb 1[a \ne c]\, p(y = c \mid x, D) = 1 - p(y = a \mid x, D),
+\qquad
+a^*(x) = \arg\max_{c}\; p(y = c \mid x, D).
+$$
+
+The **plug-in Bayes classifier** — predict the argmax posterior class — *is* the posterior-expected-loss minimizer under 0–1 loss, and its achievable error (the Bayes error rate) is the benchmark every classifier in the field measures itself against. With an **asymmetric loss matrix** $\ell(a, c)$, the same computation yields the cost-sensitive rule: predict $a^*(x) = \arg\min_a \sum_c \ell(a, c)\, p(y = c \mid x, D)$ — for two classes, a threshold on the posterior that shifts with the cost ratio. A **reject option** adds the action "abstain" at fixed cost $\ell_r$: abstain whenever $\min_a \rho(a \mid x, D) > \ell_r$; with 0–1 loss, reject whenever the maximal posterior probability falls below $1 - \ell_r$ — the principled core of selective prediction and human-in-the-loop routing.
+
+**Bayes estimators.** For estimation, actions are parameter values $a = \hat\theta$:
+
+$$
+\text{squared loss } (\hat\theta - \theta)^2 \;\Rightarrow\; \hat\theta = \mathbb E[\theta \mid D] \quad (\text{posterior mean}),
+$$
+$$
+\text{absolute loss } |\hat\theta - \theta| \;\Rightarrow\; \hat\theta = \mathrm{median}(\theta \mid D), \qquad
+\text{0--1 loss} \;\Rightarrow\; \hat\theta = \mathrm{mode}(\theta \mid D) \;\;(\text{MAP}).
+$$
+
+Each point estimate is the expected-loss-minimizing summary of the *entire* posterior — a proof that "which estimator should I report?" is a decision problem in disguise, and the formal answer to why the posterior mean, median, and MAP disagree.
+
+**The value of information.** Before choosing between acting now and experimenting first, compute the **expected value of sample information**: run the posterior update in expectation over the not-yet-seen outcome $y'$,
+
+$$
+\mathrm{EVSI} = \mathbb E_{y' \sim p(y' \mid x', D)}\Big[ \min_a \rho(a \mid D, (x', y')) \Big] - \min_a \rho(a \mid D),
+$$
+
+and sample/act so as to minimize the *preposterior* expected total loss. One-step lookahead versions of this quantity are the acquisition functions of Bayesian optimization — expected improvement, probability of improvement, and knowledge-gradient are EVSI with particular loss/utility structures — and the same computation justifies active learning's query choice.
+
+**The plug-in caveat.** All of the above assumed the *true* posterior. With an approximate $\hat p(y \mid x)$ the decision quality is bounded by probability estimation quality: a cost-sensitive threshold computed from miscalibrated probabilities is systematically wrong, which is why the calibration literature (filed with the practice branch) is the audit house of this theory.
+
+## In context
+
+Within the Bayesian-inference family this node is the consumer end: updating supplies the posterior, model comparison scores it, prior choice and hierarchical structure shape it — and decision theory converts the whole apparatus into a recommended action. Its influence outside the family is unusually wide. The classical-models branch's probabilistic classifiers exist, by their own account, to feed this theory; the practice branch's cost-sensitive learning is the loss-matrix half deployed; the multi-armed-bandit branch's Thompson sampling is this theory's probability-matching decision rule (draw an action from the posterior and act as if it were true); and Bayesian optimization's acquisition step is one-step lookahead decision theory over a surrogate posterior. Historically the theory is the hinge between Bayesian statistics and economics: Ramsey and Savage derived probability and utility *together* from coherent preference axioms, and Raiffa and Schlaifer's applied program (which introduced the EVSI/EVPI vocabulary and popularized conjugate analysis) is the direct ancestor of the modern ML usage. The declared relations record these connections.
+
+## Further reading
+
+The defining works live in `_literature/`: Ramsey's and Savage's axiomatic foundations, Wald's statistical decision functions, Berger's standard graduate synthesis, Raiffa and Schlaifer's applied classic, Robert's decision-theoretic Bayesian textbook, and Elkan's cost-sensitive-learning paper — the ML-side statement that expected-loss minimization, not accuracy, is the right target when costs differ.

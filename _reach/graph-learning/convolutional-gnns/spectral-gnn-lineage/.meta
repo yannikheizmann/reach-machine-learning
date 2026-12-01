@@ -1,0 +1,24 @@
+---
+id: spectral-gnn-lineage
+---
+# The Spectral Lineage
+
+## What it is
+
+This group holds the founding line of convolutional graph neural networks: the models that defined "convolution on a graph" through the graph's *spectrum* — the eigenvalues and eigenvectors of the graph Laplacian. On a grid, convolution in position space is multiplication in frequency space; these papers took that identity seriously and built graph filters as functions acting on the graph's own frequencies. Two models anchor the line: **ChebNet** (Defferrard, Bresson and Vandergheynst, 2016), which made spectral filtering fast and local through Chebyshev polynomials, and **GCN** (Kipf and Welling, 2017), which cut the polynomial to first order, simplified the result into a neighborhood average — and in doing so quietly walked the field out of the spectrum and into spatial message passing.
+
+## The idea
+
+The lineage begins with a mathematical fact. For any graph $g$ with Laplacian $\mathcal{L} = U \Lambda U^\top$, a graph signal $x$ (one number per vertex) has a "graph Fourier transform" $\hat{x} = U^\top x$: the coordinates of $x$ along the Laplacian's eigenvectors. Filtering means rescaling those coordinates — damping some graph frequencies, passing others — and transforming back. Bruna, Szlam and LeCun (2014) built exactly this: learn a weight per eigenvector, and you have a spectral convolutional network. It was the correct definition, and it was impractical. The eigendecomposition costs up to $O(|v|^3)$; the eigenvectors are basis-dependent, so nothing learned on one graph transfers to another (or even to the same graph with a few edges added); and a filter free to weight every frequency independently is not local — a vertex's output could depend on the whole graph.
+
+ChebNet solved the transferability and locality problems at once with one constraint: make the filter a *polynomial* in $\mathcal{L}$ of degree $K$. A polynomial can be evaluated by matrix powers, which need only sparse matrix–vector products — no eigendecomposition at all — and a degree-$K$ polynomial of the Laplacian provably reaches only $K$ hops, so $K$ plays the role that filter width plays on images. Chebyshev polynomials were the tool because they are the best degree-$K$ uniform approximators on a fixed interval. GCN then performed the decisive surgery: keep only the first-order term, absorb the constants into the learned weights, and add self-loops so the operator's spectrum stays controlled. What fell out was $\tilde{D}^{-1/2}\tilde{A}\tilde{D}^{-1/2} H W$ — averaging your neighbors. The spectral interpretation still explains *why* it works (it is a low-pass graph filter followed by a linear map), but nobody needs the spectrum to *run* it.
+
+That is the lineage's irony, and its lasting shape: the spectral route was abandoned as an *implementation* after two steps, but survived as the *theory*. Every claim about what GCN does to a signal — smoothing, over-smoothing, which frequencies survive depth — is still made in the Laplacian's spectrum. And the polynomial-filter idea itself came back to life once the field understood GCN's fixed first-order filter is unnecessarily crude: GPR-GNN (Chien and colleagues, 2021) learns the weights of the repeated-smoothing operator, BernNet (He and colleagues, 2021) shows the Bernstein basis can represent *arbitrary* non-negative spectral filters, and ChebNetII (He, Wei and Wen, 2022) diagnoses and repairs the original ChebNet's overfitting through a reparametrized Chebyshev interpolation.
+
+## In context
+
+This group is one of the two branches of *Convolutional GNNs*, the spatial family being its sibling; GCN is precisely the hand-off point where the branch grew into the sibling. Its mathematics is borrowed wholesale from the *Spectral Graph Primer* — the Laplacian, its spectrum, and the Chebyshev expansion are treated there; the papers here apply them as network layers. The lineage's descendants are everywhere: the polynomial-filter revival (GPR-GNN, BernNet, ChebNetII — filed in this node's library and ChebNet's) re-lit spectral design for heterophilic and low-pass-versus-high-pass questions; the expressiveness of what spectral layers can compute feeds the *Expressive Power of GNNs* family; and GCN's low-pass character is the entry point for the *Over-smoothing* pathology. The founding papers — Bruna and colleagues (2014), Defferrard and colleagues (2016), Kipf and Welling (2017) — live in the graph-learning family's shared `_literature/`, one level up.
+
+## Further reading
+
+The defining founding papers live in the family `_literature/` (two levels up); the post-GCN spectral revival — Henaff and colleagues' early variant, CayleyNets, GPR-GNN, BernNet — lives in this node's `_literature/`.

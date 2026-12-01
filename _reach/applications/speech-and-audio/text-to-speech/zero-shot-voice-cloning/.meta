@@ -1,0 +1,34 @@
+---
+id: zero-shot-voice-cloning
+---
+# Zero-Shot Voice Cloning
+
+## What it is
+
+Synthesizing speech in a voice the system was never trained on, given only a few seconds of that person's audio as a reference — no fine-tuning, no per-speaker model, no enrollment pipeline. Instead of "a TTS model per voice" (thousands of voices, thousands of training runs), one model takes a *text* to say and an *acoustic prompt* of the target voice, and speaks the text in that voice, exactly as a language model continues a prompt. VALL-E is the canonical system, and the trick that made it possible was changing what speech is *represented as*: not spectrograms, but discrete neural-codec tokens.
+
+## The idea
+
+The pipeline era (parent and sibling nodes) had a fixed voice baked into the acoustic model; adapting to a new speaker meant fine-tuning or a separate speaker-embedding conditioning path, and generalization beyond training voices was poor. Two ideas, arriving together, changed the game. First, **neural audio codecs** (SoundStream, EnCodec) compress raw audio into a small number of discrete tokens per second while reconstructing near-transparently: an encoder quantizes the waveform with *residual vector quantization* — successive codebooks, each quantizing the residual left by the previous — so audio becomes a sequence of tokens from finite codebooks, i.e., text. Second, once audio is tokens, **TTS becomes language modeling**: predict the token sequence for the content text, condition on a prefix of codec tokens from the reference clip, and let the transformer's in-context learning carry the voice. AudioLM demonstrated that plain transformer language models over codec tokens produce coherent speech and music continuation; VALL-E applied the recipe to TTS proper: prompt = codec tokens of ~3 seconds of the target voice, continuation = codec tokens of the new text, then decode with the codec's decoder. The voice transfer happens the same way style transfer happens in a text LM — in context, no gradient step on the speaker.
+
+The open problems are inherited from language modeling itself: the model predicts *how many* tokens too, so duration/rate is a free-running process prone to truncation or over-generation; and in-context voice fidelity is capped by what the prompt carries (accent, emotion, recording conditions all leak through — sometimes as fidelity, sometimes as artifacts).
+
+## Formally
+
+**Residual vector-quantized codec.** An encoder $q_{\mathrm{enc}}$ maps the waveform $x \in \mathbb{R}^N$ to a frame-level feature $z_t$ every $S$ samples ($S$ = strides per frame, e.g. 320 at 24 kHz — 75 tokens per second). Quantization is *residual*: with $Q$ codebooks $\{c_q\}_{q=1}^{Q}$,
+$$r_t^{(0)} = z_t, \qquad v_t^{(q)} = \arg\min_{v \in c_q} \| r_t^{(q-1)} - v \|_2, \qquad r_t^{(q)} = r_t^{(q-1)} - v_t^{(q)},$$
+so the quantized representation is the sum of codebook entries $\hat{z}_t = \sum_{q=1}^{Q} v_t^{(q)}$, trained with a reconstruction loss plus commitment and codebook terms (the VQ-VAE objective — see the vq-vae node, whose machinery this is). Audio is thereby a $T \times Q$ grid of discrete token indices; the decoder reconstructs the waveform from $\hat{z}$.
+
+**TTS as conditional language modeling (VALL-E).** Let $\mathrm{tok}(x) \in \{1,\dots,|\mathcal{V}|\}^{T \times Q}$ be the codec tokens of an utterance, phonemized text $u$, and a short enrolled clip $x_{\mathrm{p}}$ (say 3 s). Generation is next-token prediction of the *coarsest* codebook level autoregressively, with the remaining levels predicted in parallel by a small non-autoregressive model given the first:
+$$p\big( v^{(1)}_{1:T} \mid u, v^{(1)}_{\mathrm{p}} \big) = \prod_{t} p\big( v^{(1)}_t \,\big|\, v^{(1)}_{<t},\, u,\, v^{(1)}_{\mathrm{p}} \big), \qquad v^{(2:Q)}_t \sim p\big( v^{(2:Q)}_t \mid v^{(1)}_{1:t}, u \big),$$
+where $v^{(1)}_{\mathrm{p}}$ are the first-level tokens of the acoustic prompt; the prompt prefix makes the conditional distribution in-context *speaker-specific*. Training minimizes token-level cross-entropy on paired (transcript, audio) data over a large multi-speaker corpus:
+$$\mathcal{L}(\theta) = -\, \mathbb{E}_{(u, x)} \left[ \sum_{t} \log p_\theta\big( v^{(1)}_t \mid v^{(1)}_{<t}, u, v^{(1)}_{\mathrm{p}} \big) \right].$$
+Zero-shot synthesis: fix a new speaker's prompt, condition on new text, sample, then synthesize waveform tokens through all $Q$ levels and decode with the codec. Speaker similarity to the prompt and WER of the content are the two axes of evaluation.
+
+## In context
+
+This node is the meeting point of three families' ideas inside the speech-and-audio tree: the VQ-VAE (neural-networks family) supplies the discrete representation; language modeling (foundation-models family) supplies the training objective and the prompting interface — the declared `reuses` edges record both; and the speech-and-audio family supplies the codec front end that made tokens worth modeling. Against the sibling neural-tts-pipelines node it is the *one-model* view: no stages, no durations, no vocoder separate from the acoustic model — the codec decoder *is* the vocoder, and prosody, duration, and speaker identity are all absorbed into the token distribution. It inherits language modeling's pathologies (hallucinated continuations, prompt sensitivity) rather than pipelines' (attention collapse) — and its safety shadow, voice spoofing at zero cost, is the field's live policy problem.
+
+## Further reading
+
+The defining works live in `_literature/`: Zeghidour and colleagues' SoundStream (zeghidour-2022-soundstream) and Défossez and colleagues' EnCodec (defossez-2022-encodec), the residual-VQ codecs; Borsos and colleagues' AudioLM (borsos-2022-audiolm), which showed language models over codec tokens work; and Wang and colleagues' VALL-E (wang-2023-valle), the zero-shot TTS system.

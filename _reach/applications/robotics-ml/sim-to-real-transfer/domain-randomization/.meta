@@ -1,0 +1,49 @@
+---
+id: domain-randomization
+---
+# Domain Randomization
+
+## What it is
+
+**Domain randomization (DR)** is the sim-to-real transfer recipe that fights the simulator's wrongness with breadth instead of precision: never train in one simulated world — train in a *distribution* of them. Each episode, the training environment is re-drawn with randomized appearance and randomized physics: new textures, new lighting, new camera angles; new masses, frictions, motor strengths, and delays. The policy that survives such training cannot lean on any single world's quirks, because no world survives long enough to be exploited — and the real world, when deployment comes, is treated as **one more draw** from the family. The bet of DR is a coverage bet: that reality falls *inside* the support of the randomized distribution. It is the simplest and most widely used cure for the reality gap, and the parent node's account of the sim-to-real pipeline treats it, with learned correction, as one of the two cures — this child owns the recipe itself: what to randomize, why the bet works when it works, and where it stops working.
+
+## The idea
+
+**Why randomize?** Because a learning algorithm is an *exploiter*: if the simulated friction is slightly wrong, a policy trained in that one simulator will not merely tolerate the error — it will *use* it, leaning on torque responses and contact tricks that reality does not honor. Randomization pre-empts the exploitation by making the target of the optimization a *family* of worlds rather than a world: the expected return is maximized only by behavior that works across the family, which is the definition of robustness. The two families of randomization axes mirror the two halves of the reality gap:
+
+- **Visual randomization** — textures, object colors, lighting direction and intensity, shadows, camera position and field of view, distractor objects — attacks the *perception* gap: the policy learns features that survive the enormous difference between rendered training images and messy real cameras (Tobin and colleagues' 2017 demonstration, the founding paper, filed with the RL branch's node).
+- **Dynamics randomization** — masses, inertias, friction coefficients, joint damping, motor gains, action latencies, control rates — attacks the *control* gap: the policy learns motions that tolerate wrong physics (Peng and colleagues' dynamics randomization, likewise filed there).
+
+**The transfer argument, honestly.** "Real as another draw" is a *bet*, and it has a precise weak point: DR succeeds exactly to the degree that the real environment is an in-distribution member of the randomized family — a condition no test can verify a priori, only proxy-domain experiments (transfer to other simulators, to held-out randomization draws) can bound. The bet fails in two characteristic ways. First, *coverage is finite*: reality has axes nobody thought to randomize (sensor noise spectra, deformation, wear), and the policy remains free to overfit those. Second — and subtler — *the uniform-sampling waste*: spreading experience evenly over the whole randomization range means most episodes differ wildly from anything real, which slows learning and yields conservative, high-variance policies. The fix lineage that defines the modern recipe: **adapt the distribution**. Chebotar and colleagues (2019) interleave a few real rollouts with training and re-fit the simulation distribution to match real behavior — closing the loop on randomization itself. Mehta and colleagues (2019) keep uniform ranges but *actively* seek the informative instances inside them, using the discrepancy between randomized and reference rollouts. Muratore and colleagues (2020) put Bayesian optimization on the randomization parameters. And OpenAI's automatic domain randomization (the dexterous Rubik's-cube hand) grows the ranges as a *curriculum*, starting narrow and expanding as competence increases — all filed with the RL branch's node and cited in prose.
+
+**The limit the parent flags deserves its own sentence here:** reality is not even a *fixed* draw — lighting drifts, parts wear, payloads change; the real environment is non-stationary in a way no training distribution is, so DR's coverage must be slack enough to absorb tomorrow's reality as well as today's. Randomization ranges in practice are tuned by transfer failure, not by theory: widen the axis that broke on hardware, then transfer again — the acceptance discipline the parent node owns.
+
+## Formally
+
+*Reinforcement-learning notation (a stated departure from this encyclopedia's generic letters): states $s$, actions $a$, policy $\pi_\theta(a \mid o)$ on observations $o$, reward $r$, return $R(\tau)$ over trajectories $\tau$; $\xi \in \Xi$ collects the simulator's randomizable parameters.*
+
+**The distribution-broadening objective.** Where plain RL in one simulator maximizes $\mathbb{E}_{\tau \sim \pi_\theta, M_\xi}[R(\tau)]$ for a fixed environment $M_\xi$, domain randomization replaces the single environment with the mixture
+
+$$
+\max_\theta \;\; \mathbb{E}_{\xi \,\sim\, p(\xi)} \; \mathbb{E}_{\tau \,\sim\, \pi_\theta,\, M_\xi}\bigl[R(\tau)\bigr],
+$$
+
+with $p(\xi)$ typically independent-uniform over axis ranges, $p(\xi) = \prod_k \mathrm{Unif}(\xi_k;\, \xi_k^{-}, \xi_k^{+})$. The inner expectation is what forbids exploitation: any behavior that relies on a particular $\xi$-value is averaged away across the family. This is a robust-MDP objective in disguise — optimizing against an *uncertainty set* of environments — and the two classical readings of robustness apply: worst-case ("uniform over the box is implicitly adversarial") versus average-case (the mixture objective is the literal expectation above).
+
+**The transfer condition.** Let $\xi^{\ast}$ denote the (unknown) parameter vector making the simulator match reality. Transfer succeeds to the degree that $\xi^{\ast}$ lies in the typical set of $p(\xi)$ — i.e., that
+
+$$
+p(\xi^{\ast}) \;>\; 0 \quad \text{and} \quad \text{the policy's performance is flat near } \xi^{\ast},
+$$
+
+the second clause being what proxy-domain evaluation estimates: transfer to *other simulators* and to *held-out draws* measures the local slope $\partial \pi$-performance with respect to the randomized axes, while saying nothing about axes never randomized. Both clauses are unverifiable before hardware — which is why the discipline is empirical: broaden, transfer, measure, broaden again.
+
+**Adaptive and active variants** replace the fixed $p$ with a learned one: $p_t(\xi)$ re-fit after each batch of real rollouts (Chebotar et al., by matching simulated and real behavior distributions); $p_t(\xi)$ concentrated on instances maximizing a rollout-discrepancy signal (Mehta et al.); or $p_t$ grown as a curriculum from a narrow core outward (automatic domain randomization). Each trades the uniform bet for a sharper one — coverage narrowed toward the real, at the risk of re-introducing exploitation wherever the narrowing is wrong.
+
+## In context
+
+This node is the recipe-owning child of *Sim-to-Real Transfer*, the robotics deployment-side account of the gap; the two halves of the subject are joined by the declared `same-family` edge with the reinforcement-learning branch's *Sim-to-Real Robotics* node (@sim-to-real-robotics), which owns the reality-gap diagnosis, the landmark scorecard, and — decisively for this node's library — the founding methodology papers: Tobin's visual randomization (tobin-2017-domain-randomization), Peng's dynamics randomization (peng-2018-sim-to-real), Tan's identification-first counterpoint (tan-2018-sim-to-real), and OpenAI's automatic-domain-randomization Rubik's-cube result (akkaya-2019-rubiks), all cited in prose above rather than re-filed. The parent node's library holds the practice survey (zhao-2020-sim2real) and the PyBullet engine (coumans-2019-pybullet). The learned-correction alternative (system identification, residual dynamics) and the fencing that wraps whatever transfers are the parent's own sections; the adaptive-randomization papers in this node's library are the bridge between the two cures — randomization *corrected by* real data.
+
+## Further reading
+
+The founding papers of domain randomization are filed with the RL branch's sim-to-real robotics node (cited in prose); the practice-level survey with the parent. This node's library holds the recipe's adaptive turn: Chebotar and colleagues' loop-closing real-world adaptation (chebotar-2019-simopt), Mehta and colleagues' active domain randomization (mehta-2019-active), and Muratore and colleagues' Bayesian optimization of randomization ranges (muratore-2020-bayesdr).

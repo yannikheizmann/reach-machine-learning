@@ -1,0 +1,66 @@
+---
+id: bootstrap-resampling
+---
+# Bootstrap Resampling
+
+## What it is
+
+The bootstrap is a scheme for answering the question *"how wrong could this number be?"* by brute-force simulating alternative datasets. Given a dataset $D = \{(x_i, y_i)\}_{i=1}^n$, form new datasets by drawing $n$ rows *with replacement* from $D$ itself, recompute whatever statistic you care about on each resampled dataset, and read the spread of the resulting values as the statistic's uncertainty. Where cross-validation splits the data to estimate *error*, the bootstrap resamples the data to estimate *anything* — an accuracy, a median, a coefficient, a difference between two models — and to put a confidence interval around it without deriving any formula. It is the bridge between the resampling family and classical statistics: invented by Efron (efron-1979-bootstrap, filed with the *Bagging* node's library), it became the field's standard uncertainty engine and, reinterpreted as an ensemble constructor, became bagging itself.
+
+## The idea
+
+The logical move is a substitution. Classical statistical inference asks: if the true data-generating distribution $F$ produced my sample, how would my statistic $\theta$-estimate vary across redraws from $F$? The derivations are hard and distribution-specific. Efron's substitution: *we already possess an excellent estimate of $F$ — the data itself.* Treat the empirical distribution, which puts probability mass $\tfrac{1}{n}$ on each observed row, as if it were the true $F$, and simulate the "many redraws" step by drawing from the data instead. The simulation is cheap (no new experiments), universal (works for any statistic expressible as a function of the data), and — the theory's content — surprisingly accurate.
+
+Resampling with replacement has a built-in structure that the rest of the method exploits: each bootstrap copy contains each original row *zero or more* times, and the probability that a given row is missing from a given copy is $(1 - \tfrac{1}{n})^n \to e^{-1} \approx 0.368$. So every resample is automatically a train/test split in disguise: the $\approx 63.2\%$ of rows it contains act as a training set, and the $\approx 36.8\%$ it omits — the *out-of-bag* rows — are a fresh, untouched test set. The number $0.632$ that recurs below is exactly this probability.
+
+## Formally
+
+**The empirical distribution and the plug-in principle.** Let $\hat F_n$ denote the empirical distribution of $D$, assigning probability $\tfrac{1}{n}$ to each $x_i$. For a statistic $\hat\theta = t(\hat F_n)$, the *plug-in* estimate of any functional of the true distribution $F$ is that functional applied to $\hat F_n$. The sampling distribution of $\hat\theta$ around the true $\theta = t(F)$ is unknown because $F$ is; the bootstrap substitutes:
+
+$$
+\text{distribution of } t(\hat F_n) \text{ around } t(F)
+\quad\approx\quad
+\text{distribution of } t(\hat F_n^{*b}) \text{ around } t(\hat F_n),
+$$
+
+where $\hat F_n^{*b}$ is the empirical distribution of the $b$-th bootstrap resample $D^{*b}$ (drawn i.i.d. from $\hat F_n$, i.e. $n$ rows uniformly with replacement).
+
+**The algorithm.** For $b = 1, \dots, B$:
+
+1. Draw $D^{*b} = \{(x_i^{*b}, y_i^{*b})\}_{i=1}^n$ by sampling $n$ rows from $D$ with replacement.
+2. Compute $\hat\theta^{*b} = t(D^{*b})$.
+
+Then read the collection $\{\hat\theta^{*1}, \dots, \hat\theta^{*B}\}$ as a Monte Carlo sample of the statistic's sampling distribution centered at $\hat\theta$ — its standard deviation is the standard-error estimate; its quantiles give interval estimates.
+
+**The percentile confidence interval.** With $\hat\theta^{*(1)} \le \dots \le \hat\theta^{*(B)}$ the sorted replicates, the *percentile interval* at level $1 - \alpha$ is
+
+$$
+\Big[\, \hat\theta^{*\left(\lceil B\alpha/2 \rceil\right)},\;\; \hat\theta^{*\left(\lceil B(1-\alpha/2) \rceil\right)} \,\Big],
+$$
+
+simply the central $1 - \alpha$ fraction of the replicate distribution. The *BCa* (bias-corrected and accelerated) interval refines it when the replicate distribution is skewed or biased: it adjusts which order statistics to read, using a bias constant $z_0 = \Phi^{-1}\!\big(\tfrac{1}{B}\#\{b : \hat\theta^{*b} < \hat\theta\}\big)$ (the normal quantile of the fraction of replicates falling below the observed value) and an acceleration constant $a$ estimated from the statistic's sensitivity to each single observation. The adjustments matter most in the small-sample regime the bootstrap is otherwise prized for.
+
+**Error estimation and the $.632$ rule.** Applied to prediction error, the bootstrap's out-of-bag structure yields a natural estimator: for each row $i$, average the loss over the resamples that omitted it,
+
+$$
+\widehat{\operatorname{err}}_{\text{Boot}} \;=\; \frac{1}{n} \sum_{i=1}^{n} \tfrac{1}{|B_{-i}|} \sum_{b \in B_{-i}} \ell\big(\hat f^{*b}(x_i), y_i\big),
+\qquad B_{-i} = \{ b : i \notin D^{*b} \},
+$$
+
+the *leave-one-out bootstrap* error. Trained on $\approx 0.632n$ distinct rows, these models are systematically pessimistic (like $k$-fold with small $k$); the apparent error $\overline{\operatorname{err}}$ on their own training rows is systematically optimistic (it can be driven to zero by memorization). Efron's $.632$ estimator (efron-1983-estimating) blends the two with weights fixed by the resampling arithmetic:
+
+$$
+\widehat{\operatorname{err}}_{.632} \;=\; 0.368\,\overline{\operatorname{err}} \;+\; 0.632\,\widehat{\operatorname{err}}_{\text{Boot}},
+$$
+
+matching what a model trained on the full $n$ and tested on fresh data is expected to produce. For heavily overfit models the blend still errs (the apparent-error term can be near zero and drag the estimate down), and the $.632+$ variant (Efron and Tibshirani, efron-1997-632plus) re-weights the blend by a measured *relative overfitting rate*, converging to the honest estimate as overfitting grows.
+
+**Cost and comparison with cross-validation.** The bootstrap costs $B$ fits; $k$-fold CV costs $k$ fits — both parallelize trivially. For *error estimation*, Kohavi's empirical study (family library) found $k$-fold (stratified, $k = 10$) generally preferable to the bootstrap's error estimators, whose out-of-bag structure gives them lower variance but a characteristic bias; the bootstrap's decisive advantage is elsewhere — intervals for *arbitrary* statistics (medians of scores, differences between models, quantiles of errors) where no closed-form standard error exists, and small-sample settings where deriving formulas is hopeless. The standard errors computed from cross-validation's $k$ fold scores, by contrast, are known to be biased (the fold errors correlate — the *$k$-Fold Cross-Validation* node's impossibility result), which is one reason Raschka's survey (parent group's library) recommends bootstrap intervals around performance estimates when computation allows.
+
+## In context
+
+Inside the *Data Splitting and Resampling* group, the bootstrap is the sibling that measures *wobble* rather than *error*: the split and cross-validation children answer "how good is the model," the bootstrap answers "how sure are we about that number." Its declared `informs` edge to *Bagging* records the field's most productive reinterpretation: Breiman's *bootstrap aggregating* (breiman-1996-bagging, filed with the classical-models ensembles library) takes the resamples not as a survey of uncertainty but as an *ensemble constructor* — fit one model per resample, average their predictions, and turn the variance the bootstrap was measuring into variance removed. Its `reuses` edge to *Probability Essentials* records the machinery underneath: the empirical distribution, sampling with replacement, and the normal-approximation logic that BCa corrects. The founding monograph literature — Efron's original 1979 paper and the Efron–Tibshirani book (both filed with *Bagging*), Chernick's practitioner guide and Davison and Hinkley's treatise (below) — is deliberately shared between statistics and machine learning, which is the point: this node is where the practice family consumes classical statistics whole.
+
+## Further reading
+
+The defining works live in `_literature/`: Efron's *Estimating the Error Rate of a Prediction Rule: Improvement on Cross-Validation* (efron-1983-estimating), the origin of the $.632$ estimator; Efron and Tibshirani's *Improvements on Cross-Validation: The $.632+$ Bootstrap Method* (efron-1997-632plus); Chernick's *Bootstrap Methods: A Guide for Practitioners and Researchers* (chernick-2008-bootstrap), the applied handbook; and Davison and Hinkley's *Bootstrap Methods and Their Application* (davison-1997-bootstrap), the standard rigorous treatment. The founding 1979 paper and the Efron–Tibshirani monograph are filed with the *Bagging* node's library, whose subject is the ensemble built on exactly this machinery.

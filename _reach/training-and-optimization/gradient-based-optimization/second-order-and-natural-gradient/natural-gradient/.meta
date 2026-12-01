@@ -1,0 +1,236 @@
+---
+id: natural-gradient
+---
+# Natural Gradient
+
+## What it is
+
+The natural gradient is steepest descent measured in the geometry of
+*probability distributions* instead of the geometry of *parameter
+vectors*. Ordinary gradient descent treats two parameter settings as
+"close" when their coordinates differ by a small Euclidean distance —
+but for a model, what matters is not how much the numbers moved, it is
+how much the model's *predictions* moved. The natural gradient
+formalizes this: it pre-multiplies the ordinary gradient by the inverse
+of the **Fisher information matrix**, the object that converts
+coordinate distance into distributional distance, giving updates that
+are invariant to how one happened to write the model down. Introduced
+by Shun-ichi Amari in 1998 from information geometry, it is the
+conceptual root of this branch: the Hessian is the curvature of the
+loss *in your coordinates*, while the natural gradient uses the
+curvature of the *model family itself*, which no reparameterization
+can change.
+
+## The idea
+
+A parameter vector $\theta$ is not the thing itself — it is a *label*
+for a probability distribution $p_\theta$. The same distribution can
+be labeled in many ways: rescale a layer's weights and the function is
+unchanged; re-express a Gaussian's parameters as mean/variance or
+mean/precision, and equally "large" coordinate steps are wildly
+different changes to the distribution. Ordinary gradient descent
+inherits all of these coordinate accidents: its step is the gradient,
+which transforms in exactly the way that makes Euclidean steps
+coordinate-dependent.
+
+Amari's fix is to endow the space of distributions with its own
+notion of distance. Locally, the right yardstick for a statistical
+model is the Kullback–Leibler divergence: move the parameters a
+little, and the KL divergence between the old and new model is (to
+second order) a *quadratic form* in the displacement, whose matrix is
+the Fisher information. So the Fisher information is the metric
+tensor of the model family — the "Pythagoras matrix" for
+distributions. Steepest descent computed with *that* yardstick — take
+the step that reduces the loss as much as possible per unit of
+*distributional* change rather than per unit of coordinate change —
+is the natural gradient. It is "natural" in the sense of
+differential geometry: defined by the manifold's own metric, not by
+the observer's chart.
+
+The practical bonus, discovered later, is robustness: for the
+standard prediction losses, the Fisher equals the Gauss–Newton
+matrix — the Hessian with its most pathological term removed. It is
+always positive semidefinite, so unlike Newton's method it never
+locks onto saddles by following negative curvature.
+
+## Formally
+
+Let $p_\theta(y \mid x)$ be a model's predictive distribution and let
+the training objective be the average negative log-likelihood on the
+dataset $D = \{(x_i, y_i)\}_{i=1}^n$,
+
+$$\mathcal{L}(\theta) \;=\; -\frac{1}{n}\sum_{i=1}^n
+\log p_\theta(y_i \mid x_i),$$
+
+(the loss-as-likelihood dictionary of the probabilistic-ML branch;
+squared error and cross-entropy are instances). Write the score for
+one outcome as $\nabla_\theta \log p_\theta(y \mid x) \in
+\mathbb{R}^d$, with $d$ the parameter dimension. The **Fisher
+information matrix** is
+
+$$G(\theta) \;=\; \mathbb{E}_{x \sim p_{\mathrm{data}}}
+\;\mathbb{E}_{y \sim p_\theta(\cdot \mid x)}
+\Big[\nabla_\theta \log p_\theta(y \mid x)\,
+\nabla_\theta \log p_\theta(y \mid x)^\top\Big] \;\in\;
+\mathbb{R}^{d \times d}$$
+
+(where the outer notation follows the information-geometry
+convention; the statistics literature writes $I(\theta)$ or $F$).
+Equivalently $G(\theta) = -\mathbb{E}[\nabla_\theta^2 \log p_\theta]$
+— the expected curvature of the log-likelihood, the same object whose
+role in estimation theory (Cramér–Rao bounds, the asymptotic variance
+of maximum likelihood) is the maximum-likelihood-estimation node's
+subject.
+
+**The metric.** For a small displacement $\delta \in \mathbb{R}^d$,
+the KL divergence between the model before and after expands as
+
+$$\mathrm{KL}\bigl(p_\theta \,\big\|\, p_{\theta+\delta}\bigr)
+\;=\; \tfrac{1}{2}\,\delta^\top G(\theta)\,\delta \;+\;
+O(\|\delta\|^3),$$
+
+so $G(\theta)$ is the Riemannian metric of the model family under KL
+geometry: it says how much *distributional* change a coordinate
+displacement buys.
+
+**The steepest-descent derivation.** The natural gradient is the
+direction that decreases $\mathcal{L}$ most per unit of distributional
+distance. Concretely, among all displacements $\Delta$ whose KL cost is
+bounded, $\Delta^\top G(\theta)\,\Delta \le \varepsilon^2$, minimize
+the first-order loss change $\nabla\mathcal{L}(\theta)^\top \Delta$.
+A Lagrange multiplier calculation gives the optimizer
+
+$$\Delta \;=\; -\,G(\theta)^{-1}\,\nabla\mathcal{L}(\theta),$$
+
+and the **natural gradient descent** update
+
+$$\theta_{t+1} \;=\; \theta_t \;-\; \eta_t\,
+G(\theta_t)^{-1}\,\nabla\mathcal{L}(\theta_t),$$
+
+with a step size $\eta_t$. Ordinary gradient descent is the special
+case $G = I$: the Euclidean metric, which is the Fisher metric only
+for a parameterization chosen so that all coordinate directions are
+distributionally equivalent — an accident no real network enjoys.
+
+**Reparameterization invariance.** Let a reparameterization be a
+smooth invertible map $\phi = h(\theta)$ with Jacobian
+$J = \partial h / \partial \theta$. Chain rule: gradients transform as
+$\nabla_\phi \mathcal{L} = J^{-\top} \nabla_\theta \mathcal{L}$, and
+because the Fisher is a covariant metric tensor it transforms as
+$G_\phi = J^{-\top} G_\theta\, J^{-1}$. Then the natural gradient in
+the new coordinates is
+
+$$G_\phi^{-1} \nabla_\phi \mathcal{L}
+\;=\; \bigl(J^{-\top} G_\theta J^{-1}\bigr)^{-1} J^{-\top}
+\nabla_\theta \mathcal{L}
+\;=\; J\, G_\theta^{-1} \nabla_\theta \mathcal{L},$$
+
+which is exactly the push-forward of the old natural gradient: the
+two parameterizations prescribe the *same* displacement in the space
+of distributions. The ordinary gradient enjoys no such property
+($\nabla_\phi \ne J \nabla_\theta$ in general), which is the formal
+statement of the opening complaint — one learning rate cannot serve
+coordinates of different distributional scales — and the reason flat-
+and sharp-minima measures built on raw parameter perturbations are
+gameable by rescalings.
+
+**True Fisher versus empirical Fisher.** The definition above
+samples the label $y$ from the *model* — its current opinion,
+$p_\theta(\cdot \mid x)$. A tempting shortcut is to use the *dataset*
+labels instead, accumulating outer products of the training loss's
+gradients,
+
+$$\hat{G}(\theta) \;=\; \frac{1}{n}\sum_{i=1}^n
+\nabla_\theta \log p_\theta(y_i \mid x_i)\,
+\nabla_\theta \log p_\theta(y_i \mid x_i)^\top,$$
+
+the **empirical Fisher** (the matrix whose diagonal is what AdaGrad
+accumulates, so "Adam is approximate natural-gradient descent" is a
+widely made claim). The two coincide only when the model already fits
+the data nearly perfectly. In general they are different objects with
+different jobs: Kunstner, Balles and Hennig (2019) show that the
+empirical Fisher, unlike the Fisher, carries no second-order
+information about the loss — near any stationary point that is not
+the global optimum it does *not* approximate the Hessian or the
+Fisher — and that preconditioning by it can perform worse than plain
+gradient descent. Martens (2020) gives the matching careful taxonomy:
+the Fisher, the empirical Fisher, and the Hessian are three different
+matrices that agree only in the idealized limit.
+
+**Connection to Gauss–Newton.** For losses of the form above with the
+standard prediction losses, the Fisher equals the **generalized
+Gauss–Newton matrix**: writing $J = \partial z / \partial \theta$ for
+the Jacobian of the network's outputs $z$ and $B = \nabla_z^2 \ell$
+for the loss's curvature in output space (always positive
+semidefinite for cross-entropy and squared error), the Hessian of the
+loss is $\mathbb{E}[J^\top B J]$ plus a term involving
+$\nabla_z^2$-carried second derivatives of the *network itself*, and
+dropping that term leaves
+
+$$G(\theta) \;=\; \mathbb{E}\big[J^\top B\, J\big].$$
+
+Consequences: $G \succeq 0$ always (no negative eigenvalues, so
+natural-gradient updates do not chase saddle directions the way
+Newton's do); $G$ approximates the Hessian well exactly where the
+Gauss–Newton logic is sound; and the classical Fisher-scoring
+algorithm for fitting generalized linear models — including
+logistic regression's iteratively reweighted least squares, where
+the Hessian is $X^\top W X$ — is natural-gradient descent run in a
+model family small enough to afford the exact metric.
+
+**Cost, and the route to practice.** $G(\theta)$ is a $d \times d$
+matrix: the same storage-and-inversion barrier as the Hessian
+($O(d^2)$ memory, $O(d^3)$ solves). Exact natural-gradient descent is
+therefore practical only where the family is small or the metric
+comes in closed form — exponential-family conjugate pairs, where the
+Fisher is diagonal in natural-parameter coordinates and the natural
+gradient collapses to "new parameters = expected statistics − old
+parameters" (the form stochastic variational inference exploits), and
+policy-gradient methods with few enough parameters to estimate the
+Fisher's action from samples. For deep networks the metric must be
+approximated, and that is the K-FAC sibling's entire subject: block-
+diagonal, Kronecker-factored Fisher blocks that invert cheaply.
+
+## In context
+
+The node reuses the Fisher-information machinery of the
+maximum-likelihood-estimation node, where $G(\theta)$ is defined as
+the information in a sample and given its asymptotic role; here it is
+re-employed as a geometry. Within the family it is the conceptual
+head of the branch: K-FAC answers the question this node leaves open
+(how to afford $G^{-1}$ for a deep network), while the Hessian-based
+members (L-BFGS, the Hessian-free line) compete with it in the
+deterministic regime.
+
+Across the encyclopedia, the natural gradient is quietly load-bearing
+wherever a *distribution* is the thing being optimized. Stochastic
+variational inference climbs the ELBO with natural-gradient steps
+because the variational parameters parameterize a distribution and KL
+geometry is the geometry the ELBO itself measures (the
+blackbox-variational-inference node). TRPO's policy updates constrain
+the KL divergence between old and new policies; solving that
+constrained step yields a natural policy gradient — the Fisher of
+the policy network appears as the trust-region metric (the TRPO
+node). Riemannian variants of Hamiltonian Monte Carlo lift the same
+metric into a position-dependent kinetic energy for sampling.
+Elastic weight consolidation measures parameter importance by a
+diagonal Fisher, and its structured upgrades by Kronecker-factored
+blocks. And the recurring caution comes from the empirical-Fisher
+distinction: whenever a method is sold as "natural-gradient-like"
+because it accumulates gradients over dataset labels rather than
+model samples, the equivalence being claimed is the one
+Kunstner and colleagues showed to be false.
+
+## Further reading
+
+Amari's founding paper (1998, filed in the training-and-optimization
+family library) defines the method and proves its efficiency in
+learning; this node's `_literature/` holds the two books of the
+underlying mathematical field (Amari and Nagaoka's *Methods of
+Information Geometry*; Amari's *Information Geometry and Its
+Applications*), Pascanu and Bengio's first evaluation of natural
+gradient in deep networks (2014), Martens' unified modern analysis
+(2020) — the reference for the Fisher/Gauss–Newton/empirical-Fisher
+taxonomy and for practical robustness devices (damping, trust
+regions) — and the Kunstner–Balles–Hennig critique of the empirical
+Fisher (2019).

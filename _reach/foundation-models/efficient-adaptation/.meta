@@ -1,0 +1,24 @@
+---
+id: efficient-adaptation
+---
+# Efficient Adaptation
+
+## What it is
+
+A foundation model arrives with billions of parameters that cost millions of dollars to train. The textbook way to point it at a new task — fine-tune every weight — is feasible exactly once, in a lab, for one task. It is impossible as a routine practice: every downstream task would demand its own multi-gigabyte copy of the model, its own optimizer state measured in tens of extra gigabytes during training, and its own slot in the serving fleet. **Efficient adaptation** — usually called **parameter-efficient fine-tuning (PEFT)** — is the family of methods that adapts a *frozen* giant by training only a small, carefully placed delta: little bottleneck modules injected between layers, low-rank reparameterizations of weight updates, tunable soft prompts, or a tiny unfrozen subset of existing parameters. The trainable share is typically 0.01%–5% of the model. The field's most replicated empirical surprise is that on most language tasks this is enough to match full fine-tuning — evidence that the heavy knowledge was already learned during pretraining, and that adaptation mostly *selects and formats* it rather than adding new capacity.
+
+## The idea
+
+Adaptation lives on a spectrum ordered by how many parameters move. At zero, **prompting** steers the model in natural language. A short step up, **soft prompting** tunes a few thousand continuous embedding vectors. **Freezing patterns** unfreeze only a designated slice of existing parameters — all bias terms (BitFit), only the affine parameters of normalization layers. **Adapter modules** add small trainable bottlenecks into each transformer layer. **LoRA** learns a low-rank update to the weights themselves, and **QLoRA** stacks that on a 4-bit quantized base model so a 65-billion-parameter model fine-tunes on one 48 GB GPU. The methods differ in *where* the delta lives, but share the structural bet: a pretrained network already contains, near the surface, almost everything the task needs.
+
+What the freezing buys is fourfold. *Train-time memory*: optimizer states (the two Adam moment buffers that dominate full fine-tuning memory) exist only for the delta. *Per-task storage*: a task is a small adapter file, not a full checkpoint. *Multi-tenant serving*: one backbone in memory serves thousands of swapped-in deltas. *Forgetting control*: since the backbone's weights never move, the model cannot lose its general abilities to gradient noise on a narrow dataset — the frozen-weight partition is the bluntest of the continual-learning defenses.
+
+This node groups the family into its two main method branches. **Adapters and the PEFT family** covers the addition-based methods (bottleneck adapters, BitFit and layer-norm tuning, deep prefix tuning) and the honest accounting of what full fine-tuning costs in memory and what PEFT gives back. **LoRA and QLoRA** covers the reparameterization-based branch — the low-rank update that has become the default — and its union with weight quantization.
+
+## In context
+
+Efficient adaptation is the mechanism that made instruction tuning a routine act rather than a capital expense — the relation declared structurally as a reuse of **instruction tuning**: the same data and objective, applied to a small trainable delta on a frozen backbone. It borrows its storage-and-precision machinery from the **compression and serving** branch and from mixed-precision training (QLoRA is quantization plus LoRA), and its intellectual framing — adapt a pretrained representation instead of learning anew — is transfer learning's, at foundation-model scale. The honest limits are recorded inside the children: on large distribution-shifting regimes such as continued pretraining on code, low-rank updates measurably underperform full fine-tuning, while simultaneously forgetting less of what the base model knew.
+
+## Further reading
+
+The defining surveys of the field live in `_literature/`: Ding and colleagues' *Delta Tuning* (ding-2022-deltatuning), which named the addition/specification/reparameterization taxonomy used above; He and colleagues' *Towards a Unified View of Parameter-Efficient Transfer Learning* (he-2022-unifiedview), which showed the methods are variations on one recipe; and Han and colleagues' *Parameter-Efficient Fine-Tuning for Large Models* (han-2024-peftsurvey), the systems-facing survey of the LoRA era.

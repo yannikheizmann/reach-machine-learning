@@ -1,0 +1,55 @@
+---
+id: kernel-functions
+---
+# Kernel Functions
+
+## What it is
+
+Kernel functions are the raw material of the kernel-methods family: the concrete formulas that get plugged into the kernel trick. A kernel function $k(x, x')$ takes two inputs and returns a **similarity** between them — one that is secretly an inner product in a feature space. This node is the catalog and the design calculus: it defines precisely which functions qualify (**symmetric positive semidefinite** — no other similarity measure is legal), lists the operations that build new kernels from old ones, and then tours the standard **zoo** — linear, polynomial, Gaussian RBF, Laplacian, Matérn, periodic, and kernels for non-vector data — explaining for each what **prior belief** it encodes about the world: over what distance similarity fades, how smooth the target function is assumed to be, and which interaction structure between coordinates matters. The choice of kernel is the choice of hypothesis space: it is the single most consequential design decision in any kernel method.
+
+## The idea
+
+Two ideas organize the catalog. First, **a kernel is a geometry**. A learner that only sees similarities must decide which pairs of inputs count as "close" — and that decision *is* the kernel. The Gaussian RBF says two points are similar in proportion to their Euclidean distance, with a knob (the length-scale) controlling how fast similarity decays; a polynomial kernel says similarity is agreement in monomial features, so points are close when they share coordinate interactions; a string kernel says two documents are close when they share substrings. There is no free lunch here — the kernel is where domain knowledge enters a method that otherwise has none.
+
+Second, **legality is cheap to check and to build**. Not every similarity function is a kernel: the Gram matrix of pairwise values must be positive semidefinite, or the whole apparatus (feature space, convexity, representer theorem) collapses. But the legal class is closed under a generous algebra — sums, scaling, products, composition with arbitrary maps, pointwise limits — so kernels can be assembled from trusted pieces like circuits. And the zoo's members are parametrized families whose knobs (length-scale $\ell$, smoothness $\nu$, degree $p$) are tuned to data like any hyperparameter, typically by cross-validation or — in the Gaussian process reading, where the same formulas serve as covariance functions — by marginal likelihood maximization.
+
+## Formally
+
+Throughout, $\mathcal{X}$ is the input set; for the zoo, $x, x' \in \mathbb{R}^d$ with inner product $\langle x, x' \rangle$ and norm $\lVert x - x' \rVert$.
+
+**Definition.** $k : \mathcal{X} \times \mathcal{X} \to \mathbb{R}$ is a **kernel** iff it is symmetric ($k(x,x') = k(x', x)$) and **positive semidefinite**: for all $x_1, \dots, x_m \in \mathcal{X}$ and $c \in \mathbb{R}^m$,
+$$
+\sum_{i=1}^m \sum_{j=1}^m c_i c_j\, k(x_i, x_j) \;\geq\; 0,
+$$
+i.e., every Gram matrix $K_{ij} = k(x_i, x_j)$ is positive semidefinite. Positive semidefiniteness is exactly the condition that $k$ is an inner product after some feature map (the RKHS and Mercer correspondence is developed in the sibling RKHS and the Representer Theorem node). Distances derived from kernels, such as $d_k^2(x, x') = k(x,x) - 2k(x,x') + k(x',x')$, make kernel methods into weighted versions of nearest-neighbor ideas.
+
+**The closure calculus.** If $k_1, k_2$ are kernels (on the same $\mathcal{X}$), so are:
+- $k_1 + k_2$ and $c\, k_1$ for $c \geq 0$ — feature maps concatenate / scale;
+- $k_1 \cdot k_2$ — the tensor-product feature map: all pairwise products of features, the basis of ANOVA-style kernels;
+- $k_1\bigl(g(x), g(x')\bigr)$ for any map $g : \mathcal{X}' \to \mathcal{X}$ — e.g., compose the RBF with a learned preprocessing $g$;
+- pointwise limits and products $f(k_1)$ for $f$ with nonnegative Taylor coefficients (e.g., $\exp(k_1)$, $e^{k_1 - 1}$, used for probabilistic-model kernels).
+
+**The zoo, with inductive meaning.**
+
+| kernel | formula | what it assumes / builds |
+|---|---|---|
+| linear | $k(x,x') = \langle x, x' \rangle$ | no mapping at all: raw inner product; the parent linear algorithms |
+| polynomial | $k(x,x') = (\langle x, x' \rangle + c)^p$ | all monomials up to degree $p$: global coordinate interactions, degree tuned by $p$ (the Kernel Trick node works this expansion out) |
+| Gaussian RBF | $k(x,x') = \exp\!\bigl(-\lVert x - x' \rVert^2 / (2\ell^2)\bigr)$ | local similarity decaying over the **length-scale** $\ell$; infinite-dimensional, infinitely smooth, *universal* (dense in continuous functions on compacts) |
+| Laplacian / exponential | $k(x,x') = \exp\!\bigl(-\lVert x - x' \rVert / \ell\bigr)$ | RBF with absolute-value decay: much rougher functions, robust to outliers in input space |
+| Matérn | $k(x,x') = \sigma^2\, \dfrac{2^{1-\nu}}{\Gamma(\nu)} \Bigl( \tfrac{\sqrt{2\nu}\, \lVert x - x'\rVert}{\ell} \Bigr)^{\nu} K_{\nu}\!\Bigl( \tfrac{\sqrt{2\nu}\, \lVert x - x' \rVert}{\ell} \Bigr)$ | a **smoothness dial** $\nu > 0$ between Laplacian and RBF: $\nu = \tfrac{1}{2}$ recovers the Laplacian, $\nu \to \infty$ the RBF; the RKHS/GP functions are $\lceil \nu \rceil - 1$ times mean-square differentiable |
+| periodic | $k(x,x') = \exp\!\bigl(-\tfrac{2 \sin^2(\pi \lVert x - x' \rVert / p)}{\ell^2}\bigr)$ | exact repeats at period $p$: cyclic phenomena |
+
+Above, $\Gamma$ is the gamma function and $K_\nu$ the modified Bessel function of the second kind. Beyond $\mathbb{R}^d$: **string kernels** ($k(s, s')$ = weighted count of shared substrings, for text and biological sequences), **set kernels** ($\lvert A \cap B \rvert$, positive semidefinite because intersection counts are inner products of membership vectors), and **kernels on graphs** — the subject of the Graph Kernels node. Kernels on different inputs combine by products and sums, so heterogeneous features (numeric + categorical + text) mix in one Gram matrix.
+
+**The two readings of the knobs.** (i) *Spatial reading*: $\ell$ is the distance over which two training examples influence each other's predictions; $\ell \to \infty$ makes the RBF almost constant (underfitting), $\ell \to 0$ makes predictions memorize single points — the nearest-neighbor limit, which connects to the Instance-Based Learning branch; the smoothness $\nu$ caps how wiggly the fitted function can be between examples. (ii) *Spectral reading*: by Bochner's theorem (the classical source is Schoenberg's 1938 metric-geometry paper, this node's library), every shift-invariant kernel is the Fourier transform of a nonnegative **spectral density** $S(\omega)$; the RBF's spectrum is Gaussian (energy concentrated at low frequencies $\Rightarrow$ very smooth functions), the Matérn's spectrum has polynomial tails $\propto (\ell^{-2} + \lVert\omega\rVert^2)^{-(\nu + d/2)}$ (heavier high-frequency tails $\Rightarrow$ rougher functions). This spectral view is also the launchpad for the Random Fourier Features of the Kernel Approximation node.
+
+**Scale sensitivity and choice in practice.** RBF-type kernels see the data only through distances, so features on large numeric ranges dominate $\lVert x - x' \rVert$: without **feature standardization** (see the Feature Scaling node in Practice), a single unconverted column can swamp all others. Model selection over kernels then means choosing a family (smoothness class, interaction structure) and tuning its hyperparameters ($\ell$, $\nu$, $p$, and the regularization $\lambda$ of the host algorithm) by cross-validation or, in the Gaussian process branch, by maximizing the marginal likelihood; Multiple Kernel Learning instead *learns* a conic combination $k = \sum_m \theta_m k_m$ as part of training.
+
+## In context
+
+This node supplies the plugs for the whole branch: the trick consumes whatever this node certifies, and every downstream algorithm (kernel ridge regression, the SVM branch, Gaussian process regression) is characterized by *which* kernel it carries. In the probabilistic direction, the identical formulas with Matérn leading are the covariance functions of Gaussian Processes (in Probabilistic ML) — the zoo predates machine learning in spatial statistics (Matérn, 1960, this node's library) and spline smoothing. The graph-kernels branch generalizes the construction to structured inputs, and the neural tangent kernel is the newest zoo member: the kernel induced by an infinitely wide network's own feature map.
+
+## Further reading
+
+The defining works live in `_literature/`.

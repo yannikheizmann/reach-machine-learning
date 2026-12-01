@@ -1,0 +1,67 @@
+---
+id: rlhf
+---
+# RLHF
+
+## What it is
+
+Reinforcement Learning from Human Feedback is the training method behind "assistant behavior" in modern language models: instead of telling the model what a good answer looks like, humans *rank* candidate answers, a reward model is fitted to those rankings, and the model is then optimized — with reinforcement learning — against that learned reward, held near its starting point so it cannot drift into degenerate output. The recipe is the pipeline of InstructGPT (Ouyang and colleagues, 2022): **SFT → reward model → PPO**. RLHF turned out to be the decisive technology of the foundation-model era — the step that made pretrained models usable as products — and simultaneously the largest-scale deployment of preference learning in the field's history.
+
+## The idea
+
+**Why not stay with demonstrations?** Supervised instruction tuning clones the demonstrator — and thereby the demonstrator's ceiling. Humans write the *one* answer they thought of, not the *best* answer; they cannot demonstrate calibrated honesty, appropriate hedging, or refusal behavior cleanly; and "what a good answer is" is easier expressed by comparison ("this one is better than that one") than by generation. RLHF exploits exactly that asymmetry: collect what humans give easily (comparisons), learn the value function implicit in them, and let an optimizer search for its maxima — finding outputs no demonstrator wrote.
+
+**Why regularize?** The learned reward is an *estimate of a proxy for an intent* — two layers of imperfection. Optimize it without a tether and the model finds the estimate's errors (verbose flattery, confident falsehoods, exploited format quirks) rather than the intent: the reward-hacking and overoptimization story. The tether of record is a Kullback–Leibler penalty to the SFT starting model: reward must be paid for in probability-mass distance from the model you started with, $\beta$ units of KL per unit of reward. The penalty is what keeps optimization honest in the short run, at the price of capping how far alignment can move the model — the quantity the whole DPO family later made the *entire* object of study, and the dial practitioners actually tune.
+
+**The pipeline in one breath.** Stage 1 (SFT) is instruction tuning (the sibling family): train on human-written (prompt, response) demonstrations. Stage 2 fits the reward model to pairwise preference data — the child node on preference data covers the collection, labeling, and biases. Stage 3 runs PPO: sample responses from the current policy, score them with the frozen reward model, and update the policy to increase reward while paying the KL toll. PPO is borrowed wholesale from the reinforcement-learning family — the declared `reuses` edge; what is new is the environment (an episode is one sampled response), the reward (a learned sequence-scorer), and the reference tether.
+
+## Formally
+
+**Notation** (following the RLHF literature — a stated departure from this project's blanket $\theta$-for-model-parameters in the reward-model case): $\pi_\theta(y \mid x)$ is the policy — the language model, parameterized by $\theta$ — giving the probability of response string $y$ given prompt $x$; $r_\phi(x, y)$ is the reward model with parameters $\phi$; $\pi_{\text{ref}}$ is the fixed reference (SFT) policy; $\beta > 0$ is the KL-penalty strength; $\mathcal{D}$ is the prompt distribution; and $\sigma(z) = 1/(1 + e^{-z})$ is the logistic function.
+
+**Stage 1 — SFT.** On demonstration pairs $\{(x_i, y_i)\}_{i=1}^n$, minimize the language-modeling cross-entropy (full detail in the instruction-tuning family):
+
+$$
+\mathcal{L}_{\text{SFT}}(\theta) \;=\; -\,\mathbb{E}_{(x, y) \sim \mathcal{D}_{\text{demo}}}\!\left[ \log \pi_\theta(y \mid x) \right].
+$$
+
+**Stage 2 — reward model.** On preference pairs $\mathcal{D}_p = \{(x_i, y_i^{w}, y_i^{l})\}_{i=1}^{n_p}$ (winner $w$, loser $l$), fit $r_\phi$ by Bradley–Terry maximum likelihood — the model that says a judgment is a noisy comparison of latent scores (Bradley and Terry 1952; the machinery is the learning-rewards node's, reused via the declared edge):
+
+$$
+\mathcal{L}_{\text{RM}}(\phi) \;=\; -\,\mathbb{E}_{(x, y^{w}, y^{l}) \sim \mathcal{D}_p}\!\left[ \log \sigma\!\big(r_\phi(x, y^{w}) - r_\phi(x, y^{l})\big) \right].
+$$
+
+In practice $r_\phi$ is the base LM with a scalar head: one logit per (prompt, response).
+
+**Stage 3 — the KL-regularized objective.** The policy optimization problem RLHF actually solves is
+
+$$
+\max_{\theta} \;\; \mathbb{E}_{x \sim \mathcal{D},\; y \sim \pi_\theta(\cdot \mid x)}\!\big[\, r_\phi(x, y) \,\big] \;-\; \beta\, \mathbb{E}_{x \sim \mathcal{D}}\!\big[\, \mathrm{KL}\!\big(\pi_\theta(\cdot \mid x) \,\big\|\, \pi_{\text{ref}}(\cdot \mid x)\big) \,\big].
+$$
+
+Equivalently, per prompt the target is $r_\phi(x, y) - \beta \log \frac{\pi_\theta(y \mid x)}{\pi_{\text{ref}}(y \mid x)}$: **reward minus $\beta$ times the log-ratio to the reference**. This objective has a closed-form optimum — the single most reused fact in the alignment literature:
+
+$$
+\pi^{\star}(y \mid x) \;=\; \frac{1}{Z(x)}\, \pi_{\text{ref}}(y \mid x)\, e^{\, r_\phi(x, y)/\beta},
+\qquad Z(x) = \sum_{y'} \pi_{\text{ref}}(y' \mid x)\, e^{\, r_\phi(x, y')/\beta},
+$$
+
+the reference exponentially reweighted by normalized reward — a soft, reward-tempered version of the SFT model. PPO never touches $Z(x)$ (it is a sampling-free RL loop), but DPO will eliminate it analytically, which is why that child exists.
+
+**PPO on text.** Treat each sampled response as a trajectory, tokens as actions. The per-token (bandit-style) reward is
+
+$$
+r_t \;=\; r_\phi(x, y_{\le t}) - \beta \log \frac{\pi_\theta(y_t \mid x, y_{<t})}{\pi_{\text{ref}}(y_t \mid x, y_{<t})},
+$$
+
+with response-level reward $r_\phi$ (optionally normalized per prompt batch) placed on the final token. Advantages are estimated with a learned value head $V_\psi$ (GAE), and the policy gradient is PPO's clipped surrogate — the machinery of the @ppo node, unchanged; the practical folklore of making it stable at all (pretraining-mixture interpolants to prevent KL collapse, reward whitening, length bias control, response-length truncation) is systematized in the *Secrets of RLHF* line (Zheng and colleagues) and simplified away by the REINFORCE-style RLOO/GRPO variants of the reasoning-model era (Ahmadian and colleagues showed plain REINFORCE with the same KL-tether matches PPO in the RLHF setting; the reasoning models node carries that later chapter).
+
+**The honest limits.** The single-reward fit flattens preference diversity — a formal impossibility result shows no single reward model can align to a heterogeneous population (Chakraborty and colleagues' MaxMin-RLHF); label noise and annotator disagreement are irreducible (agreement rates near 60–75%); and the proxy-versus-intent gap grows with optimization pressure — the overoptimization child's subject. WebGPT (Nakano and colleagues) shows the pipeline working end-to-end with tool-augmented responses early in the lineage; the open-problems catalog (Casper and colleagues, filed in the reinforcement-learning family) remains the field's joint todo list.
+
+## In context
+
+RLHF is the direct descendant of Christiano and colleagues' 2017 preference-learning result (filed in the reinforcement-learning family, cited in prose), which the learning-rewards-from-humans node formalizes — the declared `reuses` edge covers the shared core; this node adds what the LLM scale changed (the pipeline shape, the KL tether's prominence, the deployment stakes). Stage 1 is the sibling instruction-tuning family's subject (`follows` edge: stage two directly extends stage one). The children specialize the two halves: preference data and reward models (the $\mathcal{L}_{\text{RL}}$-half) and reward overoptimization (the failure mode). The sibling nodes of this family either replace the human (constitutional AI: RLAIF), replace the RL loop (the preference-optimization family: DPO and descendants), or study the harmlessness specialization (safety training and refusal). The `informs` edge to the reward-hacking node records that RLHF's deployment gave the Goodhart taxonomy its most consequential arena.
+
+## Further reading
+
+The defining works live in `_literature/`: the PPO implementation folklore (Zheng and colleagues), the REINFORCE-style simplification (Ahmadian and colleagues), the diversity-impossibility result (Chakraborty and colleagues), and WebGPT (Nakano and colleagues). InstructGPT (Ouyang and colleagues), the Ziegler/Stiennon/Bai lineage, Christiano and colleagues 2017, and PPO itself are filed at the family and reinforcement-learning levels.

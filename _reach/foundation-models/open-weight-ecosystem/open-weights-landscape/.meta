@@ -1,0 +1,48 @@
+---
+id: open-weights-landscape
+---
+# DeepSeek, Mistral, and the Licensing Question
+
+## What it is
+
+The **open-weights landscape** is the map of who releases model parameters and under what terms: the categories (fully open, open-weight, permissive, closed), the license regimes that define them, and the economics that make downloadable weights a distinct product category from API access. Since 2023 the release culture has had genuine diversity: Mistral's 7B model under a permissive Apache-2.0 license, Falcon under a bespoke royalty-bearing license, Qwen and Llama under custom community licenses with use restrictions, DeepSeek under MIT, and OLMo releasing data and code alongside weights. This node is the field guide — categories, not advocacy — plus the arithmetic of what open weights do to deployment cost, and the honest observation that the frontier gap has narrowed repeatedly (DeepSeek) but not closed.
+
+## The idea
+
+**The categories.** *Fully open* (OLMo, Pythia, EleutherAI's suite): weights, data, and training code, released so the model can be *studied and reproduced*, not just run — the science-oriented extreme. *Open-weight, custom license* (Llama, Qwen): weights downloadable, but under bespoke licenses — typically free below a revenue threshold, with naming requirements, use-policy clauses (no restricted domains), and sometimes field-of-use restrictions; legally these are contract licenses, not open-source. *Permissive* (Mistral's early models, Apache-2.0 or MIT-style): closest to classical open source in rights, though usually without training data. *Closed* (the frontier API labs): no parameter access at all. The license is the product feature: it determines who can fine-tune, distill, commercialize, or build products on top — which is why "open source" is the wrong word for most of the middle categories and "open washing" is the recurring accusation.
+
+**The lineages.** Mistral 7B (Jiang and colleagues, 2023) proved a small, permissively licensed, well-engineered dense model could beat larger restricted rivals and became the default base for European fine-tunes. The Qwen series (Qwen2.5 Technical Report, 2024) made strong multilingual and code-capable weights available across an unusually wide size ladder. DeepSeek's V-series and R-series — filed with the mixture-of-experts and reasoning families — took the efficiency line to its extreme: sparse mixture-of-experts architectures with cheap inference, then RL-trained reasoning weights under MIT, released at training costs the industry had assumed impossible for the capability level; R1's release under a fully permissive license in early 2025 triggered a wave of distillation into small open models. Falcon (Almazrouei and colleagues, 2023) was the sovereign-computing entry: a strong model from a Gulf-state lab, licensing-first in its reception.
+
+**Deployment economics.** Downloadable weights invert the API business: capital is paid once at training time, inference is a *cost* you own rather than a *margin* someone else owns. The arithmetic below is why enterprises, privacy-sensitive deployments, and high-volume applications all rationally prefer open weights below the frontier.
+
+## Formally
+
+**Inference cost arithmetic.** For an autoregressive transformer with $N$ parameters, KV-cache memory $M_{\mathrm{kv}}$ per token, and a serving setup with hardware cost $c_{\mathrm{hw}}$ per GPU-hour, the cost of one user request of $T$ tokens decomposes as
+
+$$
+C_{\text{req}} \;=\; \underbrace{c_{\mathrm{hw}} \cdot \frac{2 N}{\mathrm{throughput}}}_{\text{compute per token (FLOPs } \approx 2N \text{ per token)}} \;+\; \underbrace{c_{\mathrm{hw}} \cdot \frac{M_{\mathrm{kv}} \cdot T_{\text{ctx}}}{\mathrm{mem}_{\text{eff}}}}_{\text{memory-bound serving time}},
+$$
+
+simplified to the field's working rules: cost scales linearly in $N$ and in tokens served, batch efficiency decides the constant, and quantization to $b$-bit weights divides the memory term by $16/b$. A frontier-API price of $p_{\text{api}}$ per million tokens and an owned-inference cost of $c_{\text{own}} = C_{\text{req}}/T$ per token define the **break-even volume**
+
+$$
+T^* = \frac{C_{\text{fixed}}}{p_{\text{api}} - c_{\text{own}}},
+$$
+
+where $C_{\text{fixed}}$ amortizes hardware, ops, and the one-time adaptation (fine-tuning with LoRA: updating $r (d_\text{in} + d_\text{out})$ adapter parameters per matrix instead of all $N$, at a fraction of the GPU-hours). Above $T^*$, owning open weights is cheaper than renting the API; below it, the API's elasticity wins. This is the *Model Serving* family's arithmetic, and open weights are what make $c_{\text{own}}$ accessible to anyone; the quantization tools of *Compression and Serving* decide the actual denominator.
+
+**Capability-per-parameter accounting.** The frontier gap is tracked as
+
+$$
+\Delta(t) = \frac{\mathrm{cap}\big(\text{best closed at } t\big) - \mathrm{cap}\big(\text{best open at } t\big)}{\mathrm{cap}\big(\text{best closed at } t\big)},
+$$
+
+with $\mathrm{cap}$ a benchmark-family aggregate (with all the *Evaluating LLMs* caveats). The empirical pattern through 2023–2026: $\Delta(t)$ narrows in jumps when an efficient open lineage ships (Mistral, DeepSeek-V2/V3, R1) and re-widens between jumps when the largest closed run trains; per-parameter efficiency of the leading open models (sparse MoE, distillation) has at times *exceeded* closed rivals — meaning the gap that remains is a *willingness-to-spend* gap more than a *knowledge* gap. The honest reading is exactly that sentence, no stronger.
+
+## In context
+
+Within *The Open-Weight Ecosystem*, this node is the landscape-and-license sibling of *The Llama Lineage*, which tells the genealogy that made the landscape possible. The declared `reuses` edge to *Model Serving* is the cost arithmetic above — the deployment-economics question is decided there. The license regimes connect in prose (not edge) to the trustworthy-ml family: what a license permits (fine-tuning a model into a disallowed use) is a governance instrument, which is why the custom licenses carry use-policy clauses at all. DeepSeek's architecture story lives with *DeepSeek MoE* (the sparse-architecture node) and *Reasoning Models* (the RL-trained R1); this node holds only the release-and-economics side.
+
+## Further reading
+
+`_literature/` collects the three landscape-defining reports: Mistral 7B (jiang-2023-mistral), the Falcon series (almazrouei-2023-falcon), and Qwen2.5 (yang-2024-qwen25). The DeepSeek technical reports are filed with *DeepSeek MoE* (deepseek-2024-v2, deepseek-2024-v3) and the reasoning family (guo-2025-deepseekr1); OLMo and Pythia, the fully-open end of the spectrum, at the group root's library.

@@ -1,0 +1,87 @@
+---
+id: compressive-sensing
+---
+# Compressive Sensing
+
+## What it is
+
+Compressive sensing (also "compressed sensing"; Candès, Romberg, Tao and Donoho, 2006) is the discovery that a signal with few nonzeros — a sparse signal — can be *measured far below its nominal rate and still recovered exactly*. Classical acquisition logic says: sample the signal at full resolution, then compress; the JPEG pipeline samples every pixel, transforms, and throws coefficients away. Compressive sensing collapses the two steps: if only $k$ of $n$ coefficients will matter anyway, take a small number $m \ll n$ of *generic, randomized linear measurements* and recover the sparse signal from them by solving one convex program — an $\ell_1$ minimization. The guarantees are the shock: under checkable conditions on the measurement matrix (the restricted isometry property), recovery is *exact* for every sparse signal, with $m$ on the order of $k \log(n/k)$ — essentially the information content rather than the dimension. This node sits under the lasso branch because it is the lasso's signal-processing twin: the recovery program is literally the noiseless form of the lasso, basis pursuit, and the $\ell_1$-geometry that selects variables in statistics reconstructs signals in acquisition — one mathematical subject, two application hats (the lasso node names the third: Donoho–Johnstone wavelet thresholding).
+
+## The idea
+
+Why can fewer measurements than dimensions suffice? Because sparsity is a promise about where the information lives: a $k$-sparse vector in $\mathbb{R}^n$ has only $\binom{n}{k}$ essentially different locations — a vast but exponentially smaller set than the whole space. A generic linear map crushes $\mathbb{R}^n$ onto $\mathbb{R}^m$, and on the *full* space such a map destroys information irrecoverably; but restricted to the union of sparse supports, a randomly chosen one is nearly an isometry — it preserves lengths and angles among all sparse vectors simultaneously. The proofs of that fact (random Gaussian rows, or random rows of a Fourier matrix, work with overwhelming probability) are part of the blessing of dimensionality: many random projections, few coordinates of distortion.
+
+Why does $\ell_1$ find the sparse solution? The measurement equations $A s = y$ define an affine subspace; among all its points we want the sparsest — minimizing $\lVert s \rVert_0$, the count of nonzeros, is combinatorial and NP-hard. The lasso branch's geometry answers: replace the count with the $\ell_1$ ball, the polytope whose corners lie exactly on the sparse supports. The affine constraint set, grown until it touches the ball, touches it at a corner with overwhelming likelihood — the same error-ellipsoid-meets-diamond picture as the lasso's, with the $\ell_2$ relaxation provably failing (its ball is round, corners never win). Basis pursuit — solve the linear program $\min \lVert s \rVert_1$ subject to $A s = y$ — is the noiseless recovery engine; with noise, the constraint relaxes to a residual budget and the program becomes the lasso in constrained form.
+
+## Formally
+
+**The setting.** A signal $x \in \mathbb{R}^n$ is $k$-sparse in a basis $\Psi$: $x = \Psi s$ with $\lVert s \rVert_0 = \lvert \operatorname{supp}(s) \rvert \leq k \ll n$ (natural images in wavelets, spectra in Fourier — the practical premise). The sensor takes $m \ll n$ linear measurements with sensing matrix $\Phi$:
+
+$$
+y \;=\; \Phi\, x \;=\; A\, s, \qquad A = \Phi\, \Psi \in \mathbb{R}^{m \times n},
+$$
+
+and the question is when $s$ is recoverable from $y$ — a system with far more unknowns ($n$) than equations ($m$).
+
+**The restricted isometry property (RIP).** $A$ satisfies RIP of order $k$ with constant $\delta_k$ if
+
+$$
+(1 - \delta_k)\,\lVert z \rVert_2^2 \;\leq\; \lVert A z \rVert_2^2 \;\leq\; (1 + \delta_k)\,\lVert z \rVert_2^2
+\qquad \text{for every } k\text{-sparse } z \in \mathbb{R}^n .
+$$
+
+The condition is a *near-isometry restricted to sparse vectors*: $A$ nearly preserves the geometry of every sparse signal and, by polarization, the angles between pairs of $k$-sparse vectors — which is exactly what makes $A s$ an information-preserving fingerprint. Candès and Tao (2005) introduced the property for their decoding-by-linear-programming analysis; Candès, Romberg and Tao (2006) proved the headline guarantee: if
+
+$$
+\delta_{2k} \;<\; \sqrt{2} - 1 ,
+$$
+
+then basis pursuit recovers *every* $k$-sparse signal *exactly* from $y = A s$ — uniformity over the whole sparse class, not per-signal luck. (Sharper analyses have since relaxed the constant; the form of the theorem is the part that matters.) Donoho's (2006) parallel theorem, from the "uncertainty principle" side, gives exact recovery for all signals obeying a weaker sparsity envelope when $A$ is an incoherent matrix — two independent routes to the same conclusion.
+
+**Which matrices satisfy it.** The delight of the theory: the *worst* designed matrices lose to the *random* ones. Baraniuk, Davenport, DeVore and Wakin (2008) gave the clean proof: a random matrix with i.i.d. subgaussian rows satisfies RIP of order $k$ with constant $\delta_k \leq \varepsilon$ with overwhelming probability whenever
+
+$$
+m \;\geq\; C\, \varepsilon^{-2}\, k\, \log\!\bigl(n/k\bigr),
+$$
+
+via the Johnson–Lindenstrauss lemma — random projections that approximately preserve the geometry of all $\binom{n}{k}$ sparse support points at once. Random subsampled Fourier rows (the MRI case) achieve the same scaling with structure that physical sensors can implement. The sample bound $m \asymp k \log(n/k)$ is the field's signature: measurement proportional to information, only logarithmically tolerant of ambient dimension.
+
+**Stability under noise.** Real sensors add noise, $y = A s + e$ with $\lVert e \rVert_2 \leq \varepsilon$. The recovery program is basis pursuit *denoising*,
+
+$$
+\hat{s} \;=\; \arg\min_{z}\; \lVert z \rVert_1
+\qquad \text{s.t.} \quad \lVert A z - y \rVert_2 \;\leq\; \varepsilon ,
+$$
+
+and Candès, Romberg and Tao's stability theorem (2006) bounds the error by the *measurement noise itself*,
+
+$$
+\lVert \hat{s} - s \rVert_2 \;\leq\; C\, \varepsilon ,
+$$
+
+(up to the smallest entries of $s$ if it is not exactly sparse) — recovery degrades gracefully, never catastrophically. This is the signal-processing form of the lasso's oracle inequalities: the two communities' guarantees are the same statement in different dress.
+
+**The lasso connection, made precise.** Three programs, one geometry:
+
+$$
+\min \tfrac{1}{2}\lVert y - A z\rVert_2^2 + \lambda \lVert z \rVert_1
+\quad \text{(lasso / penalized form)} ;
+\qquad
+\min \lVert z \rVert_1 \;\; \text{s.t.} \;\; \lVert A z - y\rVert_2 \leq \varepsilon
+\quad \text{(BPDN / constrained form)} ;
+\qquad
+\min \lVert z \rVert_1 \;\; \text{s.t.} \;\; A z = y
+\quad \text{(basis pursuit / noiseless)} .
+$$
+
+Basis pursuit (Chen, Donoho and Saunders, 2001) predates and seeded the lasso (`reuses` edge to the lasso node: the same $\ell_1$ polytope corners that select variables in regression select supports in recovery); the lasso node's subgradient optimality conditions and soft-threshold solvers apply verbatim to the BPDN program. The division of labor is philosophical: statistics asks for *estimation under noise* — oracle inequalities, model selection, $n \asymp k \log p$ samples (the theory filed with the lasso and elastic-net nodes) — while signal processing asks for *exact recovery from noiseless undersampling* — RIP, uniform guarantees, $m \asymp k \log(n/k)$ measurements. The mathematics continuously translates one into the other.
+
+**Deployment.** The flagship application is magnetic resonance imaging (`informs` edge to the medical-imaging family): an MRI scanner physically measures Fourier coefficients, and image sparsity in wavelet/total-variation domains allows reconstruction from a fraction of the conventionally required k-space samples — faster scans with approved clinical use. Rice University's single-pixel camera (a digital micromirror device taking randomized projections) is the canonical demonstration hardware; radar, astronomical imaging, and the compressed measurement pipelines of computational photography complete the applications map.
+
+## In context
+
+As a child of the lasso node, compressive sensing records the lasso's most dramatic external conquest: the $\ell_1$ penalty traveled from a statistics shrinkage trick (1986–1996) to a physical *acquisition principle* (2004–2006) — the sensor itself designed around a convex program. The declared `reuses` edge keeps the genealogy honest (basis pursuit is the noiseless lasso; Chen–Donoho–Saunders is filed here, the Donoho–Johnstone thresholding ancestor with the lasso node), and the `informs` edge records the medical-imaging deployment. Within the foundations group, its two pillars connect outward: the concentration-of-measure and random-projection facts that power RIP proofs are the blessing of the curse-of-dimensionality node turned into an engineering tool, and the $\ell_1$ ball's corner geometry is the lasso node's selection picture at physical scale. The definitive synthesis of the theory is Foucart and Rauhut's mathematical monograph (2013); Candès and Wakin's introduction (2008) remains the field's own overview.
+
+## Further reading
+
+The founding papers live in `_literature/`: basis pursuit (Chen, Donoho and Saunders 2001), the RIP and decoding program (Candès and Tao 2005), the exact-recovery theorems (Candès, Romberg and Tao 2006; Donoho 2006), stability (Candès, Romberg and Tao 2006), the random-matrix proof (Baraniuk et al. 2008), the field's own introduction (Candès and Wakin 2008), and the mathematical synthesis (Foucart and Rauhut 2013). The statistical twin's literature — Donoho–Johnstone (1994), the LARS path, and the sparsity monographs — stays with the lasso and elastic-net nodes.

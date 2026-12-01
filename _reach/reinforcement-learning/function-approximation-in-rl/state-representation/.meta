@@ -1,0 +1,148 @@
+---
+id: state-representation
+---
+# State Representation
+
+## What it is
+
+The "state" a reinforcement-learning agent learns about is not handed
+to it by the world — it is engineered, learned, or both. The raw
+observation (pixels, joint angles, a sentence) is what arrives; the
+state is what the value function and policy actually consume.
+State-representation learning is the machinery for building that
+consumable form: encoders that compress high-dimensional observations
+into low-dimensional features that make value learning *possible* and
+*fast*. In tabular RL the state was a symbol someone chose; in modern
+RL choosing it is half the problem, and this node is about the
+principles for choosing well — end-to-end feature learning, auxiliary
+losses, and the predictive-representation idea that a state should
+summarize what the future holds.
+
+## The idea
+
+**The end-to-end answer, and its cost.** DQN taught the field one
+radical answer: don't engineer the state at all. The convolutional
+stack that produces the input to the $Q$-head *is* a state
+representation, learned end to end from the TD signal alone — nothing
+but reward-derived error shapes the features. It works, but the signal
+is sparse and delayed, and it asks one scalar error to shape millions
+of parameters. The refinement, due to the UNREAL agent of Jaderberg et
+al. (2017), is to keep the architecture end to end but add
+**auxiliary losses** the agent can train on at every step, for free:
+predict the reward just received, predict which pixels are about to
+change and how to control them, reconstruct the input. The encoder
+then learns what the environment *is like*, not just what the reward
+*likes*, and the reward-directed learning rides on a representation
+that is already good.
+
+**What should a state be?** The deepest available answer comes from
+the POMDP analysis (the parent of this node's declared incoming
+`informs` edge): the ideal internal state is a **sufficient statistic
+of the observation history** — a belief. Learned representations are
+belief-building without the Bayes bookkeeping: recurrent encoders
+accumulate history into a fixed-size vector, and the question for any
+proposed state is the belief question in disguise — does it retain
+everything the future depends on, and no more?
+
+**Represent a state by its future.** The most distinctive RL-native
+answer is the **successor representation** of Dayan (1993): represent
+a state by the discounted expected future occupancy of *other
+features*,
+
+$$\psi^\pi(s) \;=\; \mathbb{E}\Bigl[\, \sum_{k=0}^{\infty} \gamma^{k}
+\, \phi(s_{t+k}) \;\Big|\; s_t = s \Bigr],$$
+
+an expectation over the same $\gamma$-discounted future that value
+functions summarize — so it can be learned by TD methods, before any
+reward is known. Its power is a **factorization of value**: if rewards
+are linear in the features, $r(s) = \phi(s)^\top w$, then the value
+factors as $v^\pi(s) = \psi^\pi(s)^\top w$ — *dynamics* live in
+$\psi^\pi$, *preferences* live in $w$, and a new task with new
+preferences reuses the old representation wholesale. Successor
+features (Barreto et al., 2017) extend the factorization to control
+and transfer between tasks that share dynamics; eigenoptions (Machado
+et al., 2018) show the same object doubles as a basis for
+*exploration* — its leading eigenvectors point at the environment's
+diffusive bottlenecks.
+
+**Make the latent model good, or else.** A third family, DeepMDP
+(Gelada et al., 2019), trains an explicit latent model with two
+tractable losses — predict the reward, predict the distribution over
+the next latent state — and proves that small prediction error forces
+the latent space to be a *useful* abstraction: states that agree on
+their futures need not be distinguished (a bisimulation-style
+guarantee). This is the model-based criterion recast as a
+representation-loss: any objective that rewards predicting the future
+from the present — and the contrastive losses of the
+representation-learning family do exactly this — builds states that
+are sufficient statistics in practice.
+
+## Formally
+
+Let observations live in a space $\mathcal{O}$; an encoder
+$\phi_\theta : \mathcal{O} \to \mathbb{R}^{d}$ produces the learned
+state $z_t = \phi_\theta(o_t)$, and the downstream value head is
+$\hat v(s) = f(\phi_\theta(o); \eta)$ with parameters $\eta$. The
+total objective is the TD loss plus auxiliary terms,
+
+$$\mathcal{L}(\theta, \eta) \;=\; \mathcal{L}_{\mathrm{TD}}(\theta,
+\eta) \;+\; \sum_{j} c_j\, \mathcal{L}_j(\theta),$$
+
+where $\mathcal{L}_j$ are reward-prediction, pixel-control, or
+reconstruction losses (UNREAL's set) and the coefficients $c_j$ trade
+feature quality against task focus — all of them gradients into the
+*shared* encoder.
+
+The successor representation has its own Bellman equation. For a
+policy $\pi$ and feature map $\phi$, the matrix $\Psi^\pi$ of
+row-vectors $\psi^\pi(s)^\top$ satisfies
+
+$$\psi^\pi(s) \;=\; \phi(s) \;+\; \gamma \sum_{s'} P_\pi(s' \mid s)\,
+\psi^\pi(s'),$$
+
+learnable by TD because the "reward" it bootstraps on, $\phi(s)$, is
+observed without waiting. Successor features for control replace
+states by state–action pairs, $\psi^\pi(s, a)$, giving $q^\pi(s, a) =
+\psi^\pi(s, a)^\top w$ under reward weights $w$; **generalized policy
+improvement** then combines the policies $\pi_1, \dots, \pi_k$ of a
+set of tasks into a candidate for a new one, with a performance
+guarantee before any new learning — the transfer theorem that made
+the line famous. The DeepMDP losses make the predictive criterion
+explicit: a reward loss $\mathcal{L}_r = \bigl(\hat r(z, a) -
+r\bigr)^2$ and a distribution-matching loss between $\hat P(\cdot
+\mid z, a)$ and the next latent state, measured by a Wasserstein-type
+distance on the latent metric, whose minimization bounds how far the
+learned states deviate from the bisimulation partition of the true
+MDP.
+
+## In context
+
+The node's declared `reuses` edge to the representation-learning node
+(unsupervised-learning family) records the debt: autoencoders,
+contrastive objectives, masked prediction — the entire
+self-supervised toolbox — are imported here, with the RL twist that a
+state is judged by *control-relevant sufficiency*, not reconstruction
+fidelity. The incoming `informs` edge from the POMDP node supplies the
+theoretical target (the belief as sufficient statistic); the
+recurrent-encoder route connects to deep recurrent Q-learning
+(Hausknecht and Stone, filed with the POMDP node's literature).
+Within this group, the representation question is the *input-side*
+face of function approximation: what the deadly-triad node's
+approximator can express, and what the distributional-RL node's
+predictions are built from, is exactly the object this node learns —
+a good representation is the difference between a network that
+interpolates the value function and one that cannot. The survey of
+Lesort et al. (2018) organizes the whole field around the objectives
+that can be used to drive it.
+
+## Further reading
+
+Filed in `_literature/`: the founding successor-representation paper
+(Dayan 1993), the successor-features transfer framework (Barreto et
+al. 2017), the auxiliary-loss agent (Jaderberg et al. 2017), the
+eigenoption bridge from representation to exploration (Machado et al.
+2018), the DeepMDP predictive-latent analysis (Gelada et al. 2019),
+and the state-representation survey (Lesort et al. 2018). The general
+encoder toolbox lives with the representation-learning family's
+library; deep recurrent Q-learning, the memory-side cousin, with the
+POMDP node.

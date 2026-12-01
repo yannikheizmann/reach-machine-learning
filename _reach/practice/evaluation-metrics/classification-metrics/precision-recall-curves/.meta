@@ -1,0 +1,61 @@
+---
+id: precision-recall-curves
+---
+# Precision-Recall Curves
+
+## What it is
+
+The precision–recall (PR) curve is the ROC curve's mirror for the imbalanced world: the same threshold sweep over a scoring model, but drawn in the coordinates that actually hurt when positives are rare — precision (of the alarms raised, how many were justified) against recall (of the true cases, how many were caught). Where a ROC curve can look untouched while a deployment drowns in false alarms, the PR curve visibly collapses, because precision *keeps score of the base rate*. Under heavy class imbalance — fraud, disease screening, defect detection — the PR curve is the more informative of the two, and its area summary, the average precision (AP), is the standard headline number where AUC flatters.
+
+## The idea
+
+Why does ROC flatter under imbalance? Its x-axis, the false-positive rate, divides by the full negative count — so adding a million easy negatives stretches the axis and shrinks every operating point's x-coordinate toward the origin, leaving the curve looking excellent while the absolute false-alarm count it represents grows without bound. Precision replaces that denominator with the number of *alarms* ($\mathrm{TP}+\mathrm{FP}$), which is the quantity the operator actually experiences. In PR coordinates, a rare-positive problem shows its true face: the curve's baseline is not a fixed diagonal but the horizontal line at the prevalence $\pi$ — a random scorer achieves precision $\pi$ at every recall. When positives are 1 in 10,000, the random baseline sits at $0.0001$; nothing about the curve lets you forget that the game is hard.
+
+The curve traces the same trade-off the F-scores summarize at one point: lower the threshold, recall climbs, precision usually falls. Reading it means choosing *where on the curve* a deployment lives — and its area summary (AP) weights early recall more, which matches the operational reality that a ranking model's head matters more than its tail.
+
+## Formally
+
+Keep the notation: scores $\hat{p}(x_i) = f_\theta(x_i)$, thresholded predictions $\hat{y}_i = \mathbf{1}\{\hat{p}(x_i) \geq \tau\}$, prevalence $\pi = n_1/n$, and
+
+$$
+P(\tau) = \frac{\mathrm{TP}(\tau)}{\mathrm{TP}(\tau) + \mathrm{FP}(\tau)}, \qquad
+R(\tau) = \frac{\mathrm{TP}(\tau)}{\mathrm{TP}(\tau) + \mathrm{FN}(\tau)}.
+$$
+
+The PR curve is the path $(R(\tau), P(\tau))$ as $\tau$ sweeps from $+\infty$ (origin: nothing predicted positive) to $-\infty$ (endpoint: recall $1$, and since everything is predicted positive, precision equals prevalence $\pi$ — the whole population). **The random baseline:** a score independent of the label makes $P(\tau) = \pi$ for every $\tau$ (each alarm is a random draw from the population), so the chance PR curve is the horizontal line $P = \pi$ — the rarer the positive, the lower the bar, and the further a working model must lift above it for its precision to mean anything.
+
+**Why PR is more informative under imbalance — the envelope argument.** Substituting the truth-conditioned rates $\mathrm{TPR}(\tau)$, $\mathrm{FPR}(\tau)$ into the counts ($\mathrm{TP} = \mathrm{TPR}\cdot\pi n$, $\mathrm{FP} = \mathrm{FPR}\cdot(1-\pi)\,n$) gives the exact change of coordinates from ROC to PR:
+
+$$
+R \;=\; \mathrm{TPR}, \qquad
+P \;=\; \frac{\mathrm{TPR}\,\pi}{\mathrm{TPR}\,\pi + \mathrm{FPR}\,(1-\pi)}.
+$$
+
+![One classifier drawn in ROC space and in precision-recall space at prevalence 0.5 and 0.01](diagram-roc-vs-pr-imbalance.svg)
+
+*One scorer (negatives scored $\mathcal{N}(0,1)$, positives $\mathcal{N}(2,1)$, AUC $\approx 0.92$) pushed through this change of coordinates: its ROC curve is identical at $\pi = 0.5$ and $\pi = 0.01$, while its PR curve collapses toward the much lower chance line, and the same threshold (circles) yields precision $0.91$ in one world and $0.09$ in the other.*
+
+Every ROC curve therefore *determines* its PR curve given $\pi$ (Davis and Goadrich's point: the correspondence is one-to-one, and the ROC **convex hull** maps to the achievable region in PR space). But the mapping is violently nonlinear in exactly the region that matters: as $\pi \to 0$, the factor $(1-\pi)$ multiplies all FPR differences into precision differences. **Worked divergence.** At $\pi = 0.01$, compare two operating points with identical recall $R = 0.5$ but $\mathrm{FPR} = 0.001$ versus $\mathrm{FPR} = 0.006$ — an FPR gap of $0.005$, a sliver in ROC space (the area between them is $0.0025$ of the whole unit square):
+
+$$
+P_1 = \frac{0.5 \cdot 0.01}{0.5 \cdot 0.01 + 0.001 \cdot 0.99} \approx 0.835, \qquad
+P_2 = \frac{0.5 \cdot 0.01}{0.5 \cdot 0.01 + 0.006 \cdot 0.99} \approx 0.457.
+$$
+
+The sliver is worth thirty-eight precision points — a different deployment decision. This is the concrete pattern behind the **PR-AUC vs ROC-AUC order swap**: two classifiers, A dominant in the extreme low-FPR corner (excellent early precision, modest elsewhere) and B broadly a little better across the mid-range. In ROC space, B's mid-range advantage integrates to more area — B wins the AUC. In PR space, A's corner dominance is *amplified* by the $\pi$-weighted coordinates (the corner is exactly where precision differences explode) — A wins the AP. Neither verdict is wrong; the two areas answer different questions ("who ranks better on average over pairs?" vs "who controls the alarm stream the operator sees?"), and under imbalance the second question is the one the application asks. Saito and Rehmsmeier's experimental study (filed with the practice family library) is the standard demonstration that the swap is not an exotic corner case but a common occurrence in imbalanced evaluation.
+
+**Average precision and its interpolation.** PR curves are not monotone functions — precision can wobble up and down as the threshold relaxes — so "area under the PR curve" requires a convention. The one used by average precision is the *staircase*: sort the $n_1$ positives by their position in the descending score list, and let $P_k$ be the precision at the $k$-th positive (with recall $k/n_1$). Then
+
+$$
+\mathrm{AP} \;=\; \sum_{k=1}^{n_1} (R_k - R_{k-1})\, P_k,
+$$
+
+a Riemann sum with *rectangle* (right-endpoint) interpolation — each recall increment is credited with the precision observed at its own endpoint, which is what "average over the alarms a user actually receives" should mean. (The trapezoid convention, which interpolates linearly *between* observed points, can exceed the achievable curve — an optimism the staircase avoids; this is the same reasoning behind the interpolated 11-point measure $\mathrm{AP}_{11} = \frac{1}{11}\sum_{r \in \{0, 0.1, \ldots, 1\}} \max\{P(r') : r' \geq r\}$ of TREC-style IR evaluation, where taking the max precision at or beyond each recall level enforces the monotone envelope, at some cost in realism.) AP is also the quantity the ranking-metrics sibling knows as mean average precision: a per-query PR area under binary relevance, which is the formal kinship between the classification and ranking families. Point estimates and confidence intervals for the area are the subject of Boyd, Eng and Page (filed below); and the deeper complaint that the *arithmetic* averaging in AP is inconsistent with the *harmonic* scale of precision and F-scores motivates Flach and Kull's precision–recall-gain re-coordinatization (also below), which linearizes the harmonic quantities and restores ROC-style convexity to PR analysis.
+
+## In context
+
+This node is the prediction-conditioned mirror of the ROC sibling in the classification-metrics group: same sweep, different conditioning, and the *pair* is the instrument — ROC for threshold-free ranking quality and cross-dataset comparison, PR for the operational alarm picture wherever positives are rare, with the exact coordinate change above translating between them. Its declared `informs` edge to the **class-imbalance** sibling records that the imbalance problem is *measured* here first ("the PR curve collapses; the ROC curve does not"), before that group's resampling and reweighting machinery tries to fix what the curve reveals — and threshold tuning (that group's other child) is the practice of choosing one point on this curve. The lineage is information retrieval, where precision, recall, and AP were born — the PR curve predates machine learning, which inherited it whole (Davis and Goadrich is the bridge paper that proved the ROC correspondence). The ranking-metrics sibling's MAP section carries the same AP mathematics in ranking language.
+
+## Further reading
+
+The defining works live in `_literature/` below: the ROC–PR correspondence and envelope analysis (davis-2006-relationship), the area-estimation statistics (boyd-2013-area), and the precision–recall-gain correction (flach-2015-prg). Saito and Rehmsmeier's comparative study is filed with the practice family library.

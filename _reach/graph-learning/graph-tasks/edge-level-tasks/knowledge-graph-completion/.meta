@@ -1,0 +1,37 @@
+---
+id: knowledge-graph-completion
+---
+# Knowledge-Graph Completion
+
+## What it is
+
+A knowledge graph stores facts as **triples** — (h, r, t): head entity, relation, tail entity — such as (Tokyo, capital-of, Japan) or (penicillin, treats, bacterial-infection). Real knowledge graphs (Wikidata, DBpedia, industrial knowledge bases) hold millions of facts and are *radically incomplete*: most true facts were never recorded. Knowledge-graph completion (KGC) is the task of filling those gaps: given a partial triple, predict the missing piece — most commonly, given a query $(h, r, ?)$, produce the entities $t$ that complete it, ranked by plausibility.
+
+## The idea
+
+KGC looks like a classification problem but cannot be posed as one. The candidate answers are the graph's *entities* — hundreds of thousands of them — the set changes every day, and there are no negative examples: the absence of (Tokyo, capital-of, Peru) from the database is not evidence that it is false, merely that no one recorded it (the **open-world assumption**, in contrast to closed-world databases). So the task is posed as **ranking**: a model assigns every candidate triple a score, and a completion is judged by where the true answer lands in that ranking.
+
+The dominant scoring models are the **knowledge-graph embeddings** — TransE's "translation" score, DistMult's bilinear one, RotatE's rotations — which have their own node (`knowledge-graph-embeddings`, where those papers are filed); this node is about the *protocol*: how a scorer is turned into completions and evaluated, which is subtle enough to have shaped the entire subfield's habits. Beyond embeddings, symbolic and path-based completers — learned logical rules (AnyBURL, meilicke-2019-anyburl) and differentiable rule learning (NeuralLP, yang-2017-neurallp) — offer completions that come with an explanation, at the cost of coverage.
+
+## Formally
+
+**Setup.** A knowledge graph is a set of triples $\mathcal{K} \subseteq \mathcal{E} \times \mathcal{R} \times \mathcal{E}$ over entities $\mathcal{E}$ and relations $\mathcal{R}$. A model provides a **score function** $s(h, r, t) \in \mathbb{R}$, higher = more plausible — e.g. TransE's $s(h,r,t) = -\lVert \mathbf{h} + \mathbf{r} - \mathbf{t} \rVert$ over entity and relation embeddings $\mathbf{h}, \mathbf{r}, \mathbf{t}$ (bordes-2013-transe, filed in the family `_literature/`; the embedding models are treated at `knowledge-graph-embeddings`). Embedding models are trained so that observed triples score above *corrupted* ones: for each observed $(h, r, t)$, replace $t$ (or $h$) with a random entity and push the score of the corrupted triple down — a margin or cross-entropy loss over negative samples. Note the asymmetry with link prediction: here the negatives are *corruptions of true facts*, not uniformly sampled pairs, because the protocol centers ranking from the start.
+
+**The $(h, r, ?$) ranking protocol.** To evaluate — and to *use* — the model on a query $(h, r, ?)$, score every entity $t' \in \mathcal{E}$ with $s(h, r, t')$, sort descending, and record the **rank** of the true tail $t$ among the candidates. Rank 1 means the model's top completion is the recorded truth.
+
+**The filtered setting — the standard trick.** Here is the trap, and the fix every paper since TransE uses. A knowledge graph typically contains *several* true tails for the same $(h, r)$ pair — an actor stars-in many films, a country is member-of many organizations. When the model is asked to rank candidates for $(h, r, ?)$, some candidate entities $t'$ will have $(h, r, t') \in \mathcal{K}$ **already** — in the training, validation, or test split. If those $t'$ are left in the candidate list and happen to score above the queried tail $t$, the model is *penalized for not reproducing facts it was never shown* — a harsher and noisier criterion than intended: the model cannot know (Japan, member-of, EU) belongs in the answer set if that triple was held out for testing. The **filtered setting** removes all such *other known true completions* from the candidate list before computing the rank: rank $t$ only among entities $t'$ with $(h, r, t') \notin \mathcal{K}$ (all splits). The reported number is the **filtered rank**; the unmodified version is the **raw rank**, reported occasionally for transparency and always much worse. The filtering must use the *union* of all splits — a candidate that is a true completion in the training set is just as much a valid answer as one in the test set. Symmetric queries $(?, r, t)$ and $(h, ?, t)$ are ranked the same way; a full evaluation averages filtered ranks over all query directions.
+
+**Metrics.** From filtered ranks (definitions shared with the `ranking-metrics` node):
+
+- **MRR**, mean reciprocal rank: $\mathrm{MRR} = \frac{1}{|\mathcal{Q}|} \sum_{i=1}^{|\mathcal{Q}|} \frac{1}{\mathrm{rank}_i}$ over test queries $\mathcal{Q}$ — rewards placing the truth at the very top, gently discounts being close;
+- **hits@k**: the fraction of queries with $\mathrm{rank}_i \leq k$, for $k \in \{1, 3, 10\}$ — rewards being merely useful ("somewhere in the top ten suggestions"), which matches how KGC systems are actually consumed: a human reads a shortlist.
+
+The two metrics disagree in a known way: a model can score respectable hits@10 while being terrible at the single best answer; MRR punishes that, so papers report both. Ties (equal scores) are broken pessimistically — by the worst rank within the tie block — so that a degenerate constant scorer earns no credit.
+
+## In context
+
+KGC reuses two declared neighbors: the `knowledge-graph-embeddings` family, whose scoring functions are the dominant engines of the $(h,r,?)$ protocol, and `ranking-metrics` for MRR and hits@k. The task's framing descends from the relational machine-learning tradition surveyed by Nickel, Murphy and Tresp (nickel-2016-review, filed at this branch's parent), and its object of study — the knowledge graph itself, its data models and incompleteness — is surveyed by Hogan and colleagues (also at the parent). Its evaluation protocol was forged with TransE and inherited almost unchanged by every successor; the recent generation of work asks whether ranking is the right question at all — whether systems should propose *sets* of completions with confidence, or shift to multi-hop, textual, and rule-explainable completions (the survey of Ji and colleagues, ji-2021-kgsurvey, maps all of it). KGC's nearest sibling is `link-prediction` on plain graphs — same sparsity, same open-world caveat, different protocol: pairwise AUC over sampled negatives versus entity-level ranking against the whole database, with filtering.
+
+## Further reading
+
+The protocol-defining and task-surveying works live in `_literature/`: Ji and colleagues' survey of knowledge graphs (ji-2021-kgsurvey), which treats completion as one of the field's central problems; the differentiable rule learner NeuralLP (yang-2017-neurallp); and the anytime rule learner AnyBURL (meilicke-2019-anyburl), the symbolic standard that embedding methods are compared against.

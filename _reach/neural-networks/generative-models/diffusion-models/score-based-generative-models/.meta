@@ -1,0 +1,211 @@
+---
+id: score-based-generative-models
+---
+# Score-Based Generative Models
+
+## What it is
+
+Score-based generative models are diffusion's other founding
+formulation — the one that explains *why* denoising works, in the
+language of probability rather than variational bounds. The score of
+a distribution $p(x)$ is the gradient of its logarithm, $\nabla_x
+\log p(x)$: at every point $x$, the arrow pointing in the direction in
+which data density increases most steeply. Learn that arrow field and
+you can generate: start anywhere (say, at pure noise) and follow the
+arrows uphill toward the data, with a little randomness mixed in so
+you keep exploring. Song and Ermon's insight (2019–2020) was that the
+score can be estimated by denoising — no partition function, no
+normalizing constant, no likelihood ever computed — but only at a
+ladder of noise scales, because raw data is too sparse for the
+arrows to be visible in the empty space around it. Song et al. (2021)
+then re-derived the entire ladder as a single stochastic differential
+equation running forward in time, with generation as the same
+equation run *backwards*. That paper proved what the two communities
+had suspected: the score view and DDPM are the same model, trained
+the same way, up to a change of variables — and it added a
+deterministic sampler (an ordinary differential equation) that
+ancestral sampling lacks.
+
+## The idea
+
+The score is the only thing about a density you can estimate without
+knowing its normalizing constant. Write $p(x) = e^{-E(x)}/Z$ with the
+partition function $Z$ unknown; taking logarithms kills $Z$ ($\log
+Z$ is constant in $x$), so $\nabla_x \log p(x) = -\nabla_x E(x)$ —
+the score is computable from the *unnormalized* shape of the density
+alone. Hyvärinen (2005) turned this into score matching, an
+estimator that fits models by matching exactly this quantity.
+
+Why is *denoising* a way to match scores? Vincent (2011): corrupt
+data with Gaussian noise of scale $\sigma$ and train a network to
+denoise; the optimal denoiser is the posterior mean $\mathbb{E}[x
+\mid \tilde{x}]$, and its displacement from the corrupted point,
+$ (\mathbb{E}[x \mid \tilde{x}] - \tilde{x})/\sigma^2$, is exactly
+the score of the noise-smoothed data density. A denoiser is a score
+estimator — no sampling of the model, no likelihood, no $Z$.
+
+One scale is not enough, though. In high dimensions, real data
+occupies a vanishing sliver of the space; the score is only
+informative on that sliver, and a single noise level cannot both
+resolve fine structure (needs small $\sigma$) and bridge the empty
+space between modes (needs large $\sigma$). The fix is a *noise
+ladder*: estimate the score of the data convolved with noise at many
+scales $\sigma_1 \gg \sigma_2 \gg \dots \gg \sigma_L$, then sample by
+annealed Langevin dynamics — start from noise, run a stochastic
+ascent that follows the coarse arrows first and refines with the
+fine arrows last. That is Song and Ermon's noise-conditional score
+network (NCSN). The continuous-time rewrite (Song et al., 2021)
+replaces the discrete ladder with an SDE: forward time gradually
+injects noise; reverse time is governed by the time-dependent score
+$\nabla_x \log p_t(x)$; one network $s_\theta(x, t)$ estimates it
+for all $t$ at once.
+
+## Formally
+
+Notation (as in @ddpm — a stated departure from the project table):
+$x \in \mathbb{R}^d$; $p$ is the data density; $t$ is a continuous
+time variable; $\epsilon \sim \mathcal{N}(0, I)$.
+
+**Score and score matching.** The score is $\nabla_x \log p(x)$.
+Hyvärinen's estimator fits a model $p_\theta$ by minimizing
+$\mathbb{E}\,\|s_\theta(x) - \nabla_x \log p(x)\|^2$ over the data —
+which, expanded with integration by parts, is minimizable without
+$Z$. Denoising score matching makes it *practical*: with Gaussian
+corruption of scale $\sigma$,
+
+$$
+\mathbb{E}_{x \sim D}\,
+  \mathbb{E}_{\tilde{x} \sim \mathcal{N}(x, \sigma^2 I)}
+  \Bigl\| s_\theta(\tilde{x}) -
+    \nabla_{\tilde{x}} \log p_\sigma(\tilde{x}) \Bigr\|^2
+\;\;\Longleftrightarrow\;\;
+\mathbb{E}\,\Bigl\| s_\theta(\tilde{x}) -
+  \frac{x - \tilde{x}}{\sigma^2} \Bigr\|^2,
+$$
+
+where $p_\sigma = p * \mathcal{N}(0, \sigma^2 I)$: the corrupted
+sample carries a known target direction (the true $x$ that was
+hidden), so training is, once again, denoising.
+
+**Langevin dynamics.** Given the score, samples come from the Markov
+chain
+
+$$
+x_{k+1} = x_k + \frac{\eta}{2}\, \nabla_x \log p(x_k)
+  + \sqrt{\eta}\, z_k, \qquad z_k \sim \mathcal{N}(0, I),
+$$
+
+which has $p$ as its stationary distribution (as $\eta \to 0$, with
+Metropolis correction as a fallback). Annealed Langevin runs this
+with $s_\theta(x, \sigma)$ at decreasing $\sigma$ — a member of the
+Markov-chain-Monte-Carlo family, with the learned score replacing
+the hand-crafted proposal (edge to @markov-chain-monte-carlo).
+
+**The SDE bridge.** Let the forward process be the Itô SDE
+
+$$
+dx = f(x, t)\, dt + g(t)\, dw,
+$$
+
+with $w$ a Wiener process, started at the data distribution; its
+marginals $p_t$ interpolate data $\to$ noise. Two canonical choices
+unify the existing discrete models. The *variance-preserving* (VP)
+SDE
+
+$$
+dx = -\frac{1}{2}\, \beta(t)\, x\, dt + \sqrt{\beta(t)}\, dw
+$$
+
+is DDPM's forward chain in the $T \to \infty$ limit; the
+*variance-exploding* (VE) SDE
+
+$$
+dx = \sqrt{\tfrac{d\sigma^2(t)}{dt}}\; dw
+$$
+
+is NCSN's noise ladder with the signal left untouched and the noise
+scale growing. Anderson (1982) showed that *any* such diffusion can
+be run in reverse, and the reverse process needs exactly the score:
+
+$$
+dx = \bigl[ f(x, t) - g(t)^2\, \nabla_x \log p_t(x) \bigr] dt
+   + g(t)\, d\bar{w},
+$$
+
+with $\bar{w}$ a reverse-time Wiener process. Training therefore
+needs one object — the noise-conditional score network $s_\theta(x,
+t) \approx \nabla_x \log p_t(x)$ — estimated by denoising score
+matching *at every time simultaneously* (samples from each $p_t$ are
+in closed form, so the objective is simulation-free).
+
+**Probability-flow ODE.** Remarkably, the reverse SDE has the same
+marginals as a deterministic ODE obtained by halving the score term:
+
+$$
+dx = \Bigl[ f(x, t) - \frac{1}{2} g(t)^2\,
+   \nabla_x \log p_t(x) \Bigr] dt .
+$$
+
+Following this *probability-flow ODE* from noise to data yields
+exactly the same distribution as the stochastic walk — sampling
+becomes deterministic, invertible (data $\to$ noise by running it
+forwards), and amenable to fast ODE solvers. This is the bridge to
+both @ddim's deterministic sampler and the flow matching of the
+sibling node.
+
+**Equivalence with DDPM.** Under the VP parameterization, one step
+of denoising with means and a change of variables shows the two
+networks are reparameterizations of each other:
+
+$$
+s_\theta(x_t, t) = -\frac{\epsilon_\theta(x_t, t)}
+  {\sqrt{1 - \bar\alpha_t}},
+$$
+
+so DDPM's $\epsilon$-regression and score matching train the same
+function; the DDPM walk is a discretization of the reverse SDE, and
+the KL-weighted objectives differ only in their weighting over $t$.
+This is the proof that the two founding formulations are one model
+(edge to @ddpm).
+
+**The unified design space (EDM).** Karras et al. (2022) cleaned up
+the resulting zoo — VE, VP, and their cousins differ only in
+preconditioning and parameterization — into one canonical form: the
+denoiser is $D_\theta$ in $D(x; \sigma) = c_{\text{skip}}(\sigma)\,
+x + c_{\text{out}}(\sigma)\, F_\theta(c_{\text{in}}(\sigma)\, x;
+c_{\text{noise}}(\sigma))$, with the sampler, the noise schedule,
+the weighting, and the parameterization exposed as four independent
+design axes — the framework behind most current diffusion systems.
+
+## In context
+
+The score view is the field's theoretical spine. It descends from
+two statistical lineages: Hyvärinen's score matching, which grew out
+of fitting @energy-based-models without partition functions (edge to
+@energy-based-models), and Vincent's denoising-autoencoder theorem,
+which connected denoising to scores (see the
+@denoising-autoencoders node, whose edge this direction completes in
+prose). Its sampling half is a learned upgrade of MCMC — Langevin
+dynamics is gradient-guided Monte Carlo, and annealing over noise
+scales is its tempering schedule (edge to
+@markov-chain-monte-carlo). Its centrality came from the unification
+paper (Song et al., ICLR 2021, filed at the family level), which
+proved equivalence with @ddpm, imported the reverse-time SDE from
+applied mathematics (Anderson, 1982), and contributed the
+probability-flow ODE that @ddim's deterministic sampler discretizes
+and that flow matching trains directly. Against the sibling
+families: score models are trained without ever computing a
+likelihood, which is what lets them use unconstrained architectures
+where @normalizing-flows must stay invertible. The successors — the
+ODE-solver samplers, the EDM design-space analysis, and the
+straight-path generalization in @flow-matching — all live in the
+children and siblings of this node. The pre-SDE papers (NCSN, its
+improved successor), the score-matching origin, Anderson's
+reverse-time theorem, and the EDM paper live in `_literature/`.
+
+## Further reading
+
+The defining works live in `_literature/`: Hyvärinen's score
+matching, the two NCSN papers, Anderson's reverse-time theorem, and
+the EDM design-space analysis; the SDE unification paper is filed at
+the family level.

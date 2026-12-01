@@ -1,0 +1,65 @@
+---
+id: pre-deep-game-ai
+---
+# Before Deep Learning: Checkers to Deep Blue
+
+## What it is
+
+The forty years of game AI before neural networks did anything: Samuel's checkers player learning its own evaluation (1959), the chess machines culminating in Deep Blue beating Kasparov (1997), TD-Gammon reaching master-level backgammon by self-play (1992–94), and the Monte-Carlo tree search revolution that cracked nothing less than... 9x9 Go — before deep learning arrived and redid everything. This era matters to the encyclopedia not as a museum but as the control group: every design decision the modern era inherited or overthrew was argued out here — hand-crafted versus learned evaluation, brute force versus knowledge, search versus learning — and the era's final scoreboard is a genuine scientific result: perfect play in checkers is a draw, proven by exhaustive search (schaeffer-2007-checkers, this node's library), and it took *neither* learning nor human grandmaster wisdom to find it.
+
+## The idea
+
+**Samuel's heresy, and its cold shoulder.** In 1959 — when "computer" meant vacuum tubes — Arthur Samuel wrote a checkers program that *learned* its evaluation function by playing itself (the paper is filed with the foundations library and cited in prose; its 1967 sequel, reporting further progress, is in this node's library). The mechanism was strikingly modern in outline: a linear model over board features, weights improved by credit assignment from self-play. It was competent, not strong; chess got the funding and the attention, and the *learned evaluation* idea slept for three decades. The era took the other route instead: evaluation by human grandmaster knowledge, encoded by hand.
+
+**Deep Blue as the apex of the engineered route.** By the mid-1990s chess machines were search engines with hand-tuned evaluation: minimax over millions of positions per second, opening books, endgame tables, and a team of grandmasters tuning weights (Campbell, Hoane and Hsu's account is filed with the RL branch's showcase node, cited in prose). Deep Blue's 1997 victory over Kasparov was a genuine landmark — and it established the wrong lesson: that games fall to engineered knowledge plus brute force. Go was the counterexample that forced the re-think: a branching factor around 250 makes brute-force search hopeless, and Go positions resist the grandmaster-glossary style of evaluation — stones' values depend on long-range, hard-to-name relationships. Meanwhile the 9x9-and-13x13 Go programs of the 2000s got their strength from a genuinely new search idea: *Monte-Carlo* — evaluate a move by playing out random continuations and counting wins, guided by bandit-style selection (the MCTS node owns that machinery; its founding papers are filed there, cited in prose).
+
+**TD-Gammon: the ignored prophecy.** Gerald Tesauro's backgammon network (the founding paper is filed with the RL showcase node, cited in prose) learned its evaluation entirely from self-play with temporal-difference learning — no human knowledge, no search beyond the dice's own branching — and reached master level. It was the era's clearest proof that learning evaluation beats encoding it, and the field filed it under "backgammon quirk" for another twenty years. The deep-learning era's Go systems are, structurally, TD-Gammon's idea scaled: learned evaluation plus search plus self-play.
+
+**The checkers endgame as the era's monument.** Schaeffer's team spent nearly two decades computing the game-theoretic value of checkers — solved: a draw (schaeffer-2007-checkers). The method was pure retrograde search over endgame databases plus proof search, no learning and no grandmaster theory, and the result bounds the whole discussion: exhaustive search is the *only* game technology with a correctness guarantee, and it happens to work only where state spaces are small enough — checkers yes, chess probably never, Go and everything after it no. That boundary — search proves, learning generalizes, neither does both — is the era's bequest to everything that follows.
+
+## Formally
+
+Game-notation departures from this encyclopedia's generic letters are stated per item.
+
+**1. Minimax and alpha-beta.** A zero-sum game tree with positions $s$ and utility $u$ at terminals. Minimax defines a position's value recursively:
+
+$$
+V(s) \;=\; \begin{cases} u(s) & s \text{ terminal} \\ \max_{a} V(s \cdot a) & \text{maximizer to move} \\ \min_{a} V(s \cdot a) & \text{minimizer to move,} \end{cases}
+$$
+
+searched to depth $d$ with branching factor $b$ at cost $O(b^d)$. Alpha-beta pruning returns the same root value while exploring only nodes whose value can still affect the root: with perfect move ordering the effective cost drops to $O(b^{d/2})$ — the two-ply doubling that made Deep Blue's million-positions-per-second search viable (campbell-2002-deep-blue, cited in prose).
+
+**2. Hand-crafted evaluation.** Beyond the search horizon, positions are scored by an approximation $\hat{V}(s) \approx V(s)$. Deep Blue's (and every classical engine's) evaluation is a weighted feature sum:
+
+$$
+\hat{V}(s) \;=\; \theta^\top \phi(s), \qquad \phi(s) = \big(\text{material},\ \text{pawn structure},\ \text{king safety}, \dots\big),
+$$
+
+with $\theta$ tuned by humans. The era's central question is then exactly representable: *which is the better approximation source for $\hat{V}$ — human expertise or data?*
+
+**3. Samuel's learned evaluation.** Samuel's learner is the same linear form with $\theta$ *learned*: play games against a fixed copy, compare the evaluation of a position before and after the following search's backed-up values, and adjust $\theta$ by the difference — a primitive temporal-difference update
+
+$$
+\theta \leftarrow \theta + \alpha \big(\hat{V}(s_{t+1}) - \hat{V}(s_t)\big)\, \phi(s_t),
+$$
+
+anticipating TD learning (the temporal-difference-learning node owns the modern account) — credit assignment by bootstrapped disagreement, decades before the theory existed.
+
+**4. Tesauro's TD-Gammon.** Replace the linear $\hat{V}$ with a neural network $V_\theta(s)$ and use TD(λ):
+
+$$
+\theta_{t+1} = \theta_t + \alpha \,\delta_t \, \nabla_\theta V_\theta(s_t), \qquad
+\delta_t = \big[z_t + \gamma V_\theta(s_{t+1}) - V_\theta(s_t)\big],
+$$
+
+rolled over self-play with the dice providing natural exploration (tesauro-1994-tdgammon, cited in prose). No search: backgammon's branching is dice-dominated, so pure evaluation played at move time — and it was enough to reach master level, the result that should have moved the field in 1994 and did in 2014.
+
+**5. Solving a game.** Retrograde analysis computes the game value backward from terminal positions, building a database over all reachable states; a game is *solved* when every state's value is known — checkers' $5 \times 10^{20}$ state space was reduced by symmetry and search-ordering to a verified proof: perfect play draws (schaeffer-2007-checkers, this node's library). The formal contrast with learning is the point: the proof is exhaustive and certain; a learned $\hat{V}$ is cheap and transferable but certifies nothing.
+
+## In context
+
+This node is the era-prologue of the game-playing family — its `reuses` edges point at the two method nodes that own what it foreshadowed: **monte-carlo-tree-search** (the 2000s Go revolution that carried the pre-deep era's search tradition into the modern one, its founding papers filed there) and **temporal-difference-learning** (the theory whose first great demonstration was TD-Gammon, and whose algebra Samuel's checkers learner anticipated). The foundations family's neighbors node declares the arc "from hand-crafted to learned evaluation" and points its `informs` edge here; the applied exhibits are this node's children-siblings: the board-game superhuman node takes the story from where this one ends, and the honest continuity is that AlphaGo-era systems answered this era's question — *learned evaluation* — while keeping this era's answer — *search* — as the policy improver.
+
+## Further reading
+
+Two eras-defining works live in `_literature/`: the checkers solution (schaeffer-2007-checkers) and Samuel's 1967 sequel reporting the learning program's progress (samuel-1967-checkers-ii). Samuel's 1959 founding paper is filed with the foundations library; Tesauro's TD-Gammon paper and Deep Blue's account with the RL branch's showcase node; the Monte-Carlo search founding papers with the MCTS node — all cited in prose above.

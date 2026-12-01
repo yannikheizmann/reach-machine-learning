@@ -1,0 +1,226 @@
+---
+id: language-and-generation-metrics
+---
+# Language and Generation Metrics
+
+## What it is
+
+Language-and-generation metrics score systems that produce
+*text* — translations, summaries, captions, essays, conversations —
+against either reference texts or, increasingly, against nothing
+but human preference. The lineage runs from string-overlap scores
+(BLEU, ROUGE, METEOR), through the model's own likelihood
+(perplexity), into the embedding era (BERTScore) and finally the
+judge era (LLM-as-a-judge protocols with their catalog of biases).
+Every generation of metrics fixed the last one's blind spot and
+the honest conclusion has never changed: **no automatic metric
+reliably predicts human preference for open-ended generation**, and
+human evaluation remains the gold standard every score is a proxy
+for.
+
+## The idea
+
+Comparing two sentences is the deceptively hard problem at the
+bottom of all of this. "The cat sat on the mat" and "On the mat
+sat the cat" are the same meaning with zero shared word order;
+add one "not" and the strings are nearly identical while the
+meanings are opposites. The string-overlap metrics punt on meaning
+entirely: BLEU asks what fraction of the candidate's short word
+sequences also occur in the references, with a penalty for
+unjustified brevity; ROUGE flips the question and asks what
+fraction of the reference's sequences the candidate recovered.
+They work tolerably for tasks with single adequate outputs (a
+good translation of a sentence shares most of its n-grams with
+another good translation) and fail whenever many very different
+outputs are all excellent — the defining situation of
+summarization and dialogue.
+
+Perplexity lives on a different axis entirely: it does not score
+the output, it scores the model — how surprised the model is, on
+average, by each next token of held-out text. It is the one metric
+that needs no references, and the one whose comparability
+requirement is most often violated: it is a *per-token* quantity,
+so it is meaningless across different tokenizations.
+
+BERTScore moved overlap into learned embedding space: match tokens
+by contextual *meaning* vectors instead of strings. And the
+current judge era replaces the scoring function with another
+language model prompted to compare two answers — which imports
+the biases of that judge into the scoreboard, documented well
+enough to be a taxonomy.
+
+## Formally
+
+**BLEU.** For a candidate translation $c$ with reference set
+$R$, let $p_n$ be the **modified (clipped) n-gram precision**: the
+number of candidate $n$-grams that appear in some reference,
+counted with clipping — a candidate $n$-gram is credited at most as
+many times as its maximum count in any single reference — divided
+by the total number of candidate $n$-grams. Clipping prevents a
+repetitive candidate ("the the the the") from scoring perfectly.
+Alone, precision rewards short, safe translations that steal
+high-probability fragments; the **brevity penalty** fixes the
+incentive to hide, with $c$ the candidate length and $r$ the
+effective (closest) reference length:
+
+$$
+\mathrm{BP} = \begin{cases} 1 & c > r\\ e^{1 - r/c} & c \le r \end{cases}
+\qquad
+\mathrm{BLEU} \;=\; \mathrm{BP} \cdot
+\exp\!\left(\sum_{n=1}^{N} w_n \log p_n\right),
+$$
+
+the geometric mean of the modified precisions (conventionally
+$N = 4$, $w_n = 1/4$), so any $p_n = 0$ zeroes the score without
+smoothing. Crucially, BLEU is **corpus-level**: the n-gram
+statistics are pooled over a whole test set before the formula is
+applied, and single-sentence BLEU is a different, much noisier
+quantity — the systematic over-reporting and under-specification
+of BLEU variants is exactly what Post's call for clarity
+protested.
+
+**ROUGE.** The recall-side family, built for summarization where
+the output must not lose the reference's content. $\mathrm{ROUGE\text{-}N}$
+is n-gram *recall*: matched (clipped) $n$-grams divided by the
+total number of reference $n$-grams. $\mathrm{ROUGE\text{-}L}$ uses the
+longest common subsequence (LCS) — order-sensitive but
+gap-tolerant — computing
+$L = |\mathrm{LCS}(c, r)|$ with LCS-based precision
+$P = L/|c|$ and recall $R = L/|r|$, combined as
+
+$$
+F_{\mathrm{ROUGE\text{-}L}} = \frac{(1 + \beta^2) P R}{\beta^2 P + R},
+$$
+
+with $\beta$ typically large ($\beta \gg 1$) to weight recall,
+matching the summarization priority. $\mathrm{ROUGE\text{-}S}$ relaxes
+n-grams to skip-bigrams (any two words in sentence order, with
+gaps). ROUGE variants remain the reporting standard for
+abstractive and extractive summarization decades on, with the
+same known blindness as BLEU: a summary can be perfect and share
+few strings with a reference summary.
+
+**METEOR.** The first serious repair: align candidate and
+reference *unigrams* in stages — exact match, then Porter stems,
+then WordNet synonyms — so "car" matches "automobile". Over the
+matched unigrams compute precision $P$ and recall $R$ and the
+heavily recall-weighted harmonic mean
+
+$$
+F_{\mathrm{mean}} = \frac{10\,P R}{R + 9 P},
+\qquad
+\text{Score} = F_{\mathrm{mean}}\,\big(1 - \rho\big),
+\qquad
+\rho = 0.5 \left(\frac{\#\text{chunks}}{\#\text{matched unigrams}}\right)^{3},
+$$
+
+where the fragmentation penalty $\rho$ charges *how broken up*
+the matches are — matching all the words in the wrong order
+should not count as a translation — and the cubic keeps the
+penalty gentle for mild fragmentation.
+
+**Perplexity.** For a language model $p_\theta$ on a held-out text
+$x_1, \dots, x_T$ of $T$ tokens, perplexity is the exponential of
+the mean per-token cross-entropy loss:
+
+$$
+\mathrm{PPL} \;=\;
+\exp\!\left(\frac{1}{T}\sum_{t=1}^{T}
+  -\log p_\theta\big(x_t \mid x_{<t}\big)\right),
+$$
+
+reading as the effective vocabulary size of a uniform model with
+the same predictability: PPL of 1 guesses perfectly, PPL of $V$
+is a random guess over $V$ tokens. Two properties do most of the
+practical damage. First, **tokenization dependence**: the average
+is per *token*, and tokens differ — a byte-pair tokenizer with
+50k merges, a word-level tokenizer, and a character-level
+tokenizer produce different token counts for the same text, and
+the same model family scores incomparable PPLs under different
+vocabularies and even different preprocessing/whitespace
+conventions. Perplexities are comparable only under identical
+tokenization on identical text. Second, **axis mismatch**: PPL
+measures the model's probability mass on human text, which
+neither is nor predicts generation quality — high-likelihood
+text is fluent boilerplate, and a model can improve PPL while
+making its sampled generations duller. Perplexity descends from
+Shannon's human-prediction estimates of the entropy of printed
+English, and it is exactly the evaluation-side face of the
+next-token-prediction objective.
+
+**BERTScore and the semantic-similarity era.** Contextual
+embeddings (Zhang, Kishore, Wu, Weinberger, and Artzi used
+RoBERTa) replace string identity: embed each token of candidate
+and reference in context, then greedily match every candidate
+token to its most cosine-similar reference token and vice versa:
+
+$$
+R_{\mathrm{BS}} = \frac{1}{|r|}\sum_j \max_i \cos(e_{c_i}, e_{r_j}),
+\qquad
+P_{\mathrm{BS}} = \frac{1}{|c|}\sum_i \max_j \cos(e_{c_i}, e_{r_j}),
+$$
+
+with $F_1$ the harmonic mean, optionally rescaled by common-word
+baselines and weighted by inverse-document frequency so that
+rare, informative words count more. Synonymy and paraphrase now
+score well; the score inherits the embedding model's sense of
+similarity instead of its vocabulary — the traded blind spot.
+
+**LLM-as-a-judge protocols.** The judge era scores by prompting a
+strong model. Three protocols (from Zheng, Chiang, Sheng, and
+colleagues' MT-Bench study): *single-answer grading* —
+the judge assigns 1–10 with a rubric and reference answers; *pairwise
+comparison* — the judge picks which of two answers is better,
+which is far more reliable than absolute scores; and
+*reference-guided* grading — the judge scores agreement with a
+provided gold answer. The bias taxonomy, documented in the same
+study: **position bias** — pairwise outcomes flip when the two
+answers are swapped in the prompt, so honest protocols score both
+orders and average; **verbosity bias** — longer answers win
+independent of content, so length must be controlled or reported;
+**self-preference (self-enhancement) bias** — judges favor outputs
+in their own style or from their own family, so a model grading
+its own outputs is not evidence. With position-swapping and
+strong judges, agreement with human preference reaches roughly
+the level of agreement between human annotators — better than
+most automatic metrics on open-ended tasks, which is precisely
+why the protocol spread, and why its failure modes (judge drift,
+contamination, cost) became the next evaluation problem.
+
+**The honest close.** The metrics ladder — string overlap,
+likelihood, embeddings, model judges — climbs toward human
+judgment but every rung remains a proxy, and for open-ended
+generation (conversation, creative writing, open instruction
+following) the correlation of any single automatic score with
+human preference is unreliable enough that the field's most
+trusted evaluations are human ones: pairwise preference
+collections at scale, anonymous side-by-side voting, and
+crowdsourced arenas. The scores in this node are for cheap
+iteration during development; the arena and its kin are for
+claims. The full modern apparatus of that gold standard —
+contamination control, benchmark families, the arena itself —
+is the llm-evaluation branch's subject, which this entry
+reuses.
+
+## In context
+
+Within the evaluation-metrics family this node handles the
+output space that classification cannot: variable-length,
+compositional, with a one-to-many relation between prompts and
+good answers — the reason every metric here is either an
+overlap heuristic, a likelihood, or an appeal to another judge.
+BLEU and METEOR are native to machine translation and ROUGE to
+summarization (the declared edges record both homes);
+perplexity is the native currency of language modeling, i.e. of
+the next-token-prediction objective and its scaling analyses;
+BERTScore and the judge protocols are native to the foundation-model
+era's evaluation branch, where they are studied as instruments
+in their own right. What builds on this node's instruments: the
+reward-model and preference-learning pipelines of modern
+post-training, which distill human pairwise judgments into a
+score that can then be optimized — a metric learning to be an
+objective, the reverse of every other entry in this family.
+
+## Further reading
+
+The defining works live in `_literature/`.

@@ -1,0 +1,48 @@
+---
+id: atari-and-dqn-showcase
+---
+# Atari and the DQN Moment
+
+## What it is
+
+The 2013–15 demonstration that one deep network could learn *many* games from the same raw inputs a human sees — pixels in, actions out, no per-game engineering — and thereby moved the field's headline metric from "strength at one game" to *generality*. The Atari benchmark (the Arcade Learning Environment) put 50-odd Atari 2600 games behind one interface; the DQN agent (2013 workshop version, mnih-2013-playing in this node's library; the 2015 Nature paper is filed with the RL family and cited in prose) reached human-level play on most of them with one architecture. The algorithm is the RL branch's account (the DQN node owns it); this node owns the benchmark side of the moment — what made a 1977 game console the field's favorite laboratory, and the honest notes that two decades of headline numbers rest on: deterministic games, arbitrary score scales, and interfaces that quietly decide results.
+
+## The idea
+
+**Why Atari, exactly.** The ALE was built as psychology for algorithms: games with genuinely different *skills* (shoot, dodge, collect, route) but one *interface* (84×84 pixels, one joystick), so a learner's generality is measurable — the same network, the same hyperparameters, fifty different games. That measurement design — fixed everything except the game — was the moment's actual invention; "learning from pixels" was its visible face. The human-baseline comparison supplied a culturally legible score: games where the agent exceeds the tested human (29 of 49 in the Nature paper) and games where it humiliates or fails (Montezuma's Revenge's sparse exploration remained a famous failure for years).
+
+**The honest notes.** *Determinism*: the original ALE games are deterministic — the same action sequence replays identically, so agents could brute-force or memorize; the fix (sticky actions: with small probability the previous action repeats) is now the accepted protocol, and headline numbers before and after are not comparable. *Score scales are arbitrary*: cross-game aggregation requires normalizing by human or random performance, and the normalization choice can flip conclusions — the "human-normalized score" below is the convention. *Rewards are clipped*: DQN clips all per-step rewards to $\{-1, 0, +1\}$, erasing the difference between a game where points are life and one where they are bookkeeping — a convenience that worked, and that later analyses showed also *changed what was learned*. The applied lesson is the family's recurring one: an agent is only as general as the benchmark's variation actually forces it to be.
+
+**The moment's legacy.** Atari became the field's "hello world" for a decade of methods — every algorithm chapter in the RL branch ran its first table there — and the benchmark's maturation tracked the field's: procedurally generated level sets (procgen, filed with the family node, cited in prose) to measure generalization rather than memorization, and difficulty-stratified regimes for the exploration failures. What began as a demonstration of generality became, honestly, a measurement apparatus — with all the measurement questions that the practice family owns.
+
+## Formally
+
+Reinforcement-learning notation (a stated departure from this encyclopedia's generic letters): states $s$ (here: stacked 84×84 pixel frames), actions $a$ (the 18-button joystick set), reward $r$, discount $\gamma$, action-value $Q$.
+
+**1. The benchmark protocol.** The ALE exposes $\texttt{reset}()$, $\texttt{act}(a) \to (\text{pixels},\ \text{score},\ \text{terminal})$ — an MDP only by construction, since the underlying game is a deterministic emulator. The standard observation is $o_t = (\text{frame}_{t-3}, \dots, \text{frame}_t)$ stacked to restore velocity information lost to single frames. With *sticky actions*, the executed action is $\tilde{a}_t = a_t$ with probability $1-\rho$ and $a_{t-1}$ otherwise (typical $\rho = 0.25$), making the environment formally stochastic and blocking memorization of deterministic sequences.
+
+**2. The human-normalized score.** Cross-game aggregation normalizes per game:
+
+$$
+\%\text{H} \;=\; 100 \cdot \frac{S_{\text{agent}} - S_{\text{random}}}{|S_{\text{human}} - S_{\text{random}}|},
+$$
+
+with $S_{\text{random}}$ and $S_{\text{human}}$ measured under the *same* protocol (episode length, no-op starts). The arbitrariness is structural: game scores differ by orders of magnitude and score *dynamics* differ (a game where one decision yields 10,000 points and another where 10,000 decisions yield one point both normalize to 100 for perfect play — but the learning problems are unrelated), so the aggregate is a convention, not a quantity; paired analyses on raw per-game scores are the honest presentation.
+
+**3. The agent, briefly (the DQN node owns the full account).** Learn $Q_\theta(s, a)$ by minimizing the temporal-difference objective on replayed experience:
+
+$$
+\mathcal{L}(\theta) \;=\; \mathbb{E}_{(s, a, r, s') \sim D}\Big[\big(r + \gamma \max_{a'} Q_{\theta^-}(s', a') - Q_\theta(s, a)\big)^2\Big],
+$$
+
+with target network $\theta^-$ and a replay buffer $D$ — the two stabilizers that made deep Q-learning work at all, and the DQN node's subject; the 2013 version (mnih-2013-playing, this node's library) reported the same architecture's first results, at lower scale, in the workshop paper that started the era.
+
+**4. Reward clipping as a case study in interface decisions.** Clipping the reward to sign $\mathrm{clip}(r) \in \{-1, 0, 1\}$ rescales every game to a common learning-rate-compatible magnitude — but it *also changes the objective*: a game whose true return ranks point-maximizing behaviors above survival becomes, post-clipping, a survival game. That is the applied family's thesis in miniature — the interface from engine to learner is part of the learning problem, not its plumbing.
+
+## In context
+
+The node is the DQN algorithm's applied face: the `reuses` edge to **dqn** records that the algorithm, its stabilizers and its successors (the ALE dataset paper and the Atari evaluation studies are filed with that node's library, cited in prose), are that branch's account; the `reuses` edge to **game-playing-showcases** places this moment in the RL branch's progression narrative — TD-Gammon before it, AlphaGo after. Within the family, the pre-deep sibling explains the era's question, the board-game sibling its headline, and this node the benchmark discipline all of them now rest on — with procgen and the action-space study filed at the family node as the direct descendants of the honest notes above.
+
+## Further reading
+
+This node's library holds the moment's first document: the 2013 workshop paper (mnih-2013-playing). The 2015 Nature paper, the Arcade Learning Environment, and the sticky-actions evaluation study are filed with the RL branch's DQN node and cited in prose; the benchmark-quality descendants (procgen; the action-space study) are filed with the game-playing family node.

@@ -1,0 +1,144 @@
+---
+id: recurrent-networks
+---
+# Recurrent Networks
+
+## What it is
+
+Recurrent networks are the family of neural networks built for
+*sequences* — sentences, audio, video frames, sensor streams, time
+series. A feedforward network takes one fixed-size input and
+produces one output; a recurrent network instead reads a sequence
+**step by step**, carrying a running summary called the *hidden
+state* from one step to the next. The same network weights are
+reused at every step, so a single, small model can process
+sequences of any length — ten words or ten thousand. Through the
+2010s this family powered speech recognition, machine translation,
+and language modeling; today it survives where its peculiar
+strengths still matter (streaming, small devices), having been
+displaced elsewhere by the transformer.
+
+## The idea
+
+The core trick is a loop. At each time step $t$ the network
+receives the current input $x_t$ and the hidden state $h_{t-1}$
+from the previous step, and computes a new state $h_t$. The state
+acts as the network's memory: everything it has decided to
+remember about $x_1, \dots, x_{t-1}$ must be squeezed into $h_{t-1}$
+before it sees $x_t$. Because the loop applies the *same*
+transformation at every step, the network is a compressed
+description of a deep computation: "unrolled" over a sequence of
+length $T$, it becomes a $T$-layer network in which every layer
+shares the same weights.
+
+That step-by-step structure was both the family's power and its
+undoing.
+
+**The power.** One parameter set, constant memory, arbitrary
+length — and a natural fit for data that arrives in order. A
+recurrent network is *causal*: its state at time $t$ depends only
+on the past. That is exactly the right shape for streaming
+applications (live speech recognition, online control), where the
+output must be produced as the data arrives. The structure is
+also, in principle, computationally complete: a finite recurrent
+network with rational weights can simulate a Turing machine, so
+the architecture imposes no ceiling on what it could learn, in
+principle, to compute.
+
+**The undoing.** Because step $t$ needs the state of step $t-1$,
+the computation is inherently serial: a sequence of length $T$
+takes $T$ sequential evaluations, and no amount of hardware
+parallelism across the sequence shortens it. Training inherits
+the same problem — the gradient signal at step $t$ must travel
+back through every earlier step, and the product of derivatives
+along that path tends to either collapse to zero (vanishing
+gradients) or blow up (exploding gradients), so the plain
+recurrence could not learn dependencies spanning more than a few
+steps. The gated cells — LSTM and its two-gate simplification,
+the GRU — were invented precisely to keep that gradient path
+alive, and they worked spectacularly for a decade. But the serial
+dependency chain remained: every recurrence-based model trains
+far slower than an architecture that processes all positions at
+once. The transformer removed the loop altogether — computing
+every position's interactions in parallel — and for
+training-heavy uses, recurrent networks lost. What remains is
+the part the transformer cannot copy: step-by-step processing
+with $O(1)$ memory per step, which is still the right tool for
+streaming inference and resource-constrained devices.
+
+### What belongs here, and why
+
+The children of this node all share one defining relation to it:
+each is a way of processing a sequence through a state carried
+across time steps, trained by unrolling that state in time.
+
+- **The Vanilla RNN** — the plain loop itself: one tanh step
+  applied over and over, the minimal sequence model.
+- **Backpropagation Through Time** — how every member of this
+  family is trained, and the analysis that exposes the
+  vanishing/exploding gradient problem.
+- **LSTM** — the gated cell that fixed the memory problem with
+  three gates and a protected cell state.
+- **GRU** — the two-gate simplification of the LSTM, trading
+  expressivity for fewer parameters.
+- **Bidirectional RNNs** — running two recurrent chains, one per
+  time direction, so each position sees the whole sequence.
+- **Sequence-to-Sequence Models** — stacking an encoder RNN and
+  a decoder RNN to map one sequence to another, the architecture
+  whose fixed-vector bottleneck gave birth to attention.
+
+Adjacent but not here: architectures that only *store* patterns
+without step-by-step processing (Hopfield-style associative
+memories, memory networks, Neural Turing Machines live under
+*Memory and Historic Architectures*), and the attention-based
+successor family under *Attention and Transformers*.
+
+## Formally
+
+Throughout this family, $x_t$ is the step-$t$ input and $h_t$ the
+hidden state — the subfield's standard letters, with $h$ in place of
+the generic activation $a$ (a stated departure). A recurrent network is
+defined by a state-update cell $F_\theta$ whose parameters $\theta$
+are shared across all steps:
+
+$$h_t \;=\; F_\theta\big(x_t,\, h_{t-1}\big), \qquad t = 1, \dots, T,$$
+
+with a fixed initialization $h_0$ and, when predictions are required,
+a per-step readout $\hat{y}_t = G_\theta(h_t)$. Unrolling over the
+sequence exhibits the computation as a feedforward network of depth
+$T$ in which every layer applies the *same* $F_\theta$ — weight
+sharing is what lets one parameter set cover arbitrary lengths — and
+the recurrence is *causal*: $h_t$ depends on $x_1, \dots, x_t$ only.
+Training is backpropagation through that unrolled graph, where the
+gradient reaching an early step carries a product of the cell's
+Jacobians along the state path,
+
+$$\frac{\partial \mathcal{L}}{\partial h_0} \;=\; \frac{\partial \mathcal{L}}{\partial h_T} \prod_{t=1}^{T} \frac{\partial h_t}{\partial h_{t-1}},$$
+
+the product whose collapse or explosion (the vanishing/exploding
+gradients of the pathologies family) is the analytical heart of this
+branch, and whose taming motivated the gated cells. The concrete tanh
+instantiation and the full gradient analysis live in the children:
+the vanilla-RNN node owns the cell, the
+backpropagation-through-time node owns the unrolled calculus.
+
+## In context
+
+Historically, the family descends from two 1980s ideas — Jordan's
+network for serial action and Elman's "finding structure in
+time" — and became trainable at scale once backpropagation was
+applied to the unrolled computation. The LSTM (1997) turned the
+architecture from a theoretical curiosity into a practical tool,
+and the sequence-to-sequence/encoder–decoder pattern (2013–2014)
+made it the dominant paradigm for language: speech recognition,
+translation, and language modeling were all recurrent by 2016.
+The transformer's takeover is recorded structurally by this
+node's declared edge: the transformer superseded this family for
+most training-heavy sequence modeling, not by modeling sequences
+better in principle, but by making the training computation
+parallel — exploiting exactly the property the recurrent loop
+gives up.
+
+## Further reading
+
+The defining works live in `_literature/`.

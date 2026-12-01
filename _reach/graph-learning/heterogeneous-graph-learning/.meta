@@ -1,0 +1,114 @@
+---
+id: heterogeneous-graph-learning
+---
+# Heterogeneous Graph Learning
+
+## What it is
+
+Every model in this family so far has quietly assumed that a graph's
+vertices are all the same kind of thing and its edges all mean the same
+kind of connection. A heterogeneous graph is one where that assumption
+fails: vertices come in **types** (papers, authors, journals, keywords)
+and so do edges (written-by, published-in, cites). Heterogeneous graph
+learning is the branch that makes such typed graphs learnable — the
+data model that describes them, the representations that respect the
+types, and the architectures that turn type from a nuisance into
+signal. It is not an exotic corner: bibliographic databases, movie
+databases, user–item interactions, biomedical networks of drugs, genes
+and diseases, and every knowledge graph ever built are heterogeneous,
+which is to say most of the graphs that pay for graph learning are.
+
+## The idea
+
+**The object.** A heterogeneous graph is written
+$\mathcal{G} = (\mathcal{V}, \mathcal{E}, \tau, \phi)$: a vertex set
+$\mathcal{V}$, an edge set $\mathcal{E}$, and two labeling maps —
+$\tau: \mathcal{V} \to \mathcal{A}$ assigning each vertex a node type
+from a set $\mathcal{A}$ of types (Paper, Author, Institution), and
+$\phi: \mathcal{E} \to \mathcal{R}$ assigning each edge a relation type
+from a set $\mathcal{R}$ (writes, affiliatedWith). The graph is
+*heterogeneous* precisely when $|\mathcal{A}| + |\mathcal{R}| > 2$; a
+knowledge graph is the edge-typed extreme, where usually every vertex
+is an Entity and the types live entirely on the relations. Hanging off
+this object is the **network schema** — the list of permitted type
+combinations, i.e. which node types a given relation is allowed to
+connect (writes only runs Author → Paper, never Author → Author). The
+schema is the graph's data model, the way a database's table
+declarations are: it says what *can* connect to what, and the actual
+graph is one instantiation of it.
+
+**Why one function per type is forced.** A message-passing GNN applies
+one message function to every edge. On a typed graph this is doubly
+wrong. First, the *inputs* are incomparable: a movie's plot vector and
+an actor's filmography vector live in different feature spaces with
+different dimensions, so a single matrix $W$ cannot meaningfully
+multiply both. Second, the *meanings* are incomparable: being connected
+by co-authorship says something completely different from being
+connected by citation, and one learned linear map cannot express both
+at once. The fix, in every model this branch produces, is the same in
+spirit: **multiple node and edge types demand multiple functions** — a
+projection matrix per node type to bring features into a shared space,
+a message function or weight matrix per relation type, an aggregation
+per semantic relation. The design space of the entire branch is the
+question of *how many* functions to introduce and *how to share or
+constrain* them.
+
+**What belongs under this group, and why.** The two children are the
+two great answers to that question, and they share one comparable
+relation to this node — both are ways of making message passing
+type-aware — but they take opposite doors:
+
+- **Metapaths and Semantic Composition** — the *semantic* answer. Types
+  define composite relations (the paper–author–institution pattern),
+  and the model organizes learning around those composite meanings:
+  typed random walks, attention over paths, learned mixtures of the
+  typed adjacency matrices.
+- **Relational GNN Architectures** — the *architectural* answer. Give
+  every relation type its own parameters inside the network itself
+  (R-GCN's per-relation matrices and their regularized
+  decompositions, the knowledge-graph encoders built on them, and the
+  type-parameterized attention of HGT), then train end to end.
+
+One thing this group is *not* about: heterophily, the sibling node on
+whether connected vertices are *similar* — a question about labels that
+makes sense already on completely homogeneous graphs. Heterogeneity is
+about the types on the graph; the two axes are orthogonal (a
+bibliographic typed graph is strongly homophilic on its topics; an
+untyped fraud network can be highly heterophilic).
+
+## In context
+
+The branch builds directly on the homogeneous machinery —
+message passing and the convolutional GNNs — and inherited its
+pre-neural substrate from the data-mining tradition of **heterogeneous
+information networks** (the network-schema and metapath vocabulary was
+fixed there a decade before GNNs, in the work of Sun and Han). Its
+shallow twin lives under Shallow Embeddings and Knowledge Graphs:
+metapath2vec is a random-walk embedding in exactly the DeepWalk sense
+with typed walks, and the knowledge-graph embeddings are the
+edge-typed case done with lookup tables instead of message passing.
+The branch's declared relations record the two structural debts: it
+**reuses** Tasks on Graphs (the models here are evaluated on the same
+node-, edge-, and graph-level prediction taxonomy as everything else
+in the family), and it **reuses** Knowledge-Graph Completion —
+knowledge graphs are the emblematic typed graph, and the relational
+architectures were invented to serve that task's filtered-ranking
+protocol. Downstream, everything earns its living in the applications
+family: recommendation over user–item bipartite graphs, biomedical
+prediction over drug–gene–disease networks, and the industrial
+knowledge bases behind search and assistants.
+
+## Further reading
+
+Three survey-grade anchors live in `_literature/`: Sun and Han's
+*Mining Heterogeneous Information Networks* (sun-2013-mining-hin),
+the field-defining survey of the pre-neural tradition that fixed the
+vocabulary; Shi's *Heterogeneous Graph Neural Networks*
+(shi-2022-heterogeneous), the GNN-era overview of the whole branch;
+and Wang, Bo, Shi, Fan, Ye and Yu's *A Survey on Heterogeneous Graph
+Embedding* (wang-2023-heterogeneous-survey), which maps both the
+shallow and the neural lines. The defining models are filed one level
+down: HAN and the metapath machinery at Metapaths and Semantic
+Composition, R-GCN and successors at Relational GNN Architectures
+(R-GCN itself, schlichtkrull-2017-rgcn, lives in the graph-learning
+family library), and metapath2vec under Random-Walk Embeddings.

@@ -1,0 +1,66 @@
+---
+id: lasso
+---
+# The Lasso
+
+## What it is
+
+The lasso ("least absolute shrinkage and selection operator," Tibshirani, 1996) fits a linear model like ridge does, but penalizes the *sum of absolute values* of the coefficients instead of their squares — an $\ell_1$ penalty where ridge uses $\ell_2$. That apparently small change of norm has a dramatic consequence: the lasso drives some coefficients to *exactly zero*, so the fitted model uses only a subset of the features. The lasso is thus two tools at once — a shrinkage estimator that regularizes like ridge, and a built-in *variable selection* method — and it became the founding technique of sparse high-dimensional statistics, where the number of features $p$ dwarfs the number of samples $n$. It is also, by a second identity, a Bayesian MAP estimate under a double-exponential (Laplace) prior on the coefficients, and by a third, a convex program whose entire family of solutions as the penalty varies can be traced exactly, which is what the LARS algorithm computes.
+
+## The idea
+
+Why does changing the penalty's shape change a smooth shrinker into a selector? It is pure geometry. The constrained form of the problem says: find the smallest squared error reachable within a budget on the coefficients. Ridge's budget is a round ball; the lasso's budget is a *diamond* — a polytope with corners sitting exactly on the coordinate axes. An error ellipsoid centered at the OLS solution, blown up until it touches the budget region, will almost always touch a diamond *at a corner* — a point where all but one of the coordinates are zero. Corners on the axes are the whole story: solutions live on axis-aligned faces, and spending the coefficient budget on few features is typical, not exceptional.
+
+The second intuition is *thresholding*. In the idealized case where the features are uncorrelated, fitting with an $\ell_1$ penalty has a closed form per coefficient: take the plain (OLS-like) value and shrink it by a *constant amount toward zero, stopping at zero*. Small correlations-with-the-target get killed; large ones survive, slightly shrunk. This "soft threshold" is the provably optimal way to denoise sparse signals (Donoho and Johnstone's wavelet-shrinkage theorem), which is why the lasso, compressed sensing, and wavelet denoising are all one mathematical subject wearing three application hats. Ridge, by contrast, only ever multiplies coefficients by a scale factor — never crossing zero, never removing a feature.
+
+The third intuition is *paths*. Turn the penalty knob from harsh to lenient and the lasso solution changes piecewise *linearly*: at first all coefficients are zero; then features enter one at a time (or drop out), each entering with a coefficient growing at a constant rate. The LARS algorithm (Efron, Hastie, Johnstone and Tibshirani, 2004) traces this entire trajectory with the cost of a single OLS fit, and the story it tells — the order in which features earn their way into the model — is itself a diagnostic.
+
+## Formally
+
+Notation follows the earlier nodes of this branch: standardized design matrix $X \in \mathbb{R}^{n \times p}$, targets $y \in \mathbb{R}^n$, coefficient vector $\beta$ (the linear-models convention for the generic $\theta$), intercept unpenalized.
+
+**The estimator.** For penalty weight $\lambda \geq 0$,
+
+$$\hat{\beta}_\lambda \;=\; \arg\min_\beta \;\Bigl\{ \frac{1}{2n}\lVert y - X\beta\rVert_2^2 \;+\; \lambda\,\lVert\beta\rVert_1 \Bigr\}, \qquad \lVert\beta\rVert_1 = \sum_{j=1}^{p} |\beta_j| ,$$
+
+with the constrained form $\min \frac{1}{2n}\lVert y - X\beta\rVert^2$ subject to $\lVert\beta\rVert_1 \leq t$. The objective is convex but not differentiable (the $|\cdot|$ at zero) and, for $p > n$, not strictly convex — the solution set can be non-unique, one of the lasso's genuine quirks.
+
+**Orthogonal design: soft thresholding.** Suppose the columns of $X$ are orthonormal ($x_j^\top x_k = \delta_{jk} n$... with columns standardized to $\lVert x_j\rVert^2 = n$, i.e. unit-energy features). Then the problem decouples across coefficients and
+
+$$\hat{\beta}_{\lambda,j} \;=\; S\!\Bigl(\tfrac{1}{n} x_j^\top y,\; \lambda\Bigr), \qquad S(z, \gamma) \;=\; \operatorname{sign}(z)\,\bigl(|z| - \gamma\bigr)^{+} ,$$
+
+the **soft-thresholding operator**: every correlation-with-the-target is reduced by exactly $\lambda$, truncated at zero. Contrast ridge's shrink factor $z \mapsto z/(1+\lambda)$ (uniform, never zero) and OLS's $z \mapsto z$. In this same idealized denoising setting, Donoho and Johnstone (1994) proved soft thresholding *minimax-optimal* over sparse signal classes — the theoretical seed of the sparse-recovery era.
+
+**Optimality conditions: subgradients.** A vector $\hat{\beta}$ is a lasso minimizer iff the residual's correlations satisfy the KKT conditions
+
+$$\frac{1}{n}\,x_j^\top\bigl(y - X\hat{\beta}\bigr) \;=\; \lambda\, s_j, \qquad s_j \in \partial|\hat{\beta}_j| = \begin{cases} \{\operatorname{sign}(\hat{\beta}_j)\} & \hat{\beta}_j \neq 0 \\ [-1, 1] & \hat{\beta}_j = 0 .\end{cases}$$
+
+Read plainly: every *active* (nonzero) feature must be exactly as correlated with the residual as the penalty allows ($|\tfrac{1}{n}x_j^\top r| = \lambda$), while every *inactive* feature's residual correlation must be trapped in $[-\lambda, \lambda]$. This is the active-set logic every solver exploits, and it is how lasso selects: a feature is out of the model iff the data never pushed its correlation to the entry threshold.
+
+**LARS and the solution path.** Efron et al. (2004) showed the map $\lambda \mapsto \hat{\beta}_\lambda$ is *piecewise linear*: finitely many breakpoints $\lambda_k$, between which each active coefficient moves at a constant rate. Their **least angle regression** algorithm constructs the path directly: start with $\hat\beta = 0$ and residual $r = y$; find the feature most correlated with $r$; move its coefficient so that correlation shrinks, until a second feature's correlation catches up; then proceed in the *equiangular* direction (the direction making equal correlation, or equal *angle*, with all active features), correcting the path to honor sign constraints — with this one modification LARS returns exactly the lasso path. The same skeleton, without the correction, yields *forward stagewise* boosting, an elegant unification the paper is famous for. Path-tracing costs $O(np^2)$ worst case but in practice one OLS-scale factorization per step.
+
+**Bayesian view.** With Gaussian noise and a product of double-exponential priors $\beta_j \sim \operatorname{Laplace}(0, b)$ i.i.d. — a sharply peaked, heavy-tailed prior that believes most coefficients are near zero — the negative log-posterior is exactly the lasso objective with $\lambda \propto 1/b$: the lasso is the MAP estimate. The Laplace prior's spike at zero is what concentrates posterior mass on sparse vectors; the corresponding *posterior mean* is not sparse, which is one reason MAP and full Bayes genuinely differ here.
+
+**Variable-selection consistency.** The modern theory asks a sharper question than prediction error: when does the lasso recover the true support $S = \{j : \beta^{*}_j \neq 0\}$ *and* the correct signs, with probability tending to one? The answer is governed by the **irrepresentable condition** (Zhao and Yu, 2006): writing $C = \tfrac{1}{n}X^\top X$ split into blocks by $(S, S^c)$ and $s^{*} = \operatorname{sign}(\beta^{*}_S)$,
+
+$$\bigl\lVert C_{S^c S}\, C_{SS}^{-1}\, s^{*} \bigr\rVert_\infty \;\leq\; 1 - \eta \quad \text{for some } \eta > 0 .$$
+
+Intuition: the *irrelevant* features must not be too well representable as combinations of the relevant ones — the noise features cannot be "covered" by the signal features. Zhao and Yu proved the condition almost necessary and sufficient for sign consistency, both fixed-$p$ and growing-$p$; Meinshausen and Bühlmann (2006) proved the analogous guarantee for the lasso used as a neighborhood/edge selector in high-dimensional graphical models; and Wainwright (2009) established the information-theoretic limits: exact support recovery needs (and, with appropriate $\lambda$, lasso achieves) roughly $n \asymp k \log p$ samples for sparsity $k$ — logarithmic tolerance to the feature count, the headline blessing of sparsity.
+
+**The bias problem and its fixes.** $\ell_1$ shrinkage does not stop at selection: surviving coefficients are shrunk too, so the lasso is *biased* even on its own selected support, and it cannot be "oracle" (as efficient as knowing the true model). Two remedies matter. The **adaptive lasso** (Zou, 2006) re-weights the penalty by a pilot estimate — $\lambda_j = \lambda / |\tilde{\beta}_j|^{\gamma}$ with, e.g., $\tilde\beta$ the OLS or ridge pilot — penalizing clearly relevant features gently, and provably achieves oracle properties. **Nonconvex penalties** — the SCAD of Fan and Li (2001) and its relatives — replace the $\ell_1$ corner with a concave penalty that threshold *without* over-shrinking large coefficients, at the cost of global convexity.
+
+**Solvers in practice.** Three families dominate. *Coordinate descent* (the glmnet engine, see the elastic-net node) loops over $j$ updating
+
+$$\beta_j \;\leftarrow\; \frac{S\!\bigl(\tfrac{1}{n} x_j^\top r_{-j},\; \lambda\bigr)}{\tfrac{1}{n}\lVert x_j\rVert^2}, \qquad r_{-j} = y - \sum_{k \neq j} x_k\beta_k ,$$
+
+one soft-threshold per feature per sweep, warm-started along a log-spaced $\lambda$ grid. *Proximal gradient* (ISTA/FISTA) iterates $\beta \leftarrow S\bigl(\beta - t\,\tfrac{1}{n}X^\top(X\beta - y),\; t\lambda\bigr)$ — gradient step, then soft-threshold — the canonical first-order method for all $\ell_1$-penalized problems. And *LARS/homotopy* for exact paths when $p$ is moderate.
+
+**Known limits.** With $n$ samples the lasso selects at most $n$ variables, however many deserve entry; among strongly correlated features it tends to pick one arbitrarily and zero out its twins (the grouping failure the elastic net exists to fix); and $\lambda$ chosen for prediction error is generally *too small* for honest selection, so the two goals should not share a knob.
+
+## In context
+
+Within the family, the lasso is the penalty dial's second setting, sibling to ridge (same objective family, different norm: shrink-only vs. shrink-and-select) and parent figure to elastic net and group lasso, both of which modify its penalty to fix its correlated-feature behavior; the comparison picture — error ellipsoid against diamond and ball — is the standard classroom diagram for all three at once. Beyond the family its fingerprints are everywhere: it is the statistical twin of basis pursuit and compressed sensing in signal processing (a keyword the encyclopedia does not yet have a node for); the workhorse behind sparse graphical models in the probabilistic-ML branch; the direct ancestor of $\ell_1$-penalized estimation throughout modern practice, from the lasso-penalized neural networks to sparse-autoencoder penalties; and, through LARS, historically entangled with forward stagewise and gradient boosting on the ensembles branch. The theory matured into a field of its own, recorded in Bühlmann and van de Geer's *Statistics for High-Dimensional Data* and Hastie, Tibshirani and Wainwright's *Statistical Learning with Sparsity* (the latter filed with the elastic-net node).
+
+## Further reading
+
+The defining and state-defining works live in `_literature/`: Tibshirani (1996) is filed in the classical-models family library; this node holds Efron et al.'s LARS (2004), Donoho–Johnstone (1994), Fan–Li (2001), Zou (2006), Zhao–Yu (2006), Meinshausen–Bühlmann (2006), Wainwright (2009), and Bühlmann–van de Geer (2011).

@@ -1,0 +1,46 @@
+---
+id: masked-autoencoders
+---
+# Masked Autoencoders (MAE)
+
+## What it is
+
+The Masked Autoencoder (He, Chen, Xie, Li, Dollár, and Girshick, CVPR 2022) is the self-supervised architecture that made BERT's trick work for images: delete 75% of an image's patches, let a Vision Transformer encoder process *only the visible quarter*, and train a small throwaway decoder to reconstruct the missing pixels. Two design decisions carry the paper: the **extreme masking ratio**, which is what turns reconstruction from interpolation into scene understanding, and the **asymmetric encoder–decoder split**, which makes the extreme ratio affordable and leaves downstream tasks with a clean, ordinary encoder. MAE pretraining beats supervised pretraining on transfer benchmarks, with no labels, no negative pairs, and no hand-crafted pretext — just a hole in the input and a reconstruction target.
+
+## The idea
+
+Why 75%? Because images are *redundant*. In language, a word carries dense, nearly unpredictable information, so BERT can leave a hole of just 15% and the fill-in task is already hard — mask 75% of a sentence and it is unsolvable. In images, neighboring patches predict each other well, so a small hole is filled by low-level interpolation and teaches nothing about scenes. Only when three quarters of the patches are gone does the visible remainder stop supporting interpolation: the model must infer whole objects, textures, and layout from scattered fragments. The optimal ratio is therefore a *redundancy meter* for the data — and it moves as data becomes more redundant: video (consecutive frames repeat content) pushes the optimum to 90–95%, point clouds to 60–80%, while BERT's 15% marks language as the sparse end of the scale. The high ratio is not a bug to be tolerated but the very mechanism that forces abstraction.
+
+Why asymmetric? The encoder — the component that is kept for downstream tasks — never sees a mask token: it processes only the ~25% of patches that survived, so its compute shrinks roughly four-fold (attention shrinks a bit more), and the saving grows with the masking ratio. Reconstruction is delegated to a decoder that is small (a fraction of the encoder's width and depth) and *discarded after pretraining*: only the encoder is fine-tuned or evaluated downstream. This inverts BERT's arrangement, where the masked positions are processed by the main network itself and prediction is a single linear layer over the vocabulary; MAE's pixel regression benefits from a shallow Transformer decoder, and keeping mask tokens out of the encoder removes the pretrain/downstream discrepancy BERT has to repair with special tokens. What the encoder learns is deliberately *not* what the decoder computes: ablations show that predicting raw pixels is sufficient at high masking ratios, and that normalizing each target patch by its own mean and standard deviation (so the target encodes shape rather than absolute intensity) improves the semantic quality of the features. The training signal needs no view-invariance machinery at all: the augmentation pipeline is mostly random cropping, there is no projection head, no momentum update, no queue — the hole in the input does all the work.
+
+## Formally
+
+Let $x \in \mathbb{R}^{H \times W \times 3}$ be an unlabeled image, patchified into $N$ non-overlapping patches $x_1, \dots, x_N$ of $P \times P$ pixels (e.g., $P = 16$), each flattened to a vector. The dataset carries no labels — the target is the input itself.
+
+**Masking.** Sample a uniform random subset $M \subset \{1, \dots, N\}$ of *visible* indices with $|M| = (1 - r)N$ and masking ratio $r = 0.75$; the complement $M^{c}$ holds the masked positions. The choice is uniform — structured or attentive masking performs *worse*, because predictable holes are exactly the holes that teach nothing.
+
+**Encoder.** The encoder $f_\theta$ is a Vision Transformer applied to the visible patches only:
+$$
+z_i = f_\theta\big(\text{embed}(x_i) + p_i\big), \qquad i \in M,
+$$
+where $\text{embed}(x_i)$ is a linear patch embedding, $p_i$ is the positional embedding of patch $i$, and the self-attention layers mix the $|M| \approx 0.25\,N$ tokens. No mask token, no special marker: the encoder is an ordinary ViT over a short sequence.
+
+**Decoder.** The decoder $g_\psi$ receives the encoded visible tokens *plus* one learnable mask token $e_{\text{mask}}$ per masked position, re-injected with the positional embeddings so the decoder knows where each hole sits:
+$$
+\hat{x}_j = g_\psi\Big(\underbrace{\{z_i\}_{i \in M}}_{\text{encoded context}},\; \underbrace{\{e_{\text{mask}} + p_j\}_{j \in M^{c}}}_{\text{holes}}\Big)_j, \qquad j \in M^{c}.
+$$
+The decoder is narrow and shallow (e.g., 8 blocks of width 256 under a ViT-Large encoder of width 1024 and depth 24) — small enough that it is a negligible fraction of pretraining compute, and it is deleted after pretraining.
+
+**Objective.** Mean squared error, computed *only on the masked patches* (loss on visible patches would reward copying and teach nothing):
+$$
+\mathcal{L}(\theta, \psi) \;=\; \frac{1}{|M^{c}|} \sum_{j \in M^{c}} \big\lVert \hat{x}_j - x_j \big\rVert_2^2 .
+$$
+Optionally each target $x_j$ is normalized per patch (subtract the patch mean, divide by its standard deviation) before the loss, which shifts the target from absolute intensity toward local shape and measurably improves transfer. After pretraining, discard $g_\psi$ and keep $f_\theta$ as the representation: downstream heads attach to the encoder's tokens exactly as they would to a supervised ViT.
+
+## In context
+
+MAE is the point where the *denoising autoencoder* lineage (filed with the *Autoencoders* branch) meets the *BERT* recipe (filed with the *Encoder–Decoder Families* branch): corruption becomes structured deletion rather than added noise, and the reconstruction half of the machine becomes a disposable decoder rather than half the model. Against its contemporaries: BEiT (filed with the *Masked Modeling* library in Learning Paradigms) stays closer to BERT by predicting discrete visual tokens from a separately pretrained tokenizer; SimMIM (same library) showed plain pixel regression also works with mask tokens inside the encoder at more moderate ratios; MaskFeat regresses hand-crafted HOG features instead of pixels; iBOT makes the tokenizer *online*, letting a momentum teacher network generate the patch targets — the graft point between masked prediction and the self-distillation family below. The chassis proved modality-agnostic: the MAE authors' own spatiotemporal extension lifts the ratio to 90% for video, Audio-MAE masks spectrogram patches (with local window attention in the decoder, since time–frequency bands are locally correlated), and Point-MAE masks irregular 3D patches while shifting mask tokens out of the encoder, as MAE does; those three are filed with the parent grouping's library. MAE's successor within this branch is I-JEPA, which keeps the withhold-and-predict logic but moves the target from pixels to *latent* representations of the withheld region — and thereby re-acquires the collapse problem MAE never had, solving it with BYOL's EMA-teacher asymmetry. Evidence of the design's modularity also came from the ConvNet side: ConvNeXt V2 (filed with the *ConvNeXt* library) trains masked-autoencoder-style on masked feature maps.
+
+## Further reading
+
+The defining paper (He et al., 2022) and its foundations — BERT and the Vision Transformer — are filed with the *Neural Networks* family library. `_literature/` here carries MAE's immediate variants: MaskFeat (HOG-target prediction), the spatiotemporal extension for video, and iBOT (online-tokenizer masked prediction); the modality extensions (audio, video, point cloud) with the parent grouping's library, and the token-based relatives (BEiT, SimMIM) with the *Masked Modeling* library in Learning Paradigms.

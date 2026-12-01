@@ -1,0 +1,60 @@
+---
+id: convolution-operation
+---
+# The Convolution Operation
+
+## What it is
+
+The convolution is the operation a convolutional network is named after: a small grid of learned weights — the **kernel** — slides across the input grid, and at every position the layer records how well the local patch matches the kernel's pattern. The output is a new grid, a **feature map**, whose entries say where and how strongly the pattern fires. One kernel is one learned detector; a layer holds many, one per output channel. Everything else in the family — pooling, depth, residual shortcuts — is architecture built around this single move.
+
+## The idea
+
+A fully connected layer gives every input position its own private weight for every output unit. For images this is doubly wasteful: the same visual pattern can appear anywhere, so learning it at one position duplicates what was learned at another, and the parameter count explodes with image size. The convolution makes one detector serve all positions: learn the kernel once, apply it everywhere. What is given up — position-specialized features — is exactly what vision barely needs; what is gained is a layer that works at any resolution, with a parameter count that does not grow with the image.
+
+The name comes from signal processing. Sliding one function past another and integrating the overlap is the classical convolution — the operation that describes how any linear, time-invariant system (a filter, a blur, an echo) transforms a signal. The neural version drops the kernel flip (a learned kernel can absorb any flip), but it inherits the same algebra: composing filter stages composes their kernels, and even the training gradients of the layer are computed by convolutions.
+
+## Formally
+
+**The discrete operation.** For a single-channel input $x \in \mathbb{R}^{n \times n}$, kernel $W \in \mathbb{R}^{k \times k}$ and bias $b \in \mathbb{R}$, the layer's pre-activation feature map $z \in \mathbb{R}^{m \times m}$ is
+
+$$z(i, j) = b + \sum_{u=1}^{k} \sum_{v=1}^{k} W(u, v)\, x(i + u - 1,\; j + v - 1),$$
+
+i.e. each entry of $z$ is the inner product of the kernel with the $k \times k$ patch of $x$ whose top-left corner is at $(i, j)$, followed by an elementwise nonlinearity to give the activation $a = \sigma(z)$. Strictly speaking this is discrete **cross-correlation**; the mathematical convolution reverses the kernel indices — it correlates with the kernel rotated by $180^\circ$. For a learned $W$ the distinction is void: the flip is absorbed into the learned weights, and the deep-learning convention simply calls both "convolution".
+
+![A 3 by 3 kernel applied to one 3 by 3 patch of a 5 by 5 input, producing one entry of the 3 by 3 feature map](diagram-convolution.svg)
+
+*With $n = 5$, $k = 3$, stride $1$, no padding and $b = 0$, the vertical-edge kernel $W$ is laid on the highlighted patch of $x$, multiplied entrywise and summed to give the one highlighted entry $z(2,2) = 7$; sliding the patch to each of the $3 \times 3$ positions fills the rest of $z$, whose large values mark where bright columns meet dark ones.*
+
+**Geometry: stride, padding, dilation, and the output size.** Three knobs control where the windows fall. The **stride** $s$ moves the window $s$ cells per step ($s > 1$ downsamples directly). **Zero padding** $p$ surrounds the input with a border of $p$ zeros so windows can overhang the edge. **Dilation** $d$ stretches the kernel by inserting $d - 1$ gaps between neighboring taps, so a $k \times k$ kernel with dilation $d$ spans a patch of side $k' = d\,(k-1) + 1$ without adding a single parameter. With input side $n$ and kernel side $k$, the output side is
+
+$$m = \left\lfloor \frac{n + 2p - k}{s} \right\rfloor + 1,$$
+
+replacing $k$ by $k' = d(k-1) + 1$ when dilated. Examples: $n = 32$, $k = 5$, $s = 1$, $p = 0$ gives $m = 28$; the "same" convention $k = 3$, $p = 1$, $s = 1$ preserves size, $m = n$. Dilation is the trick that grows a unit's view exponentially at constant cost: stacking convolutions with dilation $1, 2, 4, \dots, 2^{\ell-1}$ spans a receptive field of side $\approx 2^{\ell}$ with $\ell$ small kernels — the basis of the context-aggregation modules used for dense prediction (Yu & Koltun, 2016).
+
+**Channels.** Real inputs have depth: an RGB image has $c_{\mathrm{in}} = 3$ channels, hidden layers many more. A kernel therefore extends through the full input depth: $W \in \mathbb{R}^{k \times k \times c_{\mathrm{in}} \times c_{\mathrm{out}}}$, with one bias per output channel, and output channel $c$ combines *all* input channels:
+
+$$z_c(i, j) = b_c + \sum_{c'=1}^{c_{\mathrm{in}}} \sum_{u=1}^{k} \sum_{v=1}^{k} W_{c, c'}(u, v)\; x_{c'}\big(s\,i + u - 1,\; s\,j + v - 1\big).$$
+
+Each output channel is thus a new pattern whose weights may read every input channel — a full $k \times k$ field of cross-channel weights.
+
+**The weight-sharing economy.** Compare against a dense (fully connected) layer doing the same job. A dense layer from a $224 \times 224 \times 3$ image to just 64 features has $224 \cdot 224 \cdot 3 \cdot 64 \approx 9.6$ million weights — every output unit tied to every input position. The convolutional equivalent, $3 \times 3$ kernels mapping 3 channels to 64, has $3 \cdot 3 \cdot 3 \cdot 64 = 1{,}728$ weights plus 64 biases — about five thousand times fewer, and the count is the same whether the image is $32 \times 32$ or $4000 \times 4000$. In general, a convolutional layer has $k^2 c_{\mathrm{in}} c_{\mathrm{out}} + c_{\mathrm{out}}$ parameters where the dense analogue needs $n^2 c_{\mathrm{in}} c_{\mathrm{out}} + c_{\mathrm{out}}$; the ratio $n^2 / k^2$ is the economy of weight sharing, and it is why the family scales. The same factorization idea extends further: a **depthwise separable** convolution splits the layer into a per-channel spatial convolution ($k^2 c_{\mathrm{in}}$ weights) followed by a $1 \times 1$ cross-channel mixture ($c_{\mathrm{in}} c_{\mathrm{out}}$ weights), replacing $k^2 c_{\mathrm{in}} c_{\mathrm{out}}$ — the design popularized by Xception (Chollet, 2017).
+
+**Translation equivariance.** Define the shift operator $(T_\Delta x)(i, j) = x(i - \Delta_1,\, j - \Delta_2)$ for a displacement $\Delta$. A convolutional layer commutes with shifts:
+
+$$z(T_\Delta x) = T_\Delta\, z(x) \qquad \text{(away from the borders):}$$
+
+shift the image and the feature map shifts with it, because the sum simply re-indexes — the same kernel reads the same relative pattern wherever the pattern has moved. This is **translation equivariance**, the structural guarantee of the operation. Two caveats matter. Zero padding breaks the guarantee at the borders, where the pattern a window sees depends on where the image ends; uneven padding can even bias border activations and produce outright blind spots (Alsallakh et al., 2020). And equivariance is not yet *invariance* — a classifier wants features that do not move with the content; converting the one into the (approximate) other is the job of pooling, treated in its own node. Beyond translation, convolutions equivariant to rotations, reflections and other symmetry groups are the subject of group-equivariant convolutional networks (Cohen & Welling, 2016).
+
+**The signal-processing lineage.** The continuous convolution of two signals $f$ and $g$ is
+
+$$(f * g)(t) = \int_{-\infty}^{\infty} f(\tau)\, g(t - \tau)\, d\tau,$$
+
+the operation describing the output of any linear time-invariant system; evaluating it on a grid gives the sums above. The classical algebra carries over: convolution is commutative and associative — cascading filters convolves their kernels — the **convolution theorem** $\widehat{f * g} = \hat f \cdot \hat g$ turns filtering into pointwise multiplication in the Fourier domain, and differentiation commutes with convolution. The theorem is also an engineering lever: computing convolutions as pointwise products in the Fourier domain accelerates training by a large factor (Mathieu, Henaff & LeCun, 2013). Two consequences the network inherits silently. First, even the backward pass is a convolution: the gradient of the loss $\mathcal{L}(\theta)$ with respect to the layer's input is the upstream gradient convolved with the flipped kernel — the chain rule of calculus, the machinery of the calculus foundations, organized into the same sliding-sum form as the forward pass. Second, discarding samples without a low-pass step violates the sampling theorem; the resulting **aliasing** is why naive downsampling in convolutional networks is not actually shift-invariant (see Pooling).
+
+## In context
+
+The operation is the defining act of the convolutional-networks family: pooling coarsens what it produces, and receptive-field theory is the accounting of stacking it. Its mathematical anchor is older than the field: the convolution integral is a construction of analysis, and the layer is trained by the chain rule — both live in the calculus foundations. The variants of the operation — dilation for multi-scale context, depthwise separability for parameter-efficient channel mixing, the full stride/padding arithmetic — are its subkeywords, tabulated exhaustively by Dumoulin & Visin's guide. Outward, the equivariance guarantee has been generalized to symmetry groups by Cohen & Welling's group-equivariant convolutions (filed elsewhere in this encyclopedia), and the position-independent weight sharing is precisely what attention-based architectures abandon: a transformer layer lets every position weigh every other by content, trading the convnet's grid bias for flexibility that only large data can pay for. The operation's own history belongs to signal processing; Oppenheim & Willsky's *Signals and Systems* develops the convolution, its algebra, and the sampling theory the family keeps colliding with.
+
+## Further reading
+
+Dumoulin & Visin (2016) is the definitive tabulation of the convolution arithmetic; Mathieu, Henaff & LeCun (2013) puts the convolution theorem to work as an implementation; Alsallakh et al. (2020) maps padding's blind spots, and Oppenheim & Willsky (1997) supplies the signal-processing view — the defining works live in `_literature/`; the dilation landmark (Yu & Koltun, 2016) and the depthwise separable convolution of Xception (Chollet, 2017) are held by the dense-prediction branch whose architectures they define.

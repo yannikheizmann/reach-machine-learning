@@ -1,0 +1,55 @@
+---
+id: lora-and-qlora
+---
+# LoRA and QLoRA
+
+## What it is
+
+**LoRA (Low-Rank Adaptation)** is the parameter-efficient method that won: instead of adding modules or freezing slices, it *reparameterizes the weight update itself*. Fine-tuning a giant model changes each weight matrix $W$ by some update $\Delta W$; LoRA's bet, introduced by Hu and colleagues (2022), is that this update has low rank — it can be written as the product of two thin matrices — so one can freeze $W$ and learn only the thin factors. The trained "delta" for a task is a pair of small matrices per adapted layer, a few megabytes; at inference the product is added back into $W$ with *zero* added latency, the property that made LoRA replace adapters as the default. **QLoRA** (Dettmers, Pagnoni, Holtzman and Zettlemoyer, 2023) completes the efficiency stack: store the frozen backbone in a 4-bit format engineered for neural-network weights (NF4), and backpropagate through it into LoRA adapters — fine-tuning a 65-billion-parameter model on a single 48 GB GPU with no measurable loss in quality.
+
+## The idea
+
+Why should $\Delta W$ be low-rank? Because fine-tuning does not teach the model new knowledge so much as reshape existing circuits: a line of work on the intrinsic dimensionality of fine-tuning (Aghajanyan, Gupta and Zettlemoyer, 2021) measured that the update needed to hit a given accuracy level lies in a surprisingly low-dimensional subspace. LoRA takes the observation at face value — constrain $\Delta W$ to rank $r$ from the start, and let the optimizer find the best update inside that subspace. Two design choices make it work. First, the *initialization*: the first factor $A$ is random Gaussian, the second factor $B$ is exactly zero, so the adaptation starts as a no-op — the model is unperturbed on step one, and the update grows smoothly out of a stable point. Second, the *scaling*: the learned product is multiplied by $\alpha/r$, decoupling "how much" from "which rank," so a learning rate tuned at one rank transfers reasonably to another.
+
+QLoRA's contribution is to attack the remaining memory floor. With the optimizer states gone (LoRA makes them tiny), what dominates is the frozen weights themselves — 130 GB for a 65B model in 16-bit. Quantize them to 4 bits and they fit in ~32 GB. The engineering is threefold: **NF4**, a data type whose grid points are the quantiles of a standard normal, because pretrained weight distributions are approximately Gaussian and an equally-spaced-in-probability grid minimizes quantization error for them (this is quantization built as if by a statistician); **double quantization**, storing even the per-block scale constants in 8-bit, saving another ~0.4 bits per parameter; and **paged optimizers**, which spill optimizer state to CPU memory when the GPU's usage spikes (during long sequences, which temporarily inflate activation memory). The pipeline keeps a bf16 copy of the *quantized* weights for the compute-heavy multiplications and quantizes back on the fly — the LoRA factors themselves train in full precision.
+
+## Formally
+
+Let $f_\theta$ be a pretrained transformer and $D = \{(x_i, y_i)\}_{i=1}^n$ a task dataset. Pick a weight matrix $W \in \mathbb{R}^{d \times k}$ (a projection taking a $k$-dimensional input to a $d$-dimensional activation) and a rank $r \ll \min(d,k)$. LoRA replaces the fine-tuned weight $W' = W + \Delta W$ by
+
+$$
+W' \;=\; W + \frac{\alpha}{r} B A,
+\qquad B \in \mathbb{R}^{d \times r}, \quad A \in \mathbb{R}^{r \times k},
+$$
+
+with $W$ **frozen** and $A, B$ trainable, $\alpha$ a fixed hyperparameter (often set to 16 or to the first $r$ tried). Initialization:
+
+$$
+A_0 \;\sim\; \mathcal{N}(0, \sigma^2), \qquad B_0 = 0,
+$$
+
+so that $\frac{\alpha}{r} B_0 A_0 = 0$: the adapted model *equals* the pretrained model at the start of training — no initial drift, and the update direction is learned entirely by gradient descent on
+
+$$
+\min_{A, B} \; \sum_{i=1}^{n} \ell\Big(f_\theta\big(x_i;\, W \mapsto W + \tfrac{\alpha}{r} BA\big),\, y_i\Big).
+$$
+
+Trainable parameters per matrix: $r(d+k)$ against $dk$ for full fine-tuning — e.g. $r = 8$ on a $4096 \times 4096$ projection is 65,536 parameters instead of 16.8 million, $0.39\%$. Because gradients need only flow into $A, B$, no optimizer state is allocated for $W$; and after training one *merges* $W \leftarrow W + \frac{\alpha}{r} BA$, so inference runs an ordinary single matmul — unlike adapters, no extra sequential computation. The low-rank constraint is the same best-approximation idea as truncated SVD/**principal component analysis**: full fine-tuning's implicit $\Delta W$ is approximated within the set $\{BA : \mathrm{rank} \leq r\}$, the rank-$r$ matrices; the LoRA hypothesis is that the near-optimal $\Delta W$ for language tasks has small singular values beyond rank $r$ that barely matter. DoRA (Liu et al., 2024) decomposes the update further into magnitude and direction components, closing part of the remaining gap to full fine-tuning.
+
+**QLoRA's quantization.** A frozen weight block $W_{\text{block}}$ is stored in **NF4**: the representable values are
+
+$$
+q_i \;=\; \Phi^{-1}\!\Big(\frac{i + 1/2}{16}\Big), \qquad i = 0, \ldots, 15,
+$$
+
+with $\Phi^{-1}$ the inverse standard-normal CDF — 4-bit codes assigned to equal-*probability* (not equal-*spaced*) grid points, matching the empirically Gaussian distribution of pretrained weights. Each block of 64 weights gets a scale $c$ from its min/max; dequantization computes $\hat{W} = c \cdot q_{i(W)}$ in bf16, the forward/backward matmuls run in bf16 on $\hat{W}$, and the LoRA gradients $\nabla_A, \nabla_B$ are computed through the dequantized weights (quantization is treated as a constant). **Double quantization** stores the 32-bit block scales $c$ themselves in 8-bit with their own second-level scale, at about $\frac{24}{64} \times \frac{1}{8}$ bits per weight saved; **paged optimizers** place the (small) optimizer states in NVIDIA unified memory pages that move GPU↔CPU on demand, absorbing the activation-memory spikes of long training sequences. Accounting for a 65B model: $\approx 32.5$ GB in NF4 + LoRA adapters + gradients + activations $\approx$ low-40s GB — inside one 48 GB card; 16-bit full fine-tuning would require on the order of a terabyte of optimizer-side memory before activations.
+
+**The honest comparison.** Biderman and colleagues (2024) ran LoRA against full fine-tuning in both instruction tuning ($\sim$100K pairs) and continued pretraining (20B tokens of code/math). Result: in the standard low-rank settings LoRA *substantially underperforms* full fine-tuning for large distribution shifts — full fine-tuning's implicit updates have effective rank 10–100× typical LoRA ranks — while LoRA *matches* full fine-tuning on instruction-style adaptation and **forgets less** of the base model's off-domain performance, more than weight decay or dropout do. The practical reading: rank is a capacity dial — instruction formatting needs little, domain-scale knowledge acquisition needs a lot.
+
+## In context
+
+LoRA is the reparameterization-based branch of the **adapter-methods** family tree (the parent node frames the whole PEFT spectrum); its rank hypothesis is truncated-SVD thinking, declared structurally as a reuse of **principal component analysis**. QLoRA is a deliberate mash-up of this branch with the **compression and serving** branch — NF4 and double quantization are serving-era quantization tools pointed at training — and with **mixed-precision training**, whose low-bit storage / high-precision compute pattern QLoRA extends to 4-bit. It **limits catastrophic forgetting** (Biderman et al.: LoRA forgets measurably less, because the frozen backbone plus a small delta cannot drift as far as full fine-tuning can), and it **asks hyperparameter-transfer-mup**'s question: why must $\alpha$, $r$ and the learning rate be re-tuned when the model scales — the parameter-transfer problem $\mu$P addresses for width, and whose LoRA-specific answer (rank-stabilized rescalings, DoRA's decomposition) remains open. Sibling methods it competes with are covered at the parent; the open-weight ecosystem runs on it — small labs fine-tune giants by shipping LoRA deltas against a shared base.
+
+## Further reading
+
+The defining works live in `_literature/`: Dettmers and colleagues' *QLoRA* (dettmers-2023-qlora) and its quantization predecessor *LLM.int8()* (dettmers-2022-llmint8); Biderman and colleagues' *LoRA Learns Less and Forgets Less* (biderman-2024-loraforgetless), the honest comparison; and Liu and colleagues' *DoRA* (liu-2024-dora), the strongest of the low-rank variants. The original LoRA paper (hu-2022-lora) is filed in the family-level library.

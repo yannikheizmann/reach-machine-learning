@@ -1,0 +1,194 @@
+---
+id: ranking-metrics
+---
+# Ranking Metrics
+
+## What it is
+
+Ranking metrics are the scoring rules for systems whose job is to
+*order* things: which documents answer this query, which products
+does this user want, which facts complete this partial knowledge
+graph. A classifier is judged per item — right or wrong — but a
+ranking model is judged on the *sequence* it produces: are the good
+items near the top, and does the top of the list matter more than
+the bottom? Ranking metrics formalize that intuition with two
+ingredients: a **gain** for retrieving a relevant item, and a
+**discount** for retrieving it late. This entry covers the four
+instruments that dominate practice — NDCG, MRR, Hits@$k$, and MAP —
+and the position-bias problem that quietly corrupts every metric
+computed from logged user interactions.
+
+## The idea
+
+Suppose a search engine returns ten blue links and the user clicks
+the third one. A pointwise accuracy metric would call the top ten
+"one hit out of ten". That is the wrong bookkeeping: the user who
+found what they wanted on position three is nearly as happy as one
+who found it on position one, and vastly happier than one who had
+to read position nine. Ranking metrics encode this **diminishing
+patience**: every relevant item contributes a gain, but the gain is
+divided by a function of its position, so climbing one slot up
+always helps, most early in the list.
+
+The second design choice is what counts as "relevant". Some tasks
+are binary — an item either matches or it does not. Others are
+**graded** — a perfect answer, a decent answer, and a poor answer
+should earn different credit. Metrics that respect graded relevance
+(NDCG) can express that; metrics built on binary relevance (MRR,
+Hits@$k$, MAP) cannot, and lose information when relevance actually
+comes in shades.
+
+The third, least visible design choice is *where the relevance
+labels come from*. Human-labeled test sets give clean metrics but
+are expensive and static. Logged clicks are free and fresh — but
+clicks are not relevance: users click more on higher positions
+simply because they *see* more of them. A metric computed on such
+logs inherits that **position bias** and can rank models in an
+order that has nothing to do with the experience they deliver.
+
+## Formally
+
+Let $Q$ be a set of queries. For each query $q$, a model produces
+a ranked list; the item at position $i$ (1-based) has graded
+relevance $\mathrm{rel}_i \in \{0, 1, \ldots, G\}$, and $R_q$
+denotes the set of relevant (non-zero) items for $q$.
+
+**NDCG (normalized discounted cumulative gain).** The cumulative
+gain at depth $k$ is
+
+$$
+\mathrm{DCG}@k \;=\; \sum_{i=1}^{k}
+  \frac{2^{\mathrm{rel}_i} - 1}{\log_2(i+1)},
+$$
+
+where $2^{\mathrm{rel}_i} - 1$ is the **gain** of the item at
+position $i$ (so relevance grades $0,1,2,3,\dots$ earn gains
+$0,1,3,7,\dots$ — each higher grade is worth about double the
+previous one) and $1/\log_2(i+1)$ is the **discount** (position 1
+pays full price, position 2 pays $\approx 0.63$, position 10 pays
+$\approx 0.29$). Since longer or better-stocked queries can achieve
+larger raw DCG, the score is normalized by the best achievable
+value: let $\mathrm{IDCG}@k$ be the DCG@$k$ of the *ideal* ranking,
+which lists the same items sorted by relevance in descending
+order. Then
+
+$$
+\mathrm{NDCG}@k \;=\; \frac{\mathrm{DCG}@k}{\mathrm{IDCG}@k} \;\in\; [0, 1],
+$$
+
+and 1 means the top $k$ positions are filled with the best items in
+the best order. NDCG is reported averaged over $Q$. A linear-gain
+variant $\sum_i \mathrm{rel}_i / \log_2(i+1)$ appears in the
+information-retrieval literature; the exponential form above is the
+standard in learning-to-rank, and Burges' overview remains its
+canonical reference.
+
+**MRR (mean reciprocal rank).** When exactly one answer matters —
+the one correct document, the one true fact — what counts is the
+position of the *first* relevant item. With
+$\mathrm{rank}_q = \min\{ i : \text{item at } i \in R_q \}$,
+
+$$
+\mathrm{MRR} \;=\; \frac{1}{|Q|}\sum_{q \in Q} \frac{1}{\mathrm{rank}_q}.
+$$
+
+First-place answers score 1, second-place answers score 0.5, and a
+miss scores 0 (with $\mathrm{rank}_q = \infty$). The reciprocal
+shares the spirit of NDCG's discount — early is better, with
+diminishing returns — but the metric ignores everything after the
+first hit.
+
+**Hits@$k$ (recall@$k$).** The crudest graded-free instrument: for
+each query, score 1 if at least one relevant item appears in the
+top $k$, else 0, and average:
+
+$$
+\mathrm{Hits}@k \;=\; \frac{1}{|Q|}\sum_{q \in Q}
+  \mathbf{1}\{\, |R_q \cap \text{top}_k(q)| \ge 1 \,\}.
+$$
+
+In knowledge-graph completion the set-valued relative is standard
+instead: the fraction of queries for which the true triple lands
+in the top $k$, or equivalently the fraction of the relevant set
+retrieved. Hits@$k$ is trivial to compute and interpret, and just
+as trivially gameable: a model gets full credit for one lucky hit
+at position 1 and no penalty for missing everything else.
+
+**MAP (mean average precision).** Where Hits@$k$ rewards one hit,
+MAP rewards *consistent* retrieval all the way down the list.
+For one query, walk the ranking and at each position $i$ compute
+the running precision $P@i$, the fraction of the first $i$ items
+that are relevant. Average precision collects the running
+precision exactly at the positions where a relevant item appears:
+
+$$
+\mathrm{AP}@n \;=\; \frac{1}{|R_q|}
+  \sum_{i=1}^{n} \mathbf{1}\{\text{item at } i \in R_q\}
+  \cdot P@i
+  \qquad\text{with}\qquad
+  P@i = \frac{|\,\text{relevant among first } i\,|}{i}.
+$$
+
+Then $\mathrm{MAP}@n = \frac{1}{|Q|}\sum_q \mathrm{AP}@n$. The
+$1/|R_q|$ normalization makes every query contribute equally
+whether it has two relevant items or two hundred, and AP is exactly
+the area under the per-query precision–recall curve (with AP = 1
+for a ranking that returns all relevant items before any
+irrelevant one). Unlike NDCG, MAP is built on binary relevance and
+positions only through $P@i$; like every metric here, it is a
+corpus-level average that must never be read per sentence or per
+query.
+
+**The position-bias problem.** All of the above assume the
+relevance grades are trustworthy. When they come from logged
+interactions, they are not. What the log records is not
+$\mathrm{rel}_i$ but a *click*, and a click depends on two things
+at once: the item's relevance and whether the user examined the
+position at all. Users examine early positions far more often, so
+
+$$
+P(\text{click} \mid \text{position } i, \text{relevance}) \;=\;
+P(\text{examine} \mid i)\cdot P(\text{relevant click} \mid \text{relevance}),
+$$
+
+and the first factor grows as $i$ shrinks regardless of quality.
+A metric computed on such logs therefore measures the *logging
+policy* as much as the candidate model: a model that echoes the
+old ranking looks great, a genuinely better model that disagrees
+with it looks bad, and a self-reinforcing feedback loop sets in.
+The remedy from the unbiased learning-to-rank literature
+(Joachims, Swaminathan, and Schnabel) is **inverse propensity
+weighting**: estimate the examination probability
+$\pi_i = P(\text{examined} \mid i)$ from the logs, reweight each
+observed event by $1/\pi_i$ (upweighting clicks that happened at
+rarely-examined positions), and optimize the propensity-corrected
+metric. The same confound is why offline policy evaluation from
+logged data is its own discipline, and why test sets with human
+relevance judgments — expensive as they are — remain the backbone
+of publishable ranking comparisons.
+
+## In context
+
+Ranking metrics are the objective layer of the learning-to-rank
+field: its algorithms are distinguished mainly by *how* they
+optimize these non-differentiable scores (pointwise losses on
+per-item grades, pairwise losses on item pairs, and listwise
+losses that build differentiable surrogates for NDCG and MAP
+directly), and Burges' RankNet-to-LambdaMART
+lineage is the classic tour through that machinery. The same
+instruments serve neighboring fields: recommender systems score
+their candidate generators with NDCG@$k$ and recall@$k$ over
+held-out interactions, and knowledge-graph completion is
+evaluated almost exclusively with Hits@$k$, MRR, and (increasingly)
+NDCG — the declared edges to both record that reuse. Within this
+evaluation-metrics family, ranking metrics are the siblings of the
+classification metrics: both descend from precision and recall, but
+the ranking side adds the position discount that classification,
+with its unordered predictions, never needs. The position-bias
+critique, finally, is this node's bridge to the dataset-construction
+branch of practice: a metric is only as honest as the process that
+produced its labels.
+
+## Further reading
+
+The defining works live in `_literature/`.

@@ -1,0 +1,59 @@
+---
+id: weight-sharing-and-tying
+---
+# Weight Sharing and Weight Tying
+
+## What it is
+
+A neural network's weights are its learned knowledge, and one of the oldest insights in the field is that knowledge which applies everywhere should be stored only once. **Weight sharing** reuses the same parameter block in many places within one computation: a convolution uses the same small filter at every position of an image, a recurrent network uses the same update at every step of a sequence, a Siamese network uses the same encoder for both of the items it compares. **Weight tying** is the sharper special case in which two parameter blocks that were *conceptually distinct* — most famously the input embedding and the output projection of a language model — are declared to be the same matrix, rather than merely being used in multiple places. Both shrink the parameter count by orders of magnitude and build a structural assumption into the model: that the computations being shared really are the same computation.
+
+## The idea
+
+The archetypal example: recognizing a cat should not depend on *where* in the image the cat sits. A network that learns a separate edge detector for every pixel position would need billions of parameters and would never see enough data to tune them all. Instead, learn one small set of detectors and slide it over the whole image. The detector that fires on a cat's ear in the top-left corner is literally the same weights that fire in the bottom-right — the model *cannot* learn position-specific features, and that constraint is a gift: every training example now teaches every position at once.
+
+Tying comes from a different observation, made in language models. A model reads words by looking them up in a big matrix of learned vectors (the *input embedding*), and it predicts words by projecting its final state onto a big matrix that scores every vocabulary entry (the *output embedding*). Two matrices, both mapping between hidden states and the vocabulary — one in each direction. Tying declares them one and the same matrix, read from both sides. The parameter saving is enormous, and empirically the model gets *better*, because both directions of the lookup must now agree on a single geometry of word meanings.
+
+## Formally
+
+**Spatial weight sharing: convolution.** A dense layer acting on an image of height $H$ and width $W$ with $c$ channels needs a weight for every input–output pair — on the order of $c\, H\, W\, k$ parameters for $k$ outputs. A convolution instead keeps one small kernel of weights $W \in \mathbb{R}^{k \times c \times r \times r}$, bias $b$, reused at every position $(i,j)$:
+
+$$
+z_{i,j} = b + \sum_{c'=1}^{c} \sum_{\Delta_1, \Delta_2 = 1}^{r} W_{:,:,\Delta_1,\Delta_2}\, x_{c',\, i+\Delta_1,\, j+\Delta_2},
+\qquad a_{i,j} = \sigma(z_{i,j}),
+$$
+
+with $z$ and $a$ the pre-activation and activation as in the notation table. The parameter count is $O(k c r^2)$ — independent of the image size $H \times W$. Sharing one kernel across positions makes the layer *translation equivariant*: for any shift $S_\Delta$ of the input, $g_\psi(S_\Delta x) = S_\Delta\, g_\psi(x)$ — features move with the content, so what the network learns about one location holds at all locations. (As in @backbone-and-head, $g_\psi$ denotes a feature extractor, departing from the table's graph-notation $g$; no graph appears in this section.) The convolution itself has its full treatment at @convolution-operation.
+
+**Temporal weight sharing: recurrence.** A recurrent network processes a sequence with one update, used at every step $t$:
+
+$$
+h_t = \tanh\!\left(W_h h_{t-1} + W_x x_t + b\right),
+$$
+
+so a length-10 sequence and a length-10,000 sequence are processed by exactly the same $(W_h, W_x, b)$ (@vanilla-rnn). Transformers share weight across positions the same way — every token attends through the same attention weights — and, stacked in depth, each transformer block *repeats a structure*; cross-layer weight sharing pushes this furthest by making every layer use the same block parameters $\theta_\ell = \theta$ for all $\ell$, trading depth of parameters for depth of computation (ALBERT, Lan et al., 2020; the Universal Transformer's recurrent block, Dehghani et al., 2019).
+
+**Branch sharing: Siamese networks.** To compare two inputs $x^{(1)}, x^{(2)}$, run both through the *same* encoder $g_\psi$ and compare the resulting features:
+
+$$
+d = \big\| g_\psi(x^{(1)}) - g_\psi(x^{(2)}) \big\|,
+$$
+
+trained so that $d$ is small for similar pairs and large for different ones. Sharing the encoder is what makes the distance meaningful: both inputs are mapped into the same learned space (@contrastive-and-triplet-losses; the founding works are Bromley et al., 1993 and Koch et al., 2015). Graph networks share the same aggregation-and-update function at every vertex of the input graph (@aggregation-and-update-functions).
+
+**Weight tying: the language-model head.** A language model reads tokens through an input embedding matrix $E \in \mathbb{R}^{|V| \times d}$ — token $v$ is represented by its row $E_v$ — and predicts the next token through an output projection $W_{\text{out}} \in \mathbb{R}^{d \times |V|}$ scoring each of the $|V|$ vocabulary entries from the final activation $a_t$:
+
+$$
+\hat{y}_t = \mathrm{softmax}(W_{\text{out}} a_t).
+$$
+
+Untied, these are two independent blocks of $|V| \times d$ parameters each. *Tying* sets $W_{\text{out}} = E^{\!\top}$, so the score of word $v$ is simply the dot product $E_v^{\!\top} a_t$: the vector used to *read* a word is the same vector used to *predict* it. The saving is exactly one $|V| \times d$ block — with vocabulary sizes $|V|$ in the tens of thousands, tens of millions of parameters per model — and both the earliest analyses found it also improves perplexity (Inan et al., 2016; Press and Wolf, 2017). GPT-2 famously ties; later models such as LLaMA untie again, spending the parameters to let the two roles drift apart (Touvron et al., 2023). BERT's masked-token head ties its projection to the input embedding as well (@bert, @language-modeling).
+
+**Why sharing generalizes.** Sharing decouples parameter count from input size and shrinks the hypothesis space $\mathcal{H}$ to functions with built-in symmetry — a strong inductive bias that usually more than pays for what it forbids. In multi-task learning, hard parameter sharing is this principle across tasks: one shared backbone, per-task heads, one joint loss (@multi-task-learning; Caruana, 1997). A historical footnote names the opposite of a hard constraint: *soft weight-sharing* (Nowlan and Hinton, 1992) regularizes by letting weights cluster under a learned prior rather than forcing equality. And one lineage deliberately runs against the whole idea — mixture-of-experts partitions parameters into specialists and routes each input to a few of them, decomposing knowledge instead of sharing it (@mixture-of-experts).
+
+## In context
+
+This node completes the pattern trio under @architecture-design-patterns: @encoder-decoder-pattern fixes where information flows; @backbone-and-head fixes what is general and what is task-specific; weight sharing and tying fix where the parameters live. Convolution is sharing across space, recurrence sharing across time, the transformer block sharing across positions, Siamese branches sharing across items compared, hard multi-task sharing sharing across tasks — the same decision in five coordinates. Every model family in this encyclopedia leans on it: convolutional networks (@convolution-operation, @cnn-lineage), recurrent networks (@vanilla-rnn, @lstm), transformers (@the-transformer), graph networks (@aggregation-and-update-functions), contrastive learners with their twin encoders (@contrastive-ssl-methods), and every tied-embedding language model (@language-modeling, @the-gpt-lineage).
+
+## Further reading
+
+The defining works live in `_literature/`.

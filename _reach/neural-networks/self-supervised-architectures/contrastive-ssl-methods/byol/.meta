@@ -1,0 +1,53 @@
+---
+id: byol
+---
+# BYOL
+
+## What it is
+
+BYOL ("Bootstrap Your Own Latent", Grill et al., NeurIPS 2020) is the self-supervised architecture that learned strong visual representations **without a single negative example** — and thereby broke the field's working theory. Before BYOL, the accepted explanation of contrastive learning was: the pull between positives would collapse everything to a constant, and only the push of negatives prevents it. BYOL trains two networks to *agree* on different augmented views of the same image, supplies no negatives at all, and still learns features that match or beat SimCLR and MoCo. The trick is asymmetry: an **online** network (encoder + projector + predictor) is trained to predict the output of a **target** network (a momentum-averaged copy of the online encoder + projector, receiving no gradients) on a different view. The predictor, the stop-gradient, and the slow target jointly make the collapsed solution dynamically unstable — the network cannot simply agree with itself, because it is always chasing a slightly earlier version of itself.
+
+## The idea
+
+The two-branch chassis is familiar from SimCLR: two augmented views, an encoder on each. BYOL changes the coupling. The online branch must *predict the target branch's embedding* — not the raw pixels, not a class, just the target's representation of a differently-augmented view. The target branch is a copy of the online encoder and projector whose parameters follow the online ones slowly, by exponential moving average (the same momentum trick MoCo introduced for its key encoder, with the queue deleted). And the target receives **no gradients**: the loss is applied to the online branch's prediction against a detached target ("stop-gradient"), after which the target parameters are refreshed by momentum.
+
+Why doesn't this collapse? If both branches were identical and symmetric, mapping everything to a constant would perfectly minimize the agreement loss. The asymmetry breaks that fixed point. The online branch has an extra module — the predictor — that must actively model the mapping from its view's embedding to the target's embedding of the *other* view; a constant output from the encoder does not make that prediction problem go away, because the target (slightly older, and itself the image of a slightly older online network) does not instantly follow suit. Formally, gradient-flow analyses (Tian, Chen, and Ganguli, ICML 2021) show that with the predictor, stop-gradient, and EMA in place, the collapsed solution is *unstable*: the dynamics amplify any deviation from collapse rather than shrinking it, so training drifts away from the trivial solution and settles into the informative regime. Remove the predictor and the stop-gradient (making the system symmetric, as SimSiam's ablations demonstrate) and collapse returns. Batch-normalization inside the online branch was long suspected to supply a hidden inter-sample contrast; the debate settled around BN being one of several devices that help, but the asymmetry being the load-bearing one.
+
+The name is the method: the network "bootstraps its own latent" — the training targets are its own, slowly-moving representations, and improving the targets improves the next round of training targets.
+
+## Formally
+
+Let $v, v'$ be two augmented views of an unlabeled image (the dataset carries no $y_i$). The **online network** is the composition $p_\psi \circ q_\varphi \circ f_\theta$: encoder $f_\theta$, projector $q_\varphi$ (an MLP, as in SimCLR), and **predictor** $p_\psi$ (another MLP). The **target network** is $q_{\xi'} \circ f_{\xi}$ — the same two-module structure, but with parameters $\xi, \xi'$ that receive no gradients. Define the $\ell_2$-normalized outputs
+
+$$
+\bar q = \frac{p_\psi\big(q_\varphi(f_\theta(v))\big)}{\big\lVert p_\psi(q_\varphi(f_\theta(v))) \big\rVert_2},
+\qquad
+\bar q' = \frac{q_{\xi'}\big(f_{\xi}(v')\big)}{\big\lVert q_{\xi'}(f_{\xi}(v')) \big\rVert_2}.
+$$
+
+The per-sample loss is the squared Euclidean distance between two unit vectors — equivalently $2 - 2\langle \bar q, \bar q'\rangle$:
+
+$$
+\ell(\theta, \varphi, \psi) \;=\; \big\lVert \bar q - \operatorname{sg}(\bar q') \big\rVert_2^2 \;=\; 2 - 2\,\big\langle \bar q,\; \operatorname{sg}(\bar q') \big\rangle,
+$$
+
+where $\operatorname{sg}(\cdot)$ is the stop-gradient: $\bar q'$ is treated as a constant, so no gradient flows into the target branch. A **symmetric term** $\ell'$ is added with the roles of $v$ and $v'$ exchanged (the online branch now sees $v'$, the target $v$; the target branch still has no predictor), and $\mathcal{L} = \ell + \ell'$ is minimized over the online parameters $\theta, \varphi, \psi$ only. After each step the target parameters follow by exponential moving average,
+
+$$
+\xi \leftarrow m\,\xi + (1 - m)\,\theta,
+\qquad
+\xi' \leftarrow m\,\xi' + (1 - m)\,\varphi,
+\qquad m \in [0.99,\, 0.999],
+$$
+
+initialized as $\xi = \theta$, $\xi' = \varphi$. BYOL also feeds each branch a multi-crop diet (global and local views), so the predictor must bridge view scales too.
+
+**Why the trivial solution fails.** Suppose the encoder collapses: $f_\theta(\cdot) \equiv c$ constant, hence $q_\varphi(c) \equiv d$ and $\bar q' \equiv \bar d$ a fixed unit vector. The loss $\ell = 2 - 2\langle p_\psi(d), \bar d\rangle$ is then minimized by the *predictor alone* learning the constant map $p_\psi(\cdot) \equiv \bar d$ — but the gradient reaching the encoder through the predictor, $\partial \ell / \partial \theta \propto p_\psi^{\prime}(d)^\top (\bar q - \bar d)$, is not zero in general: the predictor's Jacobian $p_\psi'$ modulates how encoder perturbations propagate. The Tian et al. analysis of these dynamics shows that at the collapsed fixed point the linearized drift *expands* directions that separate different images' embeddings — under mild conditions on $p_\psi'$ (e.g. a linear predictor whose weights do not align with the collapsed direction), the fixed point is a repeller, not an attractor. The stop-gradient is what forbids the alternative collapse path "move the target too"; the EMA is what makes the target a stable, slowly-improving teacher rather than a co-collapsing twin.
+
+## In context
+
+BYOL is the negative-free turn of *Contrastive SSL* and the hinge between that family and *Self-Distillation*: its momentum teacher reappears in DINO (which deletes the predictor and adds output centering) and its EMA target encoder in I-JEPA; the idea of agreeing without negatives is carried on by *Barlow Twins* and *VICReg*, which replace BYOL's *implicit* asymmetry with *explicit* embedding-statistics — VICReg's variance term was in fact introduced as the explicit, interpretable answer to the question BYOL left ("what exactly prevents collapse here?"). Its direct ancestors are the mean-teacher methods of semi-supervised learning (Tarvainen and Valpola, 2017), which first used weight-averaged teachers for consistency; SimSiam (Chen and He, 2021) later showed the queue, EMA, and even the predictor's complexity could be stripped further — stop-gradient alone with a shared encoder suffices — mapping the minimal asymmetry that keeps Siamese learning from collapsing. The theoretical question it posed — is the collapsed solution stable under these dynamics? — is answered by the analysis of Tian, Chen, and Ganguli (2021), filed in `_literature/` below.
+
+## Further reading
+
+The defining works live in `_literature/`: Chen and He (2021) for the minimal-stop-gradient study (SimSiam) and Tian, Chen, and Ganguli (2021) for the collapse-instability analysis. The EMA-teacher ancestry (Tarvainen and Valpola, 2017) is filed with the *Consistency Regularization* library in Learning Paradigms, and the BYOL paper itself (Grill et al., 2020) with the *Neural Networks* family library.

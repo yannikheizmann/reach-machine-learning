@@ -1,0 +1,183 @@
+---
+id: contextual-bandits
+---
+# Contextual Bandits
+
+## What it is
+
+The contextual bandit adds the one ingredient the bare bandit lacks for real
+decisions: **side information**. Before each round the learner observes a
+*context* $x_t$ — a user profile, a patient's test results, the time of day —
+and must choose an arm whose payoff depends on that context. The benchmark is no
+longer "the best arm" but "the best **policy**", a fixed rule mapping every
+context to an arm. This small change turns the bandit into a learned
+*personalization* machine: it is the formal setting of news and product
+recommendation, online advertising, adaptive treatment allocation — and, at
+the level of theory, it is the exact halfway house between bandits and
+supervised learning, where partial feedback starts to corrupt not just a few
+arm estimates but an entire model-training pipeline.
+
+## The idea
+
+Without contexts, "learning" means finding one good arm. With contexts, the
+right answer *differs per context*, and the thing to be learned is a mapping —
+which is exactly what supervised learning learns. So the naive plan is: ignore
+the bandit difficulty, collect data, train a classifier/regressor that predicts
+reward from (context, arm), pick the best-predicting arm. The plan works
+smoothly except for one fatal flaw: the training data is biased. You only
+observed rewards for the arms *your own past policy happened to choose*, so the
+logged data systematically oversamples what you already believed was good —
+train on it naively and you will inherit and amplify your own past mistakes
+(every exploration rut becomes a self-fulfilling prophecy). The field's two
+great families are the two repairs. **Repair one — reweight**: correct the
+logged data by *importance weighting* (divide each observation by the
+probability that you took it), which restores unbiasedness at the cost of
+variance; this yields the reduction-to-supervised-learning view and the
+off-policy evaluation toolbox. **Repair two — generalize the optimism
+machinery**: model the expected reward as a *function* with structure (linear in
+features), so evidence about one context informs others through shared
+parameters; UCB's confidence intervals then become confidence ellipsoids over
+parameter space (LinUCB). A third, adversarial route — run the experts
+machinery over *policies* rather than arms (EXP4) — reveals the setting's
+characteristic new obstacle: the policy class is astronomically large, and the
+computational cost of even *representing* the strategy becomes part of the
+problem.
+
+## Formally
+
+**The protocol.** At round $t$ the learner observes a context
+$x_t \in \mathcal{X}$, chooses an arm $a_t \in \{1, \dots, K\}$, and receives a
+reward $r_t \in [0,1]$. Two regimes mirror the two bandit siblings. In the
+**stochastic** regime, $x_t$ is drawn i.i.d. from an unknown distribution and
+$\mathbb{E}[r_t \mid x_t, a] = f^\ast(x_t, a)$ for an unknown reward function
+$f^\ast$. In the **adversarial** regime, the whole sequence of pairs
+$(x_t, \ell_t(\cdot))$ is fixed obliviously. In both, the benchmark is a policy
+class $\Pi \subseteq \{\pi : \mathcal{X} \to \{1,\dots,K\}\}$, and the regret
+compares against the best fixed policy in hindsight,
+
+$$
+R_T \;=\; \mathbb{E}\Bigl[\sum_{t=1}^{T} f^\ast(x_t, \pi^\ast(x_t))\Bigr]
+\;-\; \mathbb{E}\Bigl[\sum_{t=1}^{T} r_t\Bigr],
+\qquad
+\pi^\ast = \arg\max_{\pi \in \Pi} \sum_{t=1}^{T} f^\ast(x_t, \pi(x_t)),
+$$
+
+with the obvious loss rewrite in the adversarial case. The notational departure
+from the dataset table is the same standing one of the branch: there is no
+dataset $D$ given in advance — the contexts stream, and the rewards exist only
+for the chosen arms.
+
+**EXP4: policies as experts.** Take the adversarial node's Exp3 and let the
+weighted experts be policies: maintain a weight $w_t(\pi)$ per policy, form the
+mixed action distribution at context $x_t$ by pooling the weights of policies
+that recommend each arm,
+
+$$
+p_t(a) \;\propto\; \sum_{\pi \in \Pi : \pi(x_t) = a} w_t(\pi) ,
+$$
+
+play $a_t \sim p_t$, estimate the policy losses by the same importance
+weighting $\hat y_t(\pi) = \mathbf{1}\{\pi(x_t) = a_t\}\, \ell_t(a_t) / p_t(a_t)$,
+and update all weights exponentially. The regret is the experts bound with the
+bandit surcharge: $R_T = O(\sqrt{T K \ln |\Pi|})$. The catch is visible in the
+formula: $\Pi$ is exponential in everything (all classifiers over $\mathcal{X}$
+number $e^{\Omega(\text{VC}(\Pi))}$), and each round requires evaluating *every*
+policy at the current context. EXP4 is a proof of possibility, not a runnable
+algorithm — **the computational wall**: unlike the arm-level bandit, where
+per-round work is trivial, here even *representing* the strategy over a rich
+policy class is a research problem of its own. The modern resolution is
+*oracle efficiency*: algorithms that access $\Pi$ only through a (costly but
+available) supervised-learning subroutine.
+
+**LinUCB: the linear model with optimistic confidence.** Assume the stochastic
+regime and linear payoffs: $f^\ast(x, a) = {\theta^\ast}^{\top} \phi(x, a)$ for a
+known feature map $\phi : \mathcal{X} \times \{1..K\} \to \mathbb{R}^d$ and an
+unknown $\theta^\ast$. After $t$ rounds collect the design
+$A_t = \lambda I + \sum_{s \le t} \phi(x_s, a_s)\phi(x_s, a_s)^{\top}$ and
+target vector $b_t = \sum_{s \le t} r_s\, \phi(x_s, a_s)$, and form the ridge
+estimate $\hat\theta_t = A_t^{-1} b_t$. A self-normalized concentration
+argument (the linear counterpart of Hoeffding, in prose) shows that with
+probability $1 - \delta$ the true parameter lies in the ellipsoid
+
+$$
+\Bigl\{\theta : \lVert \theta - \hat\theta_t \rVert_{A_t} \le \beta_t \Bigr\},
+\qquad \beta_t = O\Bigl(\sqrt{d \ln t + \ln \tfrac{1}{\delta}}\Bigr),
+$$
+
+so the optimistic action is
+
+$$
+a_t \;=\; \arg\max_{a} \; \hat\theta_t^{\top}\phi(x_t, a)
+\;+\; \beta_t \,\lVert \phi(x_t, a) \rVert_{A_t^{-1}} .
+$$
+
+This is UCB1 with two upgrades: the Hoeffding radius is replaced by the
+ellipsoid radius $\beta_t \lVert \phi(x_t,a) \rVert_{A_t^{-1}}$, and uncertainty
+now depends on *where you have sampled*, not merely how often — directions of
+feature space richly covered by past pulls are certain, unexplored directions
+still look attractive. The finite-time analysis (Abbasi-Yadkori, Pál and
+Szepesvári, 2011, cited in prose) gives regret $O(d\sqrt{T})$ — linear in the
+dimension, square-root in time. LinUCB under this name is the algorithm Li,
+Chu, Langford and Schapire (2010) deployed for news recommendation, and it is
+the workhorse of applied contextual bandits. A Gaussian-prior variant makes the
+same idea Bayesian: sample $\tilde\theta$ from the posterior and act greedily —
+Thompson sampling lifted to contexts (Agrawal and Goyal, 2013).
+
+**The reduction view: supervised learning in bandit clothes.** The second
+family repairs the biased-data problem directly. Given a log
+$(x_s, a_s, r_s, p_s)$ where $p_s$ is the (known) past policy's play
+probability, the *inverse propensity score* estimate
+
+$$
+\hat v(\pi) \;=\; \sum_{s} \frac{\mathbf{1}\{\pi(x_s) = a_s\}\, r_s}{p_s(a_s)}
+$$
+
+is an unbiased estimate of the value $\sum_s f^\ast(x_s, \pi(x_s))$ of *any*
+candidate policy $\pi$ on that log — bandit data becomes, after reweighting, a
+supervised-learning validation set. Epoch-greedy (Langford and Zhang, 2007)
+alternates exploration batches (uniform actions, to keep propensities tame)
+with exploit batches (train a classifier on the reweighted data, follow it) —
+the first explicit bandit-to-supervised reduction, with the exploration rate
+set by the classifier's generalization guarantee, itself an instance of
+converting online-style guarantees into statistical ones. Doubly robust
+evaluation (Dudík, Langford and Li, 2011) combines the reweighting with a
+reward model: the estimate stays consistent if *either* the propensities or the
+model is right, and its variance stays low when the model is good — the
+standard tool of off-policy evaluation in practice. Finally, "Taming the
+Monster" (Agarwal, Hsu, Kale, Langford, Li and Schapire, 2014) turns the
+reduction into an algorithm with near-optimal regret that calls an online
+regression oracle — the wall is scaled in the realizable case: per-round
+computation is one oracle call, not one call per policy.
+
+## In context
+
+The declared edges record the two imported toolchains. The `reuses` edge to
+**Learning with Expert Advice** is EXP4's lineage — Hedge run over policies
+with importance-weighted feedback, exactly the adversarial sibling's algorithm
+with a richer expert set. The `reuses` edge to **Online-to-Batch Conversion** is
+the reduction view's license: converting per-round no-regret play into a
+statement about the *risk* (expected value) of a shipped policy is the same
+regret-to-risk bridge that node formalizes, and both epoch-greedy's analysis
+and the oracle-based algorithms are instances of it wearing bandit clothes.
+Within the branch, the node is the natural child of both siblings — it inherits
+the stochastic machinery (LinUCB generalizes UCB; the linear analysis reuses
+the concentration ladder) and the adversarial machinery (EXP4) — and of the
+Thompson-sampling node (contextual TS). Outside the branch, contextual bandits
+are the meeting point with supervised learning: the classifiers and regressors
+in the classical-models and neural-networks families are the oracles that the
+reduction view presupposes, and the off-policy evaluation estimates power the
+recommender-system and uplift pipelines of practice. Historically the sequence
+runs from the epoch-greedy reduction (2007) through LinUCB's deployment (2010)
+and the doubly robust toolbox (2011) to the oracle-efficient algorithms
+(2013–2014); the computational wall and its partial scalings are the field's
+live research frontier.
+
+## Further reading
+
+The defining works live in `_literature/`: Langford and Zhang (2007) for the
+first reduction, Li, Chu, Langford and Schapire (2010) for LinUCB and its news
+recommendation deployment, Dudík, Langford and Li (2011) for doubly robust
+evaluation and learning, Agarwal et al. (2014) for the oracle-efficient
+algorithm, and Agrawal and Goyal (2013) for contextual Thompson sampling. EXP4
+and its analysis live in the adversarial sibling's bundle (Auer et al., 2002,
+filed there); the surveys and textbook are filed with the grouping node.

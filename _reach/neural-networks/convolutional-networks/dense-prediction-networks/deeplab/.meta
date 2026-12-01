@@ -1,0 +1,82 @@
+---
+id: deeplab
+---
+# DeepLab and Atrous Convolutions
+
+## What it is
+
+**DeepLab** is the name of a family of semantic segmentation systems from Google (Chen, Papandreou, Kokkinos, Murphy, and Yuille) that defined the state of the art from 2015 to 2018, and whose signature idea — the **atrous convolution** (also called *dilated convolution*) — is a modified convolution whose kernel skips over positions, seeing a much larger area without computing more values. A standard classifier network shrinks its feature maps 32× by repeated pooling and striding, which is harmless for a single image-level verdict but fatal for drawing object boundaries. The DeepLab insight is that a network can keep the large context of a deep classifier while computing its features on a much finer grid: replace downsampling with dilation, sample multiple context scales in parallel (the **atrous spatial pyramid pooling**, ASPP), and — in the early versions — clean up boundaries afterwards with a probabilistic graphical model (a fully connected conditional random field) bolted on as post-processing. DeepLab is thus the third classic resolution of dense prediction's central tension: where the FCN upsamples a coarse map and the U-Net rebuilds resolution in a symmetric decoder, DeepLab refuses to go so coarse in the first place.
+
+## The idea
+
+A convolutional classifier needs a big receptive field: to name a pixel "car", the filters judging it must have looked at the car's whole extent. The standard way to grow receptive fields is pooling and striding — each one halves the grid and doubles each position's field of view. By the last layer, each feature position sees the whole image, but the grid itself is 32× smaller than the input, so the best the network can promise is "the object is somewhere in this $32 \times 32$ block". Pooling buys context *with* resolution as the currency.
+
+The atrous convolution decouples the two. "Atrous" is French for "holey": the kernel is stretched by inserting zeros, so a $3 \times 3$ filter can cover a $9 \times 9$ area while still touching only 9 positions and still owning only 9 weights. The filter looks *through the gaps* at a wider scene: same parameters, same compute, bigger window. Yu and Koltun (2015) showed that stacking such dilated filters with exponentially growing gaps grows the receptive field exponentially in depth; DeepLab's move was to apply this inside a pretrained classifier — shrink the strides of the last pooling stages back to 1, compensate with dilation, and the very same VGG or ResNet weights now compute features on a grid 8× finer than before, without losing the context it had gained. The classifier's semantic machinery is preserved; only its destructive downsampling is cancelled.
+
+Two further ideas complete the classic system. Objects come at many scales, and a single dilation rate commits to one effective window: **ASPP** runs several atrous convolutions with different rates in parallel over the same feature map — a small window, a medium one, a large one — and merges their answers, so the same layer can reason about both a nearby motorcycle and a distant one. And because even an 8×-downsampled map still draws boundaries a few pixels too fat, DeepLab v1 and v2 post-processed the output with a **fully connected CRF** (Krähenbühl and Koltun's dense mean-field): a classical, hand-specified model that smooths label maps while snapping them to color edges, sharpening the network's soft predictions into crisp contours. The two later versions told the arc of the field: DeepLabv3 (2017) made the network good enough to *drop* the CRF, and DeepLabv3+ (2018) reintroduced an explicit decoder — a partial convergence of the three dense-prediction families.
+
+## Formally
+
+**Atrous convolution.** Let $x$ be a feature map, $W$ a $k \times k$ kernel, and $r \in \{1, 2, 3, \dots\}$ the **dilation rate** (rate 1 recovers the ordinary convolution). The atrous convolution samples its input with stride $r$ in each spatial dimension:
+
+$$
+(x \star_r W)(p) \;=\; \sum_{t \in \{0,\dots,k-1\}^2} x\big(p + r\,t\big)\, W(t),
+$$
+
+with a bias $b$ added per output channel as usual. The grid of output positions is unchanged — every input position still gets exactly one output — but each output integrates samples spread over a window of physical extent
+
+$$
+k_{\mathrm{eff}} = k + (k-1)(r-1),
+$$
+
+so a $3 \times 3$ kernel has effective size $3$, $5$, $9$, $15$, $33$ for $r = 1, 2, 4, 8, 16$: exponential growth of the field of view in the rate, at constant parameter count and constant compute.
+
+**Stacking rates.** Composing atrous convolutions composes their gaps. For two layers with rates $r_1, r_2$, the combined receptive field is
+
+$$
+k_{\mathrm{eff}}^{(2)} = k_{\mathrm{eff}}^{(1)} + (k-1)\, r_2,
+$$
+
+where $k_{\mathrm{eff}}^{(1)} = k + (k-1)(r_1 - 1)$ is the first layer's field. Yu and Koltun's context module stacks $L$ layers of $3 \times 3$ kernels with rates $r_i = 1, 2, 4, \dots, 2^{L-1}$; by the recursion the combined receptive field is
+
+$$
+k_{\mathrm{eff}}^{(L)} = 2^{L+1} - 1,
+$$
+
+doubling per layer — a handful of layers reaches image-scale context. DeepLab uses this within a *pretrained* backbone instead of a bolt-on module.
+
+**Output stride.** The design variable is the **output stride** $S$, the ratio of input resolution to final feature resolution: $S$ is the product of the strides of all downsampling stages, so a VGG classifier has $S = 32$. DeepLab's conversion keeps the architecture and resets the last pooling stages to stride 1, halving $S$ accordingly — and because a stride-2 stage converted to stride 1 with rate $r = 2$ samples *exactly the same input positions* as before, the pretrained filters keep the receptive field they were trained with while the grid beneath them stays fine. DeepLab settles at $S = 8$ (or 16) as the resolution–context trade-off, then a single bilinear interpolation by $S$ restores the prediction to image size. The original "LargeFOV" variant of v1 instead kept $S = 32$ but convolved the $fc_6$ layer (converted to a $3 \times 3$ convolution, per @fully-convolutional-networks) with rate $r = 12$, cheaply widening its field of view.
+
+**Atrous spatial pyramid pooling.** Because any single rate fixes one effective window, DeepLabv2 probes several at once. With rates $r_1, \dots, r_M$ (v2 used $\{6, 12, 18, 24\}$) and feature map $a$,
+
+$$
+\mathrm{ASPP}(a) \;=\; \mathrm{fuse}\Big(\big[\, a \star_{r_1} W_1,\;\; a \star_{r_2} W_2,\;\; \dots,\;\; a \star_{r_M} W_M \,\big]\Big),
+$$
+
+where the bracket is channel-wise concatenation of the $M$ filtered maps and $\mathrm{fuse}$ is a $1 \times 1$ convolution producing the $C{+}1$ class scores; each branch has its own learned weights. DeepLabv3 refined this to include a plain $1 \times 1$ convolution (rate 1, needed because very large rates on small maps degenerate into $1 \times 1$-like filters) and an *image-level* branch — global average pooling of the whole map, broadcast back — so the pyramid spans window sizes from "almost pointwise" to "whole image". Every pixel's score is thus computed from the same evidence at several context scales.
+
+**The CRF era and its end.** DeepLab v1 and v2 refine the upsampled class probabilities $P(x_i = c)$ with a fully connected conditional random field over the label assignment $x = (x_1, \dots, x_N)$ of all $N$ pixels,
+
+$$
+E(x) = \sum_{i} \theta_i(x_i) + \sum_{i < j} \theta_{ij}(x_i, x_j),
+$$
+
+with unary potentials $\theta_i(x_i) = -\log P(x_i)$ taken directly from the CNN's softmax, and pairwise potentials
+
+$$
+\theta_{ij}(x_i, x_j) = \mu(x_i, x_j) \sum_{m} w_m\, k^{(m)}(f_i, f_j),
+$$
+
+where $\mu$ penalizes label disagreement and each kernel $k^{(m)}$ is a Gaussian over a feature vector $f_i$ combining position and color — so pixels that are nearby *and* similarly colored pull each other to the same label, and disagreements across color edges are cheap. Exact inference over $N^2$ pixel pairs is hopeless; the Krähenbühl–Koltun trick is a mean-field approximation, $Q(x) = \prod_i Q_i(x_i)$, whose message-passing step — a weighted sum over *all other pixels* — factors into Gaussian filtering in the joint (position, color) space, computable in linear time. About ten such refinement steps turn the CNN's blocky poster into aligned contours. CRF-as-RNN (Zheng et al., 2015) unrolled exactly these iterations as trainable network layers, briefly making the refinement end-to-end learnable.
+
+DeepLabv3 marked the end of the CRF era: with the ASPP-plus-image-level head, batch normalization of the atrous layers, and a ResNet-101 backbone, the network's own output was sharp enough that the CRF's contribution had shrunk to noise — the post-processing was retired, evidence that the deep network had internalized what the graphical model used to supply. DeepLabv3+ completed the turn: it treats DeepLabv3 as an *encoder* and adds a lightweight *decoder* — upsample the stride-16 head output by $4$ to a $1/4$-scale map, concatenate it with the backbone's low-level $1/4$-scale features, fuse with a couple of $3 \times 3$ convolutions, and upsample once by 4 — restoring the FCN/U-Net lesson that fine encoder features are worth fusing, but at $S = 4$ rather than full resolution. Its second change, the **atrous separable convolution**, factors the atrous convolution (kernel $k \times k$, rate $r$) into a depthwise part (one $k \times k$ atrous filter per channel) and a pointwise $1 \times 1$ part, borrowing the depthwise-separable design of Xception (Chollet, 2017) whose modified form also served as the new backbone — the same parameters-vs-coverage decoupling as atrous itself, applied along channels.
+
+**Training.** The loss is the per-pixel cross-entropy of @fully-convolutional-networks, averaged over the $C{+}1$-class softmax at every output position; the model is initialized from ImageNet classification weights (VGG-16 in v1, ResNet-101 from v2 on), fine-tuned with output stride 16 and evaluated at stride 8 (finer grids run at train time on the same learned rate), with crop-based training and poly learning-rate schedules.
+
+## In context
+
+DeepLab completes the triad of @dense-prediction-networks: it reuses the classification backbones of @cnn-lineage — @vgg first, then @resnet — exactly as @fully-convolutional-networks taught, but spends its innovation budget on the input side of the coarse-to-fine tension, where @u-net spends its on the output side; v3+ eventually adopted a decoder of its own, a convergence showing the families answer one question. Its constituent ideas came from outside too: atrous convolution from Yu and Koltun's dilated context module, the CRF from Krähenbühl and Koltun's dense mean field, pyramid pooling from the competitor PSPNet (Zhao et al., 2017, whose scene-parsing pyramid is ASPP's mirror image over region statistics), and depthwise separability from @cnn-lineage's efficiency line. Its era's leaderboard made mean IoU on PASCAL VOC the field's headline number (@dense-prediction-metrics): v2's 79.7% on VOC 2012 was the CRF era's summit. What superseded it was not a better convolution but attention: the transformer segmentation line — SegFormer (Xie et al., 2021), Segmenter, and the mask-classification of MaskFormer — keeps DeepLab's hierarchical, multi-scale spirit while replacing the atrous pyramid with learned attention; the applied continuation lives in @segmentation-cv.
+
+## Further reading
+
+The defining works live in `_literature/`.

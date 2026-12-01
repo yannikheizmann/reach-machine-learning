@@ -1,0 +1,191 @@
+---
+id: umap
+---
+# UMAP
+
+## What it is
+
+Uniform Manifold Approximation and Projection (UMAP; McInnes, Healy &
+Melville, 2018) is the neighbor embedding that took the crown from
+t-SNE as the default way to visualize high-dimensional data. Like t-SNE
+it builds a picture from a neighborhood graph: points near in the data
+should be near in the map. Unlike t-SNE, it is engineered for scale —
+approximate nearest-neighbor search, a spectral initialization, and
+stochastic optimization carry it comfortably to millions of points —
+and it is derived, unusually for this branch, from an explicit set of
+mathematical commitments: a Riemannian-geometric assumption about how
+data sit on manifolds, and a category-theoretic language (fuzzy
+simplicial sets) for what a "soft" neighborhood structure is. Its
+reputation for preserving global structure better than t-SNE kicked
+off the neighbor-embedding theory debate that is now this node's
+richest literature: how much of the difference is the loss function,
+and how much is the initialization?
+
+## The idea
+
+UMAP's three pillars carry the whole construction.
+
+**First, two geometric assumptions** (hence "uniform manifold"): the
+data lie on some Riemannian manifold, and they are *uniformly*
+distributed with respect to its volume. Uniformity is not a claim about
+real datasets — it is a modeling move that localizes scale: if points
+are spread evenly, then the distance from any point to its nearest
+neighbor measures the local density's scale, and neighborhoods can be
+normalized by it. Each point gets its own radius, adapting the notion
+of "nearby" to the local sparsity of the data — a sharper cure for
+uneven sampling than t-SNE's perplexity.
+
+**Second, neighborhoods as fuzzy sets.** A hard $k$-nearest-neighbor
+graph says "edge or no edge"; a *fuzzy* simplicial set says "edge with
+membership strength 0.8", and fuzzy set theory supplies the right
+calculus: memberships combine by union (max-like) when the same
+relation is seen from both sides. Each point's local neighborhoods are
+converted into weighted simplices — the category-theoretic machinery
+for gluing local pieces of geometry into a global object, borrowed from
+David Spivak's self-published notes on metric realizations of fuzzy
+simplicial sets (the published mathematical development is now in this
+node's library) — and the pairwise memberships are merged by fuzzy
+union into one weighted graph, the data's topological summary.
+
+**Third, embed by cross-entropy.** The low-dimensional space gets its
+own weighted graph, with memberships computed from embedding distances
+by a curve fitted to behave like a heavy-tailed kernel — near points
+score high, distant points decay smoothly to zero. The objective is
+the **fuzzy cross-entropy** between the two graphs: every pair with
+high upstairs membership should have high downstairs membership, and
+every pair with low upstairs membership should have low downstairs
+membership. That second clause is the structural difference from
+t-SNE: the Kullback–Leibler loss only polices the pairs that *should*
+be together, while cross-entropy also actively pushes apart the pairs
+that should not — a non-vanishing global repulsion. The picture is then
+polished by stochastic gradient descent from a **spectral
+initialization** (Laplacian eigenvectors of the fuzzy graph), rather
+than coaxed from random noise.
+
+The construction is fast because of one imported algorithm: the
+$k$-nearest-neighbor graph itself is built *approximately*, by the
+NN-descent heuristic of Dong and colleagues — neighbors of neighbors
+are candidate neighbors — which costs a small fraction of exact search
+and is what makes million-point embeddings routine.
+
+## Formally
+
+**Local memberships in the ambient space.** With the branch's data $D =
+\{x_i\}_{i=1}^n \subset \mathbb{R}^d$, find approximate $k$-nearest
+neighbors $N_k(x_i)$ (NN-descent, below). Let
+$\rho_i = \min_{j \in N_k(x_i)} \|x_i - x_j\|$ — the nearest-neighbor
+distance, the local radius granted by the uniformity assumption — and
+choose $\sigma_i > 0$ by binary search so that
+$$
+\sum_{j \in N_k(x_i)} \exp\!\Bigl( -\max\bigl(0,\; \|x_i - x_j\| -
+\rho_i\bigr) / \sigma_i \Bigr) \;=\; \log_2 k ,
+$$
+i.e. the point's $k$ neighbors hold $\log_2 k$ "bits" of membership
+mass. The directed membership of $x_j$ in $x_i$'s fuzzy neighborhood is
+then
+$$
+w_{i|j} \;=\; \exp\!\Bigl( -\max\bigl(0,\; \|x_i - x_j\| - \rho_i
+\bigr) / \sigma_i \Bigr) \;\in\; (0, 1],
+$$
+and the pairwise graph merges the two directions by **fuzzy union**:
+$$
+w_{ij} \;=\; w_{i|j} + w_{j|i} - w_{i|j}\, w_{j|i} ,
+$$
+symmetric, in $[0,1)$, nonzero only across $k$-NN edges. This weighted
+graph *is* the 1-skeleton of a fuzzy simplicial set; the higher
+simplices exist formally, and the metric-to-fuzzy-set functor (Spivak's
+construction) is what guarantees the gluing is consistent.
+
+**Low-dimensional memberships.** For embedding coordinates
+$z_i \in \mathbb{R}^m$, the membership curve is a fitted heavy-tailed
+function
+$$
+\tilde w\bigl(\|z_i - z_j\|\bigr) \;=\; \frac{1}{1 + a\,
+\|z_i - z_j\|^{2b}},
+$$
+with $a, b$ fixed in advance ($a \approx 1.577$, $b \approx 0.895$ for
+the standard parameterization) so that points closer than the
+`min_dist` parameter have near-unit membership and membership decays
+smoothly beyond — a deliberate interpolation between a plateau and a
+heavy tail, replacing t-SNE's Cauchy.
+
+**The objective.** Minimize the fuzzy cross-entropy between
+memberships:
+$$
+\mathcal{C}(Z) \;=\; \sum_{i \neq j} \Bigl[ w_{ij} \log
+\frac{w_{ij}}{\tilde w_{ij}} + (1 - w_{ij}) \log
+\frac{1 - w_{ij}}{1 - \tilde w_{ij}} \Bigr] ,
+$$
+the first term an attraction on pairs the data joined (weighted by
+$w_{ij}$), the second a repulsion on pairs the data did not (weighted
+by $1 - w_{ij}$). Optimization is stochastic gradient descent with
+negative sampling: each step draws a few high-$w$ edges for the
+attraction and a few random pairs for the repulsion, initialized at the
+coordinates given by the top nontrivial eigenvectors of the graph
+Laplacian of $(w_{ij})$ — the same spectral embedding that powers
+Laplacian Eigenmaps and spectral clustering, used here as a
+starting point with the right large-scale layout.
+
+**Graph construction at scale.** NN-descent (Dong, Moses & Li, 2011)
+builds the $k$-NN graph by iterating the local-join heuristic "a
+neighbor of my neighbor is a likely neighbor of mine", starting from a
+random candidate pool; empirically near-linear in $n$ for
+low-dimensional and manifold data, and the reason UMAP's wall-clock
+beats exact-search pipelines by orders of magnitude.
+
+**Density: the known lie, and the fix.** The uniformity assumption is
+false for clustered data, and the output inherits the falsehood: vanilla
+UMAP does *not* represent local density — clusters appear compactly
+packed wherever the optimizer finds room, and reading apparent
+"density" off a UMAP plot is a well-documented error. **densMAP**
+(Narayan, Berger & Cho, 2021) repairs this by adding a
+density-regularization term that encourages high-membership regions to
+preserve the *degree* of their local neighborhoods, with a mixing
+parameter trading density fidelity for layout quality.
+
+**The theory debate.** Three papers in this node's library settle what
+UMAP is relative to t-SNE. Böhm, Berens & Kobak organize all neighbor
+embeddings on an **attraction–repulsion spectrum** — the methods differ
+chiefly in the strength and shape of their repulsive forces, with
+UMAP's stronger repulsion explaining its reputation for more global
+structure. Kobak and Linderman's initialization study (filed in the
+t-SNE library) showed the initialization shares the credit: with the
+same spectral/PCA starts, t-SNE's global structure converges toward
+UMAP's. And Damrich and Hamprecht analyze UMAP's *true* loss — the
+cross-entropy after the fuzzy-union symmetrization — and find the
+symmetrization, not the loss function, does most of the work, so that
+UMAP's effective objective is closer to t-SNE's than the two papers'
+formulas suggest. The practical synthesis: UMAP ≈ a sparser, heavier-
+repulsed, spectrally-initialized neighbor embedding, whose speed and
+defaults, more than any single mathematical ingredient, won the era.
+
+## In context
+
+UMAP is the Manifold Learning group's modern neighbor-probability
+embedding alongside t-SNE — same SNE lineage, same crowding-era
+instincts, different currency (fuzzy memberships for Gaussian
+probabilities), different loss (cross-entropy for KL), different start
+(spectral for random), different graph (approximate $k$-NN for
+perplexity Gaussians). The spectral initialization and the graph
+Laplacian behind it are the local school's machinery used as a
+springboard rather than an answer, and the fuzzy graph itself is
+sibling machinery to what spectral clustering consumes — the Graph
+Laplacian node develops the operator both rely on. Its geometric
+foundations run through fuzzy simplicial sets, whose published
+category-theoretic treatment (this node's library) finally grounds what
+the original paper cited from self-published notes. Beyond
+visualization, UMAP's speed and out-of-sample mapping (new points
+attach to the existing graph) made it a feature-engineering tool —
+embedded coordinates fed to classifiers — the way PCA's once were; and
+the single-cell field that adopted t-SNE first migrated to UMAP (and
+densMAP) as datasets passed the million-cell mark.
+
+## Further reading
+
+The defining work — McInnes, Healy and Melville's 2018 paper — is
+filed at the Classical Models family level; this node's library holds
+the method's surrounding theory and machinery: the analysis of the
+true loss, the attraction–repulsion unification of neighbor embeddings,
+the density-preserving variant, the approximate $k$-NN graph
+construction that makes the method scale, and the published
+foundations of fuzzy simplicial sets in geometric data analysis.

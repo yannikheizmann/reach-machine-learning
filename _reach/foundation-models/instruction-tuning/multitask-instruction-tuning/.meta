@@ -1,0 +1,36 @@
+---
+id: multitask-instruction-tuning
+---
+# FLAN and Multitask Tuning
+
+## What it is
+
+Before 2021, making a language model do a new task meant either showing it examples in the prompt (few-shot prompting) or fine-tuning it on that one task. Multitask instruction tuning replaced both with a single idea: fine-tune the model once, on instructions for *many different tasks at once*, written in plain natural language — and it will then follow instructions even for task types it was never fine-tuned on. This zero-shot generalization to held-out tasks is the founding result of the instruction-tuning paradigm, demonstrated by Google's FLAN (Wei and colleagues, 2021/2022) and by BigScience's T0 (Sanh and colleagues, 2021/2022) — the two papers this node is named after — and scaled up by FLAN-T5 and the Flan Collection.
+
+## The idea
+
+The motivation was a diagnosis of prompting's weakness. GPT-3's few-shot learning was celebrated, but on many task families its zero-shot performance was poor: without examples, the model often did not realize *what task* the prompt was asking for. The FLAN hypothesis was that this is a framing problem, not a capability problem — the knowledge is in the weights, the model just has not been trained to treat natural-language requests as commands. So instead of training on the tasks you want solved, train on *the act of being instructed*: dozens of task clusters (natural language inference, question answering, sentiment, commonsense, reading comprehension, ...), each cast into instruction format ("Is the premise entailed by the hypothesis? Answer yes or no."), with a handful of prompt templates per task paraphrasing the same instruction.
+
+The bet pays off because instructions are more alike than tasks are. "Answer the question given the passage," "Classify the review as positive or negative," "Translate this into English" share a format — a request, a slot, an expected response style — so a model that has seen enough of them generalizes the *format-following skill* to unseen task clusters. Evaluation then holds out entire clusters: train on NLI and sentiment, test on never-seen commonsense reasoning. FLAN and T0 both found the tuned model beats its own base model prompted zero-shot, and often beats few-shot prompting too — with a fraction of the inference tokens. Two caveats came with the result: the effect is absent or negative for some task families (both papers found clusters where tuning hurt held-out performance), and the *prompt template* matters — the same task phrased differently changes accuracy substantially, which is why both papers train with multiple paraphrases.
+
+## Formally
+
+Let $f_\theta$ be a pretrained language model assigning conditional token probabilities. An instruction-formatted dataset is built from a set of task clusters $\{T_1, \dots, T_K\}$, each a dataset $D_k = \{(x_i, y_i)\}_{i=1}^{n_k}$ of inputs and labels, and a set of templates $\{\tau_{k,1}, \dots, \tau_{k,m_k}\}$ mapping an example to an instruction string: $\tau(x) = (\text{instruction}, \text{input slot})$, e.g. "Answer the following question. Q: {x}. A:". The tuned model $\pi_{\text{SFT}}$ is trained by supervised fine-tuning (SFT) — cross-entropy on the target string given the templated context:
+
+$$
+\mathcal{L}(\theta) \;=\; -\, \mathbb{E}_{(k \sim \text{clusters},\, (x, y) \sim D_k,\, j \sim [m_k])}\!\left[ \log \pi_\theta\!\left(y \,\middle|\, \tau_{k,j}(x)\right) \right],
+$$
+
+where $\pi_\theta(y \mid \cdot)$ abbreviates the product of per-token conditionals $\prod_{t} \pi_\theta(y_t \mid y_{<t}, \tau_{k,j}(x))$. This is exactly the pretraining objective with a changed data distribution — no new loss, only new contexts and targets.
+
+**Held-out evaluation protocol.** Cluster-holdout is what makes the claim non-trivial: partition the $K$ clusters into a training set $\mathcal{T}_{\text{train}}$ and a disjoint held-out set $\mathcal{T}_{\text{held-out}}$, train on $\mathcal{T}_{\text{train}}$ only, and evaluate zero-shot (instruction only, no demonstration examples) on $\mathcal{T}_{\text{held-out}}$. FLAN evaluated on clusters unseen during tuning (e.g. training without NLI and testing on ANLI, training without commonsense and testing on commonsense); T0 held out entire benchmarks (GLUE-style tasks, SuperGLUE, IMDb, BoolQ-style) and trained on the remaining public datasets. The comparison is against the *same base model* prompted zero-shot and few-shot — same weights, different adaptation — isolating the instruction-tuning effect.
+
+**Scaling and mixtures.** FLAN-T5 (Chung and colleagues, 2022) scaled the recipe to 1,800+ tasks and showed the gains grow with both model size and number of task clusters, and that instruction tuning composes with chain-of-thought prompting (adding CoT exemplars to the instruction mix preserves reasoning gains). The Flan Collection (Longpre and colleagues, 2023) then treated the *mixture* itself as the object of study — how many task clusters, how many templates per task, how to weight held-out-relevant families — and showed mixture design, not just scale, drives held-out performance. Super-NaturalInstructions (Wang and colleagues, 2022) supplied the community's largest raw material: 1,600+ tasks with human-written instructions, which both the FLAN and T0 lineages drew on.
+
+## In context
+
+This node is the recipe-discovery child of the Instruction Tuning group; its siblings industrialize the recipe (InstructGPT) and study its data economics (LIMA). It competes directly with the sibling *In-Context Learning* node: the held-out results are the quantitative case that a few steps of gradient descent on instructions buy more zero-shot task transfer than any amount of in-prompt demonstration at equal model size — the declared `limits` edge records exactly this. What multitask tuning does *not* do is choose *which* response style to prefer when several are valid, or trade off helpfulness against harmlessness; that is preference learning, the alignment family's business — InstructGPT (stage two onward) and the RLHF subtree. The Super-NaturalInstructions data line also feeds the synthetic-data discussion (self-instruct style generation), and the template-sensitivity finding is an early instance of the prompt-format effects catalogued under prompting.
+
+## Further reading
+
+The defining works live in `_literature/`: T0 (Sanh and colleagues), the cross-task generalization study (Mishra and colleagues), FLAN-T5's scaling study (Chung and colleagues), the Flan Collection mixture study (Longpre and colleagues), and Super-NaturalInstructions (Wang and colleagues). FLAN itself (Wei and colleagues) is filed at the family level.

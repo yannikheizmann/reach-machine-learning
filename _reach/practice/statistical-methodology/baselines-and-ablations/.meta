@@ -1,0 +1,44 @@
+---
+id: baselines-and-ablations
+---
+# Baselines and Ablations
+
+## What it is
+
+Two twin disciplines that make a comparison informative instead of decorative. A **baseline** is a deliberately simple model — sometimes embarrassingly simple, like "always predict the most common class" — included in an experiment so that the fancy model's score has a reference point. An **ablation** is a controlled subtraction: take the full system, remove one component, retrain, and measure how much performance drops. Together they answer the two questions every empirical machine learning paper must answer before anyone should care about its numbers: *how much better is this than something trivial?* and *which parts of the system is the improvement actually coming from?* Skipped, they produce the pathology the field knows well: a complicated architecture reported 2 points above the previous complicated architecture, with no evidence that either beats a tuned linear model, and no evidence the new component (rather than an accidentally better learning-rate schedule) caused the gain.
+
+## The idea
+
+**The trivial-baseline discipline.** The most underrated experiment in machine learning is running the dumbest reasonable model first. For classification, that is the **majority-class predictor** (predict the most frequent label; on a heavily imbalanced dataset this can hit 95%+ accuracy and instantly expose a headline number as noise) and the **linear model** — logistic regression on raw or lightly featurized inputs, or a kernel machine. For regression, predict the training mean. For recommendation, **item popularity**: rank items by how often they were interacted with, ignoring the user entirely. For time series, predict the last observed value. For nearest-neighbor tasks, a k-NN baseline. These calibrations matter because they are cheap, because they reveal how much signal is trivially available, and because the gap *above* the trivial baseline is the only part of a score that can be attributed to the modeling idea. The audits that made this famous: Melis, Dyer and Blunsom showed that properly tuned plain LSTMs beat a long line of "state-of-the-art" neural language models (melis-2018-state); Musgrave and colleagues' *A Metric Learning Reality Check* (filed with the metric-learning entry) showed most deep metric-learning methods do not beat tuned classical baselines; Oliver and colleagues' *Realistic Evaluation of Deep Semi-Supervised Learning* (filed with the semi-supervised entry) showed the same for semi-supervised learning.
+
+**The ablation protocol.** A modern system is a pile of components: an architecture, a loss, a regularizer, an augmentation scheme, a training schedule. The protocol is: hold everything fixed, remove (or swap for the simplest alternative) exactly **one** component at a time, retrain, and report the difference. The result is an attribution table: which components the performance is made of.
+
+Two honest notes the protocol must carry. First, **interactions can hide in pairs**: two components can each look useless when removed individually — because the other covers for them — while jointly being essential (or individually essential-looking while jointly redundant). Single-component ablations measure *main effects*; if the ablation table and the system's actual behavior disagree, suspect interactions and ablate pairs. Second, the **ablation-vs-hyperparameter confound**: when you remove a component, the remaining model's hyperparameters are no longer tuned. If you retune the ablated model, the drop measures the component under fair tuning; if you do not, the drop measures the component *plus* the mistuning — an inflated, meaningless number. The rule: state the retuning policy, and give every configuration (full model, ablations, *and* baselines) the **same tuning budget**. Cawley and Talbot's analysis of overfitting in model selection (filed with the practice family library) is the canonical statement of how badly selective tuning corrupts the reported comparison; Dodge and colleagues' *Show Your Work* (filed with the graph-benchmarks entry) shows reported scores depend strongly on the tuning budget even in benign settings.
+
+## Formally
+
+Let $D = \{(x_i, y_i)\}_{i=1}^n$ be the training data, $f_\theta$ a model from a hypothesis space $\mathcal{H}$, and $\hat{R}(f)$ the held-out estimate of the risk of $f$ under the chosen loss $\mathcal{L}$.
+
+**Trivial baselines.** The majority-class classifier is
+$$f_{\mathrm{maj}}(x) = \arg\max_{c} \hat{p}(c), \qquad \hat{p}(c) = \frac{1}{n}\sum_{i=1}^n \mathbf{1}[y_i = c],$$
+and its expected test accuracy equals $\hat{p}(c^*)$ for the largest class $c^*$ — a number that should be quoted next to every accuracy on an imbalanced task. The linear baseline for binary classification is logistic regression, $f_\theta(x) = \sigma(w^\top x + b)$ with parameters $\theta = (w, b)$ chosen by minimizing the average cross-entropy $\frac{1}{n}\sum_i \mathcal{L}(f_\theta(x_i), y_i)$; it defines the performance achievable by any linear decision boundary, i.e., everything a linearly separable view of the data can give. The popularity baseline for ranking items $i$ orders by $\hat{q}(i) = m_i / \sum_j m_j$, where $m_i$ counts training interactions with item $i$; any personalized model's gain must be measured over this.
+
+**Ablations as attributions.** Write the full system as $S = (C_1, \dots, C_k)$ with components $C_j$, and $S_{-j}$ for the system with component $j$ removed or replaced by its simplest alternative, everything else held fixed. The ablation effect of $C_j$ is
+$$\Delta_j = \hat{R}(S_{-j}) - \hat{R}(S).$$
+Both $\hat{R}$ values are *random variables* — they depend on the seed, the split, and the tuning procedure $T$ that selected hyperparameters. So the honest report is an interval, from the paired-test machinery of the sibling entry: ablation effects smaller than the seed-level spread of $\hat{R}$ are indistinguishable from zero.
+
+**The tuning confound.** Fix a hyperparameter search budget $B$ (number of configurations tried). The reported score is $\hat{R}_B(f) = \max_{\lambda_1, \dots, \lambda_B} \hat{R}_{\text{val}}(f_{\theta(\lambda)})$ selected on validation and evaluated once on test. If the full system enjoys budget $B_1$ and the ablation budget $B_2 \ne B_1$, then
+$$\Delta_j \text{ measures } C_j \;+\; \big(g(B_1) - g(B_2)\big),$$
+where $g$ is the (increasing) gain from search itself; only under equal budgets does the $g$-term cancel. This is precisely the mechanism behind the audits above: give the classical baseline the search budget the deep model enjoyed and the "architectural" gap collapses.
+
+**Interactions.** Define the pairwise interaction between components $i, j$ by the standard factorial identity
+$$I_{ij} = \big(\hat{R}(S) - \hat{R}(S_{-i})\big) - \big(\hat{R}(S_{-j}) - \hat{R}(S_{-i-j})\big) = \Delta_i - \Delta_i^{(-j)},$$
+i.e., the difference between component $i$'s effect in the full system and in the system already missing $j$. When $I_{ij} \ne 0$ the components are not additive: the extreme case is $\Delta_i = \Delta_j = 0$ with $\hat{R}(S_{-i-j}) - \hat{R}(S) > 0$ — two components each individually removable without loss, jointly essential — which no single-ablation table can show. The factorial design remedy: ablate pairs (and, if affordable, higher orders) so that interaction terms $I_{ij}$ become estimable rather than assumed zero.
+
+## In context
+
+The discipline here leans on the **training recipes** entry (training-and-optimization): "tune everything equally" is only possible with recipes that make tuning reproducible and budget-controlled, so this node reuses that machinery. It equally reuses the **hyperparameter optimization** entry: the tuning budget $B$ that equalization requires is a hyperparameter-search protocol, and the confound above is exactly what careful hyperparameter optimization methodology is designed to expose. Within the family: the effects $\Delta_j$ this node estimates are meaningless without intervals — that is the **paired significance tests** entry — and meaningless without the seed spread that the **reproducibility and variance** entry measures; and a baseline gap measured on a decade-old reused test set inherits the doubts of the **benchmark overfitting** entry. Meyes and colleagues (meyes-2019-ablation) document the ablation practice's neuroscience lineage and its use as a probe of network structure.
+
+## Further reading
+
+The node's library holds the evaluation audits (melis-2018-state), the classic comparison-methodology paper (salzberg-1997-comparing), and the ablation-practice reference (meyes-2019-ablation). The applied reality checks are filed where their subjects live: metric learning, semi-supervised learning, and reporting methodology.

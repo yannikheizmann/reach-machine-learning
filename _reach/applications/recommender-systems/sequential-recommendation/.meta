@@ -1,0 +1,165 @@
+---
+id: sequential-recommendation
+---
+# Sequential and Session-Based
+
+## What it is
+
+Sequential recommendation treats the recommendation problem the
+way language modeling treats text: not "what does this user like
+in general" but "what will they want *next*", given the ordered
+stream of what they just did. A shopper mid-session who put a
+tent and a lantern in the cart needs a sleeping bag — long-term
+taste is nearly irrelevant next to the last three clicks. This
+node covers the family that models that short-term structure:
+from Markov-chain transition counts, through GRU-based
+session-parallel RNNs, to self-attentive recommenders that
+apply the transformer recipe to a vocabulary of items.
+
+## The idea
+
+The collaborative-filtering branch (this family's parent)
+aggregates a user's whole history into one static profile, which
+averages away the order of events. The sequential branch keeps
+the order and predicts the next event:
+
+- **Session-based** settings (anonymized users, short sessions —
+  video platforms, e-commerce browse streams) have *only* the
+  current session to go on.
+- **Sequential** settings (logged-in users) condition on the
+  entire ordered interaction history.
+
+The problem is next-item prediction, and its modern form is
+literally the language-model objective re-pointed at items:
+embed each item, feed the sequence to a sequence model, softmax
+over the catalog. That is why the field moved, in lockstep with
+NLP, from counting transitions to RNNs (2016) to
+transformers (2018) to masked-sequence pretraining (2019). The
+declared edge to the neural-networks family's autoregressive
+generative-models home records the structural identity; the
+differences are the vocabulary (items, not words), the sessions
+(short, noisy, sparsely labeled), and the ranking objective —
+nobody displays probabilities, the output is a top-$N$ list.
+
+## Formally
+
+Let $s = (i_1, i_2, \dots, i_t)$ be the ordered sequence of
+item interactions (a session, or a user's history), with items
+drawn from the catalog $I$ of size $m$. The task is to model
+
+$$
+P(i_{t+1} \mid i_1, \dots, i_t)
+\;=\;
+P(i_{t+1} \mid s),
+$$
+
+and the full-history likelihood factorizes autoregressively as
+$\prod_{\tau} P(i_{\tau+1} \mid i_1, \dots, i_\tau)$ — exactly
+the chain rule of an autoregressive generative model, with items
+as tokens.
+
+**Item embeddings.** Every model here first replaces item
+identities with learned vectors $e_i \in \mathbb{R}^d$; the
+word2vec recipe applied to item co-occurrence ("item2vec" —
+Barkan and Koenigstein, below — treats sequences as sentences)
+supplies the canonical pretraining route, and the declared edge
+records that import.
+
+**Markov chain baseline.** The classical estimate counts
+transition frequencies,
+$P(i_{t+1} = j \mid i_t = i) = N_{ij} / \sum_{j'} N_{ij'}$; it is
+sparse (most pairs never co-occur) and memoryless. FPMC (Rendle
+and colleagues, below) factorizes the transition *tensor* to
+fix both: personalized transition scores are modeled as a sum
+of a user–item term and a *pairwise* item–item transition term,
+
+$$
+\hat x_{u,\,i_{t+1}=i} \;=\;
+q_i^{\!\top} p_u \;+\;
+\frac{1}{|L_t|}\sum_{j \in L_t} m_i^{\!\top} n_j ,
+$$
+
+where $L_t$ is the recent item basket and the second term is a
+factorized first-order chain conditioned on the user — a
+BPR-style ranking loss (see the learning-to-rank node) trains
+it. FPMC is the point where "sequential recommendation" and
+"factorization" meet: the transition matrix itself is
+factorized.
+
+**GRU4Rec — session RNN.** Hidasi and colleagues (below) run a
+GRU over the session: with hidden state
+$h_t = \mathrm{GRU}(h_{t-1}, e_{i_t})$ (the recurrent-networks
+family's update equations, edge recorded), the score for
+candidate $i$ is a learned readout
+$\hat x_{ui} = w_i^{\!\top} h_t + b_i$, and the output layer —
+with $m$ huge — is restricted to a sampled set of negatives plus
+the session's remaining positives. The key operational tricks
+are **session-parallel mini-batches** (compose many short
+sessions into rows of a ragged grid, advance column-wise) and
+**ranking losses over sampled negatives** rather than a
+full-catalog softmax or a pointwise 0/1 loss — pairwise losses
+(a BPR variant) rescaled per-position ("BPR-max") train
+markedly better on this data. The deep insight GRU4Rec added:
+implicit session data has no labels worth predicting exactly,
+only orderings worth getting right.
+
+**Self-attentive recommenders.** SASRec (Kang and McAuley —
+filed with the application-domains family library) applies the
+transformer encoder: each position's representation
+$h_t \in \mathbb{R}^d$ is a stack of self-attention + MLP
+blocks over the sequence's item embeddings with positional
+encoding and causal masking, so each step attends only to
+earlier items. Training is binary cross-entropy over per-position
+next items with one sampled negative per positive; serving takes
+the last position's hidden state as the session representation
+and scores the catalog. BERT4Rec (Sun and colleagues, below)
+makes the training task masked-item prediction — hide 15%-style
+random positions, predict them bidirectionally —
+and closes the gap between causal next-item training and the
+actual serving task; the loss is again a softmax over sampled
+negatives. The item vocabulary is finite and small relative to
+language, which is why this transfer works so cleanly; the
+complications are all data-side — session boundaries, repeated
+consumption (do you re-recommend a watched movie?), and
+popularity-skewed negatives.
+
+**Evaluation.** Sequential recommenders are scored the family's
+standard way: hold out each session's last item (or
+leave-one-out per user), rank the true next item against the
+catalog, and report Hits@$k$/recall@$k$, MRR, and NDCG@$k$ —
+the ranking-metrics node's instruments. The known pitfall is
+negative sampling in *evaluation*: a model can look better
+merely by being more popular-aware, which is one face of the
+exposure-bias problem collected in this family's closing node.
+
+## In context
+
+Within the family, sequential recommendation is the temporal
+complement to the collaborative-filtering branch: matrix
+factorization supplies the long-term taste prior, sequence
+models supply the short-term dynamics, and two-stage systems
+concatenate the two signals as features. Its machinery is
+imported wholesale from the neural-networks family —
+autoregressive next-token training, RNN/GRU cells,
+self-attention — with item embeddings playing the word2vec
+role; the three declared edges record exactly those imports.
+Its FPMC branch runs back through factorization and the BPR
+loss to the learning-to-rank node. Historically the field
+consolidated quickly: Markov/factorized-transition work
+(2010–15), the GRU4Rec breakthrough (2016, the first
+recsys-deep-learning paper to matter at scale), then the
+transformer and masked-pretraining transfers (2018–19), which
+made sequential recommenders the algorithmic laboratory of the
+whole field.
+
+## Further reading
+
+The defining works live in `_literature/`: Hidasi, Karatzoglou,
+Baltrunas and Tikk's GRU4Rec (hidasi-2016-gru4rec), the founding
+session-based RNN; Rendle, Freudenthaler and Schmidt-Thieme's
+FPMC (rendle-2010-fpmc), factorized personalized Markov chains;
+Sun and colleagues' BERT4Rec (sun-2019-bert4rec), the masked-
+pretraining transfer; and Barkan and Koenigstein's item2vec
+(barkan-2016-item2vec), the word2vec-to-items embedding recipe.
+SASRec (kang-2018-sasrec) is filed with the application-domains
+family library.

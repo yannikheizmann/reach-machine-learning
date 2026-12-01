@@ -1,0 +1,36 @@
+---
+id: sinusoidal-positional-encodings
+---
+# Sinusoidal Encodings
+
+## What it is
+
+The positional encoding introduced with the original transformer: a fixed, parameter-free vector added to each token embedding, built from sine and cosine waves of geometrically increasing wavelength. Each position gets a unique, smooth fingerprint that requires no learning, adds no parameters, and — in principle — extends to positions of any length, even ones never seen in training.
+
+## The idea
+
+To mark positions without learning a lookup table, give each one a signal like a bank of clock hands turning at different speeds: some hands sweep fast, distinguishing neighbors, others sweep slowly, distinguishing far-apart regions. Position 37 and position 38 differ sharply in the fast oscillations and almost not at all in the slow ones; positions 37 and 1037 agree in the fast components but differ in the slow ones. Any position gets a distinct combination, the vectors vary smoothly with position, and because the formula is defined for every integer, no length is forbidden. The original paper also hoped for something subtler: that the trigonometric structure would let models attend based on *relative* offsets — and it does, via a linear-shift property that became the seed of the later relative and rotary schemes.
+
+## Formally
+
+For embedding dimension $d$ (even), position $p$, and pair index $i \in \{1, \dots, d/2\}$, define the positional vector $\mathrm{PE}(p) \in \mathbb{R}^{d}$ by
+
+$$\mathrm{PE}(p)_{2i-1} = \sin\!\big(p \,/\, 10000^{2(i-1)/d}\big), \qquad \mathrm{PE}(p)_{2i} = \cos\!\big(p \,/\, 10000^{2(i-1)/d}\big),$$
+
+and add it to the input representation: $x'_p = x_p + \mathrm{PE}(p)$. Each pair $(2i-1, 2i)$ is a sinusoid of frequency $\omega_i = 10000^{-2(i-1)/d}$; its wavelength is $2\pi/\omega_i$, so wavelengths progress geometrically from $2\pi$ (pair 1 distinguishes neighboring positions) up to $10000 \cdot 2\pi$ (the last pair distinguishes scale; positions up to about ten thousand remain separated in the slowest component). The construction is the same multi-scale sinusoid used to give coordinate-based vision networks high-frequency input features.
+
+**The relative-shift property.** For a fixed offset $k$, $\mathrm{PE}(p+k)$ is a *linear function* of $\mathrm{PE}(p)$. Each (sin, cos) pair transforms by the two-dimensional rotation through angle $\omega_i k$:
+
+$$\begin{pmatrix} \sin\big((p+k)\omega_i\big) \\ \cos\big((p+k)\omega_i\big) \end{pmatrix} = \begin{pmatrix} \cos(k\omega_i) & \sin(k\omega_i) \\ -\sin(k\omega_i) & \cos(k\omega_i) \end{pmatrix} \begin{pmatrix} \sin(p\omega_i) \\ \cos(p\omega_i) \end{pmatrix},$$
+
+and the block-diagonal rotation composed over all pairs maps $\mathrm{PE}(p)$ to $\mathrm{PE}(p+k)$. Consequently, a linear projection of $\mathrm{PE}(p+k)$ can be recovered from $\mathrm{PE}(p)$ alone: the offset $k$ acts as a *shift operator* on the encoding. This is the property the original paper cited as the reason sinusoids "may allow the model to attend to relative positions": attention scores built from linear maps of the encodings can be made to depend only on the offset $k$ rather than on the absolute positions. The hope was that the model would learn to exploit it implicitly — without being forced to.
+
+**Extrapolation in principle, not in practice.** Because the formula accepts any $p$, a sinusoidal model can be *evaluated* at any length. But evaluation is not extrapolation: positions beyond the training range have encodings the model never saw, and the learned projections are out of distribution there. Ruoss et al. (2023) identified exactly this — positional encodings going out of distribution — as the root cause of length-generalization failures, and showed that *randomizing* the positions seen during training (simulating longer sequences, sampling an ordered subset) repairs it. Systematic comparisons (Kazemnejad et al., 2023) put sinusoidal and learned absolute encodings among the weakest length generalizers — the finding that motivated the relative, rotary, and bias-based schemes in the sibling entries.
+
+## In context
+
+Sinusoidal encodings are the baseline against which every later positional scheme is measured, and their relative-shift property is the direct ancestor of two of them: Shaw et al. (2018) made the relative information *explicit* — learned embeddings for each offset, added inside the attention scores — and RoPE, covered as a sibling entry, completes the arc by turning the shift into an actual rotation of queries and keys, which forces relative-position dependence instead of hoping for it. The learned-absolute alternative (a lookup table, used by GPT and BERT) beat sinusoids on in-range quality in the pretraining era but shares its extrapolation failure; ALiBi, the other sibling, abandons positional vectors altogether. The parent entry gives the taxonomy and the length-generalization contrast; the foundation-models branch (long context) covers the methods built to fix extrapolation.
+
+## Further reading
+
+The defining works live in `_literature/`.

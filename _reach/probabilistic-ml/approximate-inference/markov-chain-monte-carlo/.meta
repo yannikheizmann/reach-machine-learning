@@ -1,0 +1,138 @@
+---
+id: markov-chain-monte-carlo
+---
+# Markov Chain Monte Carlo
+
+## What it is
+
+**Markov Chain Monte Carlo (MCMC)** is the sampling route around the impossible
+integral at the heart of Bayesian inference. When a posterior distribution
+cannot be handled in closed form — and outside textbook conjugate models it
+never can — MCMC constructs a *random walk through the space of the unknowns*
+that is engineered so that, in the long run, the walk spends time in each
+region *exactly in proportion to its posterior probability*. Wherever the walk
+visits becomes a sample; averages over the visits become approximations to the
+posterior expectations (means, credible intervals, predictive probabilities)
+that were originally integrals.
+
+This node groups the family of algorithms that build and judge such walks.
+They share one design: a *Markov chain* — each new state depends only on the
+current one — whose *stationary distribution* is the posterior. The children
+of this node are the ways to construct the chain, in historical and logical
+order:
+
+- **Metropolis-Hastings** — the constructive core: start from *any* proposal
+  mechanism, no matter how ignorant, and repair it with an acceptance test so
+  the walk is provably correct.
+- **Gibbs Sampling** — the special case where the proposals are so well chosen
+  (exact conditional distributions) that every proposal is accepted.
+- **Hamiltonian Monte Carlo** — the proposal mechanism that uses the gradient
+  of the log-posterior to suppress the wasteful random walk entirely, moving
+  long distances along the posterior's level sets.
+- **Langevin Dynamics** — the gradient-driven diffusion view of the same
+  goal: a stochastic differential equation whose stationary distribution *is*
+  the target, discretized into noisy gradient descent (unadjusted Langevin)
+  or repaired with the Metropolis test (MALA) — the sampler that later became
+  the sampling engine of diffusion models.
+- **NUTS** — Hamiltonian Monte Carlo with its two remaining hand-tuned knobs
+  (step size, trajectory length) set automatically, the sampler that made
+  Bayesian statistics an industrial practice.
+- **MCMC Diagnostics** — the toolkit for the question MCMC always leaves open:
+  has this *finite* run actually converged? Its answer is honest to a fault:
+  non-convergence can be *falsified*, never verified.
+
+## The idea
+
+**Why sampling at all?** A posterior expectation is an integral over the
+unknowns $z$ — say the posterior mean of some quantity $h(z)$,
+$\int h(z)\, p(z \mid x)\, dz$. Direct quadrature dies exponentially with the
+dimension of $z$. Independent sampling would fix this — an average over
+independent draws converges at the classic rate regardless of dimension — but
+independent draws from a posterior are exactly what one cannot produce: the
+posterior's density is only known up to its normalizing constant, the very
+integral that started the trouble. MCMC's move is to give up independence.
+A *correlated* sequence of draws is enough for averages to converge, and
+correlated draws are cheap: each new state can be generated from the previous
+one alone, using only ratios of the unnormalized density — ratios in which the
+unknown constant cancels.
+
+**The exactness-first alternative.** MCMC is best understood against its
+great sibling, variational inference. Variational inference *optimizes*: it
+picks the closest tractable stand-in distribution and answers immediately,
+but the answer is biased by construction — biased toward the crudeness of the
+chosen family, usually overconfident — and running the optimizer longer
+sharpens only the stand-in, not the truth. MCMC *samples*: it makes no
+restrictive family assumption, and its guarantee is asymptotic *exactness*.
+Given conditions every construction in this subtree provably satisfies, the
+time average over the chain converges to the true posterior expectation —
+exactly the quantity that was wanted, approached arbitrarily closely by
+simply letting the walk continue. This is why MCMC is the gold standard for
+trustworthiness: it is the method that trades *computation* for exactness,
+where variational methods trade *exactness* for speed.
+
+**The asymptotic guarantee versus the finite budget.** The guarantee lives
+at infinity; the practitioner lives at a budget. Three finite-run realities
+interpose. First, the chain must be *initialized* somewhere, and the early
+stretch of the walk is contaminated by wherever it started — this transient
+(*burn-in*) must decay before draws become usable, and no one can say how
+long decay takes. Second, the draws are *correlated*: a random walk that
+takes many small steps lingers where it is, so $N$ correlated draws can carry
+the information of far fewer independent ones — the effective sample size can
+be orders of magnitude below the raw count. Third, the *speed* at which the
+walk forgets its past (the mixing time) is related to the geometry of the
+posterior itself: strongly correlated unknowns, funnels, and multimodality
+slow it down, sometimes catastrophically. All three realities are invisible
+from the algorithm's own guarantee — hence the diagnostics child,
+whose role is not to certify convergence but to *falsify* non-convergence.
+The honest summary of the whole family: MCMC is asymptotically exact, and
+the practical discipline lies in managing how far short of the asymptote a
+finite run falls.
+
+**The lineage.** The method was born twice. In 1953, at Los Alamos,
+Metropolis and colleagues needed averages over the Boltzmann distribution of
+molecules and invented the accept/reject walk; Hastings generalized it in
+1970 into the form still used today. Statistics adopted it in the 1980s–90s:
+Geman and Geman (1984) sampled Markov random fields via conditional
+distributions, Gelfand and Smith (1990) showed Bayesian models of every
+stripe could finally be *fitted*, and Bayesian practice transformed overnight.
+The third birth was computational: Duane and colleagues (1987) added physics
+— Hamiltonian dynamics — to kill the random walk; Neal brought it to
+statistics and neural networks; Hoffman and Gelman's NUTS (2014) removed the
+last hand-tuning, and Stan, PyMC, NumPyro and their kin packaged the result
+as push-button infrastructure. What was a specialist's craft became the
+default computational engine of the probabilistic-programming ecosystem.
+
+## In context
+
+Within its parent, *Approximate Inference*, this node is the sampling branch,
+standing next to the optimization branch (*Variational Inference*), the
+population branch (*Sequential Monte Carlo*), and the local branches
+(*Expectation Propagation*, the *Laplace Approximation*). The kinship with
+sequential Monte Carlo is close enough to cross the sibling line: both are
+asymptotically exact Monte Carlo, one walking a single chain, the other
+steering a population of particles — and particle MCMC (Andrieu and
+colleagues, in the family library one level up) marries them, using SMC
+propagators as Metropolis-Hastings proposals. The trade against variational
+inference is the field's central engineering decision — biased-and-fast
+against exact-and-slow — and mature systems hedge: variational proposals
+inside MCMC, MCMC warm-starts inside variational optimizers. Downstream, the
+*Probabilistic Programming* branch one level over is substantially a
+delivery mechanism for this subtree: Stan is, at its core, a compiler that
+turns a model declaration into NUTS. The branch's own canonical references —
+Andrieu and colleagues' introduction to MCMC (in the parent's library), the
+*Bayesian Data Analysis* chapters (family library), Neal's chapter and the
+NUTS and Stan papers (family library) — are complemented here by the
+history of the method (Robert & Casella), its Markov-chain theory
+(Tierney), the field handbook (Brooks, Gelman, Jones & Meng), and Liu's
+compendium of Monte Carlo strategies.
+
+## Further reading
+
+The defining surveys of the whole family live in the surrounding libraries:
+Andrieu, de Freitas, Doucet & Jordan's introduction is filed one level up,
+and Neal's HMC chapter, the NUTS paper, the Stan paper, and *Bayesian Data
+Analysis* in the probabilistic-ml family library. This node's own
+`_literature/` adds the survey-grade view of the field as a whole — its
+history, its theoretical foundations, its handbook, and the strategies
+compendium; the specialized defining works live in each child's
+`_literature/`.

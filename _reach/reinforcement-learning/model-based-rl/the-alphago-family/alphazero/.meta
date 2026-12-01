@@ -1,0 +1,129 @@
+---
+id: alphazero
+---
+# AlphaZero
+
+## What it is
+
+AlphaZero (2017/18) is the generalization of AlphaGo Zero that replaced
+the Go-specific system with **one algorithm that learns any game from
+the rules alone**: it taught itself Go, chess and shogi to superhuman
+level — beating the strongest specialized programs (Stockfish, Elmo) and
+its own Go predecessor — starting from random play, with no human
+games, no hand-crafted features, no game-specific tuning, and not even
+separate networks for separate jobs: one network, one loss, one search.
+Its ancestor AlphaGo Zero (Silver et al., Nature 2017, filed with the
+AlphaGo node) proved the recipe on Go — beating the 2016 AlphaGo 100–0 —
+and AlphaZero showed the Go machinery was the excess baggage, not the
+substance.
+
+## The idea
+
+What AlphaGo Zero removed from AlphaGo was the human scaffolding: the
+supervised imitation, the separate fast-rollout policy, the mixed
+rollout/value leaf evaluation. What survived, distilled, is the cleanest
+statement of the model-based thesis the field has produced: a single
+network $f_\theta$ outputs, from a board position, both a **policy**
+(a probability over moves) and a **value** (expected outcome), and a
+Monte-Carlo tree search turns that pair into a better policy. The agent
+plays games against itself; each move is made by running the search from
+the current position; the search's visit-count distribution becomes the
+training target for the policy head, and the game's outcome the target
+for the value head. Then the network improves, the search improves, the
+self-play data improves — a single loop in which *search is policy
+improvement and learning is policy evaluation*.
+
+That loop is the reason this node declares the
+generalized-policy-iteration edge: AlphaZero is GPI with the two
+processes made explicit in an unusual place. The improvement process is
+the search itself — the visit-count policy that the search outputs is
+provably (in the algorithm's design intent, not a theorem) stronger
+than the network's raw prior, so each self-play game improves the
+policy much as one greedy sweep of dynamic programming would. The
+evaluation process is the network's training — fitting the value head
+toward the outcomes that the *improved* policy produces, the "policy
+evaluation" of the search-sharpened policy. AlphaGo's 2016 system had
+the same structure in embryo but with the loop's data flowing through
+human moves; AlphaZero is the loop with nothing left but the loop.
+
+The generality was demonstrated by subtraction. Chess and shogi arrived
+without a single new idea — the same network trunk, the same search,
+the same loss — where chess engines had spent decades on hand-crafted
+evaluation and search tricks; AlphaZero trained in hours on TPUs and
+won convincing matches against Stockfish in 1,000-game matches with
+fixed 1-minute moves. Its chess carried a style human players found
+alien — long-term positional sacrifices, novel opening choices —
+documented in the Sadler–Regan study of its play in `_literature/`;
+Lai's earlier *Giraffe* (2015), the first deep-RL chess engine to reach
+international-master level from self-play, is filed there as the direct
+precursor that showed learned evaluation could work in chess at all.
+
+## Formally
+
+**One network, two heads.** A position $s$ is encoded as feature planes
+(piece type, color, repetition counts, special-move legality, …;
+AlphaGo Zero used Go stones plus move history). A (residual) network
+computes
+$$f_\theta(s) = (\mathbf{p}, v), \qquad \mathbf{p} = p_\theta(\cdot \mid s) \in \Delta(\mathcal{A}), \quad v = v_\theta(s) \in [-1, 1],$$
+policy distribution and expected outcome in one forward pass.
+
+**The search as improvement operator.** From the root, each simulation
+descends the tree choosing children by the PUCT rule,
+$$a^*(s) = \arg\max_a \Bigl[\, Q(s,a) + c\, P(s,a)\, \frac{\sqrt{\sum_b N(s,b)}}{1 + N(s,a)} \Bigr],$$
+with $P(s,a) = p_\theta(a \mid s)$ the network's prior — the same
+prior-weighted optimism AlphaGo used. At a leaf, the network is
+evaluated once: the priors initialize the new children, and $v_\theta$
+backs up the path (incremental mean, as in the MCTS node — but no
+rollout at all; the value network *is* the evaluator, which is why
+AlphaZero searches dramatically faster than the 2016 system, which
+still played rollouts). After $N$ simulations the search outputs
+$$\boldsymbol{\pi}(s) = \frac{N(s, \cdot)^{1/\tau}}{\sum_b N(s,b)^{1/\tau}},$$
+the visit-count policy with temperature $\tau$ ($\tau \to 0$ near the
+game's end: play the argmax; $\tau = 1$ early: sample, for exploration
+and diverse self-play data). The played move is drawn from
+$\boldsymbol{\pi}$.
+
+**The learning rule as evaluation.** Each self-play game appends
+$(s_t, \boldsymbol{\pi}_t, z_t)$ — position, search policy, final
+outcome — and the network is trained to match both:
+$$\mathcal{L}(\theta) = (z - v)^2 - \boldsymbol{\pi}^{\top} \log \mathbf{p} + c \|\theta\|^2,$$
+value regression plus policy cross-entropy toward the *search's* output
+plus weight decay. The policy target is the crucial design: the network
+is not trained toward its own prior (a fixed point of nothing) nor
+toward a human's move, but toward a policy that is *better than the
+network* — distilled search. This is the improvement operator made
+differentiable: search sharpens the policy, the network absorbs the
+sharpening, and the next game's search starts from a sharper prior.
+
+**Why it scales where AlphaGo could not.** Removing rollouts removed the
+environment simulator from inside the search loop: the only query the
+search makes is $f_\theta(s)$, a network evaluation. The rules enter
+only through the self-play games' real moves (legal-move masking and
+outcome bookkeeping) — a lightweight requirement that MuZero's next
+step was to eliminate.
+
+## In context
+
+AlphaZero's lineage within the family: it *follows* AlphaGo (the
+declared edge — same architecture, same search, with the human-data
+stage and the rollouts deleted), and it *reuses* the Monte-Carlo tree
+search node's machinery, with the two learned slots now filled by one
+network's two heads. Its position in the wider field: the concrete
+existence proof that self-play plus search can exceed all human
+knowledge in several domains at once — the strongest empirical support
+the self-play node's principle ever received — and, through the
+GPI-lens, the cleanest full-scale instance of search-as-improvement
+since dynamic programming. What remained for MuZero was to remove the
+known rules, the last human input; what remained for the community was
+the afterlife: the loss and PUCT search above, barely changed, became
+the standard recipe far beyond games, and the algorithm's chess and
+shogi play became an object of study in their own right. The defining
+arXiv paper, Giraffe, and the Sadler–Regan book are in `_literature/`;
+the AlphaGo Zero Nature paper is filed with the AlphaGo node.
+
+## Further reading
+
+The self-play paper (arXiv 2017), Lai's Giraffe, and Sadler and Regan's
+*Game Changer* live in `_literature/`; AlphaGo Zero's Nature paper is
+filed with the AlphaGo node, and the AlphaGo (2016) and MuZero (2020)
+Nature papers in the reinforcement-learning family library.

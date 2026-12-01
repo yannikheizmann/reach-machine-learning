@@ -1,0 +1,43 @@
+---
+id: sparse-autoencoders
+---
+# Sparse Autoencoders
+
+## What it is
+
+If a network stores more features than it has neurons, in overlapping directions (**Superposition**), then the raw activations are mixtures no human can read. A **sparse autoencoder (SAE)** is the field's extraction machine: a small neural network trained *after the fact* to reconstruct a layer's activations as a *sparse, overcomplete* combination of learned dictionary directions — many more directions than the layer has dimensions, but only a handful active at a time. If it works, each learned direction is (one hopes) a **monosemantic feature** — a direction that means exactly one thing — and the layer's activity becomes a readable list of active features.
+
+## The idea
+
+The framing is **dictionary learning**: treat a layer's activations as approximately sparse-code-generated signals and recover the code book. This is a decades-old idea — sparse coding was famously applied to the visual system by Olshausen and Field in 1996 (their paper is filed at the representation-learning node of the learning-paradigms family, and there is no dedicated sparse-coding node in this encyclopedia — this prose is the pointer), where it explained why simple cells in visual cortex learn localized, oriented filters. The mechanistic-interpretability move is to apply it to the residual stream of a transformer: because superposition predicts the true features are sparse, a dictionary with enough atoms and a strong sparsity penalty should snap onto them, unmixing the polysemantic neurons.
+
+The program's milestones: Cunningham et al. (filed below) demonstrated SAEs recover interpretable features from language-model activations; the Anthropic *Towards Monosemanticity* line (Bricken et al., filed below) scaled it on a one-layer model and gave the working recipe; *Scaling Monosemanticity* (Templeton et al., filed below) ran it at Claude-3-Sonnet scale, finding millions of features ranging from "Golden Gate Bridge" to "errors in code" and "sycophantic praise" — features a frontier model organized for its own use, now legible to humans; Gated SAEs (Rajamanoharan et al., filed below) fixed the systematic *shrinkage* bias of the L1 penalty by separating the decision "which directions fire" from "how much".
+
+## Formally
+
+Let $a(x) \in \mathbb{R}^{d_a}$ be the activation vector at a chosen layer (a "site" — often the residual stream between blocks) of model $f_\theta$ on input $x$. An SAE has an encoder, a sparsely-active code $z$, and a decoder with dictionary atoms $W_{\text{dec}} \in \mathbb{R}^{m \times d_a}$, $m \gg d_a$ (overcomplete). The forward pass is
+
+$$
+z \;=\; \mathrm{ReLU}\big( W_{\text{enc}}\,(a - b_{\text{dec}}) + b_{\text{enc}} \big), \qquad
+\hat{a} \;=\; W_{\text{dec}} z + b_{\text{dec}},
+$$
+
+trained (frozen $f_\theta$) to minimize
+
+$$
+\mathcal{L} \;=\; \big\lVert a - \hat{a} \big\rVert_2^2 \;+\; \lambda \lVert z \rVert_1,
+$$
+
+a reconstruction term plus an $\ell_1$ sparsity penalty; the average number of active atoms $\mathbb{E}[\lVert z \rVert_0]$ is the *feature sparsity* ($L_0$) the analyst tunes. Each row $w_{\text{dec},k}$ of the dictionary is a candidate feature direction, and an input's representation becomes the short list $\{k : z_k > 0\}$ with its activations.
+
+**The reconstruction–interpretability tradeoff.** The two terms pull against each other, and the whole practice lives on the Pareto frontier between them: too much sparsity and the SAE loses signal (dead features, reconstruction error); too little and the dictionary atoms are *feature-split* fragments — many near-duplicates of one underlying feature, each firing on a subset of its contexts. Increasing $m$ at fixed loss improves resolution but multiplies the number of atoms a human must audit; decreasing $\lambda$ gives cleaner, more specific features at the cost of coverage. Gated SAEs replace the ReLU + $\ell_1$ pair with a gated split — a gate deciding activation and a separate magnitude estimator trained with an $\ell_0$-like objective — provably eliminating the shrinkage the $\ell_1$ penalty induces on active features.
+
+**Evaluation without ground truth.** The field's open methodological sore: the model's "true" features are unobservable, so SAE quality is judged by proxies — reconstruction vs. $L_0$ frontier, downstream-effect tests (does clamping feature $k$ change the model's behavior coherently?), and *automated interpretability*: ask a language model to name each atom from its activating examples, and measure how well the name predicts when the atom fires. All proxies are gameable, and none proves the dictionary equals the model's internal ontology.
+
+## In context
+
+This node *answers* the branch's **Superposition** problem (declared edge): it is the operational response — if features are sparse overlapping directions, then dictionary learning is the unmixing. It *reuses* the general autoencoder architecture (declared edge to the autoencoders node of the neural-networks family) with the two modifications that matter: overcomplete dictionary and sparsity penalty. Upstream, it depends on the **Circuits Program**'s features-as-directions hypothesis; downstream, extracted features feed the branch's causal methods — patching and steering a feature's activation instead of a neuron's — and are the substrate for the branch's safety applications (feature-level monitoring of a frontier model). Honest notes: an SAE is itself an unvalidated *model of the model* — the faithfulness worry of the interpretability branch's post-hoc culture applies verbatim; dictionary atoms need not correspond to the model's own functional units, and the field knows it: "the SAE found a feature" is a hypothesis about the network, not a fact about it.
+
+## Further reading
+
+The bundle holds the program's primary sequence: Cunningham et al.'s first demonstration (cunningham-2023-sae), *Towards Monosemanticity* (bricken-2023-monosemanticity), *Scaling Monosemanticity* at Sonnet scale (templeton-2024-scaling), and the gated-SAE fix (rajamanoharan-2024-gated). The sparse-coding ancestor (Olshausen and Field 1996) is filed at the representation-learning node of the learning-paradigms family.

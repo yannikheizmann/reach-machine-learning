@@ -1,0 +1,54 @@
+---
+id: efficientnet
+---
+# EfficientNet
+
+## What it is
+
+EfficientNet (Tan & Le, ICML 2019) made model *growth* a designed, principled procedure instead of guesswork. The observation: everyone scales networks up by hand — more layers (depth), more channels (width), bigger images (resolution) — usually one dimension at a time, and the three dimensions fight each other; a deeper net needs wider features and larger inputs to profit. EfficientNet's contribution is **compound scaling**: take one small, efficient baseline network and scale all three dimensions *together* by powers of a single compound coefficient, under an explicit compute constraint. The resulting family, B0 through B7, sweeps 5.3M to 66M parameters and 77.1% to 84.3% ImageNet top-1 — roughly an order of magnitude more parameter-efficient than the ResNets and DenseNets it replaced on the accuracy-per-FLOP frontier.
+
+## The idea
+
+Three questions had been conflated: what is a good block, how big should the network be, and how should "bigger" be implemented? MobileNet had answered the first (efficient blocks) and offered crude single-axis shrink knobs for the second. EfficientNet separated the concerns cleanly: use a searched, efficient baseline (B0, found by neural architecture search with an accuracy-per-FLOP reward — the MnasNet line), and then treat *scaling* as its own optimization problem.
+
+The empirical finding that motivates compound scaling: scaling any *one* dimension improves accuracy only up to a saturation point — depth alone makes networks untrainable past a point (the problem ResNet was invented to fix), width alone runs out of representational detail, resolution alone makes the extra pixels unusable without more features to see them with. Scaling all three in *balanced* proportions keeps climbing where single-axis scaling flattens. So: pick the balance once, with a small grid search, then scale the whole family with one knob. The elegance is that the balance $\alpha, \beta, \gamma$ transfers: one search designs a whole family, from mobile-sized to datacenter-sized, with predictable compute at each step.
+
+## Formally
+
+(The scaling exponents below are the paper's established notation — a stated departure from the general table.)
+
+**The three dimensions.** Let $d, w, r$ denote the network's depth (number of blocks), width (channel counts), and resolution (input image size) of the baseline B0. Compound scaling sets
+$$\mathrm{depth}: \; d = \alpha^{\phi}, \qquad \mathrm{width}: \; w = \beta^{\phi}, \qquad \mathrm{resolution}: \; r = \gamma^{\phi},$$
+with $\alpha \ge 1$, $\beta \ge 1$, $\gamma \ge 1$ and one unit increase of $\phi$ roughly doubling the network's FLOPs.
+
+**The constraint.** A convolutional layer's FLOPs scale as width² (input *and* output channels scale with $w$) times resolution² times the number of such layers (depth), so total compute scales as
+$$d \cdot w^2 \cdot r^2 \;\longrightarrow\; \alpha^{\phi} \cdot \beta^{2\phi} \cdot \gamma^{2\phi} \;=\; \big(\alpha \beta^2 \gamma^2\big)^{\phi}.$$
+To make each unit of $\phi$ double the expected compute, the exponents must satisfy
+$$\alpha \cdot \beta^2 \cdot \gamma^2 \;\approx\; 2,$$
+which is the constraint the grid search respects (the found values: $\alpha = 1.2$, $\beta = 1.1$, $\gamma = 1.15$, with $\alpha\beta^2\gamma^2 \approx 2.0$). One small search (on B0, at two values of $\phi$) therefore prices the *whole* family in advance.
+
+**The baseline.** B0 comes from the MnasNet search, optimizing the multi-objective reward
+$$\mathrm{reward}(m) \;=\; \mathrm{ACC}(m) \cdot \left( \frac{\mathrm{FLOPs}(m)}{T} \right)^{w},$$
+with $T$ a target compute and the exponent $w$ small and negative (0.07 in magnitude in that line of work) — accuracy multiplied by a soft penalty on compute. Its building block is the **MBConv** inherited from MobileNetV2 — the inverted residual $\mathrm{Proj}(\mathrm{DW}(\mathrm{ReLU6}(\mathrm{Expand}(\cdot))))$ — here refined with a **squeeze-and-excitation** channel-attention term: the pooled feature map $\bar{a}$ is squeezed to $\bar{a}^\top W_1$, passed through ReLU and $W_2$, squashed by a sigmoid, and multiplied back channelwise,
+$$s_c \;=\; \sigma\!\big( W_2\, \mathrm{ReLU}(W_1 \bar{a}) \big)_c, \qquad a_{c,p,q} \;\leftarrow\; s_c\, a_{c,p,q}.$$
+
+**The family.** With $\phi$ from 0 to 7:
+
+| model | params | FLOPs | input | ImageNet top-1 |
+|---|---|---|---|---|
+| B0 | 5.3M | 0.39B | 224² | 77.1% |
+| B1 | 7.8M | 0.7B | 240² | 79.1% |
+| B4 | 19M | 4.2B | 380² | 82.9% |
+| B7 | 66M | 37B | 600² | 84.3% |
+
+Against single-axis baselines at matched FLOPs, compound scaling consistently wins — e.g. a compound-scaled model reaching about 77% top-1 with 0.39B FLOPs versus about 74–75% for the same FLOPs spent on width-only or depth-only or resolution-only scaling.
+
+**The follow-up.** EfficientNetV2 (Tan & Le, 2021) uses the same compound-scaling discipline but lets NAS also redesign the block mix — replacing early MBConv blocks with **Fused-MBConv** (an ordinary $3\times3$ convolution plus expansion, faster on accelerators) — and adds *progressive learning*: larger inputs get stronger augmentation, and the image size and augmentation strength are increased together during training, training up to 11× faster than B7. RegNet (Radosavovic et al., 2020) reframes the entire exercise one level up: instead of designing or searching a single network, design the *distribution* of good networks (a design space) and read scaling rules out of its statistics.
+
+## In context
+
+EfficientNet follows MobileNet directly — its atom is the MobileNetV2 block, its efficiency inheritance from the width-multiplier era — and reuses neural architecture search for its baseline (the nas-search-strategies node treats the search machinery). Its concern with *how parameters scale* rhymes with the hyperparameter-transfer work in the training family (how *learning rates* should scale with width — a different axis, same instinct). Within the lineage it is the endpoint of the efficiency thread: after it, "bigger" stops being hand-shaped at all, and the frontier conversation moves to scaling laws and data — the vision-foundation-backbones node picks the story up there.
+
+## Further reading
+
+Filed here: the defining paper (Tan & Le, 2019), its MnasNet precursor (Tan et al., 2019), EfficientNetV2 (Tan & Le, 2021), and the RegNet design-space follow-up (Radosavovic et al., 2020).

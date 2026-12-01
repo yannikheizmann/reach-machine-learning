@@ -1,0 +1,56 @@
+---
+id: faithfulness-of-explanations
+---
+# Faithfulness of Explanations
+
+## What it is
+
+Every explanation method produces an artifact — a heat-map, a score list, an attention summary — and every artifact raises the same question: does it reflect what the model *actually computed*, or does it merely look like what a human would want to see? **Faithfulness** is the property that an explanation truthfully tracks the model's decision process; **plausibility** is the property that it convinces a human. They are different axes, and the field's most important discovery is how far apart they can fall. This node collects the evidence: the sanity checks, the adversarial fooling results, and the attention-as-explanation debate.
+
+## The idea
+
+The intuition is easiest to see as a courtroom. A heat-map that happens to highlight the object of the photo looks like a great explanation — until you randomize the model's weights and the heat-map *doesn't change*. Then it was a picture of the image, not of the model. Around 2018, three lines of evidence converged to show this was not a hypothetical:
+
+1. **Sanity checks** (Adebayo et al., NeurIPS 2018, filed below): cascade randomizations — weights randomized layer by layer from top to bottom, then labels randomized — leave some of the most popular saliency maps essentially unchanged. Methods that survive (integrated gradients, full-gradients) have a claim to tracking the computation; methods that don't were never explaining the model.
+2. **Adversarial fooling** (Slack et al., AISTATS 2020, filed below): one can construct a model, indistinguishable in accuracy, whose explanations look completely different — e.g. a credit model that appears to rely on legitimate features while actually discriminating on race. Explanations optimized to be plausible can be made to *lie on command*, defeating the "explain then trust" deployment pattern.
+3. **Attention is not explanation** (Jain and Wallace, NAACL 2019, filed at the attention-mechanism node of the neural-networks family; cited here in prose): the weights of attention — long read as "the model is looking at these words" — do not behave like an explanation should: uniformly-weighted alternatives yield equal or better accuracy, alternative attention distributions giving the same prediction exist, and adversarial perturbations can move attention dramatically while leaving predictions fixed. Wiegreffe and Pinter's rejoinder (*Attention is not not Explanation*, EMNLP 2019, filed there as well) complicated the critique — the debate is the point: a candidate explanation has to survive tests, not just look right.
+
+## Formally
+
+Formalizing faithfulness requires specifying what an explanation *should be sensitive to*. Let $\mathrm{expl}(f_\theta, x)$ be the explanation artifact. Axioms that operationalize "tracks the computation" include:
+
+**Model sensitivity (Adebayo et al.).** Let $\rho$ denote a corruption of the model parameters — label randomization $y_i \mapsto \tilde{y}_i$, or weight randomization $\theta \mapsto \tilde{\theta}_\ell$ at layer $\ell$. An explanation method is faithful only if the explanation *changes* under these corruptions:
+
+$$
+\mathrm{sim}\big(\mathrm{expl}(f_\theta, x),\; \mathrm{expl}(f_{\tilde{\theta}_\ell}, x)\big) \;\xrightarrow{\;\ell \to \text{input layer}\;}\; \text{low},
+$$
+
+i.e. the explanation should decorrelate from the original as more of the model is scrambled. The empirical measure is rank correlation (Spearman) between original and post-corruption saliency maps, as a function of randomization depth.
+
+**Perturbation-based evaluation (ROAR; Hooker et al., filed below).** A feature ranking is faithful to the degree that *removing the features it ranks highly* damages the model, retrained from scratch to avoid out-of-distribution artifacts:
+
+$$
+\mathrm{ROAR}(k) \;=\; \text{accuracy of retrained } f_\theta \text{ on inputs with the top-}k\text{-ranked features removed},
+$$
+
+compared against random removal and a full-retraining baseline.
+
+**Manipulation-resistance (Slack et al.).** Construct $f_\theta = f_{\text{unfair}} \circ h$ where $h$ embeds a protected attribute in directions that explanations systematically ignore (e.g. off-manifold perturbations LIME's sampler never explores). Fooling succeeds when
+
+$$
+\mathrm{expl}(f_\theta, x) \;\approx\; \mathrm{expl}(f_{\text{fair-proxy}}, x)
+\quad \text{while} \quad
+f_\theta(x) = f_{\text{unfair}}(x),
+$$
+
+demonstrating that plausibility of the explanation is decoupled — adversarially — from the model's true behavior.
+
+**Faithfulness vs. plausibility as orthogonal coordinates** (Jacovi and Goldberg, filed below): define faithfulness as a relation between the explanation and the *model* (the artifact's claims about the computation are testable), plausibility as a relation between the explanation and the *human reader*. A method may be optimized for either; only the first is a truth-apt property, and only the second is measurable without a hypothesis about the model's internals — which is precisely why evaluation of interpretability drifted toward plausibility-shaped proxies while the object of study was supposed to be faithfulness.
+
+## In context
+
+This node is the branch's regulator: its verdicts apply to the whole **Local Post-Hoc Explanations** family — saliency maps were the sanity checks' first target, LIME and SHAP the fooling paper's — and it *limits* that grouping formally (declared below). It sharpens the definitional node (**Interpretable vs Explainable**) by giving the "second model of the model" its falsification conditions, and it feeds the design culture (**Intrinsically Interpretable Models**): the cleanest way to pass a faithfulness test is to be the model you explain. The disagreement problem — different explanation methods giving different answers on the same model — adds the practical sting: if methods were faithful, they would at least agree with each other (that survey entry is filed at the local-explanations grouping node). In the family over, the **Mechanistic Interpretability** branch is the constructive response: if artifacts are doubtful, intervene on the model itself and test mechanistic hypotheses causally.
+
+## Further reading
+
+The bundle holds the four verdict papers: the sanity checks (adebayo-2018-sanity), the retrain-and-remove benchmark (hooker-2019-roar), the adversarial fooling of LIME and SHAP (slack-2020-fooling), and the faithfulness/plausibility framework (jacovi-2020-faithful). The attention debate is filed at the attention-mechanism node of the neural-networks family.

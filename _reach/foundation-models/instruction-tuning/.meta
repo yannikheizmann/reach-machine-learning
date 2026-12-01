@@ -1,0 +1,28 @@
+---
+id: instruction-tuning
+---
+# Instruction Tuning
+
+## What it is
+
+A freshly pretrained language model is a text completer, not an assistant. Ask it "Write a summary of this article" and it may well continue with more instructions ("...in about 200 words, using bullet points"), because that is what the next-token objective rewards on a page that looks like a worksheet. Instruction tuning is the training stage that closes this gap: the model is fine-tuned on examples of *requests being answered* — pairs of a natural-language instruction and a high-quality response — so that "do what I asked" becomes the behavior the model has actually been optimized for. It is the first and most basic adaptation applied to nearly every deployed language model, and the reason a chat model answers questions instead of merely imitating the statistics of question-shaped text.
+
+This node groups the three chapters of that story. It is a grouping node: the mathematics lives in the children and in the nodes they point to, not here.
+
+## The idea
+
+The core move is small and almost embarrassingly simple. Take the same cross-entropy loss the model was pretrained with, but apply it to a dataset whose format has changed: instead of raw web text, use (instruction, response) pairs, where the instruction may be a task command, a question, or a user turn, and the response is what a helpful human demonstrator would say. Gradient descent does the rest. Nothing about the architecture changes; what changes is the *distribution of contexts* the model is trained to continue. The model learns that the string after a request is usually an answer.
+
+The children each carry one load-bearing discovery:
+
+- **FLAN and Multitask Tuning** — the founding experiment. If you fine-tune on instructions from *many* task families, the model generalizes to instructions from task families it never saw. Following instructions is itself a skill, learnable once and applying everywhere — the zero-shot generalization result that made instruction tuning a paradigm rather than a per-task trick.
+- **InstructGPT and Chat Templates** — the industrialization. The three-stage pipeline (demonstrations, then preference learning) that turned a pretrained completion model into an assistant product, and the system/user/assistant markup conventions that make such models usable as components in software.
+- **LIMA and Data Quality** — the surprise. A remarkably small number of well-chosen, high-quality examples rivals what enormous scraped mixtures achieve, and alignment-style behavior seems to be mostly a thin surface layer over capabilities the model already has. Quality, diversity, and curation — not raw quantity — drive what instruction tuning adds.
+
+## In context
+
+Instruction tuning is the first of the two adaptation stages this encyclopedia's foundation-model family separates: the second, *Aligning Language Models* (the sibling family holding RLHF and its descendants), begins exactly where instruction tuning ends — with the supervised model as its starting point and its anchor. The declared edges record the structural facts: the stage's objective **reuses** the classical cross-entropy loss (nothing new is invented), and the stage **informs** RLHF, which needs a supervised model to initialize from and to regularize against. The neighboring *In-Context Learning* node is the alternative adaptation channel — steering by examples in the prompt, with no weight updates — and the multitask child's held-out-task results mark where prompting alone stops being the stronger option. An honest caveat runs through the whole branch: instruction-following *benchmarks* (multiple-choice suites, leaderboard-style evaluations) saturate far sooner than instruction *following* in the wild does, so measured scores are a floor, not proof of an obedient model — a gap the evaluation literature and the verifiable-instruction benchmarks attempt to close.
+
+## Further reading
+
+The defining works live in `_literature/`: the field's survey (Zhang, Dong, Li and colleagues, *Instruction Tuning for Large Language Models: A Survey*), the verifiable-instruction benchmark IFEval (Zhou and colleagues) that tests real instruction following rather than knowledge, and the instruction-induction challenge (Honovich, Shaham, Bowman and Levy) showing that aligned models can *write back* the instructions they follow. The founding papers — FLAN, InstructGPT, T0 — are filed at the family level.

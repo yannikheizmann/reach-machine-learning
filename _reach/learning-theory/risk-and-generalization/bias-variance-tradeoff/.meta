@@ -1,0 +1,65 @@
+---
+id: bias-variance-tradeoff
+---
+# The Bias-Variance Tradeoff
+
+## What it is
+
+The bias-variance tradeoff is the statistical anatomy of a learner's error. For squared loss, the expected prediction error at any input splits — exactly, not approximately — into three parts: **bias**, the systematic error the learner would make even after averaging over all possible training sets; **variance**, the error caused by sensitivity to the particular training set it actually received; and **noise**, the irreducible randomness of the problem itself that no learner can remove. The "tradeoff" is the classical observation that the two controllable parts pull in opposite directions: making a model more flexible lowers its bias (it can represent the true pattern) but raises its variance (its answer depends more on the accidents of the sample), and the modeler's job is to land where their sum is smallest.
+
+## The idea
+
+Think of an archer shooting at a target. If all the arrows land clustered together but away from the bullseye, the archer has a systematic error in their aim — that is **bias**: consistently wrong in the same direction. If the arrows land scattered all around the bullseye, the aim is unbiased on average but unreliable — that is **variance**: wildly sensitive to the shot. Two different improvements are needed: the first archer needs their aim adjusted; the second needs steadiness. A learning system has exactly the same two ways of being wrong.
+
+The crucial subtlety is what "the archer" is. A trained model is not one archer — it is a *procedure* for producing archers. Each possible training set produces a different trained model, and the decomposed quantity is the expected error over the random draw of the training set. A rigid model family (a straight line through curved data) is the biased archer: every training set yields nearly the same wrong answer — wrong consistently, but *stably* wrong. A rich model family (a high-degree polynomial through a few noisy points) is the unsteady archer: each training set yields a wildly different answer — the average answer may be nearly right, but no particular one is. Underfitting is the bias end of the dial; overfitting is the variance end; the classical craft of statistics is placing the model in between.
+
+The tradeoff also explains why the most-used ensemble trick works: **averaging kills variance without adding bias**. Average many independently trained unstable models and the wobble cancels (this is the statistical soul of bagging, in the ensembles family), while the systematic error of each remains — and it explains the classical view of regularization: shrink a model toward its stable, biased end, buying a small bias increase for a large variance decrease.
+
+## Formally
+
+The setup is the encyclopedia's: data $D = \{(x_i, y_i)\}_{i=1}^n$ drawn i.i.d. from an unknown distribution $\mathcal{D}$, a learner that maps each training set to parameters $\hat{\theta} = \mathcal{A}(D)$, and predictions $\hat{y} = f_{\hat{\theta}}(x)$. This node analyzes a *fixed query point* $x$ under **squared loss** $\ell(\hat{y}, y) = (\hat{y} - y)^2$ — the decomposition is special to this loss, a caveat developed below.
+
+**The data-generating model.** Write the label at $x$ as
+$$y \;=\; \bar{y}(x) + \varepsilon, \qquad \mathbb{E}[\varepsilon] = 0, \qquad \operatorname{Var}(\varepsilon) = \sigma^2,$$
+where $\bar{y}(x) = \mathbb{E}[y \mid x]$ is the true regression function (the best possible prediction at $x$) and $\sigma^2$ is the **irreducible noise**: even the perfect model loses $\sigma^2$ at $x$, because the label itself is random. (The symbols $\bar{y}$ and $\sigma^2$ are the standard ones for this decomposition and depart from the notation table only locally; the encyclopedia's foundations nodes use the same.)
+
+**The decomposition.** Let $\mathbb{E}_D$ denote expectation over the random training set $D$ (and hence over the trained model's prediction $f_{\hat{\theta}}(x)$). Define, at the point $x$:
+
+- the **main prediction** $\overline{f}(x) = \mathbb{E}_D\left[f_{\hat{\theta}}(x)\right]$ — the average model over all possible training sets of the given size;
+- the **bias** $\operatorname{bias}(x) = \overline{f}(x) - \bar{y}(x)$ — the systematic offset of the average model from the truth;
+- the **variance** $\operatorname{var}(x) = \mathbb{E}_D\left[\bigl(f_{\hat{\theta}}(x) - \overline{f}(x)\bigr)^2\right]$ — the spread of the trained models' predictions.
+
+Then the expected squared error at $x$ splits exactly:
+$$\mathbb{E}_{D, \varepsilon}\left[\bigl(y - f_{\hat{\theta}}(x)\bigr)^2\right]
+\;=\;
+\underbrace{\operatorname{bias}(x)^2}_{\text{systematic misfit}}
+\;+\;
+\underbrace{\operatorname{var}(x)}_{\text{sample sensitivity}}
+\;+\;
+\underbrace{\sigma^2}_{\text{noise}}.$$
+
+The proof is two applications of adding and subtracting a mean:
+$\mathbb{E}[(y - f)^2] = \mathbb{E}[(\bar{y} + \varepsilon - f)^2] = \mathbb{E}[(\bar{y} - f)^2] + \sigma^2$ (the cross term vanishes since $\varepsilon$ is independent of $D$ and zero-mean), and then
+$\mathbb{E}_D[(\bar{y} - f)^2] = \mathbb{E}_D[((\bar{y} - \overline{f}) + (\overline{f} - f))^2] = \operatorname{bias}(x)^2 + \operatorname{var}(x)$ (the cross term vanishes because $\overline{f}$ is the mean of $f$). The full risk $R(\hat{\theta}) = \mathbb{E}_x[\,\cdot\,]$ is the same decomposition averaged over the input distribution.
+
+**Reading the three terms.** Noise is nobody's fault — it is a floor, and the Bayes risk of the foundations node is its average. Bias is the *approximation-error* face of the family: a restriction of the hypothesis space (linear-only, low-degree-only) that keeps even the average model from the truth; more data does not help it, only a richer or better-matched family does. Variance is the *estimation-error* face: the learner's answer depends on the sample, and the more freedom the family has, the more the answer wobbles with the sample's accidents; variance shrinks with more data and with simpler families. The decomposition is thus the statistical twin of the approximation/estimation split in the *Empirical Risk Minimization* node — expressed per point and per training set, rather than as risks of hypotheses.
+
+**The tradeoff.** Sweep capacity $\operatorname{capacity}(\mathcal{H})$ upward with $n$ fixed. Richer families fit more patterns, so the best achievable prediction in the family improves: bias falls (approximately as a deterministic approximation term). But richer families also give the sample more ways to steer the fit: variance rises (typically as a function growing with capacity and falling with $n$). The expected error — the U-curve of the *Overfitting and Underfitting* node — bottoms out where the two forces balance. Classical model selection (the SRM node) is the search for this balance point; classical regularization (the regularization node) is the direct knob: shrinking parameters strictly increases bias while strictly decreasing variance (Hoerl and Kennard's ridge analysis, filed with the linear-models family, is the canonical worked instance: a well-chosen $\ell_2$ penalty beats the unbiased least-squares estimator on total error).
+
+![The bias-variance decomposition against model capacity: falling squared bias, rising variance, a flat noise floor, and their U-shaped sum](diagram-bias-variance-curve.svg)
+
+*A schematic of the three terms as capacity grows with $n$ fixed: $\operatorname{bias}(x)^2$ falls, $\operatorname{var}(x)$ rises, $\sigma^2$ stays put, and the expected error — their sum — bottoms out where the slopes of bias and variance cancel, which need not be where the two curves cross.*
+
+**Variance reduction by averaging.** For independently trained models with predictions $f_1, \dots, f_M$ of common bias, the average $\tfrac{1}{M}\sum_j f_j$ has approximately the same bias and roughly $\tfrac{1}{M}$ of the variance (exactly so for uncorrelated errors; partial reductions for correlated ones). This is why ensembles generalize better than their members — the statistical fact under bagging and random forests (ensembles branch), and the reason one can even trade bias for variance on purpose: smooth, stable but slightly biased rules, averaged, beat one sharp unstable rule.
+
+**The honest caveat — this decomposition is special to squared loss.** The clean additive split above is a small algebraic miracle of the square: its proof lives on the cross-terms vanishing, which happens because squared loss expands into products of centered quantities. Nothing similar holds for classification's 0–1 loss. There, several decompositions exist (Kong and Dietterich; Kohavi and Wolpert; Domingos — the latter two filed below), but each behaves differently from the squared-loss picture, and instructively so: for 0–1 loss, variance is not always harmful — a biased model whose variants scatter around the truth can have *lower* error than a stable biased one, since some of the scattered predictions land on the bullseye; Domingos's unified treatment separates harmful from beneficial ("net") variance. James's extension to general loss functions (filed below) draws the boundary of where additivity survives. The practical moral: the bias-variance *vocabulary* extends to classification, but the bias-variance *tradeoff law* (reduce one, increase the other) is a squared-loss intuition, to be checked rather than assumed elsewhere.
+
+**The modern revision — a foreshadowing.** The tradeoff describes the *classical* regime. Belkin and colleagues' double-descent work (family library) documents that past the interpolation threshold — models flexible enough to fit the training data exactly — the story is not over: test error, having risen with capacity, can *fall again* as capacity grows further, so the classical U-curve is the first half of a double descent, and modern overparameterized networks live in the second half where the classical tradeoff's advice ("stop before you fit perfectly") does not apply. The full account — benign overfitting, the role of implicit bias in which interpolating solution gradient descent finds — is the *Modern Generalization Theory* branch.
+
+## In context
+
+The decomposition is classical statistics: it predates machine learning as the error analysis of estimators, and entered the field's consciousness through Geman, Bienenstock and Doursat's "Neural Networks and the Bias/Variance Dilemma" (1992, filed with the foundations' inductive-bias library), which framed network model selection as bias management. Within this branch it is the statistical companion of the *Overfitting and Underfitting* node (variance and bias are the two failure modes' quantitative faces) and the justification for *Regularization as Capacity Control* (the penalty dial is a bias-for-variance trade). The extensions beyond squared loss — Kohavi and Wolpert's, and Domingos's unified treatment, and James's general-loss analysis — are filed below and are the entry point for the decomposition's use in classification, where the ensembles branch (boosting's margin story) and the metalearning discussion of when variance helps both connect. The classical-régime reading of this node is amended, not refuted, by the modern double-descent literature.
+
+## Further reading
+
+The defining works live in `_literature/`: the zero-one-loss decompositions of Kohavi–Wolpert and Domingos, and James's general-loss extension. The squared-loss classic (Geman et al.) and the double-descent papers are filed with their primary homes in the foundations and family libraries.

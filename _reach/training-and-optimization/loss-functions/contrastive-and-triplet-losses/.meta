@@ -1,0 +1,169 @@
+---
+id: contrastive-and-triplet-losses
+---
+# Contrastive and Triplet Losses
+
+## What it is
+
+A family of losses that train a model by *comparison* instead of by category
+names. The model learns an embedding — an internal vector for each input —
+and the loss shapes the geometry of that space: inputs declared "similar" (two
+photos of the same person, two views of one image) are pulled close together,
+inputs declared "dissimilar" are pushed apart, usually up to a margin. Two
+classical shapes: the *contrastive (pairwise) loss* scores two examples at a
+time, and the *triplet loss* compares three — an anchor, a positive of the
+same identity, and a negative of a different one — demanding that the
+negative sit farther away than the positive by at least a margin. Just as
+important as the formulas is *mining*: the rules for which pairs or triplets
+to feed the loss, because almost all randomly chosen ones are trivially
+satisfied and carry no learning signal. These losses power face recognition,
+image retrieval and one-shot learning, and — with the similarity labels
+generated automatically from the data itself — they became the engine of
+modern contrastive self-supervised learning.
+
+## The idea
+
+Why train by comparison at all? Two reasons. First, many tasks are defined
+by sameness rather than by category: a face-verification system deployed at an
+airport must compare identities it has *never seen in training*, so a
+classifier over training identities cannot work — but a learned distance
+function compares anyone, because "are these two embeddings close?" never
+asks which class they are. Second, labels of relatedness can be free: two
+crops of the same image, two frames of the same video, two views of one object
+give unlimited similar pairs without any human annotation.
+
+The pairwise loss gives each pair a binary verdict. Similar pairs are pulled
+together by a cost that vanishes when they meet; dissimilar pairs are pushed
+apart, but only until a margin $m$ separates them — beyond that the loss
+charges nothing, so there is no incentive to spread the space infinitely. Its
+weakness is that every pair is judged in isolation: the loss never puts a
+similar and a dissimilar example in the same comparison, so distances have no
+shared reference scale.
+
+The triplet loss fixes exactly that. One unit now holds one anchor, one
+positive and one negative, and the demand is relative: the negative must be
+farther from the anchor than the positive is, *by at least the margin*.
+Because the requirement is a difference of distances, it is scale-free — and
+because it is a hinge, it produces gradient only from *violated* triples.
+That last property is double-edged: nearly all randomly drawn triples are
+already satisfied (most negatives are trivially far), so naive sampling wastes
+almost all the computation. Hence mining *is* the method: the hardest negative
+gives maximum signal but lets mislabeled or outlier examples hijack training,
+and Wu et al. (2017) showed that chasing hardest examples biases the gradient
+toward a few close points and can drive the whole embedding to collapse.
+FaceNet's *semi-hard* rule (Schroff et al. 2015) selects negatives that beat
+the positive but stay within the margin — an informative yet safe band. The
+*lifted* structure (Song et al. 2016) stops choosing altogether and puts
+every pair in the batch into play through a smooth maximum, and *distance-
+weighted sampling* (Wu et al. 2017) samples negatives by how far they lie, so
+the informative middle band dominates while the collapsing tail is trimmed.
+
+The same questions return, unchanged, in self-supervised learning: when
+"similar pair" means two augmented views of one image and the negatives are
+the other images in the batch, the pull-push idea becomes the InfoNCE
+objective, and how hard the negatives should be is again the deciding
+hyperparameter — with a hardness dial supplied by Robinson et al. (2021).
+
+## Formally
+
+Let $z_x = f_\theta(x) \in \mathbb{R}^d$ be the embedding of input $x$
+(a departure from the notation table's $z$ = network pre-activation: here $z$
+denotes the final embedding vector, the network's output). Use the Euclidean
+distance $d(u, v) = \lVert u - v \rVert_2$, write $[t]_+ = \max(t, 0)$, and
+fix a margin $m > 0$.
+
+**Pairwise (contrastive) loss.** For a pair $(x_i, x_j)$ with label
+$y_{ij} = 1$ if the two are declared similar and $y_{ij} = 0$ otherwise:
+
+$$\mathcal{L}_{\mathrm{pair}}(x_i, x_j)
+\;=\; y_{ij}\, d^2(z_i, z_j)
+\;+\; (1 - y_{ij})\, \bigl[m - d(z_i, z_j)\bigr]_+^2 .$$
+
+For similar pairs the loss is the squared distance itself, so the pull
+weakens continuously as the pair meets. For dissimilar pairs it is a squared
+hinge: the push weakens as the gap to the margin closes and vanishes at it.
+
+**Triplet loss.** Given a triple — anchor $x_a$, positive $x_p$ (same
+identity as the anchor), negative $x_n$ (different identity) —
+
+$$\mathcal{L}_{\mathrm{trip}}
+\;=\; \bigl[d(z_a, z_p) - d(z_a, z_n) + m\bigr]_+ .$$
+
+The loss is zero whenever the margin ordering holds. When it is violated, the
+gradient with respect to the anchor embedding is
+
+$$\nabla_{z_a}\,\mathcal{L}_{\mathrm{trip}}
+\;=\; \frac{z_a - z_p}{d(z_a, z_p)} \;-\; \frac{z_a - z_n}{d(z_a, z_n)},$$
+
+and symmetric expressions hold for $z_p$ and $z_n$: gradient descent pulls
+the anchor toward the positive and away from the negative with *unit-length*
+steps — the loss steers by direction only, indifferent to absolute
+distances. This is why satisfied triples are invisible to it, and why training
+speed is governed entirely by which triples are offered.
+
+**Mining.** For an anchor $a$ let $\mathcal{P}(a)$ be its positives and
+$\mathcal{N}(a)$ its negatives, and let $D$ be the matrix of pairwise
+distances within a batch, with $\hat{P}$, $\hat{N}$ the batch's similar and
+dissimilar pairs:
+
+- *Hardest*: use $p^\* = \arg\max_{p \in \mathcal{P}(a)} d(z_a, z_p)$ and
+  $n^\* = \arg\min_{n \in \mathcal{N}(a)} d(z_a, z_n)$ — maximum signal,
+  maximum exposure to outliers and mislabeled data, and (Wu et al. 2017) a
+  biased total gradient that can collapse the embedding.
+- *Semi-hard* (FaceNet): a negative with
+  $d(z_a, z_p) < d(z_a, z_n) < d(z_a, z_p) + m$ — it already beats the
+  positive, so it is not catastrophically hard, yet the triple is still
+  violated.
+- *Lifted structure* (Song et al. 2016): for each similar pair $(i, j)$,
+  charge the most violating negative *on either side* plus the positive
+  distance,
+
+  $$J_{ij} \;=\; \max\Bigl(\;\max_{(i,k) \in \hat{N}} (\alpha - D_{ik}),
+  \;\max_{(j,l) \in \hat{N}} (\alpha - D_{jl})\Bigr) + D_{ij},$$
+
+  with total loss
+  $\tfrac{1}{2|\hat{P}|} \sum_{(i,j) \in \hat{P}} \max(0, J_{ij})^2$ and
+  margin $\alpha$; the hard maximum is then replaced by a smooth log-sum-exp
+  so that *every* dissimilar pair in the batch keeps a share of the gradient
+  — mining without selection.
+- *Distance-weighted sampling* (Wu et al. 2017): draw negatives with
+  probability that favors the mid-distance band — informative without being
+  degenerate — rather than uniformly or hardest-first.
+
+**The self-supervised descendant.** Replacing the identity labels by
+automatically constructed views turns the pull-push scheme into InfoNCE: the
+anchor must be identified against $K$ negatives through a softmax over
+similarities, which is precisely a classification loss over the comparison
+unit. The hardness of the negatives is again the central dial, with
+importance-sampling variants (Robinson et al. 2021) controlling it by a
+temperature-like parameter.
+
+## In context
+
+The pairwise loss is the original training signal of the siamese
+architectures of the 2000s (Chopra et al. 2005; Hadsell et al. 2006 — both
+filed with the siamese-networks entry), and its statistical ancestor is the
+LMNN metric of Weinberger and Saul (filed with the metric-learning entry),
+already a triplet objective in disguise. The triplet form at scale, with
+semi-hard mining, is FaceNet (Schroff et al. 2015, filed with metric
+learning); the refinements — lifted structure and distance-weighted sampling
+(here), multi-class $N$-pairs and proxy-based losses (filed with metric
+learning), and Musgrave et al.'s reality-check audit of them all (2020, filed
+with metric learning) — form the modern deep metric-learning toolbox. The
+self-supervised turn (CPC/InfoNCE, instance discrimination, SimCLR — filed
+with the contrastive self-supervision and SimCLR entries) inherited the same
+loss shapes with free labels. Within this branch the family resemblance is
+structural: the triplet loss is a hinge applied to distance gaps — the same
+$[\,\cdot\,]_+$ margin device as the hinge-losses sibling — while InfoNCE's
+pull-push runs on the softmax/log machinery of the cross-entropy sibling.
+
+## Further reading
+
+The defining works live in `_literature/`: the lifted structured embedding
+with its smooth all-pairs mining (Song et al. 2016) and the sampling analysis
+with distance-weighted negatives (Wu et al. 2017). The siamese-era papers,
+FaceNet, LMNN, the $N$-pairs and proxy losses and the reality-check survey
+are filed with the siamese-networks and metric-learning entries; InfoNCE and
+instance discrimination with the contrastive self-supervision entry; hard-
+negative sampling for unsupervised contrastive learning (Robinson et al.
+2021) with the contrastive SSL methods entry.

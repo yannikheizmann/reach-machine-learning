@@ -1,0 +1,51 @@
+---
+id: graph-generation
+---
+# Graph Generation
+
+## What it is
+
+Graph generation is the inverse of everything else in this family: instead of predicting a property of a given graph, **learn the distribution a set of graphs came from, and sample new ones**. Design a molecule that could plausibly be a drug, a material with a target structure, a floor plan, a scene. It is generative modeling — the machinery of VAEs, GANs, autoregressive models, and flows — pointed at the one data type that refuses every assumption those models were built on: an unordered, variable-size set of vertices and edges.
+
+## The idea
+
+Two obstacles are specific to graphs, and the field is organized by its answers to them.
+
+**There is no canonical serialization.** An image is a grid, a sentence is a sequence; a graph with $n$ vertices is any of $n!$ vertex orderings of the same object. Any model that emits "a graph" must somehow be indifferent to which ordering it used — and any likelihood-based model must decide *whose* likelihood it computes: the object's (sum over orderings — intractable) or one ordering's (then the model depends on a choice it should not care about).
+
+**The outputs are constrained.** A sampled molecule must obey chemistry: carbon has at most four bonds, nitrogen at most a typical few, aromatic rings come in whole rings. A model that samples freely produces invalid graphs by the boatload; one that bakes the constraints in has to do chemistry inside the sampler.
+
+Two great strategies answer the serialization problem. **Autoregressive** models build the graph one step at a time — next vertex, next edge — conditioned on everything so far; the ordering problem is absorbed into the *construction order*, which becomes a modeling choice rather than a nuisance. **One-shot** models emit the whole graph at once from a latent code and must then handle vertex correspondence explicitly. The machinery for both is shared with the generative-modeling family: the `autoregressive-generative-models` node for the factorize-and-condition logic, `normalizing-flows` for the flow-based variant that keeps exact likelihoods.
+
+## Formally
+
+**The objective.** Given a dataset of graphs $D = \{g_i\}_{i=1}^n$, learn $p_\theta(g)$ over the (discrete, exponentially large) space of graphs, then sample from it — unconditionally, or conditioned on a desired property. Permutation-aware likelihood means $p_\theta(g) = \sum_{\pi} p_\theta(g, \pi)$ over vertex orderings $\pi$; the sum is intractable, so every practical method fixes $\pi$ (canonically, by construction) or avoids orderings in the likelihood altogether.
+
+**Autoregressive next-edge generation.** Fix a construction process: start empty, repeatedly add a vertex or an edge. Then
+$$
+p_\theta(g) \;=\; \prod_{t=1}^{T} p_\theta\bigl(a^{(t)} \mid a^{(1)}, \dots, a^{(t-1)}\bigr),
+$$
+a product over the elementary actions $a^{(t)}$ ("add vertex $w$ connected to $u$", "add edge $(u,w)$", "stop"), each a small classification over a finite action space. **GraphRNN** (you-2018-graphrnn) is the pure form: a node-level RNN proposes new vertices, an edge-level RNN proposes which prior vertices to connect them to, and a breadth-first construction order is imposed to canonicalize orderings and keep the receptive field local — the BFS trick is what keeps the $n!$ symmetry from drowning the model. **DeepGMG** (li-2018-dgm) makes the state explicit with a GNN: after each action, the model re-encodes the growing graph and decides the next one, inheriting permutation invariance from the encoder rather than the ordering.
+
+**One-shot generation and the VAE difficulty.** A variational autoencoder over graphs must reconstruct an adjacency from a latent code, and here the permutation problem bites hard: the decoder emits a distribution over edges of an *indexed* graph, but the ground truth's indices mean nothing — vertex 1 of the generated graph corresponds to *which* vertex of the target? **GraphVAE** (simonovsky-2018-graphvae) faces this squarely: it decodes a full edge-probability tensor over a padded maximal graph and must match it to the target under an *approximate graph matching* in the reconstruction loss — the matching is a heuristic post-hoc compromise, and the exact ELBO over the symmetric object is abandoned. **MolGAN** (de-cao-2018-molgan) sidesteps likelihood instead: a GAN over the adjacency tensor with a reinforcement-learning reward for chemical (not merely statistical) quality — valid, but the density it implicitly defines is never evaluated.
+
+**Flow-based autoregressive hybrids and the constraint question.** **GraphAF** (shi-2020-graphaf) combines the two strategies: each construction step goes through an invertible flow transform, so the model keeps the autoregressive factorization *and* exact likelihood (the machinery at `normalizing-flows`), and — the decisive trick — **valence constraints are enforced inside the sampling loop**: an atom whose valence is saturated is masked out of the candidate distribution, so *every intermediate structure is a chemically valid partial molecule*, not merely the finished ones. This is the strongest of the three standard answers to constraints: (i) generate freely, filter afterwards (high invalidity rates, biased sampling); (ii) restrict the representation space so invalid objects are inexpressible — the grammar-based line, where **GrammarVAE** (kusner-2017-grammar) generates molecular *strings* from a formal grammar in which invalid molecules are ungrammatical; (iii) enforce constraints at each step, GraphAF-style. The three answers trade off generality, validity rate, and whether the learned density is over what you actually wanted.
+
+**Evaluation — and what it hides.** How do you compare two sets of graphs? Sample-level percentages — **validity** (chemically parseable), **uniqueness** (non-redundant), **novelty** (not in the training set) — are necessary but say nothing about whether the samples are *collectively* like real molecules. Distribution-level metrics compare summary statistics instead:
+
+- **MMD-style statistics** (GraphRNN's protocol): compute degree, clustering-coefficient, and motif-count histograms on generated versus reference sets and compare them by maximum mean discrepancy — transparent, but marginal-by-marginal, blind to joint structure;
+- **Fréchet-style distances**: the **Fréchet ChemNet distance** (preuer-2018-frechet) pushes generated and reference molecules through a pretrained chemistry network (ChemNet), models each set's penultimate activations as a Gaussian, and reports the Fréchet distance between the two Gaussians,
+$$
+\mathrm{FCD} = \lVert \mu_1 - \mu_2 \rVert_2^2 + \operatorname{tr}\bigl(\Sigma_1 + \Sigma_2 - 2 (\Sigma_1 \Sigma_2)^{1/2}\bigr),
+$$
+the same Gaussian-vs-Gaussian distance as the FID of image generation (the metric machinery at `generative-model-metrics`) — a single scalar, but an opaque one: the embeddings collapse each molecule to one vector, so *what* differs is invisible.
+
+The honest note: **all of these metrics compare distributions of summaries, not objects.** A model can match every marginal statistic — degree, clustering, even FCD — while never producing a single molecule that is novel, synthesizable, and pharmacologically interesting; it can also produce excellent molecules with a slightly shifted histogram and score worse than a mediocre model. FCD is known to be blind to parts of chemistry (fine stereochemical differences barely move the embedding); validity percentages reward cautious memorization; the MOSES benchmark (polykovskiy-2020-moses) standardizes a whole battery precisely because no single number survived scrutiny. Comparing sets of graphs is intrinsically underdetermined, and the field's numbers should be read as *health checks*, not as quality.
+
+## In context
+
+Graph generation reuses the generative-modeling family wholesale — `autoregressive-generative-models` for the factorization logic of next-edge generation, `normalizing-flows` for the exact-likelihood hybrids — and `message-passing-networks` for the GNN states that make the construction sequence-structure-aware. Its permutation agonies are the generative twin of the readout problems in `graph-pooling` (same symmetry, opposite direction), and its molecule-heavy evaluation culture shares the scaffold-shift honesty of `graph-classification`. The natural consumers are the applications family — de novo molecular design, materials discovery — and its critique-of-metrics culture is the graph chapter of the `graph-benchmarks` story.
+
+## Further reading
+
+The defining works of both strategies and of their evaluation live in `_literature/`: GraphRNN (you-2018-graphrnn), DeepGMG (li-2018-dgm), GraphAF (shi-2020-graphaf), GraphVAE (simonovsky-2018-graphvae), MolGAN (de-cao-2018-molgan), GrammarVAE (kusner-2017-grammar), the Fréchet ChemNet distance (preuer-2018-frechet), and the MOSES benchmark (polykovskiy-2020-moses).

@@ -1,0 +1,64 @@
+---
+id: empirical-bayes
+---
+# Empirical Bayes
+
+## What it is
+
+**Empirical Bayes (EB)** is the compromise between full Bayesian inference and plain maximum likelihood: instead of treating the prior's **hyperparameters** as something a human fixes in advance, *fit them to the data* — by maximizing the marginal likelihood — and then proceed as if the resulting prior were known all along. The prior is thus "learned from experience" in the most literal sense: the same dataset that updates it also shaped it. EB is the theory behind the great shrinkage classics (James–Stein estimation and its Efron–Morris development), behind modern high-throughput statistics where thousands of parallel cases make the trick shine, and behind every ML system that quietly "learns its prior" from related data. Its defining virtue is cheap, effective pooling; its defining vice is the **double use of data** — the honest caveat printed on every box.
+
+## The idea
+
+The full hierarchical model of this family ends in a hyperprior over, say, $(\mu, \tau)$ — the population mean and spread — and insists you integrate over the whole posterior of those hyperparameters. Empirical Bayes cuts that last integral: estimate $(\hat\mu, \hat\tau)$ from the data, plug them in, and run the rest of Bayes' theorem with a *fixed* prior. The estimate is chosen by maximum likelihood on the **marginal** distribution — the distribution of the data after the per-unit parameters have already been integrated out, which is exactly the marginal likelihood that the model-comparison node studies. So EB is a two-act play: first a frequentist act (optimize the prior to fit the observed data), then a Bayesian act (update with that prior as if it were gospel).
+
+Why would anyone do this? Two reasons. **Computation**: full hierarchical Bayes was long out of reach, and the plug-in route gives 90% of the shrinkage benefit at 10% of the effort — it is the historical estimation method for mixed models, and it is still what makes a genome-scale analysis of 20,000 genes tractable. **Data**: when you truly have many parallel small problems — many genes, many schools, many ads — the population really is observable *through* the ensemble, and estimating $\tau$ from the ensemble is arguably not smuggling in anything at all. Robbins's nonparametric EB made this precise: with infinitely many parallel problems you can recover the Bayes rule *without any parametric prior whatsoever*, learning the entire prior from the data's own distribution.
+
+The vice is symmetrical. In the sparse case — one group, few observations — the hyperparameters are estimated from the very data that will be updated by them, and the resulting "posterior" **uses the data twice**: once to build the prior, once to update it. The consequence is always the same: **overconfidence** — uncertainty is understated because the prior is treated as certain when it is not, and no coherent joint distribution exists over everything that was estimated. The honest statement of the trade: EB buys computational and statistical simplicity at the cost of the fully calibrated posterior, and the gap closes only when the number of parallel units is large.
+
+## Formally
+
+Let units $j = 1, \dots, J$ have latent parameters $\theta_j$ drawn independently from a prior $g(\theta \mid \eta)$ with hyperparameters $\eta$, and data $y_j \mid \theta_j$ from a likelihood $p(y_j \mid \theta_j)$ — the two-level skeleton shared with the hierarchical-models node.
+
+**The marginal likelihood.** Integrating out the $\theta_j$ gives the distribution of the data *marginal to the prior*,
+
+$$
+m(y \mid \eta) \;=\; \prod_{j=1}^{J} \int p(y_j \mid \theta_j)\, g(\theta_j \mid \eta)\, d\theta_j ,
+$$
+
+and **parametric EB** sets $\hat\eta = \arg\max_\eta m(y \mid \eta)$ — the **marginal MLE** — then updates each unit with the frozen prior:
+
+$$
+p(\theta_j \mid y_j) \;\propto\; p(y_j \mid \theta_j)\, g(\theta_j \mid \hat\eta),
+\qquad
+\hat\theta_j^{\mathrm{EB}} = \mathbb E[\,\theta_j \mid y_j, \hat\eta\,].
+$$
+
+Maximizing $m$ is a latent-variable likelihood problem: the EM algorithm of the latent-variable family is the standard engine, treating $\theta_j$ as the missing data and $g(\theta_j \mid \eta)$ as the prior of the E-step.
+
+**Nonparametric EB (Robbins).** Nothing forces $g$ to be parametric. With many units, $y_j \mid \theta_j$ sparse Poisson-like, Robbins showed the Bayes rule under any $g$ can be estimated from the empirical distribution of the $y_j$ alone; the canonical estimator corrects a single count by its neighbors, e.g. for unit $j$ with count $y_j$ drawn from a mixture, $\hat\theta^{\mathrm{EB}}_j$ is a function of the empirical frequencies alone, converging to the true Bayes rule as $J \to \infty$ — the prior recovered from the ensemble, no parametric commitment anywhere.
+
+**Tweedie's formula.** In the Gaussian one-way layout — $y_j \mid \theta_j \sim \mathcal N(\theta_j, 1)$, $\theta_j \sim g$ — shrinkage has an exact local form. Write the marginal density of a single observation as $m(y) = \int \varphi(y - \theta) g(\theta) d\theta$. Then
+
+$$
+\mathbb E[\theta \mid y] \;=\; y + \frac{d}{dy} \log m(y),
+$$
+
+a remarkable identity: the posterior mean equals the observation *plus a correction computable from the marginal alone*. In the parametric normal case ($g = \mathcal N(\mu, \tau^2)$) it reduces to the precision-weighted shrinkage $(1 - B)\,y + B\,\mu$ with $B = \frac{1}{1 + \tau^2}$; in the nonparametric case it is the engine of Efron's large-scale inference, where $\log m$ is estimated from the histogram of thousands of observed $z$-statistics.
+
+**James–Stein as empirical Bayes.** For $z \in \mathbb R^k$ with $z_j \mid \theta_j \sim \mathcal N(\theta_j, 1)$, the EB machinery with $g = \mathcal N(0, \tau^2)$ and $\tau^2$ estimated from $S = \|z\|^2$ yields the shrinkage estimator
+
+$$
+\hat\theta^{\mathrm{JS}} \;=\; \Big( 1 - \frac{k-2}{S} \Big) z ,
+$$
+
+which dominates the MLE ($\hat\theta = z$) in total squared-error risk for every $\theta$ whenever $k \ge 3$ — the Stein paradox. The shrinkage factor is the EB estimate of the posterior weight: strong evidence that the true means cluster (small $S$) shrinks hard; dispersed evidence does not. Efron and Morris's series turned this observation into an applied methodology — including deliberate truncation of the shrinkage ("limited translation") to protect individual coordinates from being over-shrunk.
+
+**The honest caveat, precisely.** The full posterior would be $p(\theta_j \mid y) = \int p(\theta_j \mid y, \eta)\, p(\eta \mid y)\, d\eta$; EB replaces it by $p(\theta_j \mid y, \hat\eta)$, i.e., by the posterior *conditional on a point estimate of the same data's*. The EB credible interval is too narrow by exactly the uncertainty in $\hat\eta$ that was discarded — second-order when $J$ is large, first-order when $J$ is small. Morris's program adds a correction term to restore honest intervals; the modern clean solutions are either the full hierarchical treatment or resampling the hyperparameter estimate — the bootstrap family (filed with the practice branch) supplies the machinery.
+
+## In context
+
+EB is the pragmatic wing of this family: it takes the hierarchical-models node's structure and replaces its top-level integration with a point estimate, borrowing the maximum-likelihood estimation and EM machinery from the probability-foundations and latent-variable branches, and it shares the shrinkage analysis with the decision-theory node (James–Stein is precisely the admissibility story under squared loss). Downstream it is everywhere: mixed-model software's REML, adaptive hyperparameter priors in variational Bayes, and — its most literal ML translation — learning-to-learn, where a prior over task-specific parameters is fitted on past tasks and applied to new ones (the meta-learning branch, and Thrun's "learning the n-th thing", filed with transfer learning). Efron's large-scale inference rebuilt the classic theory for the genome-scale problems where $J$ is enormous and double-use-of-data worries vanish. The declared relations record these threads; the one it deliberately does *not* declare is that EB solves the prior-choice problem — it relocates it to the choice of the hyperprior that regularizes $\hat\eta$ itself.
+
+## Further reading
+
+The defining works live in `_literature/`: Robbins's founding paper, the three Efron–Morris classics (the theory paper, the applied JASA treatment, and the Scientific American exposition of the Stein paradox), Morris's synthesis of parametric EB, and Efron's book-length modern development. Stein's own admissibility results are filed with the hierarchical-models node.

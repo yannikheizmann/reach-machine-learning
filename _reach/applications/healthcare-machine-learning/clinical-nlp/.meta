@@ -1,0 +1,110 @@
+---
+id: clinical-nlp
+---
+# Clinical NLP and Medical LLMs
+
+## What it is
+
+Making sense of the words in medicine. A large share of what is known about a
+patient is not in structured fields but in narrative: admission notes, radiology
+reports, discharge summaries, pathology reports — telegraphic, abbreviation-
+soaked text like "s/p CABG, c/w NSTEMI, neg troponin". Clinical NLP extracts
+structure from this text (problems, drugs, their negation and temporal status),
+and medical language models — from domain-adapted BERT to Med-PaLM and the
+clinical assistants built on general LLMs — generate, summarize, and answer
+questions over it. It is the branch of healthcare ML where general-purpose
+language machinery meets a dialect, a privacy regime, and an unforgiving error
+budget.
+
+## The idea
+
+The record's narrative encodes what structured codes lose: the radiologist's
+*hedge*, the "rule out" that means the finding is absent, the family history
+buried in a sentence. Three layers of the field:
+
+**Extraction.** The classic task stack: detect clinical entities (a drug, a
+diagnosis, a lab) by sequence tagging; classify each mention's *assertion*
+(present vs negated — "no evidence of PE" — vs historical vs hypothetical) and
+*temporal* status; link mentions into relations ("metformin treats diabetes
+mellitus"). Decades of rule-based systems did this with curated triggers; the
+neural era turned it into span tagging and pairwise classification.
+
+**Weak labels from the billing pipeline.** Notes come attached to ICD billing
+codes assigned by professional coders for money, not for research. Those codes
+are free, plentiful, noisy training labels — *distant supervision* in
+exactly the weak-supervision sense. Multi-label code assignment (a note
+carries several of ~thousands of codes) became the canonical hard benchmark
+for clinical text understanding.
+
+**Language models in the dialect.** General pretrained transformers are
+excellent at prose and terrible at "pt c/o CP, r/o MI". The fix is continued
+pretraining of a masked language model on hospital text — *Clinical BERT* —
+before task fine-tuning. A step change came with large instruction-tuned
+models: Med-PaLM scored passing marks on US medical-license exam questions,
+the first headline result for medical LLMs — accompanied by an expert
+evaluation axis that its long-form answers were judged *less* helpful and
+safe than clinicians' on a substantial minority of questions. That gap —
+exam performance vs bedside reliability, confident fluency vs calibrated
+uncertainty — is the field's defining tension. A second tension is privacy:
+clinical text cannot leave the hospital, HIPAA names eighteen identifier
+types that must be scrubbed, and de-identification is itself a sequence
+tagging problem (Neamatullah et al. 2008 built the classic system).
+
+## Formally
+
+**Sequence tagging for entities.** A note is a token sequence
+$(w_1, \dots, w_T)$; an encoder (the same transformer machinery as general
+NLP) produces contextual embeddings, and a tagger head assigns each token a
+BIO label: $y_t \in \{B, I, O\} \times \mathcal{E}$ for entity types
+$\mathcal{E}$ ($B$ begins, $I$ continues, $O$ is outside a mention).
+Decoding is a Viterbi pass over tag transitions if transition scores are
+modeled, greedy otherwise. Evaluation is *mention-level*: a true positive
+requires exact span and type match, so
+$$\mathrm{precision} = \frac{\#\{\text{correct mentions}\}}{\#\{\text{predicted mentions}\}}, \qquad
+\mathrm{recall} = \frac{\#\{\text{correct mentions}\}}{\#\{\text{gold mentions}\}}.$$
+
+**Assertion as mention classification.** For each detected mention $m$, a
+classifier over its contextual embedding assigns an assertion label
+$\ell \in \{\text{present}, \text{absent}, \text{possible}, \text{conditional},\dots\}$
+with $\hat{\ell} = \arg\max_\ell \, a_\ell(m)$. This is where "denies chest
+pain" stops being two entities and becomes one clinical fact (chest pain:
+absent).
+
+**Multi-label code assignment.** For a note with codes
+$y \in \{0,1\}^{K}$ over a vocabulary of $K$ codes, the model outputs one
+probability per code and the loss is a sum of per-code binary cross-entropies
+$$\mathcal{L}(\theta) = -\sum_{i=1}^{n}\sum_{c=1}^{K}\big[y_{i,c}\log \sigma(z_{i,c}) + (1-y_{i,c})\log(1-\sigma(z_{i,c}))\big],$$
+with per-code thresholds tuned on validation data because billing codes are
+rare, correlated, and unevenly distributed — the raw sigmoid is not a
+decision.
+
+**Domain-adaptive pretraining.** Take a masked language model with weights
+$\theta$, continue minimizing the same masked-token objective on a large
+corpus of hospital notes, then fine-tune on the target task. Nothing in the
+objective changes; the distribution does — abbreviations, sentence fragments,
+and copy-pasted normal exam boilerplate are learned as language.
+
+**Medical LLM evaluation.** Closed-book QA on exam-style question banks gives
+a headline accuracy $\mathrm{acc} = \frac{\#\text{correct}}{\#\text{questions}}$;
+the harder axes are human-judged (helpfulness, harm potential), and the
+retrieval-augmented / grounding question — answer from *this* patient's
+chart, not from the pretrained average of the literature — is what separates
+a demo from a deployable documentation or coding assistant.
+
+## In context
+
+Clinical NLP is the domain-adaptation sibling of the NLP application family:
+it reuses the sequence-labeling machinery (BIO tagging, span evaluation), the
+pretraining toolbox (masked and autoregressive objectives), and
+weak-supervision thinking (billing codes as distant labels). It competes with
+the older rule-based extraction systems, which remain stubbornly good at the
+narrow jobs they were built for, and with the newest general LLMs, which
+increasingly subsume the fine-tuned specialist models — the open question is
+whether their fluency can be made safe, grounded, and private enough for the
+clinic. Its failures feed the validation node's watch list: silent
+hallucinated facts in a generated note are a patient-safety event, not a
+benchmark artifact.
+
+## Further reading
+
+The defining works live in `_literature/`.

@@ -1,0 +1,59 @@
+---
+id: fairness-impossibility
+---
+# Impossibility Results
+
+## What it is
+
+For the first few years of algorithmic fairness, every new paper proposed another definition, and the definitions quietly contradicted each other. In 2016–2017 the contradiction stopped being quiet: Kleinberg, Mullainathan and Raghavan, and independently Chouldechova, proved that the most natural fairness criteria cannot hold at the same time. Calibration — a score meaning what it says, in every group — and balanced error rates — false positives and false negatives landing on the groups at the same rates — are mathematically incompatible whenever the groups' base rates differ, except in degenerate cases (a perfect predictor, or a coin). This is not an engineering shortfall; no method, no amount of data, no cleverness can deliver both. The theorems transformed the field: from "find the fair model" to "choose which fairness, on purpose, and say what you gave up" — and they retroactively explained the COMPAS controversy (the deployment sibling) as two institutions each demanding one horn of a mathematically impossible pair.
+
+## The idea
+
+The intuition is one equation in disguise. Any binary decision made from a score satisfies, *identically*, a relation linking three quantities: the group's base rate (how often the outcome truly occurs), the error rates (how the decision errs), and the score's meaning (how often a "high-risk" label is actually high-risk). If you pin two of the three equal across groups, the equation forces the third to *track the base rates* — and if the base rates differ, the third quantity must differ too. So: demand calibration (same meaning) and equal error rates (same errors), and you have implied the base rates are equal. The COMPAS setting had base rates that differed; therefore the vendor's calibration and ProPublica's error-rate balance were both accurately measured properties of the same score, and neither could be fixed without breaking the other. The theorem's shadow is long: it means every mitigation strategy (the sibling node) is really a *choice* among criteria; it means audits must state their criterion, not "fairness"; and it moved the field toward escapes that change the question itself — decision-priority formulations, causal formulations, and the honest admission that which criterion a society should want is a value judgment (Friedler and colleagues' worldviews framing) that no theorem settles.
+
+## Formally
+
+Let $A \in \{a, b\}$ be a sensitive attribute, $Y \in \{0,1\}$ an outcome with group base rates $p_g = P(Y = 1 \mid A = g)$, and $S \in [0,1]$ a risk score with $P(Y = 1 \mid S = s) = s$ as the calibration target. Write the thresholded decision $\hat{Y} = \mathbf{1}\{S \geq t\}$ and the per-group error rates
+$$
+\mathrm{FPR}_g = P(\hat{Y} = 1 \mid Y = 0, A = g), \qquad
+\mathrm{FNR}_g = P(\hat{Y} = 0 \mid Y = 1, A = g).
+$$
+
+**The three conditions.**
+1. *Calibration within groups:* for every group $g$ and score value $s$, $\;P(Y = 1 \mid S = s, A = g) = s$ — the score is an honest probability in each group.
+2. *Balance for the positive class:* $\;\mathbb{E}[S \mid Y = 1, A = a] = \mathbb{E}[S \mid Y = 1, A = b]$ — defendants who *did* reoffend receive, on average, the same score in both groups.
+3. *Balance for the negative class:* $\;\mathbb{E}[S \mid Y = 0, A = a] = \mathbb{E}[S \mid Y = 0, A = b]$ — those who *did not* reoffend receive the same average score.
+
+**Theorem (Kleinberg–Mullainathan–Raghavan).** If the base rates differ ($p_a \neq p_b$), no score satisfies all three conditions unless it predicts $Y$ perfectly ($S \in \{0,1\}$ a.s. with $P(Y=S)=1$).
+
+*Proof.* By the law of total expectation within group $g$, using calibration to replace $\mathbb{E}[S \mid A=g]$ with $p_g$ — the mean calibrated score equals the base rate:
+$$
+p_g \;=\; p_g \, \mathbb{E}[S \mid Y=1, A=g] \;+\; (1 - p_g)\, \mathbb{E}[S \mid Y=0, A=g].
+$$
+Suppose balance holds with common strata means $m_1 = \mathbb{E}[S \mid Y=1, A=g]$ and $m_0 = \mathbb{E}[S \mid Y=0, A=g]$ (same for both groups). Then for *every* group,
+$$
+p_g (1 - m_1) \;=\; (1 - p_g)\, m_0
+\qquad\Longrightarrow\qquad
+\frac{p_g}{1 - p_g} \;=\; \frac{m_0}{1 - m_1},
+$$
+a group-independent constant. But the left side differs across groups when $p_a \neq p_b$; hence $m_0 = 0$ and $m_1 = 1$ — the score's conditional means are exactly 0 and 1, i.e. perfect prediction. $\square$
+
+**Chouldechova's error-rate form.** For the thresholded decision $\hat{Y}$, Bayes' rule within group $g$ gives the odds identity
+$$
+\frac{1 - \mathrm{PPV}_g}{\mathrm{PPV}_g}
+\;=\;
+\frac{1 - p_g}{p_g} \cdot \frac{\mathrm{FPR}_g}{1 - \mathrm{FNR}_g},
+\qquad
+\mathrm{PPV}_g = P(Y = 1 \mid \hat{Y} = 1, A = g).
+$$
+*Error-rate balance* (equalized odds: $\mathrm{FPR}_a = \mathrm{FPR}_b$, $\mathrm{FNR}_a = \mathrm{FNR}_b$) makes the right-hand ratio group-independent, so if $p_a \neq p_b$ then $\mathrm{PPV}_a \neq \mathrm{PPV}_b$ — equal error rates and equal score-meaning (predictive parity, implied by within-group calibration) cannot coexist. The degenerate escapes are exactly: $p_a = p_b$ (equal base rates), a perfect predictor ($\mathrm{FPR} = \mathrm{FNR} = 0$, which trivially satisfies both), or a constant/trivial predictor. Every nontrivial COMPAS-style score lives on the theorem's territory.
+
+**Scope and escapes.** The theorem quantifies over *simultaneously satisfiable* criteria; it does not rank them. The escapes the literature developed, each changing a hypothesis rather than breaking the math: (i) *decision-problem reframing* — Kleinberg and colleagues' bail study (filed with the applications family's econometrics node) argues prediction-quality criteria are the wrong target when the deployment is a decision problem with group-varying utility; (ii) *causal criteria* — counterfactual fairness asks "would the decision change had the attribute differed?", replacing observational conditional probabilities with interventions (the parent's causal sibling); (iii) *worldview honesty* — Friedler and colleagues' framework makes explicit that each criterion encodes an assumption (roughly: whether observed differences reflect real differences or measurement skew), so the impossibility is the formal trace of an unresolved normative dispute; and (iv) *randomization and decoupling* (the equalized-odds sibling) which improve the achievable frontier without touching the incompatibility itself.
+
+## In context
+
+This node is the fairness branch's load-bearing negative result: the metric cabinet (the parent grouping node) is a menu *because* of it; the mitigation sibling's constraints are choices *among* its horns; and the deployment sibling's COMPAS history is its empirical shadow — the deployment child walks through the same identity with the actual Broward County numbers. Its declared `limits` edge points at the practice family's **Calibration Metrics** node: the theorem is, at bottom, a statement about when calibration can be preserved, so the evaluation machinery of calibration is one side of the impossibility. The two founding papers of the deep-criteria debate — Hardt and colleagues' separation criterion and Kleinberg and colleagues' score-threshold theorem — are filed with the family-level library; the survey of criteria for criminal-justice risk assessment (Berk and colleagues) shows the landscape institutionalized.
+
+## Further reading
+
+The defining works live in `_literature/`: Chouldechova's study of bias in recidivism prediction (chouldechova-2017-disparate), Friedler and colleagues' worldviews framework (friedler-2021-impossibility), and the criminal-justice criteria survey (berk-2021-fairness). Kleinberg, Mullainathan and Raghavan's theorem paper and Hardt and colleagues' criterion are in the family-level library; Pleiss and colleagues' empirical confirmation is filed with the equalized-odds sibling.

@@ -1,0 +1,145 @@
+---
+id: regret-minimization
+---
+# Regret
+
+## What it is
+
+Regret is the performance measure for learning without assumptions: after
+playing a repeated game for $T$ rounds, your regret is *how much more you lost
+than the best single strategy you could have committed to in hindsight*. An
+algorithm is a *no-regret* algorithm if this excess loss grows sublinearly —
+$R_T / T \to 0$ — meaning that, per round, you eventually do essentially as well
+as the best fixed comparator, even though the sequence you faced was arbitrary
+or even adversarial. Minimizing regret is the central program of online
+learning theory: it replaces "predict well on average" (a statistical claim
+needing a distribution) with "track the best available strategy" (a
+distribution-free claim).
+
+## The idea
+
+Suppose you must predict every day, and the world is nasty: no distribution,
+possibly an adversary watching your moves. In absolute terms you are
+doomed — the no-free-lunch phenomenon means some sequences make every learner
+look bad. But "looking bad" gains meaning only by comparison, so compare
+yourself to the best thing you *could have done*: the single strategy, from a
+class you choose in advance, with the smallest total loss on the sequence you
+actually saw. That comparison is fair (you did not know the sequence in
+advance — but neither is the comparator chosen with that knowledge: it is
+fixed per sequence, chosen *after the fact*). The surprising and defining
+result of the field is that this comparison is winnable: simple
+weight-updating and gradient-type algorithms achieve excess loss
+$O(\sqrt{T})$ against *every* sequence, and no algorithm can do better than
+order $\sqrt{T}$ in the worst case. Sublinear regret means your average daily
+excess loss vanishes — you asymptotically match the best strategy in the
+benchmark class without ever knowing which one it was.
+
+The idea originates with Hannan (1957) in repeated games — "approaching Bayes
+risk in repeated play" — was rediscovered in machine learning in the 1990s,
+and has since become the lingua franca of online prediction, bandits,
+adversarial training, and equilibrium analysis.
+
+## Formally
+
+**Setting.** Time is discrete: rounds $t = 1, 2, \dots, T$. In each round the
+learner picks a strategy $p_t$ from a set $\mathcal{P}$ (a prediction, a
+probability vector over actions, or a parameter vector), then the environment
+reveals a loss function $\ell_t : \mathcal{P} \to [0,1]$ and the learner
+suffers $\ell_t(p_t)$. Nothing is assumed about how $\ell_t$ is generated: it
+may even be chosen adversarially, knowing the algorithm. This indexing of
+losses by time ($\ell_t$ rather than a fixed $\mathcal{L}$ over a dataset
+$D$) is the standing notational departure of the whole online-learning group.
+
+**External regret.** The learner's cumulative loss is
+$L_T = \sum_{t=1}^{T} \ell_t(p_t)$. The best fixed strategy in hindsight is
+$p^\star = \arg\min_{p \in \mathcal{P}} \sum_{t=1}^{T} \ell_t(p)$, with
+cumulative loss $L_T(p^\star)$. The (external) regret is
+
+$$
+R_T \;=\; L_T \;-\; \min_{p \in \mathcal{P}} \sum_{t=1}^{T} \ell_t(p)
+\;=\; L_T - L_T(p^\star).
+$$
+
+The algorithm is *no-regret* (or Hannan-consistent) if $R_T = o(T)$: there is
+no fixed comparator that it fails to track asymptotically. The gold standard
+is an explicit bound $R_T \le C\sqrt{T \log N}$ (experts, $N$ strategies) or
+$R_T \le G D \sqrt{T}$ (online convex optimization over a domain of diameter
+$D$ with gradients bounded by $G$) that holds *uniformly over all sequences*.
+
+**Minimax rates.** The value
+
+$$
+R^\star_T \;=\; \inf_{A} \;\sup_{\ell_1, \dots, \ell_T} \; R_T(A)
+$$
+
+(the fewest excess losses the best algorithm can guarantee against the worst
+sequence) is the minimax regret. For the general convex, Lipschitz case it is
+$\Theta(\sqrt{T})$: achievable by online gradient descent, and unavoidable —
+already for linear losses on $[-1,1]$ the adversary can force
+$\Omega(\sqrt{T})$ on any algorithm by flipping a fair coin and playing the
+gradient pointing against it, so that the learner performs a drunkard's walk
+while some fixed point stays put. With strongly convex losses the rate
+improves to $\Theta(\log T)$, and with exp-concave losses to
+$O(\log N)$ for experts — a three-level structure (strongly convex $\prec$
+exp-concave $\prec$ general convex) that recurs throughout the group. A key
+structural fact: any *adaptive* adversary (one whose $\ell_t$ may depend on the
+learner's past plays) can be simulated by a non-adaptive one that samples
+$\ell_t$ independently, so these bounds survive adaptivity at (at most) a
+constant-factor cost.
+
+**Internal regret.** External regret compares you to strategies that were
+available all along. *Internal* (swap) regret is finer: it compares your
+actual sequence of plays to every *modification rule* applied to that same
+sequence. For action sets, write $p_t$ as the chosen action $a_t$; the
+internal regret of the play sequence is
+
+$$
+R_T^{\mathrm{int}}
+\;=\; \max_{i \neq j} \sum_{t\,:\, a_t = i} \bigl(\ell_t(i) - \ell_t(j)\bigr),
+$$
+
+the excess loss of the best swap rule "whenever you played $i$, play $j$
+instead". Internal regret dominates external regret (the identity swap on the
+best action recovers it), but not vice versa: low external regret is compatible
+with an embarrassing pattern such as playing $j$ exactly when $i$ would have
+won. Controlling internal regret is equivalent to calibrated forecasting
+(Foster–Vohra) and is what makes no-regret dynamics converge, in repeated
+games, from internal regret to *correlated* equilibria rather than merely
+coarse ones. Blum & Mansour's reduction converts any external-regret algorithm
+into one with equally good swap regret by running one copy per ordered action
+pair.
+
+**Variants and refinements.** The comparator set can be enlarged from fixed
+strategies to sequences with at most $s$ switches (tracking / shifting
+regret), or to any interval of time (adaptive regret), giving guarantees that
+survive non-stationarity — the theory's answer to concept drift. Lower bounds
+generalize: $s$ switches cost an additive $\Theta(s \log N)$, and every
+nonempty comparator family yields a matching upper bound via $T$-step
+optimization of the learning rate, often through the doubling trick when $T$
+is unknown in advance.
+
+## In context
+
+Regret is the measure, and the other children of this node supply the
+algorithms and the bridges: the mistake-bound model is regret's ancestor under
+0–1 loss and realizability; learning with expert advice is the finite
+comparator set $\mathcal{P} = \{1, \dots, N\}$, where multiplicative weights
+achieve the minimax $O(\sqrt{T \log N})$; online convex optimization is the
+continuous case $\mathcal{P} = \Theta$ with convex $\ell_t = f_t$, where
+gradient-type methods achieve $O(\sqrt{T})$; and online-to-batch conversion
+shows that low regret, run on i.i.d. data, converts into low statistical
+risk — the declared `informs` edge to the empirical-risk family. Outside this
+group, regret bounds are the working tool of the multi-armed bandit branch
+(filed under Reinforcement Learning, where only the chosen action's loss is
+revealed — there the same program succeeds at a $\sqrt{T}$ price for the
+missing feedback) and of modern analyses of iterative games such as
+GANs, where two no-regret players are shown to approach equilibria.
+
+## Further reading
+
+The defining works live in `_literature/`. The survey backbone — Shalev-Shwartz
+& Ben-David's treatment of online learning and regret (filed at the paradigms
+level), Cesa-Bianchi & Lugosi's monograph *Prediction, Learning, and Games*
+(filed at this family's level), and Hazan's OCO survey and Orabona's textbook
+(filed in this subtree) — covers all rates stated here; this node's bundle
+carries Hannan's original paper and the swap-regret reduction.

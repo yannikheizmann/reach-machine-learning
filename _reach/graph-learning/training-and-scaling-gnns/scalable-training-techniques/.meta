@@ -1,0 +1,51 @@
+---
+id: scalable-training-techniques
+---
+# Scalability Techniques
+
+## What it is
+
+Neighbor sampling makes GNN training cheap by shrinking each batch to a random subgraph — paying for it with estimator variance, every step, forever. This node is the other column of the menu: techniques that make training and inference scale by changing *what is computed when*, without any randomness in the batch. The levers are precomputation (run the parameter-free propagation once, offline, and cache the result), decoupled architectures (learn a graph-free predictor, then propagate its outputs), historical embeddings (cache stale states and recompute only corrections), and the mini-batch pipeline (the systems design that overlaps sampling, gathering and compute). Between them, they turned training on billion-edge graphs from a research problem into an engineering routine — and they are what a deployment reaches for when sampling's stochasticity is unacceptable.
+
+## The idea
+
+The observation beneath the whole column is structural: in the most popular GNN layers, the *graph operator is fixed*. A GCN layer multiplies by a normalized adjacency that contains no learned parameters; the weights act only *after* aggregation. If the graph-dependent part carries no parameters, it can be hoisted out of the training loop entirely. Wu and colleagues' SGC analysis showed the extreme case: strip the nonlinearities from a GCN and the entire multi-layer stack collapses into one fixed propagation, $\hat{A}^{K} X$, followed by a linear classifier. Precompute that matrix product once, cache the result, and the training loop degenerates to logistic regression on cached rows — the graph has left the loop.
+
+Precomputation has limits — features must be static, and the model is a fixed smoother — so the idea generalizes. **Decoupled architectures** keep the learned part per-vertex and graph-free, then run the *predictions* through the graph: APPNP's personalized-PageRank propagation of logits, and PPRGo's per-batch approximate PageRank diffusion, which pushed the design to industrial scale. **History-based training** keeps the coupled model but caches each vertex's *previous* embedding, so a training step recomputes only the small correction on sampled vertices — the control-variate trick of VR-GCN (whose variance mathematics lives at the sibling *Neighbor Sampling* node; here it counts as the third lever: make the step cheap by making most of it stale). And whatever the unit of work, production training runs it as a **pipeline**: sample the next batch's subgraph while the GPU computes the current one, cache hot vertices' features, keep the graph partitioned across storage tiers. The two defining systems papers of this era — DGL and AliGraph — are the proof that the pipeline composes at web scale.
+
+## Formally
+
+**Precomputation (SGC's closed form).** Let $\hat{A} = \tilde{\Delta}^{-1/2} \tilde{A} \tilde{\Delta}^{-1/2}$ be the normalized adjacency with self-loops ($\Delta$ the degree matrix; $D$ is reserved for datasets). A GCN layer is $H^{(\ell+1)} = \sigma(\hat{A} H^{(\ell)} W^{(\ell)})$. Removing the nonlinearities and collapsing the weight matrices across $K$ layers gives
+$$Z = \operatorname{softmax}\bigl(\hat{A}^{K} X\, W\bigr),$$
+with a single $W \in \mathbb{R}^{d \times C}$ (features of dimension $d$, $C$ classes). The propagation is parameter-free, so compute
+$$X' = \hat{A}^{K} X \in \mathbb{R}^{|v| \times d}$$
+**once**, at cost $O(K |E| d)$, cache it ($O(|v| d)$ memory), and train $W$ by ordinary mini-batch logistic regression on the cached rows — per-step cost $O(|B| d\, C)$, with no dependence on $|E|$ at all. The price is stated just as precisely: the hypothesis space is now one fixed $K$-hop low-pass filter followed by a linear map — no learned aggregation, no adaptivity to the labels, and features must not change (else the cache is invalid). SIGN extends the cache idea to a family of fixed operators: precompute $\hat{A}_1 X, \dots, \hat{A}_m X$ for several diffusion operators (powers of $\hat{A}$, motif adjacencies, personalized PageRank) and let a small learned network mix the cached views — scaling precomputation to graphs with hundreds of millions of edges without any sampling.
+
+**Decoupled architectures.** Learn a graph-free predictor on raw features, $Z^{(0)} = f_\theta(X)$ — a per-vertex map costing $O(|B|)$ per batch — and only then let the graph act, on the *logits*, as a fixed diffusion. APPNP iterates the personalized-PageRank scheme
+$$Z^{(k+1)} = (1-\alpha)\, \hat{A}\, Z^{(k)} + \alpha\, Z^{(0)},$$
+whose fixed point reweights each vertex's prediction with a teleporting random walk over its neighborhood (teleport probability $\alpha$) — robust propagation with no learned parameters inside the graph step. PPRGo takes the fixed point apart for the billion-scale regime: for a batch of seed vertices $B$, compute only *their* approximate personalized-PageRank rows $\{\pi_u\}_{u \in B}$ by a push-flow procedure whose cost is proportional to the *support* of the PPR vector (the number of vertices carrying non-negligible mass — small, since PPR mass concentrates near the seed), then predict
+$$\hat{y}_u = \pi_u^{\top} Z^{(0)}, \qquad u \in B,$$
+i.e. a sparse weighted read of cached per-vertex logits. Per-batch cost: $O(|B| \cdot \overline{\mathrm{supp}})$ — the rest of the graph is never touched. Nothing in the training step couples the batch to the whole graph, so the scheme parallelizes trivially; PPRGo trained a classifier and labeled all vertices of a 12.4-million-vertex, 173-million-edge graph in under two minutes on a single machine.
+
+**History-based training.** With the coupled model kept, per-step cost is cut by *staleness*: cache every vertex's embedding $\bar h_w$ from the previous pass and write each full-neighborhood aggregation as the exact cached mean plus a small sampled correction,
+$$\frac{1}{d_u}\sum_{w \in \mathcal{N}(u)} h_w \;\approx\; \frac{1}{d_u}\sum_{w \in \mathcal{N}(u)} \bar h_w \;+\; \frac{1}{|\mathcal{S}(u)|}\sum_{w \in \mathcal{S}(u)} \bigl(h_w - \bar h_w\bigr),$$
+valid as long as the cache tracks the moving embeddings; the estimator is unbiased and its variance is small when the corrections are (VR-GCN proved convergence to the full-graph objective even at fanout 2). The general principle: *most of a neighborhood's aggregate is usually what it was last epoch* — so compute the difference, not the sum. The variance bookkeeping is developed at *Neighbor Sampling*, which owns the control-variate mathematics.
+
+**The mini-batch pipeline.** Whatever the unit, a training step decomposes into four stages: (1) **sample** — select the batch's vertex sets and their interconnecting edges; (2) **gather** — pull those vertices' features and assemble dense tensors; (3) **compute** — forward and backward on the accelerator; (4) **update**. The load asymmetry is the systems problem: (1)–(2) are irregular, memory-bandwidth-bound work on CPUs (graph-shaped gathers, uncoalesced access), while (3) is dense, GPU-bound arithmetic. Production pipelines therefore overlap the stages across batches — prefetch batch $t{+}1$'s tensors while computing batch $t$ (double buffering), cache hot vertices' features (high-degree vertices recur in most batches), and partition the graph store across machines so gathering scales out. This is also precisely where the general distributed-training machinery — gradient accumulation for effective batch size, data-parallel replication, mixed precision — plugs in: the pipeline hands it well-defined batches, and it does the rest.
+
+**The menu in one table.**
+
+| technique | what leaves the training loop | per-step cost | the price paid |
+|---|---|---|---|
+| precompute (SGC, SIGN) | the whole propagation | $O(|B|\, d\, C)$ on a cache | fixed filter; static features; $O(|v| d)$ cache |
+| decoupled (APPNP, PPRGo) | the propagation of logits | $O(|B| \cdot \overline{\mathrm{supp}})$ | propagation carries no learned parameters |
+| historical embeddings (VR-GCN) | full-neighborhood sums | $O(|B| \prod_\ell s_\ell)$, tiny $s_\ell$ | staleness; correction variance |
+| sampling (the sibling column) | nothing — stochastic batches | $O(|B| \prod_\ell s_\ell)$ | per-step estimator variance |
+
+## In context
+
+The declared `follows` edge to the **GCN** node is the lineage: the entire precompute column exists because the SGC linearization (Wu and colleagues, ICML 2019 — filed in the GCN node's library) proved the popular architecture collapses to a fixed smoother plus a linear head; take that result literally and the propagation becomes a preprocessing step, which is the move this node's first lever makes. The decoupling line descends from APPNP (Gasteiger, Bojchevski and Günnemann, ICLR 2019 — filed with the node-classification node) and its industrial endpoint PPRGo is filed here; SIGN (Frasca and colleagues, 2020) is the precompute lever's billion-scale generalization and is filed here with it. The history column's founding proof (VR-GCN) is filed with the sibling *Neighbor Sampling*, whose variance mathematics this node borrows rather than repeats — the two nodes are complementary answers to the question their parent poses, and the table above places them side by side. The systems papers (DGL, AliGraph) live at the group level, alongside the concurrency analysis that maps how the pipeline's stages parallelize. What this node's techniques cannot do is also the honest boundary: none of them learns the aggregation function *jointly* with deep nonlinear propagation at scale — that combination still belongs to sampling, or to giving up on billion-edge graphs.
+
+## Further reading
+
+SIGN and PPRGo live in this node's `_literature/`; SGC with the GCN node, APPNP with node classification, VR-GCN with the sibling sampling node, and the systems papers with the parent group's library.

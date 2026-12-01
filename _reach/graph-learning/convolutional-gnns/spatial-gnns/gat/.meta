@@ -1,0 +1,57 @@
+---
+id: gat
+---
+# GAT
+
+## What it is
+
+GAT — the Graph Attention Network of Veličković and colleagues (2018) — is the spatial convolutional GNN that replaces GCN's fixed, degree-derived neighbor weights with **learned attention**: before aggregating, the network computes a score for every edge saying how much vertex $i$ should care about vertex $j$'s message, turns those scores into weights via a softmax over the neighborhood, and sums the messages weighted accordingly. The attention coefficients are
+$$\alpha_{ij} = \mathrm{softmax}_j\bigl(\mathrm{LeakyReLU}(a^T [W h_i \,\|\, W h_j])\bigr),$$
+and the update is a weighted sum instead of a uniform average. The buy: aggregation weights that *adapt to the content* of both endpoints — inductive by construction, shared across the graph, computable with $O(|E|)$ sparse operations and no full-graph Laplacian multiply. The cost: GAT's specific scoring function turned out to be *static* in a precise sense (the edge ranking it computes is essentially independent of the querying context), a flaw proven and fixed by GATv2 (Brody, Alon and Yahav, 2022).
+
+## The idea
+
+GCN tells every vertex: average your neighbors, with weights $1/\sqrt{d_i d_j}$ fixed in advance by degrees alone. That is a strong prior — popular vertices matter less, everyone else counts equally — and it is *wrong* on many graphs: in a citation network, the one relevant prior paper should dominate a vertex's neighborhood, not count as $1/d$ of it. Attention imports the transformer's mechanism to fix this: score each edge from the two endpoints' representations, normalize scores into a distribution, aggregate as a weighted sum. The weights now depend on *what the neighbors actually are*, not just how many there are. GAT also removes another GCN prior quietly: because attention re-weights each neighborhood adaptively, no degree-based normalization is needed at all, which matters exactly when degree carries little information about importance.
+
+The multi-head trick comes straight from the transformer playbook: run $K$ independent attention computations (different $W$'s, different $a$'s) per layer, and concatenate their outputs — different heads can specialize in different kinds of edges, stabilizing the learning of the otherwise noisy attention distribution.
+
+**What attention buys, stated plainly.** (1) *Adaptive weights*: the effective aggregation is data-dependent, so the same layer implements a different mixing for every vertex. (2) *No degree prior*: nothing in the architecture cares about degree, unlike GCN's normalization. (3) *Efficiency and inductivity*: attention coefficients are computed per edge from per-vertex features, so the model applies to unseen vertices and graphs with no retraining ceremony, and the computation stays linear in edges. What it does *not* buy: expressive power. GAT's aggregation is still a weighted average over a neighborhood, bounded by the same 1-WL limit as every message passer, and its attention weights are still applied to *pre-computed* per-neighbor messages rather than modeling interactions during aggregation.
+
+## Formally
+
+**Setting.** Graph $g = (v, E)$ (with self-loops added, so $i$ attends to itself); vertex features $h_i \in \mathbb{R}^d$, stacked as $H \in \mathbb{R}^{|v| \times d}$; $\mathcal{N}(i)$ the neighborhood of $i$.
+
+**Step 1 — transform.** A shared linear map $W \in \mathbb{R}^{d' \times d}$ lifts every vertex:
+$$h_i^{W} = W h_i \in \mathbb{R}^{d'}.$$
+
+**Step 2 — score each edge.** A learned attention vector $a \in \mathbb{R}^{2d'}$ scores the *concatenation* of the two transformed endpoints, passed through the leaky ReLU (a ReLU with a small negative slope $\ell(x) = x$ for $x > 0$, $\ell(x) = \beta x$ for $x \le 0$, slope $\beta \approx 0.2$):
+$$e_{ij} = \mathrm{LeakyReLU}\bigl(a^{T} [W h_i \,\|\, W h_j]\bigr).$$
+
+**Step 3 — normalize into attention coefficients.** The scores are turned into a distribution over each vertex's neighborhood by a softmax:
+$$\alpha_{ij} = \frac{\exp(e_{ij})}{\sum_{k \in \mathcal{N}(i)} \exp(e_{ik})},$$
+so $\sum_{j \in \mathcal{N}(i)} \alpha_{ij} = 1$ for every $i$: attention is *competition within a neighborhood*.
+
+**Step 4 — aggregate.** The updated representation is the attention-weighted sum:
+$$h_i' = \sigma\biggl(\sum_{j \in \mathcal{N}(i)} \alpha_{ij}\, W h_j\biggr),$$
+with $\sigma$ a nonlinearity (ELU in the original). Comparing with GCN, whose weights are the constants $c_{ij} = 1/\sqrt{\tilde d_i \tilde d_j}$: GAT replaces every constant by the data-dependent $\alpha_{ij}$ — GCN is the special case of a *fixed uniform attention*.
+
+**Multi-head attention.** To stabilize the coefficients and let different heads track different relations, $K$ heads run in parallel and their outputs are concatenated:
+$$h_i' = \Bigl\Vert_{k=1}^{K}\; \sigma\biggl(\sum_{j \in \mathcal{N}(i)} \alpha_{ij}^{(k)}\, W^{(k)} h_j\biggr),$$
+giving $h_i' \in \mathbb{R}^{K d'}$. In the final (prediction) layer, heads are averaged instead of concatenated:
+$$h_i' = \sigma\biggl(\frac{1}{K} \sum_{k=1}^{K} \sum_{j \in \mathcal{N}(i)} \alpha_{ij}^{(k)}\, W^{(k)} h_j\biggr).$$
+
+**The static-attention flaw (Brody, Alon and Yahav, 2022).** Write $a = [a_1 \,\|\, a_2]$ with $a_1, a_2 \in \mathbb{R}^{d'}$. GAT's pre-activation score decomposes as
+$$e_{ij} = \mathrm{LeakyReLU}\bigl(a_1^T W h_i + a_2^T W h_j\bigr),$$
+a monotone function of a *sum of a per-query term and a per-key term*. The consequence — proven as a theorem in the GATv2 paper — is that GAT can only compute **static attention**: for any two candidate keys $j_1, j_2$, the relative ranking of their scores is (essentially) the same for every query vertex $i$ and every context; there is a single global ordering of "who attends to whom," so the celebrated adaptivity of the weights is much weaker than it looks. The one-symbol fix is to apply the nonlinearity *inside*, before the dot product:
+$$e_{ij}^{\mathrm{GATv2}} = a^{T}\, \mathrm{LeakyReLU}\bigl(W_1 h_i \,\|\, W_2 h_j\bigr),$$
+which makes the scoring function a universal approximator of *dynamic* attention (the score now depends jointly on the pair, not additively). GATv2 matches GAT's cost and consistently outperforms it — one of the cleanest "the original was broken, here is the proof" results in the field.
+
+**Cost.** All four steps use only per-vertex and per-edge computation: $O(|E|\, d')$ time per head per layer, no full-graph matrix products, no dependence on global structure — attention over a 1-hop neighborhood is as local as GCN's.
+
+## In context
+
+GAT imports the attention mechanism from sequence modeling, and its multi-head machinery is the transformer's, adapted from neighbors-instead-of-positions — the structural edges declare both debts. Within the spatial family it is the answer to GCN's fixed weights: GIN criticizes it from the other side — attention produces a weighted *average* of neighbors (a convex combination), which cannot represent multiplicities and so is strictly less expressive than sum aggregation; and every attention layer remains a 1-WL-bounded message passer. Its applications leaned on exactly what attention buys — neighborhoods where relevance is wildly uneven, and inductive deployment on evolving graphs — and its scalability-by-sparsity made it a default for large sparse graphs, feeding the sampling literature (*Scaling GCN Beyond Full Graphs* can batch-attend without a full Laplacian) and prefiguring the graph-transformer line, which abandons locality for attention over *all* pairs. The defining paper (Veličković and colleagues, ICLR 2018) lives in the graph-learning family's shared `_literature/`; GATv2 (Brody, Alon and Yahav, ICLR 2022) is filed in this node's `_literature/`.
+
+## Further reading
+
+The defining paper (Veličković and colleagues, 2018) lives in the family `_literature/`; the static-attention analysis and fix GATv2 live in this node's `_literature/`.

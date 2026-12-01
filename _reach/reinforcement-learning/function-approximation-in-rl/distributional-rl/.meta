@@ -1,0 +1,163 @@
+---
+id: distributional-rl
+---
+# Distributional RL
+
+## What it is
+
+Value-based RL predicts one number per state–action pair: the
+*expected* return. Distributional RL predicts the return's entire
+probability distribution. The return is a random variable before it
+is an expectation — rewards and transitions are stochastic — and the
+distribution knows what the mean hides: how risky the action is,
+whether the outcomes are bimodal, how far the bad tail reaches. The
+practical recipe is C51 (Bellemare, Dabney and Munos, ICML 2017): a
+network that outputs probabilities over 51 discretized return values,
+trained with a cross-entropy loss, which stabilized DQN, entered
+Rainbow as one of its six components, and launched a family —
+quantile-based successors (QR-DQN, IQN, FQF) that replace the fixed
+support with learned quantiles. This node owns the theory of the
+idea: a Bellman equation for distributions, why it contracts, and the
+projection step every practical algorithm needs.
+
+## The idea
+
+The Bellman equation has a distributional ancestor. Unrolling the
+return $G_t = R_{t+1} + \gamma G_{t+1}$ shows the *random variable*
+$G_t$ is built from the random variables $R_{t+1}$ and $G_{t+1}$:
+adding the immediate reward, scaling by $\gamma$, and mixing over the
+states the environment can deliver — three operations on
+distributions that the classical expectation view collapses into
+arithmetic on means. Distributional RL simply refuses to take the
+expectation early: it carries the distribution through the backup and
+learns that instead.
+
+Why does predicting more than needed *help*? Three reasons, all
+pointed out by the C51 paper. First, a single transition constrains a
+whole distribution rather than one number — the learning signal per
+sample is richer, since matching a distribution must match its shape,
+not just its average. Second, distributions interact better with the
+greedy max of control: selecting actions by full distributions can
+damp the overestimation that selecting by noisy means amplifies (the
+max-bias pathology the Double DQN node treats). Third, empirically,
+distributional losses train more stably than squared TD error — an
+effect the ablations of Rainbow confirmed and later audits
+strengthened. The idea was anticipated by Morimura et al. (2010), who
+modeled the return with Gaussians for risk-sensitive control, and
+made practical by the C51 generation's parameterizations.
+
+The engineering crux is *representing* the distribution. Two families
+dominate: **categorical** (C51) — a fixed grid of return values
+("atoms"), the network learns the probabilities; and **quantile**
+(QR-DQN) — fixed probability levels, the network learns the return
+values at those levels. The quantile side generalizes further: IQN
+makes the quantile level itself a network input, so the head can be
+queried anywhere; FQF learns which quantiles to query. Each family
+exists because of one shared difficulty: after a Bellman backup the
+distribution is no longer in the family, and something must project it
+back — the two-step dance the formal section makes precise.
+
+## Formally
+
+Let $Z^\pi(s)$ denote the random return starting at state $s$
+following policy $\pi$, and let $\eta^\pi(s)$ be its probability
+distribution. The **distributional Bellman operator** $\mathcal{T}^\pi$
+acts on collections of return distributions by pushforward: for each
+state $s$,
+
+$$\bigl(\mathcal{T}^\pi \eta\bigr)(s) \;=\; \mathbb{E}_{R, S'\mid
+s,\pi}\Bigl[ \mathrm{Law}\bigl( R + \gamma Z' \bigr), \quad Z' \sim
+\eta(S') \Bigr],$$
+
+and Bellemare, Dabney and Munos prove the distributional analog of the
+contraction theorem: $\mathcal{T}^\pi$ is a $\gamma$-contraction for
+the Wasserstein metric $w_p$ (in expectation over the environment's
+randomness), with fixed point $\eta^\pi$. So iterating the
+*distributional* backup is as well-founded as iterating the
+expectation one — the trouble starts at representation.
+
+**The two-step algorithm.** A parameterized family $\mathcal{F}$ (all
+mixtures over $N$ fixed atoms; all $N$-quantile distributions) cannot
+contain $\mathcal{T}^\pi \eta$ in general, so every algorithm
+iterates
+
+$$\eta \;\longmapsto\; \Pi_{\mathcal{F}} \mathcal{T}^\pi\, \eta,$$
+
+Bellman update followed by a projection $\Pi_{\mathcal{F}}$ back
+into the family. The composite need not contract in $w_p$ — this is
+the subtle point Rowland et al. (2018) resolved: for the categorical
+family, the *right* metric is the Cramér-style distance induced by
+the atoms themselves, and in that metric $\Pi_{\mathcal{F}}
+\mathcal{T}^\pi$ is a contraction with the convergence of C51 as a
+corollary. The choice of parameterization and the choice of metric
+are one design, not two.
+
+**C51's projection, concretely.** Atoms $z_i = v^{\min} + \tfrac{i-1}
+{N-1}(v^{\max} - v^{\min})$, $i = 1..N$ ($N = 51$, with $[v^{\min},
+v^{\max}]$ chosen per game). For each atom $z_i$ with predicted
+probability $p_i$, the Bellman target atom is $\hat z = r + \gamma
+z_i$, clipped to the support; its mass $p_i$ is then split between
+the two neighboring atoms $z_{\ell} \le \hat z \le z_{\ell+1}$
+proportionally to the linear interpolation weights $b = \tfrac{\hat z
+- z_\ell}{z_{\ell+1} - z_\ell}$,
+
+$$p^{-}(\ell) \,+\!\!= (1-b)\, p_i, \qquad p^{-}(\ell{+}1) \,+\!\!=
+b\, p_i,$$
+
+accumulating over all $i$ into a categorical target $p^{-}$, and the
+loss is the cross-entropy $D_{\mathrm{KL}}(p^{-} \,\|\, p_\theta)$
+— a distribution-matching loss with no squared error anywhere.
+
+**The quantile side.** QR-DQN represents $\eta(s,a)$ by $N$ quantile
+values $z_i \approx F^{-1}_{Z}(\tau_i)$ at mid-quantiles $\tau_i =
+\tfrac{2i-1}{2N}$. The distributional backup is pushforward again —
+each target quantile is $r + \gamma z_i$, read from the greedy next
+action (selected by the *mean* over quantiles, the expectation the
+greedy step still needs). The natural loss, $w_1$ between target and
+prediction, cannot be estimated unbiasedly from samples; the
+quantile-regression trick recovers it: with the best pairing (a
+sort), the sum of asymmetric absolute losses
+
+$$\mathcal{L} \;=\; \sum_{i,j} \rho^{\tau_i}\bigl( z_j^{\,\text{pred}}
+- z_i^{\,\text{target}} \bigr), \qquad \rho^{\tau}(u) = u\,\bigl(
+\tau - \mathbb{1}\{u < 0\} \bigr),$$
+
+is the sample minimizer of the Wasserstein-$1$ distance to the
+target's quantile function — minimization over pairings replaced by
+the $\min$ over the elementwise minimum across the $N^2$ pairs, an
+approximation whose intuition is exactly "match the sorted values at
+equal ranks". IQN replaces the fixed $\{\tau_i\}$ by samples —
+reparameterizing the quantile function as a network of $\tau$ — and
+FQF adds a learned proposal network for the $\tau$'s, closing the last
+fixed slot.
+
+## In context
+
+The declared `informs` edge to the Rainbow node marks the division of
+labor: that node's distributional slot *uses* the machinery this node
+owns — C51's projection is Rainbow's loss, and Rainbow's ablations are
+among the idea's strongest empirical evidence — while this node keeps
+the operator theory and the categorical-versus-quantile design space.
+Within the group, distributional RL is the *output-side* face of
+function approximation: it asks the network to predict a richer
+object through the same representation the state-representation node
+builds. Its relation to the deadly triad deserves honesty: the
+distributional loss is still a semigradient through a moving target,
+with no general convergence guarantee for the deep case — it is
+*empirically* one of the most stabilizing changes one can make to
+DQN, which is evidence about practice that the theory has not yet
+fully explained. Downstream, the learned return distributions enable
+what expectations cannot: risk-sensitive objectives, uncertainty-aware
+exploration, and the act-then-quantify analyses of policy risk.
+
+## Further reading
+
+Filed in `_literature/`: the distributional Bellman theory and C51
+(Bellemare, Dabney and Munos 2017); the categorical-algorithm
+convergence analysis that found the right metric (Rowland et al.
+2018); the quantile regression line — QR-DQN (Dabney et al. 2018a,
+AAAI), implicit quantile networks (Dabney et al. 2018b), and fully
+parameterized quantiles (Yang et al. 2019). Rainbow's combined agent
+is filed with its own node's literature; the Gaussian-precursor
+papers of Morimura et al. (2010) predate the arXiv-era record of this
+bibliography and are cited in the C51 paper.

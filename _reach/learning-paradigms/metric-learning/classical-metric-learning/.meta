@@ -1,0 +1,60 @@
+---
+id: classical-metric-learning
+---
+# Classical Metric Learning
+
+Learning a Mahalanobis distance from supervision by convex optimization — the semidefinite-programming era of the field: LMNN, ITML, NCA.
+
+## What it is
+
+Before deep networks entered the picture, "learning the distance" had a precise, tidy meaning: learn a **Mahalanobis metric** — a symmetric positive-semidefinite matrix $M$ that rescales and re-correlates the coordinates of the input space — from data. The learned distance is then
+
+$$d_M(x_i, x_j) = \sqrt{(x_i - x_j)^\top M (x_i - x_j)},$$
+
+and everything about it is *linear algebra*: choosing $M$ is choosing which directions of the input space matter and how strongly they correlate. Because $d_M^2$ is *linear* in $M$ and $M$ must stay positive semidefinite, the objectives of this era are **convex optimization problems**, very often **semidefinite programs (SDPs)** — problems with a global optimum that off-the-shelf solvers can find. This is the branch's signature promise: no local minima, no learning-rate luck, just a matrix to be computed.
+
+## The idea
+
+**Why Euclidean fails.** Raw Euclidean distance treats all $d$ input coordinates as equally informative and mutually independent. Real data violates both assumptions: some coordinates are noise, some are strongly correlated, and the directions that separate the classes may carry tiny variance. The Mahalanobis distance of statistics fixes this by weighting coordinates by inverse covariance. Metric learning's move (Xing, Jordan, Russell & Ng, 2002 — the founding paper, filed with the foundations' distances units) was to ask: why estimate the weighting from second moments alone, when we have *supervision* saying which pairs should be close? Fit $M$ so that similar pairs end up nearby and dissimilar pairs stay far — and let the constraints come from labels, from similar/dissimilar pair lists (*side information*), or from relative statements like "$a$ is closer to $b$ than to $c$" (Schultz & Joachims, 2003).
+
+**Why everything becomes convex.** Two facts carry the whole era. First, $d_M(x_i,x_j)^2 = (x_i-x_j)^\top M (x_i-x_j)$ is a linear function of $M$. Second, the natural objectives — sums of squared distances, and hinge penalties on distance gaps — are convex functions of $M$. So the hard, non-Euclidean-looking problem "find a good distance" collapses to: minimize a convex function over the cone of positive-semidefinite matrices. Every reasonable constraint (upper bounds on similar-pair distances, lower bounds on dissimilar-pair distances, margin gaps) is a linear inequality in $M$. The optimization is worst-case expensive (SDPs do not scale gracefully), but it is *reliable* — a property the deep era would trade away and spend years earning back.
+
+**One matrix, two views.** Since $M \succeq 0$ factorizes as $M = L^\top L$, learning $M$ is the same as learning a **linear map** $x \mapsto Lx$ after which plain Euclidean distance is used. Classical metric learning is thus linear representation learning: the metric decides which features to keep, discard, and combine — and $k$-NN run in the mapped space inherits all of it.
+
+## Formally
+
+Let $D = \{(x_i, y_i)\}_{i=1}^n$ with $x_i \in \mathbb{R}^d$ and labels $y_i$; let $M \in \mathbb{S}^d_+$ denote the unknown metric ($M \succeq 0$ forced, else $d_M$ is not a true distance).
+
+**Large Margin Nearest Neighbor (LMNN)** (Weinberger, Blitzer & Saul, 2005; journal version Weinberger & Saul, 2009). LMNN is designed to make $k$-NN succeed, so its supervision is *neighborhood-shaped*. For each $x_i$ fix a set $\eta_i$ of **target neighbors** — its $k$ nearest same-class points (chosen once, e.g. by Euclidean distance). The objective has a pull term and a push term:
+
+$$
+\mathcal{L}(M) \;=\; \underbrace{\sum_{i=1}^{n} \sum_{j \in \eta_i} d_M(x_i, x_j)^2}_{\text{pull: shrink target neighborhoods}} \;+\; \mu \underbrace{\sum_{i=1}^{n} \sum_{j \in \eta_i} \sum_{l:\, y_l \neq y_i} \big[\, 1 + d_M(x_i, x_j)^2 - d_M(x_i, x_l)^2 \,\big]_+}_{\text{push: keep impostors } 1 \text{ beyond the margin}},
+$$
+
+with $[\cdot]_+ = \max(\cdot, 0)$, $\mu > 0$ a trade-off weight, and the hinge active only when an **impostor** $x_l$ (wrong class) intrudes within the radius of $x_i$'s target neighborhood. Every term is convex in $M$ — a squared linear function plus a hinge on a linear function — so minimizing over $M \succeq 0$ is a **semidefinite program**: introducing slack variables $\xi_{ijl} \geq 0$ turns each hinge into a linear constraint, and the whole problem becomes a linear objective under the PSD cone constraint and linear inequalities, solvable exactly by interior-point methods. The name is earned honestly: it is the SVM's maximum-margin idea (hinge on a gap, convex program, global optimum) transplanted from classification margins to *local neighborhoods* — one metric for all classes, no per-class retraining, and the multi-class case falls out for free.
+
+**Information-Theoretic Metric Learning (ITML)** (Davis, Kulis, Jain, Sra & Dhillon, 2007). ITML starts from a prior metric $M_0$ (e.g. the identity, or the inverse sample covariance) and a set of constraints: pairs $(x_i, x_j) \in S$ that must satisfy $d_M^2 \leq u$, and pairs $\in D$ that must satisfy $d_M^2 \geq \ell$, with bounds $u, \ell > 0$. Rather than minimize distance sums, ITML stays as close to the prior as the constraints allow, measuring closeness with the **LogDet (von Neumann) divergence**
+
+$$
+D_{\mathrm{LD}}(M, M_0) \;=\; \operatorname{tr}\!\left(M_0^{-1} M\right) \;-\; \log\det\!\left(M_0^{-1} M\right) \;-\; d .
+$$
+
+The program is: minimize $D_{\mathrm{LD}}(M, M_0)$ subject to $M \succeq 0$ and the (slack-softened) distance constraints. The information-theoretic name is exact: $D_{\mathrm{LD}}(M, M_0)$ equals the Kullback–Leibler divergence between two zero-mean Gaussians whose covariance matrices are $M^{-1}$ and $M_0^{-1}$ — the learned metric is the least surprising update of the prior in the Gaussian family. Its practical genius is the solver: instead of a generic interior-point SDP, ITML cycles over the constraints performing **Bregman projections** — each projection onto one distance constraint is a *rank-one* update $M \leftarrow \gamma M + \gamma (\beta\, M^{-1}\text{-rank-one terms})$ computed in closed form — so the algorithm scales to large constraint sets.
+
+**Neighbourhood Components Analysis (NCA)** (Goldberger, Hinton, Roweis & Salakhutdinov, 2004). NCA replaces the hard nearest-neighbor rule with a *soft* one and optimizes expected accuracy directly. Parameterize the map by a matrix $A$ (so $M = A^\top A$) and define a stochastic neighbor assignment
+
+$$
+p_{ik} \;=\; \frac{\exp\!\big(-\|A(x_i - x_k)\|^2\big)}{\sum_{l \neq i} \exp\!\big(-\|A(x_i - x_l)\|^2\big)},
+$$
+
+the probability that $x_i$ "borrows" the label of $x_k$ under a softmax over negative squared distances. The objective is the expected leave-one-out score $\sum_i \sum_{k:\, y_k = y_i} p_{ik}$, maximized over $A$ by gradient ascent. The soft-min over the batch is differentiable, and no SDP appears — the price being non-convexity. The form is prophetic: a softmax over negative distances is exactly the shape the deep era would later adopt, and the *Proxy-NCA* loss of the proxy-based branch is this expression with data points replaced by learned proxies.
+
+## In context
+
+This node is the first child of *Metric Learning*: the era when the distance was a matrix and the training was a convex program. It **builds on** the Mahalanobis distance (the parameterization is literally $d_M$), on the statistical tradition of covariance-weighted distances, and on the convex-optimization and maximum-margin machinery it shares with support vector machines. It **feeds** $k$-nearest neighbors — LMNN exists to make kNN's neighborhoods pure, and remains one of the strongest arguments that the metric, not the classifier, is where instance-based learning should spend its capacity.
+
+What **builds on it**: the deep branch. Siamese networks keep the objective structure — pull similar together, push dissimilar apart, with a margin — but replace the linear map $L$ with a neural network, and the convex program with stochastic gradient descent. NCA's softmax reappears verbatim in proxy-based losses. The side-information setting also extends naturally to sequential data arrival: online pseudo-metric learning (Shalev-Shwartz, Singer & Ng, 2004) processes relative-comparison constraints one at a time, keeping the convexity. What **limits it**: the linear geometry. A single PSD matrix cannot express a metric that should stretch differently in different regions of space, and SDP solvers do not scale to the millions of examples modern vision uses — hence the local-metric variants already explored in the LMNN journal paper (one metric per cluster), and eventually the nonlinear turn. What it still wins: small-to-medium data, interpretability ($M$'s eigenvectors name the discriminative directions), and globally optimal, reproducible training.
+
+## Further reading
+
+The defining works live in `_literature/` here: the founding NCA and LMNN papers, ITML's ICML paper, the journal-length LMNN with its theory, the relative-comparison formulation of Schultz & Joachims, and the online pseudo-metric extension of side-information training. Xing et al. (2002), the field's founding SDP for side-information clustering, is filed with the foundations' distances units; Kulis's survey and the Bellet–Habrard–Sebban survey (which cover this era in full, including online and nonlinear extensions) are filed at the parent *Metric Learning* node.

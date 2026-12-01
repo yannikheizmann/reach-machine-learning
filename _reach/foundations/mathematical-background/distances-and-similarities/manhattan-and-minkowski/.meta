@@ -1,0 +1,44 @@
+---
+id: manhattan-and-minkowski
+---
+# Manhattan and Minkowski Distances
+
+## What it is
+
+"How far apart are two data points?" has a second classical answer: measure the journey the way a taxi drives through a city with a perfect grid, block by block, instead of the way a crow flies. That is the Manhattan (or city-block) distance — sum the absolute differences coordinate by coordinate. It is the most famous member of a whole family of distances, the **Minkowski distances**, indexed by an exponent $p$: with $p = 1$ you get Manhattan, with $p = 2$ the familiar Euclidean straight-line distance, and as $p \to \infty$ the distance collapses to the single largest coordinate difference. The family matters to machine learning for one reason above all: the choice of $p$ changes how the distance behaves when data is high-dimensional and noisy, and the field's most-cited analysis of the curse of dimensionality is, at heart, a study of this family.
+
+## The idea
+
+Euclidean distance squares coordinate differences before summing; squaring makes big differences count *disproportionately*, so one outlier coordinate can dominate the distance. Manhattan just adds up absolute differences: every coordinate contributes in proportion to how much it actually differs, no more. A point that is wildly off on a single feature (a corrupted measurement, say) shifts the Manhattan distance by exactly that one discrepancy, while it can overwhelm a Euclidean distance. That is the same robustness that makes the median, least-absolute-error regression, and the lasso's L1 penalty so useful — they all belong to the same "absolute value instead of square" lineage.
+
+Walking the full family, the exponent $p$ interpolates between philosophies. Small $p$ listens to many coordinates, each contributing its difference more democratically; large $p$ listens almost only to the single most different coordinate ($p = \infty$ is literally the maximum). Here is the high-dimensional punchline: in very many dimensions, where every point is likely to have *some* noisy coordinates that differ a lot, large $p$ is dominated by that noise — while small $p$ keeps the meaningful coordinates' contributions intact. So as dimension grows, Manhattan tolerates the curse better than Euclidean, and exponents below 1 (mathematically no longer honest distances, see below) tolerate it better still.
+
+## Formally
+
+Let $x, x' \in \mathbb{R}^d$ be two data points with coordinates $x_1, \dots, x_d$. For an exponent $p \ge 1$ the **Minkowski distance** (or $L_p$ distance) of order $p$ is
+
+$$
+d_p(x, x') \;=\; \Big( \sum_{j=1}^{d} |x_j - x'_j|^p \Big)^{1/p}.
+$$
+
+The family contains:
+
+- $p = 1$: **Manhattan (city-block) distance** $d_1(x, x') = \sum_{j=1}^{d} |x_j - x'_j|$;
+- $p = 2$: **Euclidean distance** $d_2$ (has its own node in this family);
+- $p \to \infty$: **Chebyshev distance** $\lim_{p \to \infty} d_p(x, x') = \max_{j} |x_j - x'_j|$, the largest single coordinate difference.
+
+**Metric-axiom check.** For every $p \ge 1$, $d_p$ is a true metric — non-negative, zero exactly on identical points, symmetric, and it obeys the triangle inequality $d_p(x, x'') \le d_p(x, x') + d_p(x', x'')$; the inequality itself is the classical **Minkowski inequality**, named after Hermann Minkowski, whose geometry of numbers introduced these distance balls. For $0 < p < 1$ the family breaks: the triangle inequality fails (in the plane, the points $(1,0)$ and $(0,1)$ are "closer to each other" via the origin than directly), and the set of points within distance 1 of the origin is no longer convex — it grows spikes along the axes. These *fractional* "distances" are pseudometrics at best. Intriguingly, Aggarwal, Hinneburg & Keim (2001) argue that fractional $p$ is exactly what makes high-dimensional proximity *meaningful*: the contrast between nearest and farthest neighbors shrinks as $p$ grows, so values like $p = 0.5$ preserve more signal in high dimension — at the price of breaking every triangle-inequality-based search index.
+
+**Scale sensitivity.** Like Euclidean distance, every $d_p$ inherits the units of the features: rescaling coordinate $j$ by $s_j$ makes its contribution $(s_j |x_j - x'_j|)^p$, so a feature measured in finer units dominates. Standardize first; the metric you use after standardization is a real choice, the one before is an accident.
+
+**Where Manhattan is the right choice.** When coordinates are *independent contributions* — blocks of a city grid, squares of a chessboard, pixels or grid cells, or features where a single corrupted value should not drown out the rest — Manhattan matches how the differences actually accumulate, and its linear penalty is the robust choice. The same corner geometry makes L1 the penalty that produces *sparse* solutions (the lasso selects features by putting corners on the coordinate axes), and the componentwise *median* is to Manhattan what the mean is to Euclidean: the point minimizing total city-block distance. Clustering with $d_1$ ("k-medians") inherits this robustness.
+
+**Where it is the wrong choice.** Manhattan has corners — it is not differentiable where coordinates agree, which complicates gradient-based optimization built on it (one reason least-squares, i.e. $p = 2$, dominates regression). It is not rotation-invariant: rotate your axes and the city-block distance *changes*, so for data whose coordinates are arbitrary mixtures (say, principal components) Euclidean is the only rotation-neutral member of the family. Chebyshev ($p = \infty$) collapses everything to one coordinate and is rarely what you want outside game AI (chess kings measure exactly this distance). And in high dimension *no* fixed $p$ fully escapes the curse — see Beyer et al. (1999) and Aggarwal et al. (2001).
+
+## In context
+
+Manhattan and Minkowski distances sit in the toolbox one step from the default: Euclidean is the $p = 2$ member (see *Euclidean Distance*), and the family parameter $p$ is the first knob a practitioner reaches for when Euclidean behaves badly in high dimension. The family analysis by Aggarwal et al. — that meaningfulness degrades as $p$ grows — is a load-bearing argument behind fractional norms and, more broadly, behind the retreat from raw distances toward learned representations in high-dimensional ML. Downstream, the same L1 geometry underlies the lasso penalty, k-medians clustering, and robust (least-absolute-deviations) estimation; upstream, the family rests on Minkowski's work on convex bodies, whose unit balls — diamond for $p=1$, sphere for $p=2$, cube-filling bulge as $p$ grows — visualize the whole tradeoff.
+
+## Further reading
+
+The defining works live in `_literature/`: Minkowski (1896) for the family's origin, Aggarwal, Hinneburg & Keim (2001) for the high-dimensional behavior of every $p$, and Huber (1981) for the robust-statistics view that motivates the absolute-value penalty.

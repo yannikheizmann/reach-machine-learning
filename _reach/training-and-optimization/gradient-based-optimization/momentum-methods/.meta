@@ -1,0 +1,136 @@
+---
+id: momentum-methods
+---
+# Momentum Methods
+
+## What it is
+
+Momentum methods add one memory variable to stochastic gradient descent: a
+*velocity* that accumulates past gradients. Instead of moving a fixed
+fraction of whatever noisy gradient the current minibatch happens to deliver,
+the optimizer moves a fixed fraction of an exponentially weighted average of
+all recent gradients. Downhill progress becomes smooth and fast, because
+directions that persist across steps reinforce each other while the
+back-and-forth noise cancels itself. Two variants matter: the classical
+*heavy-ball* momentum of Polyak (1964) and Nesterov's *look-ahead* momentum,
+which evaluates the gradient a little ahead of the current point and, for
+smooth convex problems, is provably optimal.
+
+## The idea
+
+Plain SGD's weakness is not noise alone but geometry: loss surfaces of
+networks are ill-conditioned — steep in some directions, nearly flat in
+others — so a step size small enough to avoid overshooting on the steep
+directions crawls along the flat ones, and the trajectory zig-zags across the
+narrow valley instead of following its floor. The fix is to notice that the
+zig-zag component of the gradient *changes sign every step* while the
+along-valley component *persists*. An exponential average over steps keeps
+the persistent part and cancels the oscillating part — the physical picture
+is a heavy ball with friction: too heavy to be deflected by each individual
+kick, it rolls through small bumps and oscillations and gathers speed along
+the consistent descent direction. Nesterov's refinement evaluates the
+gradient not at the ball's current position but slightly ahead, along its
+velocity — a look-ahead that damps the overshoot just before it happens and,
+remarkably, turns the heuristic into an optimal algorithm.
+
+## Formally
+
+*Notation departure:* throughout the optimization literature — and this node —
+$v$ denotes the velocity/momentum vector, not a vertex set as in the
+graph-learning entries.
+
+Let $g_t$ be the (minibatch) stochastic gradient of the empirical risk
+$\hat{\mathcal{R}}$ at iterate $\theta_t$, $\eta$ the learning rate, and
+$\mu \in [0,1)$ the momentum coefficient (typically $0.9$). **Heavy ball**
+(Polyak, 1964) updates
+
+$$v_{t+1} = \mu\, v_t - \eta\, g_t, \qquad \theta_{t+1} = \theta_t + v_{t+1},$$
+
+equivalently
+$\theta_{t+1} = \theta_t - \eta g_t + \mu(\theta_t - \theta_{t-1})$.
+Unrolling the recursion shows what the velocity is:
+
+$$v_{t+1} = -\eta\sum_{s=0}^{t} \mu^{\,t-s} g_s,$$
+
+an exponentially weighted average of all past gradients — a smoothing window
+of roughly $1/(1-\mu)$ steps ($\approx 10$ for $\mu = 0.9$, $\approx 1000$
+for $\mu = 0.999$).
+
+**The quadratic-conditioning analysis.** Take
+$f(\theta) = \tfrac12 \theta^\top A\, \theta$ with symmetric positive definite
+$A$ having eigenvalues in $[m, L]$; the condition number is
+$\kappa = L/m$. Decomposing the error along the eigenvectors of $A$ turns the
+analysis scalar. Plain gradient descent with step $\eta$ contracts the
+eigencomponent with curvature $\lambda$ by the factor $|1 - \eta\lambda|$; the
+best global step $\eta = 2/(L+m)$ yields the worst-case contraction
+$(\kappa - 1)/(\kappa + 1) \approx 1 - 2/\kappa$, i.e. $O(\kappa)$ steps to
+reach accuracy $\epsilon$. Heavy ball on the same eigencomponent obeys the
+second-order recurrence
+
+$$e_{t+1} = (1 - \eta\lambda + \mu)\, e_t - \mu\, e_{t-1},$$
+
+whose characteristic roots $r_{\pm}$ determine the contraction
+$\max|r_{\pm}|$. Polyak's minimax tuning over the whole spectrum $[m, L]$ is
+
+$$\mu^* = \left(\frac{\sqrt{\kappa}-1}{\sqrt{\kappa}+1}\right)^{2},
+\qquad
+\eta^* = \left(\frac{2}{\sqrt{L}+\sqrt{m}}\right)^{2},$$
+
+giving the per-step contraction
+$(\sqrt{\kappa}-1)/(\sqrt{\kappa}+1) \approx 1 - 2/\sqrt{\kappa}$: the
+iteration count drops from $O(\kappa)$ to $O(\sqrt{\kappa})$ — a *quadratic*
+speedup in the conditioning, which is what "acceleration" means here. The
+caveat is that this guarantee is proved for quadratics (and, locally, for
+general functions near a strong minimum): on general smooth strongly convex
+objectives heavy ball can fail to converge at all — Lessard, Recht, and
+Packard constructed a one-dimensional counterexample where a heavy-ball
+trajectory cycles instead of converging.
+
+**Nesterov's look-ahead.** Nesterov's accelerated gradient method (1983)
+restores a *global* guarantee by evaluating the gradient at the extrapolated
+point:
+
+$$y_t = \theta_t + \mu(\theta_t - \theta_{t-1}), \qquad
+\theta_{t+1} = y_t - \eta\, \nabla \hat{\mathcal{R}}(y_t).$$
+
+For convex $\hat{\mathcal{R}}$ with $L$-Lipschitz gradient and a start within
+distance $D$ of the optimum, the iterates achieve
+
+$$\hat{\mathcal{R}}(\theta_T) - \hat{\mathcal{R}}(\theta^*)
+\;\le\; \frac{2 L D^2}{(T+1)^2},$$
+
+an $O(1/T^2)$ rate versus gradient descent's $O(1/T)$ — and this is optimal:
+the Nemirovski–Yudin lower bound says no first-order method can beat
+$O(LD^2/T^2)$ on the class of smooth convex functions. Under strong
+convexity, the rate becomes $O(\sqrt{\kappa}\,\log(1/\epsilon))$, the same
+conditioning speedup as heavy ball but now with a proof for every smooth
+convex objective. The continuous-time view of Su, Boyd, and Candès (2016) —
+a damped second-order ODE $\ddot{\Theta} + \frac{3}{t}\dot{\Theta} +
+\nabla\hat{\mathcal{R}}(\Theta) = 0$ as the limit of the scheme — explains
+both the optimality and the strange step-size/momentum interplay.
+
+**In deep learning practice.** Sutskever et al. (2013, *On the importance of
+initialization and momentum in deep learning*, filed under the
+recurrent-network fundamentals in this encyclopedia) showed that deep
+recurrent networks train reliably only when momentum is combined with
+careful initialization, reading Nesterov-style momentum as the operative
+smoothing device; $\mu = 0.9$ became the standard setting. The definitive
+gentle exposition of the quadratic analysis is Goh's *Why Momentum Really
+Works* (Distill, 2017).
+
+## In context
+
+Momentum methods directly extend stochastic gradient descent — same sampled
+gradient, same learning-rate schedule, plus the velocity. The problem they
+attack (ill-conditioning) can also be attacked statistically by per-coordinate
+rescaling in the adaptive optimizers, or with genuine curvature information
+in the second-order and natural-gradient family; Adam reuses the momentum
+velocity as its first-moment estimate. The heavy-ball and Nesterov analyses
+are the founding instances of *acceleration*, one of the most studied
+phenomena in optimization theory.
+
+## Further reading
+
+Polyak (1964), Nesterov (1983), Nesterov's 2004 lecture course, the
+differential-equation analysis of Su–Boyd–Candès (2016), and Goh's Distill
+exposition (2017) live in `_literature/`.

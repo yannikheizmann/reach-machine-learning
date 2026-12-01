@@ -1,0 +1,148 @@
+---
+id: time-series-foundation-models
+---
+# Time-Series Foundation Models
+
+## What it is
+
+The transfer of the foundation-model idea to time series: train
+one large model on web-scale corpora of millions of series —
+demand, traffic, weather, web traces, sensor logs — so that it
+can **zero-shot forecast** a series it has never seen, from a few
+hundred points of context and no fine-tuning, the way a large
+language model answers a question it was never explicitly
+trained on. Chronos, TimesFM, Moirai, and Lag-Llama (all 2024)
+are the first generation; their shared bet is that the shape of
+"seasonal, trending, noisy data" is universal enough to be worth
+learning once.
+
+## The idea
+
+Every forecaster before them had to be fit, tuned, or at least
+finetuned on the target series. The foundation-model question is
+whether that step can disappear: if a model has seen hundreds of
+millions of series, does a *cold-start* forecast from a few
+context points become a lookup of known behaviors rather than a
+statistical estimation? The architectures say yes by leaning on
+the recipe that worked for text: tokenize the input, run a
+transformer, pretrain to predict the missing parts, and the
+transferable regularities of the domain get baked into the
+weights.
+
+The hard problem is tokenization — a time series is continuous,
+and text's discrete-vocabulary trick does not apply directly.
+Chronos makes it apply anyway: scale the series, then quantize
+values into a vocabulary of a few thousand bins learned from the
+training corpus's quantiles, and train a language-model-style
+network with plain categorical cross-entropy — the forecast
+becomes *sampling tokens*. TimesFM keeps values continuous and
+instead patches them, training a decoder-only transformer to
+predict continuation patches, with a deliberate asymmetry: input
+patches long, output patches short, which forces the model to
+compress context rather than echo it. Moirai handles the
+structure the others dodge — training corpora mix frequencies
+(hourly to yearly) and dimensionality (univariate to hundreds of
+channels) — via multi-resolution patches (a different patch size
+per frequency) and *any-variate attention*, which treats channel
+identity as an input rather than an axis, so one model serves
+any panel shape. Lag-Llama shows the minimal end of the design
+space: a LLaMA-style decoder over lagged values.
+
+The honest reading of their evaluations, worth stating up front:
+zero-shot foundation forecasts reliably beat deep models trained
+from scratch on the target series, are competitive with — but do
+not uniformly dominate — a well-tuned classical per-series model,
+and shine most exactly where classical methods are weakest:
+short, cold-start series with no history to fit. The field is
+one to two years old as of this writing; treat its leaderboard
+as provisional.
+
+## Formally
+
+A notation departure, standard in this subfield: the data is an
+ordered series $y_1, \dots, y_T$ indexed by time $t$ rather than
+the encyclopedia's table $D = \{(x_i, y_i)\}_{i=1}^n$ — with the
+twist that the training set is $\{y^{(1)}, \dots, y^{(M)}\}$ for
+a corpus of $M$ up to tens of millions of series. The task:
+given context $y_{1..t}$ of an *unseen* series, output the
+horizon distribution $\hat{y}_{t+1..t+H}$ with zero gradient
+updates.
+
+**Chronos: quantize and sample.** Map values to a vocabulary.
+Scale the context into a reference range, then bin each $y_t$
+via the corpus quantile mapping $q: \mathbb{R} \to \{1, \dots,
+V\}$ (vocabulary $V \approx 4{,}096$ learned from training-data
+quantiles). The model is an encoder-decoder transformer (the
+T5 architecture) over token ids $\mathbf{u} = (q(y_1), \dots,
+q(y_t))$, pretrained with the language-model objective
+
+$$
+\mathcal{L}(\theta) = -\sum_s \log p_\theta\big(u^{(s)}_{j}
+\mid u^{(s)}_{<j}\big)
+$$
+
+over every position $j$ of every training series $s$ — categorical
+cross-entropy, exactly as in text. Forecasting is autoregressive
+*sampling of tokens*: draw $H$ token ids, map back through $q^{-1}$,
+and the empirical distribution over repeated samples is the
+predictive distribution (mean for a point forecast, quantiles
+for intervals).
+
+**TimesFM: continuous patches, decoder-only.** Chop the context
+into patches of length $P_{\text{in}}$; the model is a decoder-only
+transformer trained to predict the *next* patch of length
+$P_{\text{out}} < P_{\text{in}}$ at each position, with mean
+squared error on the patch contents. The input-long,
+output-short asymmetry means one position predicts few values
+from many — a denoising pressure that transfers. Horizon
+forecasting unrolls the decoder autoregressically patch by
+patch, feeding its own predicted patches back, $H$ steps ahead.
+
+**Moirai: multi-resolution, any-variate.** For a corpus mixing
+frequencies $f$, each series is patched at frequency-appropriate
+size $P_f$, giving tokens per frequency band a comparable
+semantic scale. For multivariate inputs with $C$ channels,
+attention is made *permutation-invariant over channels*: channel
+$c$'s patch at time $t$ is embedded as $\text{patch}(t) +
+\text{embed}(c)$, so the sequence axis carries time and channel
+identity rides along as a feature — the same device that lets
+one model accept any number of channels also lets it train on
+mixed-dimensionality corpora. Pretraining is masked next-patch
+prediction over a 27-billion-observation corpus, with a
+*multi-density output head*: per patch, a mixture of a Student-t
+(for heavy-tailed data), negative binomial (counts), and
+log-normal (positive scale) — the likelihood family chosen
+per-patch, inheriting DeepAR's scaling-and-likelihood lessons at
+corpus scale.
+
+**The evaluation problem.** Zero-shot claims are protocol claims:
+the zero-shot holdout series must be absent from pretraining
+corpora (a leakage worry that did not exist for classical
+forecasting), and the comparison set — naive, seasonal naive,
+ETS/ARIMA tuned per series, and the deep from-scratch models —
+is exactly the evaluation entry's baseline discipline, with the
+scales resolved by the scaled errors defined in the
+percentage-and-quantile-errors entry.
+
+## In context
+
+Structurally, these models are the deep-forecasting branch's
+recipe (patch tokens, direct or recursive heads, likelihood
+families) plus the masked-pretraining objective, scaled to
+corpora where "series" is the training unit — the declared edges
+record the imports from the foundation-models paradigm, the
+masked-modeling objective, and the patch-token backbone
+respectively. The lineage within the family runs DeepAR →
+PatchTST → this entry: everything learned there about scaling,
+likelihoods, and patches is reused here, and what is new is
+precisely the LLM-style wager that breadth of pretraining
+replaces fitting on the target. What the first generation has
+*not* yet delivered is the text-world's adaptation story — cheap
+instruction-tuning, reliable few-shot conditioning — and whether
+forecasting's accuracy ceiling is high enough to justify the
+foundation-model economics is the open question of the branch's
+next five years.
+
+## Further reading
+
+The defining works live in `_literature/`.

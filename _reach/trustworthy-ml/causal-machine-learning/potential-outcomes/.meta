@@ -1,0 +1,54 @@
+---
+id: potential-outcomes
+---
+# Potential Outcomes
+
+## What it is
+
+Every causal question is secretly a comparison between two worlds, and this node is the framework that makes that comparison mathematically precise. The question "does the drug work?" means: what would this patient's health be *if treated*, compared to the same patient's health *if not treated*? One of those two outcomes is observed; the other — the **potential outcome** — is the world that did not happen. The potential-outcomes framework, due to Neyman (1923) in the context of experiments and Rubin (1974) as a general theory, defines every causal effect as a comparison across these parallel worlds, proves that only one of each pair is ever observable (the **fundamental problem of causal inference**), and then states exactly which assumption — **ignorability** — lets observational data stand in for the missing world. It is the identification theory on which all of causal machine learning stands.
+
+## The idea
+
+Write each unit $i$ (a patient, a user, a household) as carrying two numbers: $Y_i(1)$, the outcome that would occur under treatment ($A=1$), and $Y_i(0)$, the outcome under control ($A=0$). The treatment actually received is $A_i \in \{0,1\}$, and — this is the framework's whole point — reality reveals exactly one of the pair:
+
+$$Y_i = A_i\, Y_i(1) + (1 - A_i)\, Y_i(0),$$
+
+the **consistency** condition. The causal effect *for this unit* is the difference $Y_i(1) - Y_i(0)$, and it is never seen: the treated patient's untreated twin exists only as a counterfactual. Holland (1986) named this the fundamental problem of causal inference: no unit can be observed under both treatments, so unit-level effects are unknowable without assumptions. The way out is statistical: define the **average treatment effect** over a population,
+
+$$\tau = \mathbb{E}[Y(1) - Y(0)],$$
+
+and ask what functions of the *observable* distribution $P(X, A, Y)$ equal it. The naive answer — compare treated and untreated averages — fails because treatment is rarely assigned at random in observational data: sicker patients get the drug, wealthier households get the training program, and the two groups differ even with no treatment effect at all. **Confounding** is the name for this: pre-existing differences between the groups masquerading as effects.
+
+The framework's answer is the **ignorability** (or unconfoundedness) assumption, which must be stated precisely: the potential outcomes are independent of treatment assignment *given the observed covariates*,
+
+$$(Y(0), Y(1)) \perp A \mid X.$$
+
+In words: among people with the same recorded characteristics $X$, the treated and untreated are *exchangeable* — as similar as if a coin had decided. Ignorability is the assumption that the observed covariates capture *all* common causes of treatment and outcome; it is untestable from the data (the missing outcome never arrives to check it), and every observational causal claim rests on it. Add **positivity** (every covariate stratum has some chance of receiving each treatment, $0 < \pi(x) < 1$) and consistency, and the average treatment effect is *identified*: under these three assumptions,
+
+$$\tau = \mathbb{E}\big[\mathbb{E}[Y \mid A=1, X] - \mathbb{E}[Y \mid A=0, X]\big],$$
+
+a functional of the observed distribution. The **randomized controlled trial** earns its gold-standard status inside this framework for one clean reason: randomization makes ignorability true *by design* — assignment is literally independent of potential outcomes — so no assumption about measured versus unmeasured confounders is needed.
+
+## Formally
+
+Let $D = \{(x_i, a_i, y_i)\}_{i=1}^n$ be an observational sample with covariates $X \in \mathbb{R}^d$, treatment $A \in \{0, 1\}$ and outcome $Y$. (Notation departs from the encyclopedia's table: causal convention writes $A$ for treatment and $X$ for covariates.) Assume:
+
+1. **Consistency / SUTVA:** $Y = A\,Y(1) + (1-A)\,Y(0)$, and the outcome of unit $i$ is unaffected by the treatment of others (no interference; otherwise the potential outcomes need the whole treatment vector as their argument).
+2. **Positivity:** $0 < \pi(x) < 1$ for all $x$ with $P(x) > 0$, where $\pi(x) = P(A = 1 \mid X = x)$ is the **propensity score**.
+3. **Ignorability:** $(Y(0), Y(1)) \perp A \mid X$ (also called unconfoundedness or conditional exchangeability).
+
+**Identification.** Conditioning on $X$, exchangeability within strata gives $\mathbb{E}[Y(a) \mid X] = \mathbb{E}[Y \mid A = a, X]$, so the **average treatment effect** is
+$$\tau = \mathbb{E}[Y(1)] - \mathbb{E}[Y(0)] = \mathbb{E}\big[\mathbb{E}[Y \mid A{=}1, X] - \mathbb{E}[Y \mid A{=}0, X]\big],$$
+the **adjustment formula**; equivalently $\tau = \mathbb{E}\big[\tau(X)\big]$ where the **conditional average treatment effect (CATE)** is
+$$\tau(x) = \mathbb{E}[Y(1) - Y(0) \mid X = x] = \mathbb{E}[Y \mid A{=}1, x] - \mathbb{E}[Y \mid A{=}0, x].$$
+Other standard targets follow the same bookkeeping: the **average treatment effect on the treated**, $\tau_{\text{ATT}} = \mathbb{E}[Y(1) - Y(0) \mid A = 1]$, identified as $\mathbb{E}[Y - \mathbb{E}[Y \mid A{=}0, X] \mid A = 1]$; and conditional effects $\tau(x)$, the target of the estimation machinery in the parent's children.
+
+**Sensitivity as honest inference.** Because ignorability is untestable, the framework's mature practice reports how strong an unmeasured confounder would have to be to overturn the conclusion (the Rosenbaum–Rubin sensitivity-analysis tradition): quantify how far treatment assignment would have to deviate from ignorable — an odds-ratio bound $\Gamma$ per stratum — before the effect's sign or significance flips. This is the practical meaning of "identification is an assumption problem": the estimate can be precise, its assumptions fragile, and both facts belong in the answer.
+
+## In context
+
+This node is the identification half of the **Causal Machine Learning** branch's first rung-pair: it defines *what* a treatment effect is, while the parent's **Treatment Effect Estimation** node supplies the estimators that measure it, and the **Causal Graphs and do-Calculus** sibling supplies the graphical language in which ignorability becomes "no open backdoor path" — a checkable structural claim. The two frameworks are provably intertranslatable: Pearl's $do$-operator builds the intervention distribution that ignorability licenses from the other direction, and Hernán and Robins' *Causal Inference: What If* (2020) teaches them as one subject. The framework's fingerprints are everywhere in the trustworthy-ML family: fairness's counterfactual discrimination criteria are unit-level potential outcomes under a protected-attribute intervention, and the branch's representation children inherit the missing-world bookkeeping wholesale. Historically, the line runs from Neyman's 1923 agricultural experiments (potential yields of varieties never both planted) through Rubin's 1974 observation that the framework applies to *any* treatment, observational or randomized, to today's ML fusion in which $\mathbb{E}[Y \mid A, X]$ is fit by anything from a regression to a deep network — the framework staying exactly as strict while the estimators grow teeth.
+
+## Further reading
+
+The defining works live in `_literature/`: Rubin's 1974 founding paper (rubin-1974-estimating), Holland's 1986 essay that named the fundamental problem (holland-1986-statistics), the Neyman translation (splawa-neyman-1990-potential), Imbens and Rubin's comprehensive textbook (imbens-2015-causalinference), and Hernán and Robins' *What If* (hernan-2020-whatif). Pearl's *Causality*, the graphical companion to everything here, is filed at the trustworthy-ML family level (pearl-2009-causality).

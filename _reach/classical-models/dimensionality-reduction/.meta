@@ -1,0 +1,123 @@
+---
+id: dimensionality-reduction
+---
+# Dimensionality Reduction
+
+## What it is
+
+Dimensionality reduction is the family of methods that take data described by
+very many numbers — thousands of gene-expression levels, millions of pixels,
+millions of vocabulary counts — and re-express each item with only a few
+numbers, chosen so that the important structure survives the compression. A
+10,000-dimensional dataset becomes a 10-dimensional one; a dataset too big to
+plot becomes a picture. It is the classical unsupervised answer to the question
+"what do I actually have here?": no labels are used, only the geometry of the
+data cloud itself.
+
+## The idea
+
+The driving problem is the **curse of dimensionality**. When data live in a
+space of dimension $d$, geometry itself turns hostile as $d$ grows: the volume
+of the space grows exponentially in $d$, so any fixed dataset becomes
+vanishingly sparse — the points are mutual strangers, none of them with a
+neighbor in sight. Distances concentrate: in high dimensions, the distance to
+the nearest point and the distance to the farthest point become almost the
+same, so the very notion of "nearby" loses contrast. Estimates that rely on
+local density — nearest-neighbor classifiers, kernel methods, cluster
+analyses — need sample sizes that grow exponentially with $d$ to work as they
+promise. And every model that crosses the full input space pays for it: a
+linear model needs $d$ parameters, a quadratic kernel needs $d^2$, and so on.
+Almost all real high-dimensional data are, however, intensely redundant: a
+face photographed in a million pixels is controlled by a handful of factors —
+pose, expression, lighting — so the data cloud really lives on a small,
+structured subset of the huge ambient space. Dimensionality reduction is the
+attempt to recover those few governing coordinates, and every method in this
+branch is a different bet about what "structure" means and how to keep it.
+
+Two bets organize the whole branch.
+
+**The linear bet.** The meaningful coordinates are *linear* functions of the
+measured ones: combinations, sums, weighted averages. If the data cloud is
+(a noisy) ellipsoid, its long axes are the informative directions, and a
+projection onto them loses the least. This bet gives the classical family:
+**Principal Component Analysis** keeps the axes of maximum variance;
+**Kernel PCA** first bends the data with a kernel and then applies the same
+machinery; **Independent Component Analysis** hunts statistically independent
+axes rather than uncorrelated ones, which separates mixed signals rather than
+summarizing a cloud; **Multidimensional Scaling** builds the same linear
+embeddings from a table of dissimilarities rather than from coordinates; and
+**Non-negative Matrix Factorization** adds a positivity constraint that turns
+the decomposition into additive parts.
+
+**The manifold bet.** The meaningful coordinates are *not* linear functions of
+the measurements — the data lie on a curved, folded surface (a *manifold*)
+inside the high-dimensional space, and distances measured through the
+ambient space cut across the folds and are simply wrong. A rolled-up sheet of
+paper looks three-dimensional but is intrinsically two-dimensional, and no
+projection can unroll it. The **Manifold Learning** sub-branch reconstructs
+the geometry of the surface itself — its geodesics, its local linear patches,
+its neighborhood relations — and then embeds by it, nonlinearly. Its modern
+members, t-SNE and UMAP, abandon metric fidelity altogether and preserve
+*neighbor probabilities*, which is why they dominate data visualization today.
+
+Across both bets, the shared contract is: given unlabeled, very
+high-dimensional inputs, produce a few coordinates per item that are worth
+looking at, clustering, fitting a classifier on, or feeding to a downstream
+model. Dimensionality reduction is the *feature construction* answer to this
+problem — it builds new coordinates — and should not be confused with
+**feature selection**, its cheaper sibling over in data-centric practice,
+which keeps a subset of the given coordinates instead.
+
+## Formally
+
+The shared contract, stated: given inputs $D = \{x_i\}_{i=1}^n \subset
+\mathbb{R}^d$ with no labels (an unsupervised departure from the table's
+labeled dataset), produce coordinates
+
+$$z_i \;=\; g(x_i) \in \mathbb{R}^{m}, \qquad m \ll d,$$
+
+that preserve the structure worth keeping. The two bets are two assumptions
+on $g$. The **linear bet** takes $g$ to be linear — $z_i = W^\top x_i$ with
+$W \in \mathbb{R}^{d \times m}$, a projection whose columns are the new
+axes — so the method reduces to choosing $W$ by some criterion of
+"structure" (variance, independence, discreteness). The **manifold bet**
+assumes the data lie on or near an $m$-dimensional manifold $\mathcal{M}
+\subset \mathbb{R}^d$ and takes $g$ to recover intrinsic — generally
+nonlinear — coordinates on $\mathcal{M}$, guided by neighborhood or
+geodesic structure rather than by a global projection. Every child method
+is one concrete $g$ plus one concrete definition of what must survive the
+compression.
+
+## In context
+
+This node is the grouping entry for the family inside Classical Model
+Families. The children are arranged along the two bets above: the five linear
+methods (PCA, Kernel PCA, ICA, MDS, NMF) sit next to the Manifold Learning
+grouping, whose children develop the nonlinear side (Isomap, Locally Linear
+Embedding, Laplacian Eigenmaps, t-SNE, UMAP). The branch is one of the two
+classical pillars of unsupervised structure discovery — the other is
+Clustering, which asks about *groups* where this branch asks about
+*coordinates*; the two meet in spectral clustering, which is essentially a
+dimensionality-reduction step followed by a clustering one.
+
+The family sits at the head of a long lineage. Feature selection keeps
+subsets of coordinates; the autoencoder — the neural counterpart of this
+branch — learns its compression by gradient descent instead of computing it in
+closed form, and a linear autoencoder turns out to reproduce PCA exactly.
+The whole modern field of representation learning is the deep-learning
+grandchild of this branch, and its founding works (sparse coding, infomax)
+grew directly out of the questions first formalized here. What each child
+inherits from the branch differs: PCA and MDS inherit the eigendecomposition
+and the least-squares view of Linear Algebra Essentials; Kernel PCA inherits
+the kernel trick wholesale; ICA inherits nothing linear but the letter $W$ —
+its coordinates are found by the statistics of independence, not by
+projections; and the manifold children inherit the neighborhood graph, which
+is why they feel so close to graph learning.
+
+## Further reading
+
+The defining works live in `_literature/`: the comparative surveys of the
+whole branch (van der Maaten, Postma & van den Herik's technical report and
+Sorzano, Vargas & Montaño's survey) and the survey of the linear family by
+Cunningham & Ghahramani, which shows PCA, ICA, MDS and friends as one
+optimization program with different objectives.

@@ -1,0 +1,60 @@
+---
+id: regularization-concept
+---
+# Regularization as Capacity Control
+
+## What it is
+
+Regularization is any deliberate modification of a learning procedure that makes it fit the training data *a little worse* in exchange for performing *better on new data* — almost always by shrinking the set of models the learner can effectively choose from. It is the standard practical remedy for overfitting, and its theory is the capacity-control chapter of this branch: penalty terms, restricted families, early stopping, and a host of implicit effects are all the same maneuver performed on different dials — reach fewer candidate models, and the sample's accidents steer the fit less.
+
+## The idea
+
+ERM over a rich family will contort through the training points — that is overfitting, the estimation-error pathology. The cure cannot be "look at true risk," which is unobservable; it must be built into the choice procedure itself. The family of cures is what regularization means: introduce a preference among candidates, so that among all models fitting the data about equally well, the learner picks the *simple* or *stable* or *small* one.
+
+Two views of the same maneuver, and their equivalence, are the node's conceptual core:
+
+- **Restriction view (structural regularization):** shrink the hypothesis space outright. Only polynomials up to degree 3; only trees up to depth 5; only weight vectors of bounded norm. What cannot be expressed cannot overfit.
+- **Penalization view (penalized ERM):** keep the big family formally available, but add a penalty term to the objective — the training loss becomes *fit + λ·complexity*, with $\lambda$ the strength of the preference.
+
+The equivalence is exact: penalizing a complexity measure $\Omega$ with weight $\lambda$ is the same as restricting the family to the set $\{\Omega \leq r\}$ for a matched threshold $r$ (Lagrange duality sweeps $\lambda$ through all thresholds). Penalty and restriction are two notations for capacity control, and both are, in the foundations' vocabulary, *preference bias* — regularization is inductive bias made operational.
+
+There is a third view, the Bayesian one: a penalty is (the negative log of) a prior distribution over parameters, and regularized fitting is maximum a posteriori estimation. And a fourth, the temporal one: stop training early — a learner run for fewer steps explores less of the family, so training time itself is a capacity dial. The general lesson: *anything* that limits which models a procedure can reach is a regularizer, whether or not it was designed as one — including, as the modern branch shows, the quiet preferences of the optimization algorithm itself.
+
+## Formally
+
+Keep the encyclopedia's notation: data $D = \{(x_i, y_i)\}_{i=1}^n$ i.i.d. from an unknown $\mathcal{D}$, hypothesis space $\mathcal{H} = \{f_\theta : \theta \in \Theta\}$, loss $\ell$, empirical risk $\hat{R}(\theta)$. The fact that $\hat{R}$ is observable and the true risk $R$ is not is the entire problem regularization solves.
+
+**Penalized ERM.** The regularized training objective used throughout the encyclopedia is
+$$\mathcal{L}(\theta) \;=\; \hat{R}(\theta) + \lambda\, \Omega(\theta),
+\qquad \lambda \geq 0,$$
+where $\Omega : \Theta \to \mathbb{R}_{\geq 0}$ is the **penalty** (complexity measure) and $\lambda$ the **regularization strength**. The learner returns
+$$\hat{\theta}_\lambda \;=\; \arg\min_{\theta}\; \hat{R}(\theta) + \lambda\, \Omega(\theta).$$
+$\lambda = 0$ recovers raw ERM; $\lambda \to \infty$ ignores the data. Between them lies the bias-variance dial of the sibling node.
+
+**The equivalence with restriction.** For every threshold $r \geq 0$ consider the constrained problem
+$$\min_\theta\; \hat{R}(\theta) \quad \text{subject to}\quad \Omega(\theta) \leq r,$$
+and let $\mathcal{H}_r = \{\theta \in \Theta : \Omega(\theta) \leq r\}$ — a nested family, $\mathcal{H}_r \subseteq \mathcal{H}_{r'}$ for $r \leq r'$. Under mild convexity conditions, penalized and constrained problems have identical solution sets, with $\lambda$ the Lagrange multiplier paired to the constraint: strong solutions $\hat{\theta}_\lambda$ trace the same path as $r$-constrained solutions, $\lambda$ decreasing as $r$ grows. Two consequences:
+
+- *Penalization is restriction of a nested family.* Structural risk minimization (the SRM node) selects among $\mathcal{H}_r$; a penalty does the same continuously. The two formalizations of "capacity control" are the same theory.
+- *The effective hypothesis space at $\lambda > 0$ is $\mathcal{H}_r$*, not $\mathcal{H}$: the models the learner can actually return are those the penalty tolerates. This is the precise sense in which regularization controls the quantity the *Model Capacity* node prices: estimation error costs data proportional to capacity, and the penalty sets the capacity actually exposed to the data.
+
+**Why it helps — the two explanations.** (1) *Capacity*: shrinking the reachable family tightens the uniform bound; overfitting is estimation error, estimation error is priced by capacity, the penalty caps capacity. (2) *Bias-variance*: shrinking raises bias and lowers variance; for overfitting-prone families the variance reduction dominates, so total error falls (Hoerl and Kennard's ridge analysis — filed with the linear-models family — proved this for the $\ell_2$ penalty in 1970: a deliberately biased estimator with uniformly better total error than unbiased least squares). The two explanations are the same argument in two bookkeepings.
+
+**The standard penalties and their priors.**
+
+- **$\ell_2$ / Tikhonov / ridge / weight decay:** $\Omega(\theta) = \lVert \theta \rVert_2^2$. Shrinks all coordinates smoothly; the equivalent prior is Gaussian. Its infinite-dimensional ancestor is **Tikhonov regularization**, born in the theory of ill-posed inverse problems (Tikhonov, 1963, filed below): reconstructing a function from noisy measurements is ill-posed — many wildly different functions fit — and the norm penalty selects the stable, minimal-energy solution, converting an ill-posed problem into a well-posed one. That is regularization's original face: not a trick to trade bias for variance, but the *only* way unstable inference problems have answers at all. Krogh and Hertz (filed below) proved the weight-decay version for networks: the penalty suppresses both irrelevant weight components and the effect of label noise.
+- **$\ell_1$ / lasso:** $\Omega(\theta) = \lVert \theta \rVert_1$. Geometry of the ball's corners drives solutions to *sparse* weights — regularization as feature selection (Tibshirani's lasso, filed with the linear-models family; the equivalent prior is a spike-and-slab-like density peaked at zero).
+- **General priors:** any penalty corresponds to the negative log-prior $\Omega(\theta) = -\log p(\theta)$ up to constants; MAP estimation is penalized ERM. The prior-choice node in the probabilistic-ML branch develops the declarative side; MacKay's evidence framework and Neal's Bayesian network priors (both filed with their probabilistic homes) treat $\lambda$ itself as uncertain and integrated out.
+- **Non-parameter penalties:** smoothing splines penalize curvature $\int (f'')^2$ rather than coefficients (Wahba's monograph, filed with the kernel-methods family); Girosi, Jones and Poggio's regularization-networks analysis (filed with kernel ridge regression) shows how kernel machines are penalized ERM in a function-space norm; dropout penalizes co-adaptation by noise rather than by a norm (the deep-training branch).
+
+**Regularization by time, data, and optimizer.** Early stopping returns the iterate $\hat{\theta}_t$ at step $t$ chosen on held-out data — fewer steps explore less of $\mathcal{H}$, and for gradient descent on quadratic objectives early stopping is *exactly* equivalent to a shrinking $\ell_2$ penalty with a data-dependent strength. Noise injection and data augmentation make the *data* enforce smoothness instead of the objective. And gradient descent itself carries **implicit regularization**: it converges to the minimum-norm interpolating solution in several regimes, without any explicit $\Omega$ — a preference among ERM solutions baked into the optimizer, which is one of the leading explanations for why overparameterized networks generalize (the modern branch, and the training-and-optimization branch's node comparing weight decay with $\ell_2$).
+
+**Choosing $\lambda$ is model selection.** The one parameter a regularizer cannot set from inside is its own strength. Estimating the risk of each $\hat{\theta}_\lambda$ honestly — by held-out data, cross-validation, or an analytic criterion — is the subject of the *Model Selection and Structural Risk Minimization* node; generalized cross-validation for the ridge parameter (Craven and Wahba's GCV, filed with the ridge node) is the classical instance.
+
+## In context
+
+Regularization unifies this branch's other nodes from the practical side: it is the overfitting node's remedy, the bias-variance tradeoff's dial, capacity control's knob, and SRM's continuous form. Its lineages are unusually wide because the same maneuver was invented repeatedly: Tikhonov in ill-posed inverse problems (1963, filed below); Hoerl and Kennard in biased linear estimation; the weight-decay practice of 1980s–90s neural networks (Krogh–Hertz, filed below); the function-space view of smoothing splines and kernel machines (Wahba; Girosi–Jones–Poggio — both filed with their kernel-side homes); the Bayesian prior view (probabilistic-ML branch); and the modern implicit-bias view (training-and-optimization and modern-generalization branches). Vapnik's structural risk minimization — choosing the nested $\mathcal{H}_r$ by penalized risk estimates — is the same idea derived from the uniform-bound theory rather than imported from inverse problems, and it is the next node's subject.
+
+## Further reading
+
+The defining works live in `_literature/`: Tikhonov's regularization of ill-posed problems and Krogh–Hertz's weight-decay theory. The ridge and lasso papers, the spline and kernel-function monographs, the Bayesian treatments, and Vapnik's SRM are filed with their primary homes across the encyclopedia.

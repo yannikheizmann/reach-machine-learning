@@ -1,0 +1,143 @@
+---
+id: online-to-batch-conversion
+---
+# Online-to-Batch Conversion
+
+## What it is
+
+Online-to-batch conversion is the bridge between the two halves of learning
+theory: it says that if an online algorithm keeps its *regret* low against
+arbitrary sequences, then — when the sequence happens to be drawn i.i.d. from
+a distribution after all — the *time-averaged* predictions of that same
+algorithm are provably good *statistical* learners, with low expected risk
+and, with high probability, low risk on fresh data. In one line: run a
+no-regret algorithm on an i.i.d. stream, average its iterates, and
+$O(\sqrt{T})$ regret becomes an $O(1/\sqrt{T})$ excess-risk guarantee. This
+is the theorem that lets stochastic gradient descent be understood both as an
+optimizer and as a learning algorithm, and it ties the whole
+online-learning-theory group back to the empirical-risk family.
+
+## The idea
+
+A regret bound holds for *every* sequence — that is its whole point — so in
+particular it holds for a sequence nobody chose adversarially: fresh examples
+drawn independently from a fixed distribution. On such a random sequence the
+comparator "$\min_{\theta} \sum_t f_t(\theta)$" is close, by the law of large
+numbers, to $T$ times the *statistical risk* of the best model in the class.
+So a no-regret learner already tracks the best model; what remains is to
+extract from the learner's whole trajectory one single model to ship. Averaging
+is the trick: because convex losses bend upward, the risk of the *average*
+iterate is at most the *average* of the risks — averaging can only help — and
+that average of risks is exactly what the online guarantee controls. The
+conclusion is remarkable in its economy: the same SGD loop that practitioners
+run for its cheap passes over data is, provably, a method with optimal
+statistical guarantees for convex problems, no separate analysis needed.
+
+## Formally
+
+**Setting.** Examples $(x_t, y_t)$ are drawn i.i.d. from an unknown
+distribution $\mathcal{D}$ on $\mathcal{X} \times \mathcal{Y}$; the loss
+$\mathcal{L}(\hat{y}, y) \in [0,1]$ is convex in its first argument and
+bounded; the model class is the parameter set
+$\mathcal{K} \subseteq \mathbb{R}^d$ (possibly with
+$\mathcal{L}(f_\theta(x), y)$ convex in $\theta$ — the standard
+parametrized-view condition). At round $t$ the online algorithm $A$ has
+chosen $\theta_t$ based only on $(x_1, y_1), \dots, (x_{t-1}, y_{t-1})$, and
+suffers the online loss
+$f_t(\theta) = \mathcal{L}(f_\theta(x_t), y_t)$. The *risk* of a parameter
+and the minimal risk in the class are
+
+$$
+L(\theta) \;=\; \mathbb{E}_{(x,y) \sim \mathcal{D}}\bigl[ \mathcal{L}(f_\theta(x), y) \bigr],
+\qquad
+L^\star \;=\; \min_{\theta \in \mathcal{K}} L(\theta).
+$$
+
+**The averaged predictor.** The output of the conversion is the average
+iterate $\bar\theta = \tfrac{1}{T} \sum_{t=1}^{T} \theta_t$ — note: parameters
+are averaged *before* composing with the prediction function, so that
+convexity applies to $f_{\bar\theta}(x) = f_{(\theta_1 + \cdots +
+\theta_T)/T}(x)$.
+
+**Step 1 (Jensen / averaging helps).** For linear-in-$\theta$ prediction
+functions, $f_{\bar\theta}(x) = \tfrac{1}{T} \sum_t f_{\theta_t}(x)$ pointwise
+in $x$; convexity of $\mathcal{L}(\cdot, y)$ in its first argument then gives
+
+$$
+L(\bar\theta)
+\;\le\; \frac{1}{T} \sum_{t=1}^{T} \mathbb{E}\bigl[ \mathcal{L}(f_{\theta_t}(x_t), y_t) \bigr]
+\;=\; \frac{1}{T} \sum_{t=1}^{T} \mathbb{E}\bigl[ f_t(\theta_t) \bigr],
+$$
+
+where the expectation is over the random draw of the stream (the i.i.d. draw
+in round $t$ makes $\mathbb{E}[f_t(\theta_t)]$ equal to the risk of the
+then-current iterate, $L(\theta_t)$, *averaged over the algorithm's own
+randomness and the past* — the distribution does not change under it).
+
+**Step 2 (regret bound transfers).** Since a regret bound
+$R_T \le B_T$ holds for *every* sequence, it holds in expectation over the
+random stream:
+
+$$
+\frac{1}{T} \sum_{t=1}^{T} \mathbb{E}[f_t(\theta_t)]
+\;\le\; \frac{1}{T} \mathbb{E}\Bigl[ \min_{\theta \in \mathcal{K}} \sum_{t=1}^{T} f_t(\theta) \Bigr] + \frac{B_T}{T}
+\;\le\; L^\star + \epsilon_T + \frac{B_T}{T},
+$$
+
+where $\epsilon_T = \mathbb{E}[\tfrac{1}{T} \sum_t f_t(\theta^\star)] -
+L(\theta^\star) = O(\sqrt{\log(1/\delta)/T})$ is the law-of-large-numbers
+slack of the best fixed model $\theta^\star$ (an i.i.d. average of a bounded
+loss around its mean). Combining,
+
+$$
+L(\bar\theta) \;\le\; L^\star + \frac{B_T}{T} + O\bigl(\tfrac{1}{\sqrt{T}}\bigr).
+$$
+
+For OGD with $B_T = G D \sqrt{T}$: excess risk
+$L(\bar\theta) - L^\star = O(1/\sqrt{T})$ — the optimal rate for general
+convex losses, with *no statistical assumptions on the algorithm itself*,
+and (via a martingale/Azuma–Hoeffding argument replacing the plain average
+above) the same bound holds with probability $1 - \delta$ at an additive
+$O(\sqrt{\log(1/\delta)/T})$ cost. For strongly convex losses the logarithmic
+regret $B_T = O(\log T)$ yields the faster $O(\log T / T)$ excess risk — the
+rate made precise for averaged SGD by Lacoste-Julien, Schmidt & Bach (2012).
+
+**What the conversion needs.** Three ingredients are essential, and their
+failure modes delimit the theorem: (i) *convexity* — both for the averaging
+step (Jensen) and for the online guarantee itself; for non-convex models
+such as neural networks the average-of-iterates is not even well-defined as
+a model, and one ships the last iterate instead, losing the guarantee;
+(ii) *bounded loss* — for unbounded or heavy-tailed losses the concentration
+step fails and the conversion needs median-of-means style repairs;
+(iii) *low regret for adversarial sequences* — it is exactly because the
+online bound never assumed i.i.d. that it can be applied to a stream that
+*is* i.i.d.; conversely, results proven only for stochastic approximation do
+not transfer back to the adversarial world.
+
+## In context
+
+This node is the exit ramp of the online-learning-theory group: it converts
+the group's currency (regret against arbitrary sequences) back into the
+currency of the rest of this family (risk under a distribution), and the
+declared `informs` edge to the empirical-risk node records that both
+frameworks now explain the same $O(1/\sqrt{T})$ phenomenon from opposite
+sides — ERM by bounding the supremum deviation over the class, averaged
+online learning by never needing the deviation argument at all. It is the
+reason stochastic gradient descent (declared `informs` from the OCO node)
+appears in both the optimization and the statistics stories of this project:
+Bottou's large-scale-SGD analysis (filed at the optimization family) is the
+practitioner's statement of this theorem, and Pegasos (filed under linear
+models) is an online-to-batch-trained SVM. The conversion also seeds the
+deeper equivalence results of modern learning theory: no-regret bounds
+imply generalization bounds for iterates without any capacity term on
+$\mathcal{K}$, a thread taken up by the PAC-Bayes and stability branches of
+this family, where algorithmic stability is the statistical mirror of the
+online bound.
+
+## Further reading
+
+The defining works live in `_literature/` — the theorem in its modern
+regret-based form appears in Shalev-Shwartz & Ben-David's textbook and in
+Cesa-Bianchi & Lugosi's monograph (both filed at higher levels of the
+project). This node's bundle adds Bottou's COMPSTAT account of SGD as a
+large-scale learning method and the sharp averaged-SGD excess-risk analysis.

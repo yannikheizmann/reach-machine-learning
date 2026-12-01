@@ -1,0 +1,50 @@
+---
+id: glow
+---
+# Glow
+
+## What it is
+
+Glow (Kingma and Dhariwal, NeurIPS 2018) is the coupling-flow architecture that replaced RealNVP's fixed channel bookkeeping with two learned, still-exactly-invertible components: an **invertible 1×1 convolution** that mixes channels with a general learned linear map, and **actnorm**, a per-channel affine normalization with data-dependent initialization. With these pieces, exact-likelihood training — no adversarial losses, no bounds, no variational approximations — scaled for the first time to large photorealistic faces, and the exact invertibility of the map turned generation into a manipulable operation: encode an image to its exact latent code, do arithmetic on it, decode back.
+
+## The idea
+
+RealNVP's coupling layers leave half of every layer's input untouched, so between layers the architecture permutes channels by hand to make sure different dimensions meet each other. That fixed permutation is a blunt mixing instrument. Glow's first observation is that a permutation is just a very special invertible linear map — so replace it with a *learned* one: at every spatial position, mix the channels by an invertible matrix $W$. Since this same $W$ is applied at every pixel, the layer is still cheap and its Jacobian is block-diagonal, one copy of $W$ per pixel, so the log-determinant is the pixel count times a single $C$-dimensional determinant. The second observation is about normalization: batch normalization interacts badly with flows (the forward and inverse passes see different statistics, and its log-determinant terms are awkward), so Glow substitutes **actnorm** — a learned per-channel scale and bias, initialized from the first minibatch's statistics — which contributes a clean scalar log-determinant and behaves identically in both directions. A Glow step is then actnorm → invertible 1×1 convolution → affine coupling, stacked in RealNVP's multiscale pyramid. Because the entire map is exactly invertible, an image and its latent code are two views of the same point, and semantic manipulations — adding a "smiling direction" to a face code, interpolating identities, lowering the temperature of the Gaussian noise — fall out of the training objective without any extra machinery.
+
+## Formally
+
+**Setup.** As in the RealNVP node: unlabeled $D = \{x_i\}_{i=1}^n$, images $x \in \mathbb{R}^{H \times W \times C}$ (channel-last), a differentiable bijection $f_\theta$ onto a Gaussian base $p_Z = \mathcal{N}(0, I)$ (again $z$ is the base-space variable, per the flows-literature convention), trained by the exact change-of-variables log-likelihood
+
+$$\log p_\theta(x) = \log p_Z\!\big(f_\theta(x)\big) + \log \left| \det \frac{\partial f_\theta}{\partial x}(x) \right|,$$
+
+with the per-layer log-determinants adding across the composition. Glow keeps RealNVP's affine coupling layers (and their free triangular determinants) and introduces the two new layer types.
+
+**Invertible 1×1 convolution.** With a learned matrix $W \in \mathbb{R}^{C \times C}$, $\det W \neq 0$, the layer applies the same channel mixing at every spatial position:
+
+$$y_{i,j} = W \, x_{i,j} \qquad \text{for every pixel } (i,j),$$
+
+a 1×1 convolution whose single filter bank is $W$ (RealNVP's fixed permutation is the special case of an orthogonal, integer-valued $W$). The full-layer Jacobian is block-diagonal over the $H \cdot W$ positions with one $C \times C$ block each, so
+
+$$\log \left| \det \frac{\partial y}{\partial x} \right| = H \cdot W \cdot \log |\det W|,$$
+
+computed once in $O(C^3)$ per layer, independent of resolution. The inverse is the convolution with $W^{-1}$; the paper also parameterizes $W$ by LU decomposition (cost $O(C^2)$ per evaluation) or constrains it orthogonal (zero log-determinant contribution, pure rotation — which is why the learned general map matters: rotation alone cannot rescale volumes). In practice $W$ starts as a random rotation so that $\log|\det W| = 0$ at initialization.
+
+**Actnorm.** A per-channel affine transformation
+
+$$y_{:,c} = s_c \odot x_{:,c} + b_c \qquad (s_c, b_c \in \mathbb{R},\ s_c \neq 0 \text{ for every channel } c),$$
+
+with **data-dependent initialization**: on the first minibatch, $s_c$ and $b_c$ are set so each output channel has zero mean and unit variance — batch normalization's initialization behavior without its running statistics. Its log-determinant is again a clean scalar sum:
+
+$$\log \left| \det \frac{\partial y}{\partial x} \right| = H \cdot W \cdot \sum_{c=1}^{C} \log |s_c|.$$
+
+**Architecture and sampling.** A flow step is actnorm → 1×1 convolution → affine coupling; steps are stacked with RealNVP's squeeze and split operations in a multiscale pyramid, each level contributing its own Gaussian density for the factored-out half. Training is exact maximum likelihood (the RealNVP objective, in bits per dimension). **Sampling is exact inversion of the whole map**: draw $z$ at every level, apply layer inverses from the top down — one network pass, no iteration, no Markov chain. The same invertibility gives exact encoding $z = f_\theta(x)$, which is what the paper's celebrated manipulations use: moving along directions computed from the latent codes of faces with and without an attribute (say, smiling) and decoding.
+
+**The expressivity–invertibility tension.** The coupling/1×1 construction is honest about its cost: exactness is bought by constraining the architecture — every layer must be a bijection with a trackable determinant, and the *kind* of mixing the layers can perform is limited (half of each coupling layer is copied; a 1×1 map is linear in the channels). The tension has two well-studied escape directions, both filed in this node's library. **Continuous-time flows** (FFJORD) drop the discrete chain of bijections for a neural ODE whose solution is invertible by construction: the log-determinant becomes an integral of the divergence, estimated unbiasedly with Hutchinson's trace estimator, and the interior architecture becomes entirely unrestricted — at the price of stochastic, iterative evaluation in both directions. **Invertibility theory** (Behrmann et al., AISTATS 2021) documents the failure mode of pushing expressivity the other way: deep flows with large Lipschitz constants map finite volumes to exponentially large ones, so the *inverse* explodes and the map becomes numerically non-invertible exactly where it was most expressive — out-of-distribution inputs then break the change-of-variables formula, and sampling degrades. Exactness is a property of the idealized map; the trained map only honors it as long as its inverses stay numerically stable.
+
+## In context
+
+Glow follows RealNVP directly — the declared edge records that it is a modification of its architecture rather than a new family — and both sit in the coupling line NICE → RealNVP → Glow. Against its siblings in the generative-model family it was the strongest answer to the question "what can plain maximum likelihood do without any adversarial component?"; variational autoencoders reported bounds rather than exact likelihoods, GANs reported no likelihood at all, and autoregressive models matched the exact likelihood but generated a pixel at a time, while Glow sampled in a single pass. Its historical moment was short — diffusion models, which iterate rather than invert, took over large-scale image synthesis — but its ingredients (learned invertible mixing, learned normalization with exact log-determinants, and latent arithmetic on exact codes) propagated widely, and the latent-encoder-then-prior-model pattern it shares with the VQ-VAE line became the standard shape of latent-space generative models.
+
+## Further reading
+
+The defining paper (Kingma and Dhariwal, NeurIPS 2018) lives in `_literature/`, together with the two works that map the escape routes around the invertibility constraint: Grathwohl, Chen, Bettencourt, Sutskever and Duvenaud's FFJORD (continuous-time flows) and Behrmann, Vicol, Wang, Grosse and Jacobsen's analysis of exploding inverses. The RealNVP paper is filed with its own node one level up.

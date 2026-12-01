@@ -1,0 +1,53 @@
+---
+id: neural-odes
+---
+# Neural ODEs
+
+## What it is
+
+An ordinary neural network transforms its input by a *sequence* of discrete layers: layer 1, then layer 2, then layer 3, each a fixed computation. A **neural ODE** instead defines how the internal state changes *continuously* with a variable that behaves like time: the model is a differential equation, $\frac{dz}{dt} = f_\theta(z(t), t)$, whose "layers" are infinitely many infinitely small steps, and running the network means *solving* the equation from an initial state to a final one. The idea sounds like a curiosity but has three serious consequences: the memory cost of backpropagation can be made independent of how many steps the solver took; the model naturally handles data observed at *irregular* times; and the whole machinery of differential equations — solvers, stability theory, stochastic and controlled extensions — becomes available to deep learning. It is one of the three canonical ways of fusing differential equations with networks, the sibling of physics-informed networks (equations in the loss) and operator learning (equations in the data).
+
+## The idea
+
+The observation that launched the field is that a residual network *already is* a discretized differential equation. A residual block computes $h_{t+1} = h_t + f_\theta(h_t)$ — state, plus a small learned correction — and iterating such steps is exactly the Euler method for integrating $h'(t) = f_\theta(h(t))$. Make the step size infinitesimal and the layer counter becomes a continuous time $t$: the network's depth stops being an integer and becomes a variable the *solver* decides how finely to sample. From this one move follow the payoffs:
+
+- **Constant-memory gradients.** Backpropagating through a solved ODE by unrolling every solver step stores all of them. The **adjoint method** instead computes the gradient by solving one extra ODE *backwards* in time — the memory cost no longer depends on how many steps the forward solve took.
+- **Adaptive computation.** A stiff problem gets many solver steps; an easy one gets few — the "depth" adapts to the input at no architectural cost, because the solver's error tolerance controls it.
+- **A natural home for irregular data.** Classical time-series networks assume evenly spaced observations; an ODE state $z(t)$ can be asked its value at *any* time, so unevenly sampled medical records, for instance, fit without imputation.
+- **A theory-friendly object.** An invertible network is easy to build when it is a flow (no two states collapse to one, roughly, when dimension is respected); continuous-time models made invertible *normalizing flows* practical (the FFJORD model, grathwohl-2019-ffjord, filed with the *Normalizing Flows* entry, is the continuous-flow flagship), and the analysis of what ODE networks can and cannot express became a chapter of mathematics rather than of empirical deep learning.
+
+The honest costs: training is slower (every forward pass is a numerical solve, every backward pass another), stiff learned dynamics make solvers struggle, and for many image tasks plain residual networks remain the pragmatic choice. The niche where the idea clearly wins is the one it grew up in: modeling *continuous processes* — particle trajectories, patient vital signs, latent stochastic dynamics.
+
+## Formally
+
+Notation: the global table reserves $z$ for a pre-activation; here $z(t)$ denotes the *continuous state* — a stated departure, standard in this subfield. A neural ODE is defined by a learned vector field $f_\theta : \mathbb{R}^d \times \mathbb{R} \to \mathbb{R}^d$, and the forward pass from input $z(t_0) = x$ to output $z(t_1)$ is the solution of the initial value problem
+
+$$\frac{dz}{dt} = f_\theta\big(z(t), t\big), \qquad z(t_0) = x,$$
+
+computed not in closed form but by a black-box adaptive numerical solver (e.g. Dormand–Prince): $z(t_1) = z(t_0) + \int_{t_0}^{t_1} f_\theta(z(t), t)\,dt$. Training data $D = \{(x_i, y_i)\}_{i=1}^n$ produces predictions $\hat{y}_i = g(z_i(t_1))$ (a light readout head $g$) and the objective is the familiar
+
+$$\mathcal{L}(\theta) = \frac{1}{n}\sum_{i=1}^n \ell\big(\hat{y}_i, y_i\big).$$
+
+**The adjoint gradient.** Rather than differentiating through the solver's internals, define the adjoint $a(t) = \frac{\partial \mathcal{L}}{\partial z(t)} \in \mathbb{R}^d$. Its dynamics follow from differentiating the ODE itself:
+
+$$\frac{da}{dt} = -\,a(t)^{\top} \frac{\partial f_\theta}{\partial z}\big(z(t), t\big),$$
+
+solved *backwards* from the terminal condition $a(t_1) = \frac{\partial \mathcal{L}}{\partial z(t_1)}$, together with a second backward pass that accumulates the parameter gradient
+
+$$\frac{\partial \mathcal{L}}{\partial \theta} = -\int_{t_1}^{t_0} a(t)^{\top} \frac{\partial f_\theta}{\partial \theta}\big(z(t), t\big)\, dt$$
+
+(and similarly for $z(t_0)$, giving gradients with respect to the input). The computation is reverse-mode automatic differentiation *re-expressed as a differential equation* — one extra ODE solve replaces storing every intermediate state, which is why the memory footprint is $\mathcal{O}(d)$ rather than $\mathcal{O}(\text{steps} \times d)$. This is exactly the adjoint sensitivity method known from optimal control, rediscovered as a training algorithm (chen-2018-neuralode).
+
+**Fixing invertibility: augmentation.** A smooth flow in $\mathbb{R}^d$ preserves topological structure (it is a diffeomorphism), so certain targets are unreachable: e.g. a continuous map cannot collapse a full-dimensional set onto a lower-dimensional one, which shows up as ODEs failing to learn seemingly simple tasks like separating two concentric rings' labels. Augmented Neural ODEs (dupont-2019-augmented) append extra dimensions — evolve $z(t)$ in $\mathbb{R}^{d+k}$ with the extra coordinates as learned scratch space — and prove the augmented class can realize the previously impossible maps.
+
+**Irregular time series: latent ODEs.** Latent ODEs (rubanova-2019-latent-odes) put the differential equation in the *latent space*: an encoder maps the observed (irregular) sequence to a distribution over the initial state $z(t_0) \sim q_\phi(\cdot \mid x_{\text{obs}})$; the ODE $\frac{dz}{dt} = f_\theta(z)$ evolves the latent smoothly through the gaps in the data; a decoder reads out $z(t)$ at exactly the observed times, and the whole pipeline trains via the adjoint with a variational (encoder–decoder) objective. The result is a principled alternative to imputation: missing intervals are simply where the ODE was integrated without observation.
+
+**Foundations.** The thesis of Kidger (kidger-2022-nde) consolidates the zoo — ODEs, SDEs (Brownian noise in the vector field, $dz = f_\theta(z,t)\,dt + \sigma_\theta(z,t)\,dW$), and CDEs driven by an observed control path — and records the approximation-theoretic facts: neural ODEs are universal approximators of continuous vector fields *and hence* of the flows they generate, and their expressivity has precise, dimension-dependent limits that augmentation lifts.
+
+## In context
+
+Structurally this node declares `reuses` on **automatic differentiation**: the adjoint method *is* reverse-mode autodiff through the solver, and differentiating $f_\theta$ with respect to $z$ and $\theta$ is the entire computational backbone. In prose, the idea's most visible descendant is the **continuous normalizing flow**, where the invertibility of ODE flows yields an exact change-of-variables log-likelihood with no Jacobian tracking (FFJORD, grathwohl-2019-ffjord, filed with the *Normalizing Flows* entry in the generative family — the same trick learned there for density models). Within this group, the sibling relations are complementary: physics-informed networks put equations in the loss, operator learning learns solution maps from data, and this node makes the *model itself* continuous — a choice that differentiable simulation and hybrid physics–learning systems (as in the NeuralGCM line of the *Weather and Climate* sibling) inherit when they need gradients through a numerical integrator. The main competition is mundane: discrete architectures with checkpointing are usually cheaper where continuity buys nothing. Defining works in `_literature/` below: the original adjoint-trained neural ODE (chen-2018-neuralode), the augmentation fix (dupont-2019-augmented), the latent-ODE time-series model (rubanova-2019-latent-odes), and the unifying thesis (kidger-2022-nde).
+
+## Further reading
+
+Four anchors, all filed in `_literature/`: Chen, Rubanova, Bettencourt and Duvenaud's *Neural Ordinary Differential Equations* (chen-2018-neuralode), the original continuous-depth model trained by the adjoint method; Dupont, Doucet and Teh's *Augmented Neural ODEs* (dupont-2019-augmented), the extra-dimensions fix to the flow's invertibility limit; Rubanova, Chen and Duvenaud's *Latent Ordinary Differential Equations for Irregularly-Sampled Time Series* (rubanova-2019-latent-odes), the ODE-in-latent-space treatment of unevenly observed data; and Kidger's *On Neural Differential Equations* (kidger-2022-nde), the thesis that unifies the ODE, SDE and CDE zoo with its approximation-theoretic foundations.

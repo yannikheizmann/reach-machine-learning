@@ -1,0 +1,70 @@
+---
+id: chunking-and-reranking
+---
+# Chunking and Reranking
+
+## What it is
+
+Chunking and reranking are the two craft decisions that sit on either side of the retriever in a RAG pipeline. Chunking decides *what the corpus is made of*: how documents are cut into the small retrievable units that get embedded and indexed. Reranking decides *what the model actually sees*: a cheap first-stage retrieval fetches many candidates, then a more expensive, more accurate scorer reorders them so only the best few reach the context window. Both stages exist to manage one scarce resource: the reader's attention, measured in tokens.
+
+## The idea
+
+**Chunking.** An embedding model must compress a piece of text into a single vector, and it compresses honestly: stuff a whole 40-page document into one vector and the result describes everything a little and nothing well — a query about one clause matches the document only weakly, drowned by the other 39 pages. So documents are cut into chunks. But cutting destroys context: a chunk saying "the fee is 5%" does not say *of what, under which contract* — that context lives in the paragraph above. Every chunking scheme negotiates this squeeze:
+
+- *Fixed-size sliding windows* — cut every $w$ tokens with an overlap of $\delta$ tokens so that sentences straddling a boundary appear intact in at least one chunk. Simple, robust, the default.
+- *Structure-aware splitting* — cut at paragraphs, sections, markdown headers, or code function boundaries, so chunks respect the author's semantic units.
+- *Proposition-level indexing* — Chen and colleagues' Dense X retrieval (chen-2023-densex) goes finer: use the model itself to decompose text into atomic, self-contained factoids, and index those as the retrieval unit.
+- *Late chunking* — Günther and colleagues (gunther-2024-latechunking) invert the order: run the long-context embedding model over the *whole* document first, then cut the resulting token embeddings into chunk embeddings, so every chunk vector carries the full document's context.
+- *Hierarchical summarization* — Sarthi and colleagues' RAPTOR (sarthi-2024-raptor) builds upward instead of sideways: cluster chunks, summarize each cluster with the model, and index the summaries too — recursive tree levels that let retrieval fetch a whole section's gist, not just a fragment of it.
+
+The unifying trade: small chunks give precise, well-compressed embeddings but little context for the reader; large chunks preserve context but dilute the embedding and crowd the prompt.
+
+**Reranking.** The bi-encoder that makes dense retrieval fast — query and document encoded *independently*, then compared by dot product — is exactly what makes it shallow: the two texts never see each other. A cross-encoder fixes this by scoring the query and candidate *together* in one forward pass, so every attention head can compare them token by token — dramatically more accurate, and dramatically more expensive, since it cannot be precomputed over the corpus. The production pattern is funnel-shaped: retrieve 100 candidates cheaply, cross-encode 10–100 of them, keep the top few. Nogueira and Cho (nogueira-2019-rerank) showed the cross-encoder pattern first, re-ranking passages with BERT; Sun and colleagues' RankGPT (sun-2023-rankgpt) showed the reranker itself can be an instructed LLM, ranking by prompting — with permutation distillation to compress that ability back into small specialized rerankers. Ranking fused from multiple retrievers uses reciprocal-rank fusion, a parameter-light way to merge ranked lists (below).
+
+Reranking is also where *query rewriting* attaches: before retrieval, improve the query. HyDE (gao-2023-hyde, filed with the recipe node) asks the model to first *hallucinate a hypothetical answer* and embeds *that* — the hypothesis matches the corpus's document-side distribution far better than the short, keyword-shaped question does.
+
+## Formally
+
+**The context-window budget.** Let the reader's window be $T$ tokens, the prompt template cost $t_x$, and the answer budget $t_y$. With $k$ chunks of length $\ell$ retrieved,
+
+$$
+k\,\ell + t_x + t_y \;\le\; T .
+$$
+
+Every allocation decision is a point in this budget: doubling chunk length halves retrieval breadth at fixed $k$; raising $k$ crowds out the answer; longer-window models (the **long-context** family) relax the constraint but inherit attention's quadratic cost and the lost-in-the-middle placement effect (Liu and colleagues, liu-2024-lost, filed with this branch's shared literature) — evidence at the *ends* of the prompt is used more reliably than evidence in the middle, so the reranker's output order matters even after the right documents are found.
+
+**Sliding-window chunking.** With window $w$ and stride $w - \delta$, chunk $j$ of a document of length $L$ tokens is
+
+$$
+c_j = d\bigl[j(w - \delta) : j(w - \delta) + w\bigr], \qquad j = 0, \dots, \left\lceil \tfrac{L - \delta}{w - \delta} \right\rceil - 1,
+$$
+
+so any span of $\delta + 1$ consecutive tokens survives intact in some chunk. Typical production values are $w \in [128, 1024]$ tokens with $\delta \approx 10\text{–}20\%$ of $w$.
+
+**Cross-encoder reranking.** A bi-encoder scores $s(q, p) = \langle E_q(q), E_p(p) \rangle$ — precomputable over all $N$ chunks, one dot product per query candidate. A cross-encoder scores
+
+$$
+s(q, p) = f_\theta\!\left(q \,\Vert\, [\text{SEP}] \,\Vert\, p\right),
+$$
+
+a full transformer pass per (query, chunk) *pair*: $n_{\text{cand}}$ forward passes per query, none precomputable. The funnel retrieves $\mathcal{P}_{n_{\text{cand}}}$ with the bi-encoder, then returns $\operatorname{top-}k$ under the cross-encoder. Late-interaction models such as ColBERT (Khattab and Zaharia, filed with the **information-retrieval** node) sit between the two: token-level embeddings per side, precomputable, with cheap but attention-like interaction at query time.
+
+**Reciprocal-rank fusion.** For ranked lists $L_1, \dots, L_R$ from $R$ retrievers (dense, BM25, …), each chunk's fused score is
+
+$$
+\text{RRF}(p) = \sum_{r=1}^{R} \frac{1}{\lambda + \operatorname{rank}_{L_r}(p)},
+$$
+
+with $\operatorname{rank} = \infty$ for chunks absent from a list and $\lambda$ (typically 60) damping the head of the lists. RRF needs no score calibration across retrievers — which is precisely why hybrid dense+sparse systems use it.
+
+**Dense X propositions.** Chen and colleagues reparameterize the retrieval unit itself: a proposition is an atomic, self-contained factoid, $\mathcal{P} = \{ \text{prop}(p) : p \in \mathcal{P}_{\text{passage}} \}$, generated by a model and indexed like chunks; retrieval precision rises because a match now means *the fact matches*, not merely *the neighborhood matches*.
+
+**RAPTOR.** Build level 0 = chunks; recursively cluster level $i$'s units (e.g., by $k$-means over embeddings) and summarize each cluster to form level $i+1$; retrieve from all levels in one index — the tree gives the retriever gist-sized units for global questions and fragment-sized units for local ones.
+
+## In context
+
+This node is the corpus-side companion of **the-rag-recipe**: the recipe defines the pipeline, and the decisions here — retrieval granularity, fusion, reranking depth — are the highest-leverage knobs in real deployments, ahead of swapping the reader model. The reranking stage is imported information retrieval, not a new invention: cross-encoders, hybrid fusion, and rank evaluation are the daily business of the **information-retrieval** node in the applications family. The budget equation ties this node to the **long-context** family, whose whole program is relaxing that constraint — and whose lost-in-the-middle finding is, from this node's perspective, a *chunk ordering* problem: the reranker should place its best candidates at the prompt's edges. Failure here is the most documented RAG failure mode: deployed-system studies (see the branch root) find missing content, wrong-chunk extraction, and chunks stripped of the context needed to interpret them. The newest direction dissolves the fixed pipeline altogether — retrieval as a repeated, model-decided act — which is **agentic-search**.
+
+## Further reading
+
+The defining works live in `_literature/`: Nogueira and Cho's BERT reranker (nogueira-2019-rerank), Sun and colleagues' RankGPT (sun-2023-rankgpt), Dense X retrieval (chen-2023-densex), late chunking (gunther-2024-latechunking), and RAPTOR (sarthi-2024-raptor). HyDE (gao-2023-hyde) is filed with the recipe node; ColBERT and the BM25 side of hybrid fusion are filed with the **information-retrieval** node, cited in prose.

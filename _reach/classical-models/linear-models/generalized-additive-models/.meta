@@ -1,0 +1,69 @@
+---
+id: generalized-additive-models
+---
+# Generalized Additive Models
+
+## What it is
+
+A **generalized additive model** (GAM) — Hastie and Tibshirani, 1986 — keeps everything ordinary regression taught us and relaxes exactly one assumption. A linear model says the response depends on each input through a rigid straight line; a GAM says it depends on each input through an *arbitrary smooth curve*, and adds the curves up:
+
+$$
+g\bigl(\mathbb{E}[y]\bigr) \;=\; \beta_0 + f_1(x_1) + f_2(x_2) + \cdots + f_p(x_p) ,
+$$
+
+where $g$ is a link function (identity, log, logit — the generalized-linear-model dial) and each $f_j$ is a smooth univariate function *learned from the data*. The payoff is the rare combination of **flexibility and transparency**: each learned $f_j$ can be *plotted*, so a GAM hands you the exact shape of the model's belief about every variable — price of a house versus age, probability of default versus credit utilization — while still fitting nonlinearities no linear model can represent. In the 1990s GAMs became the workhorse of biostatistics and epidemiology, and in the 2010s they came roaring back as the canonical *intelligible* machine-learning model: boosted-tree GAMs (EBM, H2O) now match full-complexity models on tabular problems while remaining exactly readable, the interpretability revival's flagship.
+
+## The idea
+
+Why additive? Full multivariate nonparametric regression — learning a function of all $p$ variables jointly — runs headlong into the curse of dimensionality (the sibling node a family over in the foundations group states it precisely: volume and sample needs grow exponentially). The additive assumption is the classic escape: the model is allowed *one curve per variable*, never a surface over pairs. Estimation then decomposes into $p$ one-dimensional smoothing problems — a histogram-like fit per variable, each well-posed with modest data — and the fit is read off one variable at a time. The price is declared honestly: interactions are excluded by construction (a real interaction — a dose effect that reverses by sex — cannot be represented), which is why the modern variants add back selected pairwise terms, chosen under supervision so they stay drawable.
+
+The historical answer to *how do you fit p curves that must add up to one signal* is the **backfitting algorithm**: hold all curves but one fixed, subtract their combined contribution from the response, and smooth what is left — that is variable $j$'s turn to explain the *residual* signal. Cycle through the variables, each pass refining each curve against what the others have left unexplained, until the residual carries no systematic per-variable structure. Backfitting is not heuristic mysticism: for the class of smoothers used in practice it is Gauss–Seidel iteration on an explicit linear system, with a convergence theory (Buja, Hastie and Tibshirani, 1989) and a pathology to match — *concurvity*, the additive sibling of collinearity, which strikes when one variable's curve can be traded against another's.
+
+## Formally
+
+**The model and its GLM skeleton.** A GAM is a generalized linear model (the sibling node's output dial) whose linear predictor is replaced by a sum of smooths:
+
+$$
+g\bigl(\mathbb{E}[y \mid x]\bigr) \;=\; \beta_0 + \sum_{j=1}^{p} f_j(x_j),
+\qquad D = \{(x_i, y_i)\}_{i=1}^n,
+$$
+
+with $g$ a link and each $f_j$ in a smoothness-class hypothesis space $\mathcal{H}_j$. The GLM is the special case $f_j(x_j) = \beta_j x_j$; identifiability requires centering — $\sum_i f_j(x_{ij}) = 0$ — else the curves shift the intercept. Stone (1985) established the estimation-theoretic footing: additive nonparametric regression attains the same one-dimensional optimal rates as each component, the formal statement that additivity removes the curse dimension-by-dimension.
+
+**Backfitting.** On the link scale (Gaussian case: plain residuals), the algorithm is
+
+$$
+f_j \;\leftarrow\; S_j\Bigl(y - \beta_0 - \sum_{k \neq j} f_k\Bigr), \qquad j = 1, 2, \dots, p, \quad \text{cyclically},
+$$
+
+with $S_j$ a scatterplot smoother (kernel, spline, local polynomial). Write $S_j$ as a *linear smoother* — a matrix mapping response to fitted values — so the full additive model solves the joint system
+
+$$
+\begin{pmatrix} I & S_1 & \cdots \\ S_2 & I & \cdots \\ \vdots & & \ddots \end{pmatrix}
+\begin{pmatrix} f_1 \\ f_2 \\ \vdots \end{pmatrix}
+= \begin{pmatrix} S_1 y \\ S_2 y \\ \vdots \end{pmatrix},
+$$
+
+and backfitting is Gauss–Seidel on this system. Buja, Hastie and Tibshirani (1989) prove convergence for most smoother combinations (via contraction of the cyclic iteration when the smoothers are centered and non-expansive) and identify the degeneracies: perfect concurvity — some $f_j$ exactly representable by the others — makes the system singular exactly as collinear regressors do, and near-concurvity makes individual curves unstable while their *sum* stays reliable.
+
+**Penalized fitting and smoothing parameters.** The modern formulation (Wood's mgcv is its standard bearer) represents each $f_j$ in a spline basis with a roughness penalty and fits by penalized maximum likelihood, choosing all $p$ smoothing parameters jointly by generalized cross-validation or — better — restricted maximum likelihood, with the spline's penalized coefficients treated as normal random effects. The implementation converts a GAM fit into a penalized IRLS loop: the sibling GLM node's working-response machinery with a penalized pseudo-inverse in place of the OLS step (Wood, 2011). One knob per variable now controls the whole bias–variance budget of the curve.
+
+**Smoothing-spline ANOVA.** Wahba's framework (the spline models monograph is filed with its home node) puts interaction *back* under control: decompose
+
+$$
+f(x) \;=\; \beta_0 \;+\; \sum_j f_j(x_j) \;+\; \sum_{j < k} f_{jk}(x_j, x_k) \;+\; \cdots
+$$
+
+in a reproducing-kernel Hilbert space of tensor-product splines, with ANOVA-style side conditions (each term orthogonal to lower-order terms — zero marginal means, zero mixed means) making the decomposition unique. Truncating the sum at main effects recovers the GAM; at pairwise terms gives the order-2 models the interpretability revival landed on; and the decomposition *is* the model's explanation, term by term.
+
+**The sparse and Bayesian branches.** In high dimensions the GAM meets the sparsity branch: Ravikumar, Lafferty, Liu and Wasserman's **SpAM** (2009) penalizes each component — a functional group lasso, selecting which variables get a curve at all, decoupled from the smoothing within a selected variable. On the Bayesian side, **BART** (Chipman, George and McCulloch, 2010) is an additive model whose components are small regression trees under shrinkage priors, fitted by a Bayesian backfitting MCMC — the additive model framework wearing its fully posterior costume, with interval estimates for every component.
+
+**The boosted GAM: the interpretability revival.** A tree-based base learner of depth 1 trained by gradient boosting is precisely one coordinate's step function — so cyclic component-wise gradient boosting *is* GAM fitting, greedily (this is the gradient-boosting node's stump observation, and the `reuses` edge here records the reverse direction). Lou, Caruana, Gehrke and Hooker (2013) made the modern design explicit: fit univariate terms, then detect and add a small set of *pairwise* interaction terms (the **FAST** screen over all pairs), yielding **GA$^2$M** models — every component still one or two dimensional, every component still plottable — and demonstrated they close most of the accuracy gap to random forests on standard tabular benchmarks. Microsoft's **Explainable Boosting Machine** (Nori et al., 2019, in InterpretML) is this construction industrialized: cyclic gradient-boosted shallow trees per feature (and per selected pair), with modern numerical machinery, benchmarking at the accuracy of full-complexity models while remaining an exact, glass-box additive model; H2O's GAM support carries the same design into the industrial ML platforms. The combination — GAM accuracy, tree flexibility, per-feature curves you can hand a domain expert — is why the 1986 idea is once again a deployed default.
+
+## In context
+
+Within the linear-models family the GAM is the child that turns the family's one rigid assumption into its one honest dial: siblings ridge and lasso change the *penalty*, logistic regression and the GLMs the *output*, robust regression the *loss* — the GAM changes the *shape* of each term, and composes freely with all three dials (a logit GAM for classification; a penalized sparse GAM in high dimensions). It is a direct child of the GLM node by construction (`reuses` edge: same link functions, same exponential-family fitting loop, the linear predictor swapped for smooths), and its modern chapter is inseparable from the ensembles branch (`reuses` edge: component-wise boosting as the greedy fitter, EBM as the flagship). Its interpretability is the kind the interpretable-ML family calls *intrinsic* (`informs` edge): nothing is post-hoc — the fitted curves are the model — which is why GAMs anchor the intrinsically-interpretable agenda and its argument that accuracy and intelligibility need not trade off on tabular data. The founding paper (Hastie and Tibshirani, 1986) lives, fittingly, with the gradient-boosting node whose stumps are its greedy fitters; this node's library holds the rest of the lineage.
+
+## Further reading
+
+The defining paper — Hastie and Tibshirani (1986), filed in the gradient-boosting node's library — is referenced in prose, as is Friedman's additive-logistic-boosting bridge (filed with the AdaBoost node) and Wahba's spline monograph (with its home node). This node's `_literature/` holds the estimation theory (Stone 1985; Buja, Hastie and Tibshirani 1989), the monograph that named the field (Hastie and Tibshirani 1990), the modern penalized fitting engine (Wood 2011, 2017), the sparse branch (Ravikumar et al. 2009), the Bayesian branch (Chipman et al. 2010), and the interpretability revival (Lou et al. 2013; Nori et al. 2019).

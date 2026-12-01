@@ -1,0 +1,69 @@
+---
+id: pixelcnn
+---
+# PixelCNN
+
+## What it is
+
+PixelCNN (van den Oord et al., 2016) is the model that made image generation *sequential*: it draws an image **pixel by pixel**, in the order a printer prints (top row first, each row left to right), predicting every pixel from all pixels above and to its left. Each prediction is a small probability distribution — a red value here, given everything already drawn: likely near 200, conditioned on this being a sunset. It was the first deep autoregressive model to scale the chain rule to natural images, and it set the state of the art in density estimation in 2016: the model reports an exact probability for every image, so images can be compared, compressed, and scored — a thing neither GANs nor VAEs could do. Its architectural legacy outlives its records: masked convolutions, gated activations, and discretized mixture output heads became standard parts of the generative toolbox, and its blind-spot problem is the canonical cautionary tale about convolutional receptive fields.
+
+## The idea
+
+An image is a grid; the chain rule needs an order. PixelCNN uses the **raster scan**: row by row, column by column, and within each pixel the three color channels in the fixed order red, then green, then blue. With $x_{i,c}$ the value of color channel $c$ of pixel $i$, the model factorizes the image probability exactly as
+
+$$
+p(x) \;=\; \prod_{i} \prod_{c \,\in\, (r, g, b)} p\!\left(x_{i,c} \mid x_{<i},\; x_{i, <c}\right),
+$$
+
+so green is predicted knowing red of the same pixel, blue knowing red and green, and every pixel knowing all of its raster-scan predecessors. Each conditional must be computed by a network that sees the *context only* — and this is the design problem PixelCNN solved. Conventional convolutional networks look in all directions, including at the pixel being predicted (an information leak: the answer would sit in the input). The fix is disarmingly simple: take a standard convolution and **mask out the weights** that connect the network to the future — the pixel itself and everything after it in the scan order. A stack of masked convolutions is then a legal predictor of every pixel simultaneously: training needs just one forward pass per image, all positions in parallel on a GPU (the *teacher-forcing* property of the autoregressive family), while the loss is the exact negative log likelihood.
+
+The same elegance hides an architectural flaw, the **blind spot**. A stack of $3\times 3$ masked convolutions grows its receptive field like a triangle: each layer adds one row above and one column to the left. After a few layers, a pixel sees a small causal cone below-right of a few rows — but a pixel far above, beyond the cone, is invisible no matter how long the row is. Early layers cannot see long-range context; the network must be very deep to see even a moderate vertical context, and some context is unreachable at any depth. The original PixelRNN (the LSTM-based sibling introduced in the same year) reached full context — its recurrent rows propagate information along whole rows — but was slow to train; PixelCNN was fast but myopic. The fixes define the lineage that follows: PixelCNN++ (Salimans et al., 2017) rebuilt the network from two convolutional stacks — a *vertical* stack that summarizes the rows above and a *horizontal* stack that reads along the current row — plus gated units, residual shortcuts, and a smarter output head; PixelSNAIL (Chen et al., 2018) added self-attention, which reaches arbitrarily far and closed the blind spot completely; Image Transformer (Parmar et al., 2018) replaced the convolutional backbone with local self-attention altogether — the images-side echo of the transformer taking over sequence modeling.
+
+## Formally
+
+Let an image have $H$ rows and $W$ columns; pixel $i$ has channels $x_{i,c} \in \{0, 1, \dots, 255\}$ for $c \in \{r, g, b\}$, and $x_{<i}$ collects all sub-pixels preceding $i$ in the raster scan. A PixelCNN is a network $f_\theta$ mapping the context of each pixel to the parameters of that pixel's conditional distributions, trained by exact maximum likelihood. The loss on an image is its negative log likelihood,
+
+$$
+\mathcal{L}(\theta) \;=\; -\sum_{i} \sum_{c} \log\, p_\theta\!\left(x_{i,c} \mid x_{<i}, x_{i,<c}\right),
+$$
+
+reported in **bits per dimension** — $\big(\log 2\big)^{-1} \mathcal{L}(\theta) / (3 H W)$, the average code length the model needs per number of the image (lower is better; PixelCNN reached 3.03 bits per dimension on CIFAR-10, PixelCNN++ 2.92, PixelSNAIL 2.85).
+
+**Masked convolutions.** For a $3 \times 3$ convolution centered on the pixel being predicted, weights are zeroed in two patterns. **Mask type A** (first layer only) removes the center weight and everything below/right, so the network cannot see the pixel it must predict:
+
+$$
+M^{A} \;=\; \begin{bmatrix} 1 & 1 & 1 \\ 1 & 0 & 0 \\ 0 & 0 & 0 \end{bmatrix},
+\qquad
+M^{B} \;=\; \begin{bmatrix} 1 & 1 & 1 \\ 1 & 1 & 0 \\ 0 & 0 & 0 \end{bmatrix},
+$$
+
+while **mask type B** (all later layers) keeps the center, since the center now carries only *already-predicted* information flowing down from earlier layers. Applying the mask elementwise to the kernel ($W \odot M$, for kernel weights $W$) preserves ordinary convolution's merits — translation-invariant weight sharing and parallel evaluation at every position — while enforcing the causal ordering. For color, the mask is additionally triangular within the center pixel so red sees no channel, green sees red, blue sees red and green.
+
+**The blind spot.** With $L$ layers of masked $3\times 3$ convolutions, the receptive field of a pixel extends exactly $L$ rows up and $L$ columns left along a diagonal band: context outside this cone — for instance a distant pixel further up the same column at depth less than its row distance — never reaches the prediction. The depth needed for whole-image context grows with image size, which is why the architecture was rebuilt rather than deepened.
+
+**PixelCNN++ / PixelSNAIL corrections.** PixelCNN++ splits the network into a **vertical stack** (masked $3\times3$ convolutions over the rows above, giving full causal context to each row) and a **horizontal stack** (masked $1\times n$ convolutions along the current row), combined at each layer through a $1\times1$ convolution — vertical information flows into horizontal predictions, closing much of the gap; residual **short-cut connections** and **dropout** stabilize deep stacks, and gated activations (imported from WaveNet and the LSTM tradition)
+
+$$
+a \;=\; \tanh(W_{f} \ast v) \;\odot\; \sigma(W_{g} \ast v)
+$$
+
+(with convolution kernels $W_f, W_g$, input $v$, and $\odot$ the elementwise product; $z$ and $a$ here denote the pre-activation and activation) replace plain rectified units. PixelSNAIL interleaves these convolutional blocks with **self-attention** blocks over all previously generated pixels, which makes the receptive field unbounded and achieves the best reported likelihoods of the pure-autoregression era.
+
+**Mixture-of-logistics output head.** The original PixelCNN parameterized each channel's conditional as a 256-way softmax. PixelCNN++ replaced this with a **discretized mixture of logistics**: a continuous density — a mixture of $K$ logistic (sigmoid-cdf) components, whose means, scales, and coefficients the network outputs per pixel — evaluated on the integer grid by integrating over each unit cell,
+
+$$
+p(x_{i,c} = k \mid \cdot) \;=\; \sum_{j=1}^{K} \pi_{j}\;
+\Big[ \sigma\big((k + 0.5 - \mu_j)/s_j\big) \;-\; \sigma\big((k - 0.5 - \mu_j)/s_j\big) \Big],
+$$
+
+with mixture weights $\pi_j$ (a softmax over $j$), component means $\mu_j$ and scales $s_j$. This encodes for free what a softmax must learn from scratch — that intensity 128 is *near* 127 and 129 — which speeds training, cuts output parameters from $256 K$ to $3 K$ per channel, and generalizes to bit depths beyond 8. PixelCNN++ conditions on whole pixels (with a small linear autoregressive dependency among the three channels inside a pixel) rather than separately on sub-pixels, and downsamples inside the network to capture multi-scale structure.
+
+**Conditioning and sampling.** Class labels or embeddings enter through additive conditioning at each layer, so the same unconditional factorization serves class-conditional generation. Sampling is unavoidably sequential: draw all of pixel $i$'s channels from its predicted distributions, append, recompute forward — $H \times W$ sequential evaluations for an image, the cost the family always pays.
+
+## In context
+
+PixelCNN descends directly from the autoregressive line — Bengio and Bengio's autoregressive network, NADE, and MADE (whose mask trick is the same idea on fully connected layers) — and it transferred that line from small binary vectors to natural images, inheriting from its parent node the exact likelihood that distinguishes autoregression from every neighboring family. Against its siblings the contrast is crisp: *variational autoencoders* generate an image in one pass but only bound the likelihood and blur what they generate; *generative adversarial networks* generate sharp images in one pass but cannot say how probable anything is; PixelCNN says exactly how probable, and needs a thousand steps to draw. *Normalizing flows* share the exact likelihood but gain parallel sampling by paying with invertibility. The model's own lineage runs PixelRNN → PixelCNN → PixelCNN++ → PixelSNAIL → Image Transformer, at which point image autoregression converges with the transformer: self-attention over a causal prefix is exactly what a decoder-only transformer does with text tokens, so the story continues in the foundation-models branch (*Next-Token Prediction*, *The Transformer*) and in the attention branch. The other child of the parent node, *WaveNet*, is the same recipe in one dimension — masked convolutions, gated activations, 256-way categorical outputs — where the raster scan is replaced by time itself.
+
+## Further reading
+
+The defining works live in `_literature/`: van den Oord, Kalchbrenner and Vinyals (2016) for PixelRNN, van den Oord et al. (2016) for the PixelCNN decoder and its gated two-stack architecture, Salimans et al. (2017) for PixelCNN++'s discretized logistic mixture and simplifications, Chen et al. (2018) for PixelSNAIL's attention hybrid, and Parmar et al. (2018) for the Image Transformer.

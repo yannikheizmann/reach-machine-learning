@@ -1,0 +1,49 @@
+---
+id: adapter-methods
+---
+# Adapters and the PEFT Family
+
+## What it is
+
+Before LoRA, the question "how do I fine-tune a 3-billion-parameter model without paying for 3 billion parameters?" had a direct architectural answer: **stop training the model and train something small inside it.** Adapter methods are small neural modules — typically a bottleneck of a few hundred neurons — inserted between a pretrained network's frozen layers and trained alone; *specification-based* methods go further and train no new modules at all, only unfreezing a chosen slice of existing parameters (every bias vector, or just the normalization layers' affine parameters). Together with the prompt-tuning methods at the extreme low-parameter end, these are the **parameter-efficient fine-tuning (PEFT)** family: the frozen-backbone-plus-small-delta recipe in every variant. On GLUE, Houlsby adapters came within 0.4% of full fine-tuning while training 3.6% of the parameters — the 2019 result that established the pattern.
+
+## The idea
+
+The founding observation (Houlsby, Giurgiu, Jastrzębski et al., 2019) is that a pretrained transformer needs a *place* to put task knowledge more than it needs *capacity*: insert after the attention and feed-forward blocks of each layer a tiny two-step module — squeeze the $d$-dimensional activation into a bottleneck of $m \ll d$ dimensions, apply a nonlinearity, project back up, and add the result residually — and training only those projections recovers nearly all of full fine-tuning's accuracy. Every task becomes a small plug-in; the backbone is shared, fixed, and never at risk. The variants write the same idea in different places: *Compacter* builds the up-projection as Kronecker products of shared weights, driving parameters to 0.047% of the model; *AdapterFusion* keeps one adapter per task and learns to attend over the whole set, composing tasks without retraining any of them; *AdapterDrop* prunes adapters from lower layers, answering the family's one systematic criticism — every inserted module adds a serial computation to inference.
+
+The specification-based variants are the austere limit. **BitFit** (Ben-Zaken, Ravfogel and Goldberg, 2022) trains only the bias vectors $b$ of a BERT model — about 0.09% of parameters — and stays competitive on small-to-medium datasets; the authors read this as evidence that fine-tuning is mostly *exposing* pretrained knowledge rather than adding new knowledge. **Layer-norm tuning** shrinks the slice further: unfreeze only the affine parameters of normalization layers, a few thousand scalars per model. And at the very bottom of the parameter axis sit prefix and prompt tuning, which add no parameters to the weights at all and instead optimize continuous vectors fed to the frozen model — the deep-prefix form (P-Tuning v2, Liu et al., 2022) matches fine-tuning across scales and tasks with 0.1%–3% tuned parameters; their full treatment lives in **soft prompting**, to which this family node points.
+
+Why freezing helps against forgetting deserves the honest statement: freezing the backbone does not prevent the *behavior* from drifting (the adapters can still route representations badly on narrow data), but it structurally bounds the damage — the pretrained weights that encode general language cannot be overwritten by gradient noise, so catastrophic forgetting is contained to the delta, which can be unplugged.
+
+## Formally
+
+Let $f_\theta$ be a pretrained transformer with parameters $\theta$, and $D = \{(x_i, y_i)\}_{i=1}^n$ a task dataset. Full fine-tuning solves
+
+$$
+\min_{\theta} \; \mathcal{L}(\theta) \;=\; \sum_{i=1}^n \ell\big(f_\theta(x_i),\, y_i\big)
+$$
+
+over *all* of $\theta$. The PEFT family instead fixes a small trainable set $\phi \subset \theta \cup \phi_{\text{new}}$ (existing parameters unfrozen, and/or new module parameters $\phi_{\text{new}}$) and solves $\min_{\phi} \mathcal{L}(\theta \setminus \phi, \phi)$ with the rest frozen.
+
+**Adapter module.** For a layer whose output activation is $a \in \mathbb{R}^{d}$, Houlsby's adapter computes
+
+$$
+a' \;=\; a + W_{\text{up}} \, \sigma\big(W_{\text{down}} \, a\big),
+\qquad W_{\text{down}} \in \mathbb{R}^{m \times d},\; W_{\text{up}} \in \mathbb{R}^{d \times m},\; m \ll d,
+$$
+
+with $\sigma$ a nonlinearity (GELU); only $W_{\text{up}}, W_{\text{down}}$ and (optionally) their biases $b$ are trainable. The module has $2md + O(m)$ parameters against the $O(d^2)$ of the surrounding weight matrices, e.g. $m = d/4$ on BERT.
+
+**The memory arithmetic** — what full fine-tuning actually costs, for a model of $N$ trainable parameters trained in mixed precision with Adam. The widely used accounting, per parameter: weights in bf16 (2 bytes), a fp32 master copy (4), the two Adam moments $m_t, v_t$ in fp32 (8), gradients in bf16 (2) — **16 bytes per parameter before a single activation is stored**. A 7B-parameter model therefore needs $\approx$ 112 GB of optimizer-side memory, which is why a "7B" model does not fine-tune on a 24 GB consumer GPU even though it fits there for inference. PEFT deletes the 14 optimizer/master bytes for every frozen parameter: with LoRA-style or adapter training on 1% of $N$, the train-time state is roughly $2N$ (frozen bf16 weights) $+ 2N$ (gradients for the delta alone are negligible; activation storage dominates what remains) $+ 16 \times 0.01N$ — about $2.2N$ bytes, a **7× reduction**, before activation-checkpointing tricks. Per-task storage falls from $2N$ bytes per task to the delta alone (adapters: $\approx 0.5\%$–$3.6\%$ of $N$; BitFit: $0.09\%$).
+
+**Specification-based selection.** BitFit sets $\phi = \{b : b \text{ a bias vector of } f_\theta\}$; layer-norm tuning sets $\phi$ to the gain and shift vectors of every normalization layer. Formally these choose a coordinate subspace of parameter space and optimize within it — the empirical claim (Ben-Zaken et al.) is that for medium-size $n$ the optimal update $\Delta\theta^*$ is well-approximated within such subspaces, again supporting the exposure-not-learning reading of fine-tuning.
+
+**Deep prefix tuning** (the family's lowest-parameter branch): trainable per-layer prefix vectors enter the frozen network as extra key/value positions, $P^{(\ell)} \in \mathbb{R}^{p \times d}$; the formal treatment, including the initialization and reparameterization details, is in **soft prompting**.
+
+## In context
+
+This node is the PEFT family's hub; its sibling **LoRA and QLoRA** is the reparameterization-based branch that displaced adapters as the default (no inference-time latency, weight-space updates), and the parent records the family's frame. Its declared relations: it **reuses soft prompting** — prefix and prompt tuning are the same frozen-backbone recipe with the delta in embedding space, and the deep-prefix result (P-Tuning v2) closed the scale gap that made prompt tuning look like a large-models-only trick; it **limits catastrophic forgetting** — freezing structurally bounds what adaptation can destroy, the continual-learning failure the learning-paradigms family documents; and it **follows transfer learning**, whose adapt-don't-retrain principle is the entire method family's premise. Its honest weaknesses are part of the record: adapters add inference latency (Answer: AdapterDrop, and LoRA's merge-into-weights trick), and all freezing patterns cede some accuracy when the target domain diverges far from pretraining — quantified in the LoRA node's continued-pretraining comparison.
+
+## Further reading
+
+The defining works live in `_literature/`: Houlsby and colleagues' *Parameter-Efficient Transfer Learning for NLP* (houlsby-2019-adapters), the founding adapter result; Ben-Zaken and colleagues' *BitFit* (zaken-2022-bitfit); Karimi Mahabadi, Henderson and Ruder's *Compacter* (karimi-2021-compacter); Pfeiffer and colleagues' *AdapterFusion* (pfeiffer-2021-adapterfusion); Rücklé and colleagues' *AdapterDrop* (ruckle-2021-adapterdrop); and Liu and colleagues' *P-Tuning v2* (liu-2022-ptuningv2). The family-level surveys (Delta Tuning, the unified view) are filed at the parent.

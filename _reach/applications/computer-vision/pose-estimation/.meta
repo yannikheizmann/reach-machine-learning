@@ -1,0 +1,36 @@
+---
+id: pose-estimation
+---
+# Pose Estimation
+
+## What it is
+
+Pose estimation finds the configuration of articulated objects — overwhelmingly, human bodies — in images: the 2D or 3D location of each anatomical keypoint (wrists, elbows, knees), or, in its fullest form, the parameters of a deformable human mesh. It is dense-prediction engineering with a twist: the answer is a *structured, small* set of variables (a handful of joints, not a per-pixel label), the supervision is a sparse set of annotated dots, and the ambiguities are combinatorial (whose arm is this?) rather than only metric. The field's central design choice — heatmaps versus coordinates — is a miniature of the whole "intermediate representations" debate.
+
+## The idea
+
+**Direct regression first.** DeepPose (toshev-2014-deeppose) established that a deep network (an AlexNet-era CNN) could just *output the joint coordinates* — $(x, y)$ per joint, regressed directly from pixels, with a cascaded refinement to polish positions. It worked, and it framed the task's baseline representation: pose as a vector.
+
+**The heatmap turn.** Direct regression asks a network to embed a very nonlinear mapping — pixel array to precise sub-pixel coordinates — and it generalizes poorly across body sizes and positions in the frame. The fix that took over the field was an intermediate representation: predict, for each joint, a small *probability map over the image* — one channel per joint type, with a gaussian bump at the joint's location — and read the position off the map's peak. The Stacked Hourglass (newell-2016-hourglass) built the canonical architecture: repeated downsample/upsample modules with skip connections (the @u-net topology, named for its shape), stacked so each stage re-examines the initial estimate at multiple scales; joints are located by *looking at the map*, and occluded ones by inferring from body context. Simple Baselines (xiao-2018-simple) delivered the field's most useful humble paper: a @resnet backbone plus three deconvolution layers reaches state of the art — the point being that careful regression-to-heatmaps with a standard backbone had more headroom than architecture cleverness, a lesson that reset the task's engineering culture.
+
+**Multiple people, and 3D.** Per-person keypoints presuppose people detection; multi-person pose means *grouping* joints into bodies. OpenPose (cao-2017-openpose) solved it bottom-up in one pass: predict all keypoints, and alongside each predict a *part affinity field* — a learned 2D vector field whose direction encodes which limb-connects-which-joint — so association becomes following arrows, cheap at any crowd size. DeeperCut (insafutdinov-2016-deepercut) is the top-down alternative (detect people, then pose per person) with the field's integer-programming formulation of association. HMR (kanazawa-2018-hmr) lifts to 3D: regress the parameters of a statistical human mesh model (SMPL) — pose and shape coefficients — in an end-to-end network with an adversarial prior over plausible human poses, because 2D supervision alone cannot pin 3D geometry.
+
+## Formally
+
+**Heatmap regression.** For $K$ joint types, a network $f_\theta: I \mapsto \{H_1, \dots, H_K\}$ with $H_k \in \mathbb{R}^{h \times w}$ predicts a gaussian bump at each instance of joint $k$; training loss against the rendered ground-truth map $H_k^\star(p) = \exp(-\frac{\|p - j_k\|^2}{2\sigma^2})$ at joint location $j_k$ is per-pixel cross-entropy or $L_2$ (this subtree's own detection segmentation losses, in spirit @dense-prediction-metrics) — the *representation* is the contribution:
+
+$$\mathcal{L}(\theta) = \sum_{k=1}^{K} \big\| H_k - H_k^\star \big\|_2^2,$$
+
+and inference decodes $\hat{\jmath}_k = \arg\max_p H_k(p)$ (sub-pixel refinement via local soft-argmax $ \sum_p p \cdot \mathrm{softmax}(H_k(p))$ closing the gap to direct regression). **Direct coordinate regression** (DeepPose) is $\hat{J} = g_\theta(I) \in \mathbb{R}^{K \times 2}$ with $\mathcal{L} = \| \hat{J} - J^\star \|_2^2$ — end-to-end simple, but forced to resolve the multimodality of "where can an elbow plausibly be" into a single coordinate, the same mean-vs-mode pathology that @super-resolution's regressors suffer (the posterior mean of a bimodal joint position lands between the modes). **Part affinity fields** (OpenPose): for limb $c$ connecting joints $j_1, j_2$, the field $L_c(p) \in \mathbb{R}^2$ points from $j_1$ toward $j_2$ along the limb (zero off-limb), trained with per-pixel regression toward the unit direction; at inference, candidate keypoints are matched by line-integral confidence $\int_\gamma L_c \cdot \frac{d\gamma}{\|\gamma\|}$ over the straight segment $\gamma$ between a proposed pair — the Hungarian assignment over pairwise scores then partitions keypoints into bodies. **Mesh regression** (HMR): predict SMPL parameters $\hat{\Theta} = (\theta_{\text{pose}}, \beta_{\text{shape}}, \text{camera})$, supervised in the image domain by reprojecting mesh vertices onto 2D keypoints plus a prior
+
+$$\mathcal{L}_{\text{prior}} = \max\big(0, 1 - D(\theta_{\text{pose}})\big),$$
+
+where $D$ is a discriminator trained on plausible poses — an adversarial *plausibility prior* standing in for the unobservable 3D ground truth (2D supervision underdetermines 3D, so a learned human-pose distribution supplies the missing dimension; this is @generative-adversarial-networks machinery applied as a regularizer rather than a generator).
+
+## In context
+
+This node is the applied face of @semantic-segmentation's dense-prediction engineering — heatmaps *are* dense prediction with gaussian targets — and its Simple-Baselines backbone culture is straight @convolutional-networks lineage (@resnet plus deconvolution). Its top-down/bottom-up split is the same decomposition @object-detection faces (detect-then-estimate vs estimate-then-associate, with the Hungarian algorithm doing association duty in both). Its dense supervision from sparse dots connects it to @image-augmentation's practice of synthesizing targets, and its 3D lifting through a statistical body model is @3d-vision's geometry-with-a-prior philosophy applied to *people* — a hand-engineered parametric model doing what a radiance field does for scenes. The honest note: pose datasets annotate a narrow slice of humanity — young, thin, unoccluded, photo-permissioned — and the statistical "plausible human" priors inherit it; deployed pose systems mis-measure bodies the benchmark never contained, and the task's benchmark culture (percentage of correct keypoints, PCK@$\sigma$) says little about the tail of real bodies.
+
+## Further reading
+
+The defining works live in `_literature/`: DeepPose (toshev-2014-deeppose), Stacked Hourglass (newell-2016-hourglass), DeeperCut (insafutdinov-2016-deepercut), OpenPose (cao-2017-openpose), Simple Baselines (xiao-2018-simple), and HMR (kanazawa-2018-hmr). The detection machinery the top-down line depends on is filed with @object-detection's family; the dense-prediction architecture @u-net, whose topology the hourglass shares, lives in the **neural-networks** family — both referenced in prose above.

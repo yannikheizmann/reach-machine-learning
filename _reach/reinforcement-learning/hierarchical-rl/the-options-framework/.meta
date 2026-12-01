@@ -1,0 +1,68 @@
+---
+id: the-options-framework
+---
+# The Options Framework
+
+## What it is
+
+The options framework is the standard formalism for *temporally extended actions* in reinforcement learning. An **option** is a closed, reusable chunk of behavior: a triple $\omega = (\mathcal{I}, \pi, \beta)$ consisting of an initiation set $\mathcal{I}$ (the states where the chunk may be started), an intra-option policy $\pi$ (what to do while it runs), and a termination function $\beta$ (the probability, at each state, that the chunk ends there). "Walk to the door", "pick up the block", "keep running left" are options; a higher-level policy chooses among them instead of among primitive actions, and commits for the option's whole duration. The framework — introduced by Sutton, Precup and Singh in 1999 as a bridge "between MDPs and semi-MDPs" — supplies what flat RL lacks: Bellman equations, learning rules, and planning operators for decisions that take $d$ steps, not one. It is the formal container in which most of hierarchical RL's mathematics is written, including the option-critic architecture that learns options end to end.
+
+## The idea
+
+Why extend the action space? Because flat decisions are the wrong granularity everywhere the horizon is long: exploration must stumble across an entire solution sequence of primitive actions, credit assignment must flow one step at a time through thousands of links, and plans have astronomical length. If the agent can choose "go make coffee" as a single move, exploration needs to find one good sequence of *options*, credit lands on whole chunks, and planning over a handful of options covers what a million primitive steps would.
+
+The intellectual move of the 1999 paper is to notice that once actions have *variable duration*, the underlying process is no longer an MDP over decision steps — it is a **semi-MDP** (SMDP): a decision process in which one decision commits the agent for a random number $d$ of primitive steps, and the reward and discount accumulate over those steps before the next decision. Options are the semi-MDP's actions, and everything of flat RL — value functions, Bellman equations, TD learning, policy improvement — re-derives over $(s, \omega)$ pairs with sums over durations in place of one-step expectations. Two further properties make the framework powerful rather than just tidy. First, options are *markovian composable*: the high-level state is the ordinary state plus "which option is currently running", so the usual theory applies unchanged. Second, options can be *interrupted*: the calling-and-interruption theory shows that stopping an option whenever a better one becomes available can only help — greediness over the option-value function is safe in a way greediness over primitive actions with long commitments would not obviously be.
+
+The one thing the framework deliberately does not answer is where options come from. Hand-designing them works but does not scale; discovering them without rewards is the skill-discovery sibling's subject.
+
+## Formally
+
+Notation (departures from the global table, as throughout this branch): $s$ is a state, $a$ a primitive action, $\gamma \in [0,1)$ the discount, $r_t$ the reward at step $t$.
+
+**Options.** An option $\omega = (\mathcal{I}_\omega, \pi_\omega, \beta_\omega)$ has $\mathcal{I}_\omega \subseteq \mathcal{S}$, $\pi_\omega(a \mid s)$ a policy over primitive actions, and $\beta_\omega : \mathcal{S} \to [0,1]$. Executing $\omega$ from $s \in \mathcal{I}_\omega$ means: at each state $s_t$ draw $a_t \sim \pi_\omega(\cdot \mid s_t)$, observe $s_{t+1}$, and terminate with probability $\beta_\omega(s_{t+1})$ — otherwise continue. Let $P(d, s' \mid s, \omega)$ be the probability the option runs exactly $d$ primitive steps and terminates in $s'$, and let the discounted accumulated reward be $\sum_{k=1}^{d} \gamma^{k-1} r_{t+k}$.
+
+**SMDP Bellman equations.** A policy over options $\mu(\omega \mid s)$ induces a semi-MDP whose optimal option-value function $Q_\Omega$ satisfies
+
+$$
+Q_\Omega(s, \omega) \;=\; \sum_{d=1}^{\infty}\, \sum_{s'} P(d, s' \mid s, \omega)
+\left[\;
+\mathbb{E}\!\left[\, \sum_{k=1}^{d} \gamma^{k-1} r_{t+k} \,\middle|\, s, \omega \,\right]
+\;+\; \gamma^{d} \max_{\omega' \in \Omega(s')} Q_\Omega(s', \omega')
+\right],
+$$
+
+with $\Omega(s)$ the options available at $s$ and $\max_{\omega'}$ replaced by the expectation under $\mu$ for evaluation. Everything flat is recovered as the special case of one-step options ($d \equiv 1$, $\beta \equiv 1$, $\pi_\omega$ concentrated on one action): the sum over durations $d$ — the discrete form of the SMDP integral over decision epochs — is the only structural addition.
+
+**Intra-option learning (in prose).** Waiting for an option to terminate before learning from it wastes everything observed along the way. The 1999 paper's intra-option learning exploits the fact that knowing *which option is executing* turns each primitive transition into evidence about the pair $(s, \omega)$: after any single step $(s, a, r, s')$ taken inside $\omega$, one updates the value of $\omega$ at $s$ by bootstrapping a target that splits on the termination function — with probability $\beta_\omega(s')$ the chain leaves the option and the bootstrap is the high-level value at $s'$, with probability $1 - \beta_\omega(s')$ it continues and the bootstrap is the value of *continuing $\omega$* from $s'$, itself estimated from the same one-step events. Each option thereby gets a per-step learning signal, off-policy, long before any of its episodes finish.
+
+**The option-critic architecture (Bacon, Harb and Precup, 2017).** The framework's defining modern extension learns $\pi_\omega$ and $\beta_\omega$ by gradient descent, jointly with the policy over options, with no subgoals, sub-rewards, or hand-built termination events. Its two theorems are policy-gradient results adapted to options:
+
+- the **intra-option policy gradient theorem**, whose estimator weights the log-gradient of the intra-option policy by $Q_U$, the value of taking one primitive action *inside* the current option and then continuing it:
+
+$$
+\frac{\partial J}{\partial \theta}
+\;=\; \mathbb{E}\!\left[\, \frac{\partial \log \pi_{\omega}(a \mid s)}{\partial \theta}\; Q_U(s, \omega, a) \,\right],
+\qquad
+Q_U(s, \omega, a) \;=\; r(s,a) + \gamma \sum_{s'} P(s' \mid s, a)\, U(s', \omega),
+$$
+
+where $U(s', \omega)$ is the value of arriving at $s'$ with $\omega$ still running (optionally weighted by the discount accumulated since $\omega$ began — the paper's discounting correction);
+
+- the **termination gradient theorem**, which says the termination function's parameters $\vartheta$ climb a remarkably readable gradient — terminate exactly when the option's advantage goes negative:
+
+$$
+\frac{\partial J}{\partial \vartheta}
+\;=\; \mathbb{E}\!\left[\, \frac{\partial \beta_{\omega}(s')}{\partial \vartheta}\, \big( Q_\Omega(s', \omega) - V_\Omega(s') \big) \,\right]
+$$
+
+(up to the same discounting-correction factor). Together these make options learnable the way actor-critic made primitive policies learnable: end to end, from reward alone.
+
+**Calling and interruption theory (in prose).** The 1999 paper proves the two structural facts that license hierarchical control. *Calling*: the value of executing $\omega$ from $s$ is well defined by the SMDP equation above, so a high level can treat options as ordinary actions with known $Q_\Omega$ — calling an option requires nothing but its initiation set. *Interruption*: if, at an intermediate state, some other option's value exceeds the value of continuing the current one, interrupting and switching is never worse in the sense of the induced SMDP's optimum — the greedy over $\max_{\omega'} Q_\Omega(s', \omega')$ evaluated *during* execution preserves optimality, and a corollary gives a one-step test for when to stop. This is what makes soft, learned termination functions $\beta$ safe: a badly-timed option can simply be cut short by the level above it.
+
+## In context
+
+The framework is the formal child of the hierarchical-RL family: its alternatives before it — feudal reinforcement learning and hierarchies of machines (both filed at the family grouping node) — hard-coded the extended actions (subgoal hierarchies, fixed machine controllers), while options make them learned objects with proper value semantics. The declared edges record its foundations: it reuses the MDP formalism (an option is defined on top of an MDP, and the semi-MDP is the MDP with variable-length decision epochs) and it reuses temporal-difference learning (the SMDP Bellman equation is TD's extension to multi-step, variable-$d$ transitions — and, conversely, $n$-step TD can be read as a special option). The options paper itself (Sutton, Precup and Singh, 1999) is filed in the reinforcement-learning family library, and the RL textbook's options chapter develops this node's material pedagogically. Downstream, the option-critic's gradient theorems are the machinery the skill-discovery sibling runs when skills are instantiated as options, and the eigenoption line (filed at the state-representation node) derives option terminations from the successor representation — options that provably tile the environment's diffusive geometry.
+
+## Further reading
+
+The defining works live in `_literature/`: the option-critic architecture (Bacon, Harb and Precup, AAAI 2017) and its direct formal precursor, multi-time models for temporally abstract planning (Precup and Sutton, NIPS 1997). The founding options paper and the RL textbook are filed in the reinforcement-learning family library.

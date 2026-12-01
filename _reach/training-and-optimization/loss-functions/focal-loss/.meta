@@ -1,0 +1,164 @@
+---
+id: focal-loss
+---
+# Focal Loss
+
+## What it is
+
+Focal loss is a reshaped cross-entropy built for one situation: when the easy
+examples outnumber the hard ones so badly that they drown the training signal.
+It multiplies the cross-entropy penalty of each example by a *focusing* factor
+$(1 - p_t)^\gamma$ — where $p_t$ is the probability the model assigns to the
+correct class and $\gamma \ge 0$ is the focusing parameter — so that examples
+the model already gets right (large $p_t$) are driven toward contributing
+*nothing*, while the hard residue the model still fails on keeps (nearly) its
+full weight. Set $\gamma = 0$ and the factor is 1: focal loss is plain
+cross-entropy. Raise $\gamma$ and the loss's attention narrows onto the
+misclassified minority. It was introduced by Lin, Goyal, Girshick, He and Dollár
+(2017) to close the accuracy gap of one-stage object detectors, whose training
+swims in roughly $10^5$ background proposals per image and whose gradients were
+overwhelmingly made of trivially-rejected background; with it, a simple dense
+detector (RetinaNet) matched the then-dominant two-stage pipelines for the
+first time.
+
+## The idea
+
+Class imbalance breaks training in a specific, diagnosable way: not by biasing
+the final decision boundary, but by *monopolizing the gradient budget*. A
+detector that labels each of ~100k anchor locations per image as foreground or
+background sees perhaps 100 genuine foreground locations. Plain cross-entropy
+charges every example according to its own miss, so 99.9% of the summed
+gradient comes from backgrounds that the model already rejects at $p_t = 0.9$:
+each individually cheap, collectively an avalanche that buries the few
+informative gradients and — worse — pushes the model toward predicting
+background everywhere, because that is the majority vote. Hard-example mining
+(OHEM) attacked the avalanche by *discarding* easy examples, but discarding
+also throws away the small corrective signal they carry.
+
+Focal loss keeps all the examples but rescales them by *how solved they already
+are*. An example at $p_t = 0.9$ — a $10\times$ more confident right answer is
+needed before an example is this "easy" — has its loss scaled by
+$(1-0.9)^\gamma$: at $\gamma = 2$ that is $0.01$, a hundredfold attenuation; at
+$p_t = 0.968$ it is $10^{-3}$. A hard example at $p_t = 0.1$ is scaled by
+$0.9^2 = 0.81$, almost untouched. The loss therefore interpolates smoothly
+between "count everything" (cross-entropy) and "count only the misses"
+(mining), with $\gamma$ as the dial — Lin et al. found $\gamma = 2$ the sweet
+spot for detection. Two further observations turned the trick into a
+method: an extra class-weighting factor $\alpha$ rebalances the rare-class
+*loss* without rebalancing the *gradient* the way oversampling does, and a
+small initialization correction (below) is needed because the reshaping
+changes what the loss expects at the start of training.
+
+## Formally
+
+The defining paper's setting is binary classification with foreground
+probability $p = \sigma(z) \in (0,1)$ and ground truth $y \in \{0, 1\}$. Define
+
+$$p_t \;=\;
+\begin{cases}
+p & y = 1,\\
+1 - p & y = 0,
+\end{cases}$$
+
+the probability the model assigns to the *correct* class.
+
+**Definition.** For focusing parameter $\gamma \ge 0$ and class weight
+$\alpha \in [0, 1]$ (applied as $\alpha$ to the positive class, $1 - \alpha$
+to the negative),
+
+$$\mathcal{L}_{\mathrm{FL}}(p_t) \;=\; -\,\alpha_t\,(1 - p_t)^{\gamma}\,\log(p_t),
+\qquad \alpha_t =
+\begin{cases}
+\alpha & y = 1,\\
+1 - \alpha & y = 0.
+\end{cases}$$
+
+At $\gamma = 0$ this is weighted cross-entropy. The multi-class extension is
+direct: with softmax probabilities $p_k$ and true class $y$,
+$\mathcal{L}_{\mathrm{FL}} = -(1 - p_y)^\gamma \log p_y$.
+
+**The imbalance analysis, in gradients.** What matters to SGD is not the loss
+value but its gradient. Differentiating in $z$,
+
+$$\frac{\partial \mathcal{L}_{\mathrm{FL}}}{\partial z}
+\;=\; \alpha_t\,(1 - p_t)^{\gamma}
+\bigl[\gamma\, p_t \log(p_t) + p_t - y\bigr],
+$$
+
+which reduces to $\alpha_t\,(p - y)$ — the cross-entropy gradient — at
+$\gamma = 0$. Its essential content is the modulating factor $(1 - p_t)^\gamma$ riding on
+top of the cross-entropy gradient signal $(p - y)$: for a well-classified
+example the whole gradient — not just the loss — is scaled by
+$(1 - p_t)^\gamma \to 0$; for a misclassified one ($p_t \to 0$) the factor
+approaches 1 and the gradient is essentially cross-entropy's. Writing the total
+gradient of a batch as a sum over easy and hard examples, the *proportion* of
+the gradient coming from easy negatives is multiplied by roughly
+$(1 - p_t)^\gamma$ while the hard examples keep their share: at $\gamma = 2$,
+the $10^5$ backgrounds at $p_t \approx 0.9$ collectively weigh like $10^3$
+unscaled ones, restoring the hard-easy balance without discarding data.
+
+**The initialization correction.** Reshaping the loss changes its value at
+random initialization, and for a dense detector this matters enormously.
+With standard initialization, each of the ~100k background anchors starts at
+$p_t \approx 0.5$, so the *initial* loss is dominated by enormous numbers of
+moderately-confident background terms, and the first training steps are large
+and unstable. The paper's fix is to initialize the bias of the classification
+head to
+
+$$b \;=\; -\log\!\Bigl(\frac{1 - \pi}{\pi}\Bigr),$$
+
+so that the initial foreground probability is a rare-class prior
+$\pi \approx 0.01$ (hence initial $p_t$ for backgrounds $\approx 1 - \pi$, in
+the deeply-easy regime). The avalanche is defused at step one: easy backgrounds
+start *already down-weighted* by the focusing factor. This bias trick — set the
+output prior to the class prior — has since become standard practice for
+imbalanced heads of all kinds.
+
+**Behavior and extensions.** Three properties established in the follow-up
+literature:
+
+- *Class-balanced weights.* The weighting factor $\alpha$ is the blunt
+  instrument for imbalance; Cui, Jia, Lin, Song and Belongie (2019) derive a
+  principled one from the *effective number of samples* per class,
+  $(1 - \beta^n)/(1 - \beta)$ for class size $n$, giving weights
+  $\propto 1/\text{effective number}$ that re-scale gracefully from
+  few-shot to many-shot classes and stack with the focusing factor.
+- *Gradient harmonization.* Focal loss fixes *where* the gradient comes from
+  by a parametric reshaping; Li, Liu and Wang (2019) instead reweight examples
+  inversely to the *empirical density* of their gradient norms (GHM), letting
+  the data say which regions are over-attended — removing focal loss's
+  hyperparameter and handling both the easy-example and the
+  very-hard-outlier imbalance (mislabeled anchors produce huge gradient norms
+  and are also down-weighted).
+- *Calibration.* Mukhoti, Kulharia, Sanyal, Golodetz, Torr and Dokania (2020)
+  show the focusing factor is an *implicit weight-norm regularizer*: since
+  well-classified examples stop pushing logits upward, weight magnitudes stop
+  growing once training accuracy is high, and networks trained with focal loss
+  come out well-calibrated where cross-entropy-trained ones are famously
+  overconfident — a surprising statistical dividend of the same reshaping.
+
+## In context
+
+Focal loss is a child of cross-entropy — it is never used without that parent's
+machinery (softmax/sigmoid, log-sum-exp, one-hot targets) — and its natural
+comparisons are the other two remedies for the same disease: oversampling and
+synthetic augmentation change the *data* distribution, class-weighted losses
+change the *average* weighting, label smoothing (in the regularization family)
+softens the target, and focal loss reshapes the *per-example* attention. Its
+birthplace and largest application is the one-stage detection pipeline, treated
+in the computer-vision applications branch; its class-imbalance framing
+connects it to the imbalance entry in the practice family; and its calibration
+property ties back to the reliability-of-probabilities discussion filed with the
+practice family (Guo et al. 2017). In modern usage it has spread well beyond
+detection — to segmentation, medical imaging, rare-event prediction, and any
+regime where the easy majority would otherwise set the training agenda.
+
+## Further reading
+
+The defining works live in `_literature/`: the conference and journal versions
+of the focal-loss paper with its RetinaNet results (Lin et al. 2017, 2020), the
+effective-number class weights (Cui et al. 2019), the gradient-harmonizing
+alternative (Li et al. 2019), and the calibration analysis (Mukhoti et al.
+2020). The parent loss's canon is filed with this family's cross-entropy entry,
+and the OHEM mining tradition that focal loss replaces is referenced in the
+defining paper itself.

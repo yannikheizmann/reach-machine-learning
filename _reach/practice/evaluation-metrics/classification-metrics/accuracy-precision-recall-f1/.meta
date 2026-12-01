@@ -1,0 +1,108 @@
+---
+id: accuracy-precision-recall-f1
+---
+# Accuracy, Precision, Recall, F1
+
+## What it is
+
+These are the four headline numbers of classification evaluation — the ones in every paper's abstract, every product dashboard, every Kaggle leaderboard. **Accuracy** is the fraction of predictions that are simply right. **Precision** is the fraction of the model's positive calls that were justified; **recall** is the fraction of the true positives that were found. **F1** combines precision and recall into one number that refuses to let either be sacrificed for the other. Together they answer the question a confusion matrix poses: which mistakes does this deployment treat as cheap, and which as expensive? Choosing among them — or among their many generalizations — is the most consequential single decision in an evaluation, and the 99%-accuracy trap below is what that decision looks like when made by default.
+
+## The idea
+
+Accuracy is the metric people reach for first because it matches the everyday question "how often is it right?" — and it fails precisely when being right is easy for the wrong reasons. When one class dominates — fraud at 0.5% of transactions, disease at 1% of patients — a model that predicts the majority class *always* is right almost every time and useful never. Accuracy counts every cell of the confusion matrix equally, so it is hostage to whatever cell is biggest.
+
+Precision and recall recondition the question on the class that matters. Precision asks the operator's question — "when my model raises an alarm, how often should I believe it?" — and recall asks the auditor's question — "of all the true cases out there, how many does the model catch?" They are in tension: lowering the decision threshold catches more true positives (recall up) but at the price of more false alarms (precision down); raising it does the reverse. No threshold makes both maximal, which is why the trade-off needs either a decision (a cost model, a constraint) or a summary that respects it.
+
+F1 is that summary when precision and recall matter equally: the *harmonic* mean of the two. The choice of harmonic rather than arithmetic is the whole point — a harmonic mean is dominated by its smaller term, so a model cannot buy a good F1 by excelling at one component while failing the other. One number, an explicit compromise, and an honest one.
+
+## Formally
+
+Adopt the confusion-matrix notation: with binary labels $y_i \in \{0,1\}$ and thresholded predictions $\hat{y}_i$, the counts $\mathrm{TP}, \mathrm{FP}, \mathrm{FN}, \mathrm{TN}$ sum to $n$.
+
+**Accuracy.**
+
+$$
+\mathrm{Acc} \;=\; \frac{\mathrm{TP} + \mathrm{TN}}{n},
+$$
+
+the empirical frequency of correct predictions — an unbiased estimate of the 0–1 risk $\mathbb{E}[\mathbf{1}\{\hat{y}(x) \neq y\}]$, which is why it is the natural score for balanced problems and the classic target of the statistical-machinery sibling. Its blindness is structural: it weights the *rows by their size*.
+
+**The 99%-accuracy trap (majority-class classifier).** Take $n = 10{,}000$ test examples with prevalence $\pi = 0.01$: $100$ positives, $9{,}900$ negatives. The model that always predicts negative achieves $\mathrm{TP} = 0$, $\mathrm{FP} = 0$, $\mathrm{FN} = 100$, $\mathrm{TN} = 9900$:
+
+$$
+\mathrm{Acc} = \frac{0 + 9900}{10000} = 0.99, \qquad
+R = \frac{0}{0 + 100} = 0.
+$$
+
+Ninety-nine percent accuracy, zero detections: a deployment with this model catches *no* fraud, misses every disease. The trap is not a pathological corner — it is the *baseline* against which any imbalanced-task model must be measured, and it is why accuracy comparisons without a majority-class baseline are uninformative.
+
+**Precision and recall.**
+
+$$
+P \;=\; \frac{\mathrm{TP}}{\mathrm{TP} + \mathrm{FP}}, \qquad\qquad
+R \;=\; \frac{\mathrm{TP}}{\mathrm{TP} + \mathrm{FN}} \;=\; \mathrm{TPR}.
+$$
+
+Precision is undefined when the model makes no positive predictions ($\mathrm{TP} + \mathrm{FP} = 0$) — the majority-class classifier above has no precision at all, which is itself the diagnosis: it never commits. The pair's dependence on the threshold $\tau$ is monotone in opposite directions (lowering $\tau$ raises $R$ and usually lowers $P$), the trade-off the precision–recall-curve sibling traces in full.
+
+**F1 and the harmonic-mean rationale.**
+
+$$
+F_1 \;=\; \frac{2PR}{P + R} \;=\; \frac{2\,\mathrm{TP}}{2\,\mathrm{TP} + \mathrm{FP} + \mathrm{FN}}.
+$$
+
+The second form is the first's content: substitute $P = \mathrm{TP}/(\mathrm{TP}+\mathrm{FP})$ and $R = \mathrm{TP}/(\mathrm{TP}+\mathrm{FN})$ and the denominators $(\mathrm{TP}+\mathrm{FP})(\mathrm{TP}+\mathrm{FN})$ cancel, leaving a function of the three cells of the matrix that a decision actually touches — note that **TN appears nowhere**, so F1 inherits no credit from easy negatives: the always-negative classifier scores $F_1 = 0$ while its accuracy is $0.99$. The harmonic mean enforces this: for $P = 1, R = 0$ the arithmetic mean is $0.5$ but
+
+$$
+F_1 \;=\; \frac{2 \cdot 1 \cdot 0}{1 + 0} = 0,
+$$
+
+because $F_1 \leq \min(P, R)$ always — a compromise that the weaker side drags down. That is the property an "and" summary must have, and it is why the arithmetic mean of P and R is never used.
+
+**The F-beta generalization.** When the two errors cost differently, the family
+
+$$
+F_\beta \;=\; \frac{(1 + \beta^2)\,P\,R}{\beta^2 P + R}
+\qquad (\beta > 0)
+$$
+
+tilts the compromise toward recall ($\beta > 1$) or precision ($\beta < 1$), with $F_1$ at the balanced center. The same substitution as above gives its count form:
+
+$$
+F_\beta \;=\; \frac{(1+\beta^2)\,\mathrm{TP}}{(1+\beta^2)\,\mathrm{TP} + \beta^2 \mathrm{FN} + \mathrm{FP}},
+$$
+
+making the weighting explicit: each miss is charged $\beta^2$ against each false alarm charged $1$, so $F_2$ treats a missed positive as four times as bad as a false alarm. The family descends from van Rijsbergen's effectiveness measure $E_\beta = 1 - F_\beta$ in information retrieval, where the harmonic structure was first justified.
+
+**Macro and micro averaging (multi-class).** For $K$ classes, apply the one-vs-rest reduction (confusion-matrix sibling) to get per-class counts $\mathrm{TP}_j, \mathrm{FP}_j, \mathrm{FN}_j$. Then:
+
+- **Micro-averaging** pools all counts first and computes the metric once on the pool:
+$$
+P_{\mathrm{micro}} = \frac{\sum_j \mathrm{TP}_j}{\sum_j (\mathrm{TP}_j + \mathrm{FP}_j)}, \qquad
+R_{\mathrm{micro}} = \frac{\sum_j \mathrm{TP}_j}{\sum_j (\mathrm{TP}_j + \mathrm{FN}_j)}.
+$$
+In single-label multi-class classification each example is one $\mathrm{TP}$ (if correct) or one $\mathrm{FP}$ paired with one $\mathrm{FN}$ (if wrong: a false positive for the predicted class, a false negative for the true class), so $\sum_j \mathrm{TP}_j = \mathrm{Acc} \cdot n$ and both sums reduce to the same value: **micro-P = micro-R = micro-F1 = accuracy**. Micro-averaging weights every *example* equally, so large classes dominate it — it measures performance on the data as it is.
+- **Macro-averaging** computes the metric per class and averages over classes, each with equal weight:
+$$
+P_{\mathrm{macro}} = \frac{1}{K}\sum_{j=1}^{K} P_j, \qquad
+F_{1,\mathrm{macro}} = \frac{1}{K}\sum_{j=1}^{K} F_{1,j}.
+$$
+Macro-averaging weights every *class* equally regardless of size, so a tiny class with a catastrophic $F_1$ drags the average down as hard as a large one. The divergence between the two is itself a diagnostic — a large macro–micro gap is a statement that small classes are being sacrificed, which is why macro is the default whenever classes are known to be imbalanced. Choosing between them is not a technicality but a policy declaration about whose errors count.
+
+**Matthews correlation coefficient (MCC).** The one standard point-metric that uses all four cells *and* remains honest under imbalance:
+
+$$
+\mathrm{MCC} \;=\; \frac{\mathrm{TP}\,\mathrm{TN} - \mathrm{FP}\,\mathrm{FN}}
+{\sqrt{(\mathrm{TP}+\mathrm{FP})(\mathrm{TP}+\mathrm{FN})(\mathrm{TN}+\mathrm{FP})(\mathrm{TN}+\mathrm{FN})}}
+\;\in\; [-1, 1].
+$$
+
+The numerator makes visible what MCC *is*: the Pearson correlation between the 0/1 label vector $y$ and the 0/1 prediction vector $\hat{y}$. To see the identity, write $\mathbb{E}[y\hat{y}] = \mathrm{TP}/n$, $\mathbb{E}[y] = (\mathrm{TP}{+}\mathrm{FN})/n$, $\mathbb{E}[\hat{y}] = (\mathrm{TP}{+}\mathrm{FP})/n$, and $\operatorname{Var}(y) = (\mathrm{TP}{+}\mathrm{FN})(\mathrm{TN}{+}\mathrm{FP})/n^2$, $\operatorname{Var}(\hat{y}) = (\mathrm{TP}{+}\mathrm{FP})(\mathrm{TN}{+}\mathrm{FN})/n^2$; the correlation's numerator expands to $\mathrm{TP}\,n - (\mathrm{TP}{+}\mathrm{FN})(\mathrm{TP}{+}\mathrm{FP}) = \mathrm{TP}\,\mathrm{TN} - \mathrm{FP}\,\mathrm{FN}$, and the denominator to the square root above. **The balanced property:** for both degenerate classifiers — always-negative ($\mathrm{TP}=\mathrm{FP}=0$) and always-positive ($\mathrm{TN}=\mathrm{FN}=0$) — the numerator is $0$, so $\mathrm{MCC} = 0$ exactly, and the same holds after swapping the class labels (correlations are invariant to the encoding). A constant predictor is *uncorrelated with the truth*, which is the correct verdict; accuracy gives it $0.99$. Because all four cells enter symmetrically, MCC also resists the double-counting pathologies that F1's TN-blindness allows, at the price of being harder to communicate ("0.6 of a correlation" means less to a stakeholder than "we catch 80% with 70% precision"). It entered the field through protein-structure prediction (Matthews 1975), and its modern advocacy — the recommendation to report it alongside or instead of F1 — is Chicco and Jurman's.
+
+## In context
+
+These four numbers are the *decision layer* of classification evaluation — they all presuppose a fixed threshold — while the ROC and precision–recall siblings score the model across *all* thresholds; the curves exist to choose the point that these metrics then measure. The declared `informs` edge to **threshold-tuning** (in the class-imbalance group) records the operational link: tuning a threshold is nothing but walking along the precision–recall trade-off to hit a target recall or F-score, and the $F_\beta$ family provides exactly the dial ($\beta$ = relative cost of misses to false alarms) that cost-sensitive threshold search requires. Within the sibling structure, accuracy's failure under imbalance (the majority-class trap above) is the quantitative opening of the whole **class-imbalance** group, and the macro/micro choice is that discussion transposed from resampling into measurement. F1's lineage runs to information retrieval — van Rijsbergen's effectiveness measure, filed below — where precision and recall were born; MCC's runs to structural biology. The classic group-level critiques (the case against accuracy estimation; the informedness/markedness reframing of all the confusion-matrix rates) are filed with the parent node.
+
+## Further reading
+
+The defining works live in `_literature/`: van Rijsbergen's *Information Retrieval* (rijsbergen-1979-information), the book in which the F-measure's harmonic structure was first justified; Matthews' original paper (matthews-1975-comparison), where the balanced coefficient was introduced for protein secondary-structure prediction; and Chicco and Jurman's analysis (chicco-2020-advantages), the modern case for MCC over F1 and accuracy in binary evaluation.

@@ -1,0 +1,44 @@
+---
+id: intrinsically-interpretable-models
+---
+# Intrinsically Interpretable Models
+
+## What it is
+
+The design culture of interpretability: instead of explaining a black box after the fact, constrain the model itself to a class a human can inspect directly. An intrinsically interpretable model *is* its own explanation — a decision tree you can read branch by branch, an additive model whose every component you can plot, a score sheet a nurse can add up in their head. The strongest statement of the position is Cynthia Rudin's (*Stop Explaining Black Box Machine Learning Models for High Stakes Decisions*, filed at the trustworthy-ml family level): for consequential decisions, the entire post-hoc apparatus is a second fallible model of the first, and should be replaced by models that are accurate *and* transparent.
+
+## The idea
+
+The culture's core observation is that the accuracy-vs-interpretability trade-off is often a myth of habit, not a law of nature. On many structured (tabular) datasets, carefully engineered interpretable models — boosted generalized additive models, sparse scoring systems, small trees with monotonicity constraints — match black-box ensembles; the celebrated demonstration was Caruana et al.'s pneumonia model (filed below), where an intelligible model *beat* the black box precisely because it could not silently learn a lethal artifact of the dataset (the hospital's practice of sending asthmatics straight to intensive care, making them look low-risk). The design lever is the hypothesis space: restrict $\mathcal{H}$ to functions whose structure matches how humans read models — additivity (each feature's effect is a 1-D plot), tree-ness (a sequence of questions), case-based reasoning (this patient resembles those training cases).
+
+## Formally
+
+The shared mathematical signature of the interpretable families is *decomposability*: the model separates into parts a human can inspect one at a time.
+
+**Additive models / GAMs** (the canonical family, developed in its own home at the generalized-additive-models node of the classical-models family):
+
+$$
+f_\theta(x) \;=\; \beta_0 + \sum_{j=1}^{d} f_j(x_j),
+$$
+
+each component $f_j$ an arbitrary 1-D shape function; the explanation is the plot set $\{f_j\}$ plus the interaction terms if present (the EBM / GA2M variant of Lou, Caruana, Gehrke and Hooker adds provably-fitted pairwise terms $f_{jk}(x_j, x_k)$; their *Accurate Intelligible Models with Pairwise Interactions* and the InterpretML toolkit paper by Nori et al. are filed at the GAM node — see the `reuses` edges below).
+
+**Sparse linear scoring systems** (Ustun et al., filed below): an integer-coefficient risk score
+
+$$
+f_\theta(x) \;=\; \Big\lfloor \sigma\big(\textstyle\sum_{j=1}^{d} s_j\, z_j(x)\big) \Big\rceil,
+$$
+
+with $z_j$ a handful of binary risk factors, $s_j$ small integers — a score sheet that is both a calibrated probability model and an object a human can compute. Fitting requires integer programming over the data, not just gradient descent: interpretability is enforced as a hard constraint on $\mathcal{H}$, an optimization problem with a discrete structure — which is why the technique took a different mathematical route than deep learning.
+
+**Trees** (home: decision-trees node of the classical-models family): axis-aligned hierarchical question-asking, the surrogate-of-choice of the branch's global-explanations node.
+
+**Case-based reasoning.** Replace the parametric model with exemplars: ProtoPNet (filed below) constrains a *deep* network to explain itself by similarity — the output is assembled from comparisons $-\lVert a(x) - p_k \rVert^2$ between the input's activations $a(x)$ and learned prototype activations $p_k$ of training patches, so "this looks like that" is not a post-hoc rationalization but the model's actual computation. Case-based explanation thus survives even inside deep learning, for images, at a modest accuracy cost.
+
+## In context
+
+This node reuses the model classes of the **classical-models** family — **decision trees** and **generalized additive models** are its homes, with EBMs living at the GAM node — and exists in the interpretability branch as the standing alternative to the **Local Post-Hoc Explanations** culture (the position is argued in the branch's *Interpretable vs Explainable* debate node). Its natural application domain is tabular, high-stakes prediction — exactly where the **applications** family's medical and judicial datasets live. Honest limits: the design culture's results are weakest exactly where the post-hoc culture's strongest — unstructured perception (raw pixels, waveforms, text), where the useful representation itself has to be learned and no human-readable feature decomposition exists before training; this is why case-based hybrids like ProtoPNet exist, and why the design culture and the mechanistic-interpretability branch share a long-term goal (human-readable internals) while differing in whether the internals are *constrained by design* or *excavated afterwards*.
+
+## Further reading
+
+The bundle holds the canonical deployments: the pneumonia model that made intelligibility famous (caruana-2015-healthcare), sparse integer risk scores (ustun-2016-slim), and prototype-based interpretable deep nets (chen-2019-protopnet). The GAM/EBM literature is filed at the generalized-additive-models node; Rudin's manifesto at the trustworthy-ml family level.

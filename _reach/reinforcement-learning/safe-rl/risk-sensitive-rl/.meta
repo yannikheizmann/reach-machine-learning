@@ -1,0 +1,201 @@
+---
+id: risk-sensitive-rl
+---
+# Risk-Sensitive RL
+
+## What it is
+
+Reinforcement learning, in its default setting, is a gambler who only
+cares about the average: maximize the *expected* total reward. Two
+policies can have exactly the same average and be nothing alike — one
+earns it steadily, the other reaches it by alternating jackpots with
+disasters. If the learning agent is flying a plane, managing a
+portfolio, or dosing a medication, the disaster tail is what matters,
+and the average hides it completely. Risk-sensitive reinforcement
+learning replaces "maximize the mean" with "shape how the agent
+weighs the spread of outcomes": it keeps the MDP and the learning
+machinery, and swaps the objective — penalizing variance, weighting
+the worst tail of the return distribution explicitly, or bending the
+utility of returns so that gambles look worse than certainties.
+
+## The idea
+
+The return of a policy is a random variable before it is an
+expectation: rewards and transitions are stochastic, so the same
+policy run twice produces different trajectories. The classical
+objective collapses that whole distribution into one number — its
+mean. Risk-sensitive RL is every method that declines to collapse it
+that far. Three families dominate. The oldest bends the *utility* of
+outcomes: an exponential function of the return, whose curvature
+parameter sets the agent's risk appetite — this is the
+Howard–Matheson risk-sensitive MDP, and in prose its story is simple:
+replace "what do I get on average" with "what certain amount would I
+trade my gamble for", optimize that certain-equivalent instead, and a
+whole spectrum of behavior between risk-aversion and risk-seeking
+falls out of one sign of one parameter. The second family weights the
+*tail* directly: instead of the mean of the return, take the mean of
+the worst fraction of returns — the CVaR objective — so the optimizer
+literally grades the policy on its bad days. The third family works
+at the level of the *learning rule*: leave the objective recognizable
+but transform the temporal-difference errors the agent learns from,
+amplifying negative surprises relative to positive ones, so that
+ordinary TD methods become risk-sensitive without new machinery.
+
+Why would anyone want this? Because expectations are the wrong
+contract whenever ruin is asymmetric: an insurance portfolio that is
+profitable on average but bankrupts once per decade is a bad
+portfolio; a controller that recovers brilliantly 99% of the time and
+crashes 1% of the time is a bad controller. Risk-sensitive objectives
+put that asymmetry into the math.
+
+## Formally
+
+Let $G^\pi = \sum_{t=0}^{\infty} \gamma^t r_t$ denote the random
+discounted return collected by following policy $\pi$ ($s$, $a$, $r$,
+$\gamma$, $\pi$ follow the RL branch's established notation, defined
+at first use). The risk-neutral objective is $\mathbb{E}[G^\pi]$; each
+family below replaces it.
+
+**Variance-adjusted returns.** The most direct repair is to subtract a
+multiple of the variance:
+
+$$J_{\mathrm{MV}}(\pi) \;=\; \mathbb{E}\bigl[G^\pi\bigr] \;-\; \beta\, \mathrm{Var}\bigl(G^\pi\bigr), \qquad \beta > 0,$$
+
+where $\beta$ prices variability. The catch is structural: variance
+does not decompose — $\mathrm{Var}(R + \gamma G')$ contains
+cross-terms between the immediate reward and the future return — so
+no clean Bellman equation exists for $J_{\mathrm{MV}}$, and practical
+algorithms estimate variance-related criteria with policy-gradient and
+actor-critic constructions that carry the cross-terms as explicit
+correction terms (Tamar, Di Castro and Mannor's variance-adjusted
+actor-critic line; Prashanth and Ghavamzadeh's likelihood-ratio
+estimators — cited in the Chow et al. survey of these criteria).
+
+**The exponential-utility formulation.** Howard and Matheson's
+risk-sensitive MDP (1972) maximizes the *certain equivalent* of the
+return under constant risk sensitivity:
+
+$$J_{\beta}(\pi) \;=\; \frac{1}{\beta}\, \log \mathbb{E}_\pi\!\left[ e^{\beta G^\pi} \right],
+\qquad \beta \neq 0,$$
+
+where the sign of $\beta$ is the agent's character: $\beta < 0$ makes
+the exponential concave in payoffs and the agent risk-averse;
+$\beta > 0$ makes it convex and the agent risk-seeking; and
+$\beta \to 0$ recovers the ordinary mean. Expanding the logarithm for
+small $|\beta|$ makes the connection to the mean-variance view exact:
+
+$$J_{\beta}(\pi) \;\approx\; \mathbb{E}\bigl[G^\pi\bigr] + \frac{\beta}{2}\,\mathrm{Var}\bigl(G^\pi\bigr),$$
+
+so the risk-averse exponential utility is, to second order, a
+variance-adjusted return. In their paper Howard and Matheson optimize
+this certain equivalent by value iteration for finite-horizon
+problems and by a policy-iteration procedure for the infinite-horizon
+gain of a Markov chain — the first evidence that risk-sensitive
+dynamic programming still *has* recursions to iterate. The
+model-free descendant keeps the recursions but changes where the
+risk enters: Mihatsch and Neuneier (2002) observe that classical RL
+algorithms are risk-sensitive exactly when their temporal-difference
+(TD) errors $\delta$ are transformed before being used, by the
+piecewise-linear map
+
+$$u_{\kappa}(\delta) \;=\; \begin{cases} (1 - \kappa)\,\delta & \delta > 0 \\[2pt] (1 + \kappa)\,\delta & \delta \leq 0 \end{cases}
+\qquad \kappa \in (-1, 1),$$
+
+with $\kappa > 0$ amplifying negative surprises (risk-averse),
+$\kappa < 0$ amplifying positive ones (risk-seeking), and $\kappa = 0$
+recovering the classical algorithm. They derive the extended
+optimality equations the transformed errors serve and prove
+convergence with probability one under the usual conditions —
+risk-sensitive versions of Q-learning and friends with one new knob.
+
+**The CVaR objective.** The tail-weighted family needs two definitions
+for the return random variable $X = G^\pi$. The **value-at-risk** is
+the $\alpha$-quantile of the return,
+
+$$\mathrm{VaR}_\alpha(X) \;=\; \sup\bigl\{ x \;:\; \Pr(X \leq x) \ge \alpha \bigr\}, \qquad \alpha \in (0, 1),$$
+
+and the **conditional value-at-risk** is the mean of the worst
+$\alpha$-fraction of outcomes,
+
+$$\mathrm{CVaR}_\alpha(X) \;=\; \mathbb{E}\bigl[ X \mid X \leq \mathrm{VaR}_\alpha(X) \bigr],$$
+
+so $\alpha \to 1$ recovers the ordinary expectation and small $\alpha$
+stares fixedly at the bad tail. What makes CVaR optimizable is
+Rockafellar and Uryasev's variational form (2000):
+
+$$\mathrm{CVaR}_\alpha(X) \;=\; \max_{\nu}\; \Bigl\{ \nu - \frac{1}{\alpha}\, \mathbb{E}\bigl[ (\nu - X)^{+} \bigr] \Bigr\},
+\qquad (x)^+ = \max(x, 0),$$
+
+whose optimal $\nu$ is exactly $\mathrm{VaR}_\alpha(X)$: the tail
+mean becomes a smooth optimization over one scalar, and its gradients
+can be estimated from samples. Two algorithmic programs follow.
+*Optimize it*: Tamar, Glassner and Mannor (2015) derive the gradient
+of CVaR as a conditional expectation and a sampling-based
+likelihood-ratio estimator, yielding a policy gradient that climbs the
+CVaR of the return directly. *Constrain it*: Chow, Ghavamzadeh, Janson
+and Pavone (2018) formulate percentile risk-constrained MDPs —
+minimize expected cost subject to a chance constraint or a CVaR
+constraint on the cumulative cost — and observe that this is a
+constrained MDP whose constraint involves a risk functional, solvable
+by the sibling's machinery: policy gradient and actor-critic updates
+with provable convergence to local optima, dual ascent on the
+Lagrange multiplier of the risk constraint. That formulation is the
+bridge this node declares to the Constrained MDPs sibling.
+
+**The distributional connection.** $\mathrm{CVaR}_\alpha$ depends on
+the return distribution only through its lower $\alpha$-quantiles —
+and learning return *distributions* is precisely what distributional
+RL does: its quantile parameterizations estimate the quantile
+function of $G^\pi$ directly, and IQN makes the queried quantile level
+a network input, explicitly supporting distortion risk measures
+(Dabney et al., 2018b — the distributional-RL node's library). What a
+risk-neutral agent must average over many episodes to estimate, a
+learned quantile function reads off in one forward pass; the
+`reuses` edge to that node records this dependency.
+
+Two honesty notes. First, coherence and time-consistency: CVaR is a
+*coherent* risk measure (convex, monotone, translation-invariant),
+which is why it dethroned VaR, but applying it once to the *total*
+return can yield policies that are time-inconsistent — the tail plan
+chosen today is not the tail plan the agent will want to follow
+tomorrow; the rigorous fix is *nested* (recursive) risk measures,
+which restore dynamic programming at a computational price, and the
+Bäuerle–Jaśkiewicz overview (2024) is the systematic map of this
+theory — both the entropic and the CVaR criteria are special cases of
+the *optimized certainty equivalent* family it unifies. Second, risk
+and robustness are twins: Chow, Tamar, Mannor and Pavone (2015) showed
+that a CVaR objective equals the expected cost under worst-case model
+perturbations within a given budget, so the risk-sensitive and the
+robust-MDP literatures meet in the middle.
+
+## In context
+
+This node sits between two of its neighbors by declared edges: it
+`reuses` the Constrained MDPs sibling (percentile risk criteria are
+CMDPs with risk-functional constraints, solved by that node's
+primal-dual machinery) and it `reuses` Distributional RL (quantile
+representations of the return are what make tail measures cheap to
+estimate). The exponential-utility line descends from classical
+control and operations research — Howard and Matheson's paper predates
+reinforcement learning itself — while the CVaR line imports its risk
+measure from the finance literature, where Rockafellar and Uryasev
+built it for portfolio optimization. What competes with the whole
+branch is nothing but the risk-neutral default, plus robust MDPs
+(worst-case over transition models), which this branch partially
+converges to through the CVaR-robustness equivalence. Applications
+with inherently asymmetric failure costs — finance, insurance,
+autonomous driving, clinical decision-making — are where the
+formalism earns its keep; in the safe-RL family it is the child that
+answers "how bad is a bad day" rather than "how often may it happen".
+
+## Further reading
+
+Filed in `_literature/`: the founding risk-sensitive MDP (Howard and
+Matheson, 1972); the TD-transforming model-free method (Mihatsch and
+Neuneier, 2002); the CVaR optimization foundation (Rockafellar and
+Uryasev, 2000); the sampling-based CVaR policy gradient (Tamar,
+Glassner and Mannor, AAAI 2015); the percentile risk-constrained
+formulation with its policy-gradient and actor-critic algorithms
+(Chow et al., JMLR 2018); and the theory overview of risk-sensitive
+MDPs (Bäuerle and Jaśkiewicz, 2024). IQN and the distributional
+toolkit are filed with the distributional-RL node's library.

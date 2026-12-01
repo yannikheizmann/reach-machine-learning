@@ -1,0 +1,34 @@
+---
+id: message-passing-networks
+---
+# Message Passing Neural Networks
+
+## What it is
+
+This group holds the unifying abstraction behind almost every modern graph neural network: **message passing**. Neighbors exchange messages, each vertex pools the incoming ones and updates its state, the loop repeats for a few rounds, and a prediction is read off the resulting states. Stripped to its skeleton, nearly every GNN in the literature is one computation — a message function reading each neighbor's state, a pooling that treats the incoming messages as an unordered set, and an update folding the summary into the vertex's old state, run for a few rounds. The named architectures — GCN, GraphSAGE, GAT, GIN — are not rivals of this loop but choices inside it: each picks a message function, a pooling, and an update. This group's job is to take the loop apart along exactly those lines.
+
+## The idea
+
+Three children, one per axis of the same abstraction, each with a comparable relation to the whole:
+
+- **The MPNN Framework** — the loop as a whole: where the abstraction came from (Gilmer and colleagues' 2017 unification of the model zoo), the message and update phases, the readout that produces graph-level outputs, the unrolled and recurrent views of the computation, and how each named architecture instantiates the three functions.
+- **Aggregation and Update Functions** — the design space inside one round: why pooling over neighbors must be permutation-invariant, what sum, mean and max each preserve, the injectivity theorem that makes sum the maximally expressive choice, the gated and residual updates, and how messages come to depend on edge features.
+- **k-Hop Receptive Fields** — the geometry the loop induces when stacked: $L$ layers see the $L$-hop neighborhood, the diameter problem that makes long-range dependence expensive, the exponential blow-up of neighborhoods, and why practice samples them.
+
+What deliberately does *not* belong here: the named architectures themselves (they live in the sibling group *Convolutional GNNs*, as instantiations — the declared `informs` edge records that the message-passing lens is what reads them), and the failure modes of deep stacks — over-smoothing, over-squashing — which form the *GNN Pathologies* group and are precisely the study of what happens when the loop's round counter $T$ grows.
+
+## Formally
+
+(Graph-learning notation throughout: $g$ a graph, with individual vertices written $u, v$ — the subfield's standard, a stated departure from the table's use of $v$ for the whole vertex set.) Let vertex $v$ carry state $h_v^{(t)}$ after round $t$, with $h_v^{(0)}$ an encoding of its input features, $\mathcal{N}(v)$ its in-neighborhood, and $e_{uv}$ the feature of edge $u \to v$. One round of message passing is
+
+$$h_v^{(t)} \;=\; \mathrm{UPD}\Big(h_v^{(t-1)},\; \mathrm{AGG}\big(\big\{\, M\big(h_u^{(t-1)},\, h_v^{(t-1)},\, e_{uv}\big) \;:\; u \in \mathcal{N}(v) \big\}\big)\Big),$$
+
+with $M$ a message function reading the sender's state (optionally the receiver's, and the edge feature), $\mathrm{AGG}$ a pooling that treats the neighbor set as *unordered* — it must be permutation-invariant, or the same graph would compute different answers — and $\mathrm{UPD}$ the function that folds the summary into $v$'s old state. After $T$ rounds, a vertex-level prediction reads $\hat{y}_v = f_\theta\big(h_v^{(T)}\big)$. The parameters of $M$, $\mathrm{AGG}$ and $\mathrm{UPD}$ are shared across every vertex and edge, so the wiring of the computation graph varies with the input while $\theta$ does not; and $T$ rounds make each vertex's receptive field exactly its $T$-hop neighborhood. The framework child develops the two phases, the readouts, and the unrolled/recurrent views; the aggregation child owns the invariance analysis; the k-hop child owns the receptive-field geometry.
+
+## In context
+
+The group's declared relations: it *informs* *Convolutional GNNs*, whose spatial recipes are instances of the loop and whose history the framework reorganized (Gilmer's paper is the lens under which the spectral and spatial lineages merged); and it *limits* *Graph Transformers*, because the hop-at-a-time growth of the receptive field is the property that global attention was invented to escape — while message passing, cheap and local, remains the tool of choice exactly where attention's quadratic cost stops being payable. Where the group sits in the family: it is the hinge between the representation eras (it supersedes the shallow-embedding chapter's fixed embeddings with a learned, structure-aware encoder) and the theory chapters (the expressive-power results are theorems *about this loop*; the pathologies are its failure modes). The lineage runs older than the name: Scarselli and colleagues (2009) iterated a diffusion update to a fixed point before "message passing" meant anything, and their founding formulation is already filed elsewhere in the project's libraries; Gilmer and colleagues (2017) named and unified the framework — filed with the family-level `_literature/`, as are the canonical instances (Kipf and Welling 2017; Hamilton and colleagues 2017; Veličković and colleagues 2018; Xu and colleagues 2019). The survey anchors — Zhou and colleagues (2020), Wu and colleagues (2021), Bronstein and colleagues (2021), and the textbook treatments of graph representation learning — are likewise already filed with sibling groups' libraries; this group's own `_literature/` therefore holds the field's early conceptual survey (Hamilton, Ying and Leskovec, 2017).
+
+## Further reading
+
+The conceptual survey of Hamilton, Ying and Leskovec (2017) lives in this group's `_literature/`; the founding recurrent formulation (Scarselli et al., 2009), the unification paper (Gilmer et al., 2017), and the canonical instances are filed elsewhere in the project's libraries.

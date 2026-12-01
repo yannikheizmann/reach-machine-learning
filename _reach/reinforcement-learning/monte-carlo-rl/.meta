@@ -1,0 +1,26 @@
+---
+id: monte-carlo-rl
+---
+# Monte Carlo Methods in RL
+
+## What it is
+
+**Monte Carlo methods** learn an agent's value functions and policies from *complete episodes of real experience*, by plain averaging. "Monte Carlo" is the old name from simulation statistics for estimating a quantity that is hard to compute exactly by averaging many random samples of it — the name is Metropolis and Ulam's (1949), after the casino. In reinforcement learning the quantity is an *expected return* and the samples are the returns the agent actually collected, episode after episode. The idea needs no model of the environment's dynamics and no bootstrapping: the return observed after a visit to a state is a direct, unbiased sample of that state's value, and the law of large numbers turns a pile of such samples into an estimate. This is the most literal way to learn a value function — the branch of the field that learns "the obvious way".
+
+Two children split the branch along its natural fault line. **MC prediction and control** is the on-policy core: estimate values by averaging episode returns, then run the policy-improvement loop on top of them, keeping exploration alive without a model. **Importance sampling** is the off-policy bridge: reweight the episodes collected under one policy so they speak about another, and the honest account of why that reweighting is so variance-fragile.
+
+## The idea
+
+Why complete returns are so attractive: a state's value under a policy is *defined* as the expected return from it, so an observed return is an unbiased sample of exactly the right quantity. Monte Carlo replaces an intractable expectation by an empirical average of the real thing. Dynamic programming cannot do this — it must know the transition probabilities to compute its expectations; temporal-difference methods do something different — they lean on their own current estimates ("bootstrapping") inside their learning targets. Monte Carlo trusts neither a model nor itself: only the rewards that actually arrived. A pleasant structural consequence: the estimate of one state never contaminates another's, because each update is driven by real experience alone, not by neighboring estimates.
+
+The costs are just as structural. The return sums the randomness of the whole rest of the episode, so the method must *wait until the episode ends* before it can learn anything — which excludes continuing (non-episodic) tasks outright — and the target it finally averages is high-variance. And when the data was collected under a different policy than the one being learned, the samples must be reweighted, and importance sampling's weights explode over long horizons. This is why Monte Carlo *lost* the race for practical value learning: temporal-difference methods trade a little bias for a large variance reduction, update at every step instead of every episode, extend to continuing tasks, and combine with off-policy data and function approximation far more gracefully. The two families are the two ends of a single variance/bias trade — the sibling temporal-difference branch holds the other end, and the contrast is declared in `.edges`.
+
+Monte Carlo never died. Whole returns remain the target of choice when unbiasedness and simplicity matter more than speed: in the rollouts that planning methods play out to evaluate candidate actions (the Monte Carlo tree search of the model-based branch is Monte Carlo evaluation turned into search), in importance-sampled evaluation of logged data, and in the return-based regression that policy-gradient methods run on complete episodes. The estimators this branch defines — the sample average of returns, the importance-weighted average — are atoms the rest of the field keeps recombining.
+
+## In context
+
+In the layout of the field, this branch holds the *sample-based, model-free, non-bootstrapping* corner. Its neighbors are the dynamic-programming methods (model-based expectations, exact) and the temporal-difference methods (model-free, bootstrapped); the `contrasts` edge to the temporal-difference branch marks the central variance/bias trade, and the `reuses` edge to generalized policy iteration records that Monte Carlo *control* is nothing but the evaluate/improve loop with sampled, whole-episode evaluation in place of model-based sweeps. Within the branch, the prediction-and-control node is the foundation the importance-sampling node builds its machinery on: when behavior policy and target policy coincide, every importance weight is 1 and the off-policy story collapses back into plain averaging.
+
+## Further reading
+
+The name-giving and survey-grade origins of Monte Carlo estimation — Metropolis and Ulam's 1949 paper, the Hammersley–Handscomb monograph, and the Kroese–Taimre–Botev handbook — live in `_literature/`; the canonical treatment of Monte Carlo methods in reinforcement learning is Chapter 5 of Sutton and Barto's textbook, filed in the branch library.

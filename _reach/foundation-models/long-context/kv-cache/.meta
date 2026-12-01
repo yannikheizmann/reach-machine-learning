@@ -1,0 +1,46 @@
+---
+id: kv-cache
+---
+# The KV Cache
+
+## What it is
+
+When a language model *generates* text, it produces one token at a time, and each new token must attend to every token before it. Attention needs two derived vectors for each past token — its **key** and its **value** — and recomputing all of them from scratch for every generated token would multiply the work of a long generation beyond tolerance. The fix is to compute each token's keys and values once and keep them: that growing store is the **KV cache**, and it is the single most consequential data structure in deployed LLM inference. It is also the inference-side face of the context window: the cost of a long context is not only the quadratic attention arithmetic of training, but a *memory* bill that grows linearly with every token of prompt and generation, per sequence, per layer — and that at long lengths outgrows the model weights themselves. The KV cache is why a "small" 7-billion-parameter model can require a hundred gigabytes of memory to serve a long conversation.
+
+## The idea
+
+Autoregressive generation is asymmetric: the prompt (the *prefill*) can be processed in parallel — all its keys and values computed in one batched pass — but the *decode* loop emits one token at a time, and each emitted token's attention layer must look up the keys and values of all earlier tokens. Two options: recompute them (work proportional to the whole past, *per generated token* — a quadratic total) or store them (recompute nothing, just read). Storing wins so decisively that it is not a choice. But the store itself is not free: at each layer, the cache holds one key vector and one value vector of the model's hidden width for every token. Every generated token *appends* to every layer's cache, so the cache grows linearly in the context length — and linear growth *per sequence*, times the batch size a serving system wants, is what exhausts accelerator memory.
+
+The arithmetic creates an industry of repairs, in escalating order of invasiveness. First, *shrink the per-token bill*: most attention heads turn out to be redundant in their keys and values, so groups of query heads can share one KV head — multi-query attention (MQA) shares one KV head across all query heads; grouped-query attention (GQA) shares across groups — cutting the cache by up to the group factor with negligible quality loss. Second, *evict*: attention over long contexts is sparse — a minority of tokens collect most of the attention weight (and the very first tokens act as "sinks" for attention mass), so a running cache can drop the tokens the model demonstrably does not read. Third, *compress*: store the surviving entries in fewer bits. Fourth, at the systems level, *manage the pages* — the serving-side allocator (vLLM's PagedAttention) that kills fragmentation; that machinery is owned by the serving-systems node in the compression-and-serving branch, which this node points into.
+
+## Formally
+
+Write the model's hidden width as $d$ (the width of each layer's residual stream), its number of layers as $\ell$, and the context length (prompt plus generated tokens) as $n$. This departs from the project-wide convention where $n$ is a dataset size; here, matching the subfield's established notation, $n$ counts sequence tokens.
+
+**What is cached.** In each layer's multi-head self-attention, a token with hidden representation $x \in \mathbb{R}^{d}$ produces one key and one value of total dimension $d$ each (across all heads: heads of width $d_h$ and count $h = d/d_h$, concatenated give $d$). So each token contributes $2\ell d$ numbers to the cache — one key and one value vector per layer.
+
+**The byte bill.** With $b$ bytes per stored number ($b = 2$ for the fp16/bf16 that dominates serving),
+
+$$\text{cache}(n) = 2\,\ell\, d\, n\, b \ \text{bytes} \quad \text{per sequence}.$$
+
+The worked example that explains the industry: Llama-2-7B has $\ell = 32$ layers, $d = 4096$, so at fp16 each token costs $2 \times 32 \times 4096 \times 2 = 512\text{ KiB}$. A 128,000-token context therefore caches $\approx 64$ GiB — for a model whose *weights* are $13.4$ GiB. The exact comparison: cache divided by weights is $2\ell d n b / (N b) = 2\ell n / N$, so the cache outgrows the model itself whenever $n > N/2\ell$ — about 100K tokens for a 7B model.
+
+**Why decode is bandwidth-bound.** Generating token $n{+}1$ requires reading the entire cache: the attention layer streams $\Theta(\ell\, d\, n\, b)$ bytes to compute one token's output. Per generated token the FLOPs are small ($\Theta(d^2)$-ish per layer) but the bytes read are proportional to the whole past — so decode throughput is bounded by *memory bandwidth*, not compute, and the cache is the thing being bandwidth-starved. (Prefill is the opposite: compute-bound, batched, $\Theta(n^2 d)$ attention arithmetic — the training-side quadratic bill.)
+
+**Shrinking the bill: MQA and GQA.** Split the width by query-head groups: with $g$ KV heads shared among $h$ query heads ($g = 1$ is multi-query attention, $1 < g < h$ grouped-query), the per-token cost becomes
+
+$$\text{cache}(n) = 2\,\ell\, d\, n\, b \cdot \frac{g}{h},$$
+
+an $h/g$-fold reduction — the reason Pope et al. could report 32× longer contexts on multi-query models, and the reason every production architecture since (Llama-2-70B onward) ships GQA. GQA's extra freedom: a model already trained with full multi-head attention can be *up-trained* into grouped form by merging neighboring heads (Ainslie et al. 2023), converting existing checkpoints rather than retraining.
+
+**Evicting: heavy hitters, sinks, and persistence.** Since attention weight concentrates, an eviction policy keeps a fixed budget of entries: H2O keeps a running set of "heavy hitter" tokens (by accumulated attention score) plus a recent window; Scissorhands keeps "pivotal" tokens under a *persistence of importance* hypothesis — tokens that mattered once keep mattering. StreamingLLM's attention-sink finding explains a recurring failure of naive windowing: evicting the *first* tokens collapses quality even though they are usually semantically trivial, because attention dumps probability mass on them as a normalization sink; keep the first few and a sliding window works — enabling unbounded streaming generation with a fixed cache. All eviction schemes trade cache size against exactness: the model's attention distribution is *changed*, and the bet is that the dropped mass was noise.
+
+**Compressing.** The stored numbers themselves can shrink: KV quantization to 4–8 bits (often with per-block scaling) roughly doubles-to-quadruples the affordable window at minor quality cost, and composes with eviction — Scissorhands reports 5× from eviction and up to 20× combined with 4-bit KV storage.
+
+## In context
+
+The KV cache is the inference-side child of the Long Context group: the RoPE-scaling sibling decides how large $n$ may technically grow, this node prices that growth in bytes, and the evaluation sibling checks what the grown window is worth. Its nearest neighbor inside the family is the serving-systems node in the compression-and-serving branch, which owns the *systems* built on this data structure — paged KV management (vLLM's PagedAttention, kwon-2023-vllm, filed with the family `_literature/`), continuous batching, the KV-compression serving stack — while this node owns the object and its arithmetic; the declared edge records the handoff. Two cross-family relations complete the picture: the flash-attention node owns the *training-side* counterpart (exact attention with $O(n)$ activation memory — the reason long-context *training* fits in memory at all, and the kernel that decode-side paged attention descends from), and the compute-optimal scaling node in the sibling Scaling group consumes this node's cost model when it prices inference into the training budget (its inference-aware frontier, Sardana & Frankle, is the ledger this bill feeds). The eviction literature's attention-sink discovery also feeds back to the attention literature's interpretation (what the first tokens are *for*), noted at the streaming paper's home.
+
+## Further reading
+
+The defining works live in `_literature/`: the inference-cost analysis that first priced the wall and demonstrated multi-query attention's 32× (pope-2022-inference), the multi-query origin (shazeer-2019-fast), the grouped-query up-training method (ainslie-2023-gqa), and the eviction program (zhang-2023-h2o, liu-2023-scissorhands). PagedAttention (kwon-2023-vllm) is filed with the family `_literature/`, and the streaming/attention-sink paper (xiao-2024-streaming) with the parent group.

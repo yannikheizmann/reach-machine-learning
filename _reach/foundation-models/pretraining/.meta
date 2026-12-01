@@ -1,0 +1,36 @@
+---
+id: pretraining
+---
+# Pretraining
+
+How the corpus becomes a model.
+
+## What it is
+
+Pretraining is the single, enormous, self-supervised training run that turns a pile of raw text into a foundation model. One takes a corpus of trillions of words — much of the public internet, cleaned and deduplicated to within an inch of its life — and one training objective — predict the next token — and one giant transformer, and lets gradient descent run for weeks or months across thousands of GPUs. The result is the *base model*: a system that has not been told about any task, cannot yet follow instructions, and yet has absorbed enough of the statistics of language, code, and world knowledge that everything downstream (fine-tuning, instruction tuning, alignment, prompting) becomes cheap adaptation rather than training. This folder is the recipe-level account of that run: what goes into it, what is minimized during it, and the historical line of models that proved it works.
+
+## The idea
+
+Pretraining is an *objective* and a *pipeline* at the same time, and the two have very different characters.
+
+The **objective** side is almost embarrassingly simple. Take the corpus, cut it into tokens, and at every position ask the model to predict the next token; penalize it by cross-entropy for the probability it failed to put on the token that actually came next. No labels, no tasks, no rewards — the corpus supervises itself. The exact formula lives one branch over, in the *Language Modeling* node; what this folder adds is the recipe-level view: which objectives were tried (masked, causal, prefix, span corruption), why the causal form won for the GPT line, and what actually breaks numerically during a frontier-scale run of it — loss spikes, mixed-precision underflow, the stabilization terms that keep a billion-parameter optimization from diverging.
+
+The **pipeline** side is the field's least-glamorous, least-documented, and most consequential engineering. A frontier run consumes trillions of tokens, and nobody has trillions of good tokens lying around: the corpus must be *manufactured* from raw web crawls — extracted from HTML, filtered for language and quality, deduplicated at a scale where the naive algorithms die, mixed into a deliberate recipe of domains (web, books, code, papers, math), and ordered so that the model meets the data in the sequence that helps it learn. Practitioners consistently report that data decisions of this kind move benchmarks as much as architecture decisions do — yet the frontier labs publish the least about them, because the corpus is the secret ingredient. The open projects that *did* document every stage (C4, The Pile, Dolma, FineWeb) are therefore among the most-cited artifacts in the field.
+
+The children split exactly along this objective/pipeline seam, with one historical child to anchor both:
+
+- **Pretraining Data Pipelines** — corpus manufacture: the web-crawl reality, curation and mixture design, and the deduplication-and-filtering hygiene at web scale.
+- **Pretraining Objectives** — what is minimized during the run: the objective design space, the stabilization of the optimization, and the compute/data/parameter budget trade-off the run must respect.
+- **The GPT Lineage** — the historical proof: GPT-1's task-agnostic transfer, GPT-2's zero-shot web-scale bet, GPT-3's few-shot discovery, and the closed-model era that followed.
+
+A newcomer should read the lineage first for the story, then the pipelines for the reality behind it.
+
+## In context
+
+Structurally, this node is the recipe child of the foundation-models family: it sits between *Language Modeling*, which owns the objective as a formal object, and *Scaling*, which owns the budget laws that make a run a calculable investment. Its declared edges record the three flows that make it up: it **reuses** the next-token prediction objective (the formal statement lives there, and every formula in this subtree presupposes it), it **reuses** the self-supervision paradigm of the learning-paradigms family (the corpus supervises itself — pretraining is that paradigm's industrial instantiation), and it **reuses** the scaling laws (the compute, data, and parameter budgets of a run are set in their vocabulary — the Chinchilla compute-optimal account in particular). It **informs** in-context learning, because the strangest capability the pretraining run produces — learning from examples in the prompt, with frozen weights — is the subject of that branch.
+
+From outside the family, the pipelines child draws the practice family's dataset-construction machinery (deduplication's mathematics, sampling bias) up to web scale, and the whole subtree is what the trustworthiness family's provenance and contamination audits must audit: the least-documented ingredient of the field is the one the audits depend on.
+
+## Further reading
+
+The defining works are filed with the family and the children: the GPT series and the scaling papers (radford-2019-gpt2, brown-2020-gpt3, kaplan-2020-scaling, hoffmann-2022-chinchilla) live in the family `_literature/`; GPT-1 (radford-2018-gpt1) with the paradigm node; the corpus papers (FineWeb, Dolma, The Pile, DoReMi) with the pipelines children; PaLM and the GPT-4 report with the lineage. This node's own `_literature/` holds the field's one full historical survey of pre-training — Han and colleagues' *Pre-Trained Models: Past, Present and Future* (han-2021-pretrained) — which treats the objective, the data, and the history as one story, exactly as this folder does.

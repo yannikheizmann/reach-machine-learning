@@ -1,0 +1,62 @@
+---
+id: temperature-and-sampling
+---
+# Temperature, top-k, and top-p
+
+## What it is
+
+These are the knobs that make a language model's randomness useful. Where beam search commits to the most probable text and collapses into repetition, sampling embraces chance — but *raw* sampling from the model's own distribution eventually draws a token from the distribution's long, thin tail and derails the text entirely. The practical schemes all work the same way: **reshape the distribution, then sample from what remains.** Temperature rescales the logits before the softmax, trading sharpness for variety; top-k keeps only the $k$ most probable tokens; top-p (nucleus sampling) keeps the smallest set of tokens whose probabilities sum to $p$ — a cutoff that adapts to how confident the model is. Nearly every chat model deployed today generates with exactly this combination: a temperature, and a truncation.
+
+## The idea
+
+A trained language model outputs, at each step, a pre-activation vector $z$ over the vocabulary, and the softmax turns it into probabilities (the *Softmax* node of the neural-networks family supplies this machinery — temperature lives literally inside it). The distribution's shape is the problem. When the model is confident — after "The capital of France is" — the distribution is a spike, and any sample is fine. When it is genuinely uncertain — mid-story, open-ended — the distribution spreads out, and its tail contains tokens the model had to place probability on (a softmax with no tail has infinite loss on held-out text) but does not really believe in. Sampling from the full distribution risks landing in that tail, and one bad token poisons everything conditioned on it. So the design question is where to cut.
+
+**Temperature** is the oldest knob: divide the logits by $T$ before the softmax. $T$ near 0 sharpens the distribution toward a delta function on the argmax (in the limit, greedy decoding); $T = 1$ leaves the model's own distribution; $T$ above 1 flattens it, making surprising tokens more likely. Temperature changes the shape globally but cuts nothing — the tail survives, just thinner.
+
+**Top-k** (fan-2018-hierarchical, this node's `_literature/`) makes the cut absolute: keep the $k$ most probable tokens, discard the rest, renormalize, sample. Simple and robust — but the right $k$ depends on the distribution's shape, which changes from step to step.
+
+**Top-p**, nucleus sampling (holtzman-2020-nucleus, filed in the family `_literature/`), makes the cut adaptive: keep the smallest set of tokens whose cumulative probability reaches $p$ (typically 0.9–0.95). When the model is confident, the nucleus is a handful of tokens; when it is uncertain, the nucleus widens automatically. This — truncate to the plausible region, then sample with temperature inside it — is the default recipe of open-ended generation because it matches the empirical structure of the problem: the *head* of the distribution is where the acceptable continuations live, and the head's size varies.
+
+Later refinements sharpened the same idea: η-sampling (hewitt-2022-truncation, this node's `_literature/`) replaces the fixed mass threshold with an entropy-dependent probability floor, formalizing the whole family as removing an involuntary "smoothing" component of the model's distribution — the tail mass that exists only so the model never assigns literally zero probability. Contrastive search (filed at the group level) attacks degeneration from the deterministic side instead.
+
+## Formally
+
+Let $z \in \mathbb{R}^{|V|}$ be the model's pre-activation (logit) vector at a given step, over vocabulary $V$.
+
+**Temperature scaling.** For temperature $T > 0$, the reshaped distribution is the softmax of the scaled logits:
+
+$$
+p_T(w) \;=\; \frac{\exp(z_w / T)}{\sum_{w' \in V} \exp(z_{w'} / T)}, \qquad w \in V.
+$$
+
+The limit behavior is exact: as $T \to 0^+$, $p_T$ concentrates on $\arg\max_w z_w$ (greedy decoding); $T = 1$ recovers the model's trained distribution; $T > 1$ flattens it (the ratios between logit differences shrink, so alternatives gain). The name is thermodynamic: $z/T$ is the form of a Boltzmann factor at temperature $T$.
+
+**Top-k truncation.** Let $\mathcal{V}_k \subseteq V$ be the $k$ tokens of largest probability under $p_T$. The truncated, renormalized distribution is
+
+$$
+p^{(k)}_T(w) \;=\; \frac{\mathbb{1}[w \in \mathcal{V}_k]\; p_T(w)}{\sum_{w' \in \mathcal{V}_k} p_T(w')}.
+$$
+
+**Nucleus (top-p) truncation.** Order the tokens by probability, descending: $p_{(1)} \ge p_{(2)} \ge \cdots$. The nucleus at level $p \in (0, 1]$ is the smallest prefix of this ordering whose mass reaches the threshold,
+
+$$
+\mathcal{V}^{(p)} \;=\; \min\left\{ \mathcal{S} \subseteq V \;:\; \sum_{w \in \mathcal{S}} p_T(w) \;\ge\; p \right\},
+$$
+
+(with $\mathcal{S}$ ranging over the descending-prefix sets, so "smallest" is well defined; ties at the boundary broken by the descending order). The final sampling distribution renormalizes over the nucleus:
+
+$$
+p^{(p)}_T(w) \;=\; \frac{\mathbb{1}[w \in \mathcal{V}^{(p)}]\; p_T(w)}{\sum_{w' \in \mathcal{V}^{(p)}} p_T(w')}.
+$$
+
+The composition order matters and is the practice: apply temperature to the logits first, compute the truncation set from the temperature-affected probabilities, then sample from the renormalized remainder. $|\mathcal{V}^{(p)}|$ is not a constant but a per-step random variable — the whole point of the nucleus: a confident step truncates to a few tokens, a branching point keeps dozens.
+
+**The full generation loop.** At every step $t$, given the prompt and the model's own output so far: compute $z_t$ from $f_\theta$; form $p_T$; form $\mathcal{V}$ (top-k or nucleus); draw $x_t \sim p^{(\mathcal{V})}_T$; append and repeat until an end token or a length cap. Each sampled token conditions the next step — so a single early tail-draw compounds, which is the formal reason truncation is not optional for open-ended generation.
+
+## In context
+
+This node is the stochastic half of the *Decoding Strategies* group, defined against its deterministic sibling *Beam Search*: the two children split the group's one axis (maximize likelihood, or distribute mass honestly), and the likelihood trap documented across the group is the reason open-ended generation lives on this side. The node **reuses** the softmax machinery directly — temperature is an inverse scaling applied inside it, and both truncation rules operate on its output before renormalization. The history has three stops, all filed: top-k arrived in story generation (fan-2018-hierarchical) as a fix for beam search's repetitive stories; nucleus sampling (holtzman-2020-nucleus, family `_literature/`) diagnosed the degeneration and showed the adaptive cutoff beats top-k at matching human text statistics; η-sampling (hewitt-2022-truncation) gave the truncation family its theoretical framing and a better threshold. Beyond the group, these knobs are the practitioner's first steering wheel — the *Prompting* branch composes with them (a temperature per subtask is standard in the instruction-tuned era), and the *Evaluating LLMs* branch must control for them, since decoding settings shift benchmark scores by margins that rival model improvements. Notably absent from this node is any notion of *correctness*: sampling controls the shape of the distribution the model already has, and truthfulness of what it emits is the alignment branches' problem.
+
+## Further reading
+
+The degeneration diagnosis and nucleus sampling (holtzman-2020-nucleus) are filed in the family `_literature/`. This node's own `_literature/` holds the two sampling-family papers beyond it: top-k's introduction in hierarchical story generation (fan-2018-hierarchical) and the truncation-as-desmoothing theory with η-sampling (hewitt-2022-truncation). The contrastive alternative to both children is filed at the group level.

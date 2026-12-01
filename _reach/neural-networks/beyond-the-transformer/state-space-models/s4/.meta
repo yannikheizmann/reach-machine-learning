@@ -1,0 +1,49 @@
+---
+id: s4
+---
+# S4
+
+## What it is
+
+S4 — the Structured State Space sequence model, introduced by Gu, Goel and Ré in 2021 — is the architecture that made state-space models a real competitor in deep learning. Its layer is a learned linear dynamical system $\dot{x} = Ax + Bu$, $y = Cx$, whose state matrix $A$ is initialized from the HiPPO framework so that the state provably compresses the entire past, and whose special structure (diagonal plus low-rank) makes the layer computable in linear time. S4 was the first model to solve every long-range benchmark it touched — including the 16,000-token Path-X task that every prior architecture failed — while training in parallel like a Transformer and decoding with a constant-size state like an RNN.
+
+## The idea
+
+Two strands meet here. The first is the memory question: what should a fixed-size state *contain*? HiPPO ("High-order Polynomial Projection Operators", Gu et al. 2020) answers it mathematically — approximate the entire history of the input by projecting it onto the first coefficients of an orthogonal polynomial basis, chosen so that the approximation is optimal under a measure on the past. Remarkably, the coefficients of this optimal approximation evolve by a *linear* ODE, so the ideal fixed-size memory is a linear state-space system with specific, prescribed matrices. This is the polynomial-approximation intuition: the state is not a learned guess, it is the best degree-$(N-1)$ polynomial summary of everything seen so far.
+
+The second strand is the computational one: a naive SSM layer is hopeless. Its convolution kernel involves powers $\bar{A}^k$ of a full $N \times N$ matrix, costing quadratic time per step and $N^2 L$ overall. S4's contribution is a parameterization of $A$ — HiPPO's matrix conjugated into a diagonal plus rank-one form — under which the entire length-$L$ kernel reduces to a Cauchy kernel, a polynomial evaluation problem computable in near-linear time with FFTs. Structure, not brute force, is what made the theory usable; and the structure is what keeps gradients well-conditioned across tens of thousands of timesteps, answering the vanishing-gradient problem architecturally rather than with gates.
+
+## Formally
+
+*Notation follows the state-space literature rather than the project's generic table: $u(t) \in \mathbb{R}$ is the scalar input signal (one SSM per channel), $x(t) \in \mathbb{R}^N$ the latent state with state size $N$, $y(t) \in \mathbb{R}$ the output, and $A \in \mathbb{R}^{N \times N}$, $B \in \mathbb{R}^{N \times 1}$, $C \in \mathbb{R}^{1 \times N}$ the learned system matrices. A deep model stacks layers, each running $d$ such one-dimensional systems in parallel (one per feature channel), trained end-to-end by backpropagation through a loss $\mathcal{L}(\theta)$.*
+
+**The continuous system.** One SSM channel is the linear time-invariant (LTI) system
+$$\dot{x}(t) = A\, x(t) + B\, u(t), \qquad y(t) = C\, x(t).$$
+Because the system is LTI — $A, B, C$ shared across all time and positions — the past influences the present only through $x(t)$: a fixed-size, growing-accuracy summary of the entire history.
+
+**Discretization.** Inputs arrive at sample times $t_k = k\Delta$. Integrating the ODE over one step gives a discrete recurrence
+$$x_k = \bar{A}\, x_{k-1} + \bar{B}\, u_k, \qquad y_k = \bar{C}\, x_k,$$
+with $\bar{C} = C$ and, depending on the quadrature rule,
+$$\bar{A} = e^{\Delta A}, \quad \bar{B} = (\Delta A)^{-1}\big(e^{\Delta A} - I\big)\,\Delta B \qquad \text{(zero-order hold)},$$
+$$\bar{A} = \big(I - \tfrac{\Delta}{2}A\big)^{-1}\big(I + \tfrac{\Delta}{2}A\big), \quad \bar{B} = \big(I - \tfrac{\Delta}{2}A\big)^{-1} \Delta B \qquad \text{(bilinear / Tustin)}.$$
+The step size $\Delta$ is learnable, which lets the model choose its operating timescale.
+
+**The two views.** Unrolling the recurrence from a zero state yields
+$$y_k \;=\; \sum_{j \le k} \underbrace{\bar{C}\, \bar{A}^{\,k-j}\, \bar{B}}_{K_{k-j}}\, u_j,$$
+i.e. a convolution $y = K * u$ with the SSM kernel $K_i = \bar{C} \bar{A}^{i} \bar{B}$. This single identity is the family's engine: the **convolution view** evaluates the whole sequence at once (training, via FFT in $O(L \log L)$ per channel), while the **recurrence view** steps the state forward in $O(N)$ per token (inference, with constant memory for any context length). The same parameters serve both; S4 thereby inherits the training profile of a Transformer and the decoding profile of an RNN.
+
+**HiPPO: what the state should hold.** HiPPO asks for the coefficients $c(t) \in \mathbb{R}^N$ of the projection of the full input history $u(\cdot)$ onto the first $N$ scaled Legendre polynomials, weighted by a measure on $[0, t]$ that treats *all* of the past as relevant (the LegS measure). The optimality projection turns out to satisfy its own linear ODE — the coefficients evolve by the very state-space form above, with prescribed matrices. For the scaled-Legendre case,
+$$A_{nk} = -\begin{cases} (2n+1)^{1/2}\,(2k+1)^{1/2} & n > k \\ 1 & n = k \\ 0 & n < k, \end{cases} \qquad B_n = (2n+1)^{1/2},$$
+(up to sign conventions in the paper). Two properties follow. The eigenvalues of this $A$ lie in $[-1, 0)$, so old contributions decay smoothly rather than explode — gradients through the unrolled recurrence stay bounded, an architectural answer to @vanishing-gradients. And the uniform-over-time measure makes the memory timescale-invariant: the system generalizes across sampling rates, which is why audio and irregular signals suit SSMs well.
+
+**S4's structure and algorithm.** A full $N \times N$ $\bar{A}^k$ costs $O(N^2 L)$ to expand into a kernel. S4's parameterization writes the HiPPO matrix — which is *normal* — as its diagonalization plus a rank-one correction: $A = V(\Lambda - P P^{*}) V^{*}$ with diagonal $\Lambda$ and low-rank part $P P^{*}$. Under this form the kernel entries become rational functions of the eigenvalues $\lambda$ and powers of the step, and evaluating all $L$ kernel coefficients reduces to a **Cauchy matrix–vector product** $K_i \mapsto \frac{1}{\omega_i - \lambda_j}$ (with $\omega_i$ the $L$-th roots of unity), which is equivalent to polynomial multiplication and thus computable in $O\big((N+L)\log L\big)$ by the FFT. This is S4's theorem: *the structured SSM kernel is a Cauchy kernel*, hence near-linear to compute exactly.
+
+**Results and simplifications.** S4 set state of the art on the entire Long Range Arena suite of Tay et al. (filed at @efficient-attention) — including Path-X at length 16,384, which no prior model had solved — and reached 91% on sequential CIFAR-10 without augmentation. The follow-ups simplified without losing the point: Gupta, Goel and Ré's DSS (2022) showed that a *fully diagonal* $A$ retains most of the performance; Gu et al.'s S4D (2022) systematized the diagonal parameterization — two lines of code for the kernel, 85% LRA average — and this diagonal form is the direct substrate Mamba later made selective. H3 (Fu et al. 2023) embedded S4-style layers in a Transformer-shaped block and diagnosed what pure SSMs still miss in language (recall and token comparison), motivating the hybrid lineage.
+
+## In context
+
+S4 descends from HiPPO and LSSL (both referenced at @state-space-models, where the family's arc is laid out), and its diagonal simplification S4D is the immediate substrate of @mamba, which makes the dynamics input-dependent. Its expressivity is bounded by the $\mathsf{TC}^0$ results of Merrill et al. (filed at the parent node): linear fixed-state machines cannot do arbitrary state tracking, whatever the initialization. Within the wider graph, it is the linear-time counterpart to the @efficient-attention program, and the recurrence it legitimizes is shared by @linear-recurrent-models on the RNN side.
+
+## Further reading
+
+The defining works live in `_literature/`: Gu, Goel and Ré's S4 (2022); Gu et al.'s HiPPO (2020), the memory mathematics; Gu, Gupta, Goel and Ré's S4D (2022), the diagonal consolidation; and Fu et al.'s H3 (2023), which carried the S4 layer into language modeling and exposed the recall gap that Mamba and the hybrids later attacked.

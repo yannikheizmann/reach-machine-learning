@@ -1,0 +1,46 @@
+---
+id: higher-order-gnns
+---
+# Higher-Order GNNs
+
+## What it is
+
+**Higher-order GNNs** are the architectures that escape the 1-WL ceiling of message passing by changing the unit of computation: instead of one state per *vertex*, they maintain one state per *ordered tuple* of $k$ vertices, and messages flow between tuples that differ in a single component. This is not a loose inspiration — it is a deliberate neural transcription of the k-dimensional Weisfeiler–Leman test (k-WL): with injective aggregation, a $k$-GNN round computes exactly a k-WL refinement round, so the architecture inherits the test's expressivity theorem as its own. Every guarantee of the classical hierarchy becomes an expressivity guarantee of the network, and every blind spot of the tuple machines becomes a design warning. The price is stated up front: $n^k$ tuples for an $n$-vertex graph, so the approach lives on the small graphs of chemistry and combinatorics, not on social networks.
+
+## The idea
+
+The 1-WL analysis says single vertices are the wrong unit: a vertex's view — itself plus a multiset of neighbors — cannot encode correlations like "three of my neighbors are mutually adjacent." The fix is to give the computation more memory per unit: a $k$-tuple can *see* the induced subgraph on its own $k$ members (which of them are adjacent is part of its input feature), and it aggregates from tuples that differ from it in exactly one member. Triangles, cycles and all substructures on few vertices then become directly observable — the tuple $(a, b, c)$ knows whether $a$, $b$, $c$ form a triangle, which no single-vertex state ever can.
+
+Two architectural lineages implement this. The **k-GNNs** of Morris and colleagues ("Weisfeiler and Leman go neural," AAAI 2019, filed in the graph-learning family's `_literature/`) lift the message-passing loop itself to tuples: sum aggregation over tuple neighborhoods, multilayer perceptron, exactly GIN's recipe one level up — and the same injectivity theorem holds, now matching k-WL instead of 1-WL. The **invariant graph networks** (k-IGNs) of Maron and colleagues arrive from tensor algebra instead: operate on the full $k$-order tensor of tuple states, and constrain every layer to be linear and equivariant to permutations of the $k$ tuple slots; Maron, Fetaya, Segol and Lipman proved the resulting architecture is exactly as expressive as k-WL — the cleanest of the k-WL-matching designs, at the cost of very large dense layers.
+
+## Formally
+
+*Notation: a graph $g = (v, E)$ with $n = |v|$ vertices and vertex labels $\ell : v \to \Sigma$; the ordered $k$-tuples $\kappa = (u_1, \dots, u_k) \in v^k$ are the states of the lifted computation. For a tuple $\kappa$, write $\kappa[w/i]$ for the tuple with its $i$-th component replaced by the vertex $w$, and $g[\kappa]$ for the subgraph induced by $\kappa$'s members.*
+
+**The tuple lifting.** The $k$-GNN runs message passing on the lifted graph whose vertex set is $v^k$. The initial state of a tuple encodes the **isomorphism type of its induced subgraph** together with the labels:
+
+$$h^{(0)}_\kappa \;=\; \operatorname{enc}\Big( \text{adjacency of } g[\kappa],\; \ell(u_1), \dots, \ell(u_k) \Big),$$
+
+so a tuple of three mutually adjacent vertices starts different from a tuple forming a path or three mutually non-adjacent vertices. The neighborhood of $\kappa$ is defined by **single-component substitution** — the k-WL neighborhood, not a product of vertex neighborhoods:
+
+$$\mathcal{N}^{(k)}(\kappa) \;=\; \bigcup_{i=1}^{k} \{\, \kappa[w/i] : w \in v \,\}, \qquad \bigl|\mathcal{N}^{(k)}(\kappa)\bigr| \;\le\; k\,n.$$
+
+One $k$-GNN layer is then the GIN layer, one level up:
+
+$$h^{(t+1)}_\kappa \;=\; \operatorname{MLP}^{(t)}\Big( \big(1 + \epsilon^{(t)}\bigr)\, h^{(t)}_\kappa \;+\; \sum_{\kappa' \,\in\, \mathcal{N}^{(k)}(\kappa)} h^{(t)}_{\kappa'} \Big).$$
+
+**The expressivity theorem.** With injective aggregation over $\mathcal{N}^{(k)}$ and sufficient width, the $k$-GNN's round-$t$ states relabel k-WL's round-$t$ tuple colors, and the architecture is exactly as powerful as k-WL — the direct generalization of GIN's 1-WL equivalence, proved for the neural case by Morris and colleagues and, in the tensor formulation, by Maron and colleagues (maron-2019-invariant): a $k$-IGN with enough layers and width computes precisely the functions k-WL's refined coloring can distinguish. Since 2-WL collapses to 1-WL (the Weisfeiler–Leman node's subtlety), the first genuinely new rung is $k = 3$: a 3-GNN counts triangles and distinguishes the two-triangles/one-six-cycle pair that defeats every message passer; the Cai–Fürer–Immerman construction guarantees that every $k$ is eventually insufficient, and also that each rung is strictly exceeded by the next.
+
+**The cost, and the sparse simplifications.** The lifted graph has $n^k$ vertices and roughly $k n^k$ edges even when $g$ itself is sparse — for $k = 3$ and $n = 10{,}000$ that is a trillion tuple states, which is why full k-GNNs are confined to molecular-scale graphs. Morris, Rattan and Mutzel (morris-2020-sparse) introduced **sparse variants** to widen the reach: *local* k-GNNs let a tuple aggregate only from substitution-neighbors that are adjacent in the underlying graph $g$, and a *relational* reformulation conditions the aggregation on the adjacency relation between old and new component — with costs proportional to $g$'s edges rather than to $n^k$. The catch, now standard knowledge in the field, is that these variants **do not sit on the k-WL rungs**: the exact power of k-WL comes from the joint single-component-substitution neighborhood over *all* of $v$, and simplifying it to component-wise or locality-restricted updates drops the tuple's joint information, landing the architecture strictly between hierarchy levels. A practical warning follows: implementations that treat the $k$ components independently — a *dimension-agnostic* simplification that reuses one shared vertex-level update — quietly collapse back toward single-vertex information. A paper saying "k-GNN" must be read with its neighborhood definition in hand; the expressivity claim holds only for the faithful substitution neighborhoods.
+
+**A randomized alternative.** DropGNN (papp-2021-dropgnn) reaches past 1-WL without tuples at all: run an ordinary message passer many times, each time randomly deleting vertices during the forward pass. The random deletions break the symmetries that fool 1-WL — the two-triangles pair eventually loses different vertices and produces different readouts — and Papp, Martinkus, Faber and Wattenhofer prove the ensemble exceeds 1-WL given enough repetitions, at the cost of a noisy, sampling-based expressivity rather than a guaranteed one. It is the cheap stochastic cousin of the tuple machines: expressivity by perturbation, not by dimension.
+
+**Complexity summary.** Faithful k-GNN: $O(n^k)$ states and edges per round — molecular graphs only. Local/sparse k-GNN: near-linear in $g$'s edges, expressivity strictly between rungs. DropGNN: linear per run, 1-WL-plus in the many-run limit.
+
+## In context
+
+The node is the neural transcription of the Weisfeiler–Leman node's hierarchy (@the-weisfeiler-lehman-test): the tuple lifting, the substitution neighborhood, the 2-WL collapse, and the CFI strictness theorem are all imported from there, and the `reuses` edge records the debt. Its layer is GIN's layer lifted one level (@gin): sum-plus-MLP over a multiset, with the injectivity argument identical — hence the second `reuses` edge. What competes with it, inside the same family: subgraph GNNs, which buy a provable rung strictly between 1-WL and 3-WL at a cost one can actually pay — the honest engineering trade is "3-GNN's guarantees for n-subgraph GNNs' budget." Outside the family, the name "higher-order" also names a different program — lifting the *graph* to simplicial complexes and hypergraphs rather than lifting the computation to tuples — which lives in the geometry family (hypergraphs and simplicial networks) and shares only the motivation. The graph-transformer line pursues the same escape from 1-WL by attention over positional encodings instead of tuples; and the k-IGN formulation's equivariant-linear-layer analysis feeds the equivariant-architecture toolkit more broadly.
+
+## Further reading
+
+The defining works live in `_literature/`: the sparse/local k-GNN variants with their complexity analysis (morris-2020-sparse), the invariant-network universality result that pinned k-IGNs to k-WL (maron-2019-universality), and the dropout-based stochastic escape (papp-2021-dropgnn). The founding k-GNN paper — Morris and colleagues' "Weisfeiler and Leman go neural" — is filed in the graph-learning family's shared `_literature/`; the GIN equivalence it generalizes lives at the GIN node; and the underlying hierarchy, its strictness construction, and the 2-WL collapse are developed at the Weisfeiler–Leman test node.

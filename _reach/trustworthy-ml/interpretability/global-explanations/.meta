@@ -1,0 +1,46 @@
+---
+id: global-explanations
+---
+# Global Explanations
+
+## What it is
+
+Local explanations answer questions about *one prediction*; global explanations answer questions about *the model*: what does it rely on in general, which examples best illustrate its decision regions, what would a faithful summary of its entire behavior look like? A global explanation is an artifact — a surrogate model, a set of representative examples, an aggregate importance ranking, a plot family — that describes $f_\theta$ over the whole input distribution rather than at a single point.
+
+## The idea
+
+There are three main constructions, and they mirror how one might summarize any complex system:
+
+1. **Summarize by distillation** — fit a transparent model that mimics the black box *everywhere* (a global surrogate). The surrogate, usually a shallow decision tree or an additive model, is then inspected directly. The auditing use case (Tan et al.'s Distill-and-Compare, filed below) trains the surrogate under the same conditions and compares: where transparent model and black box agree, the explanation is trustworthy.
+2. **Summarize by aggregation** — run a local method over a whole dataset and aggregate: SHAP values averaged or clustered across instances give global feature importance and dependence plots (Lundberg et al.'s explainable-AI-for-trees, filed below); partial dependence and its per-instance refinement, ICE plots (filed below), show the model's average response to each feature.
+3. **Summarize by example** — choose a small set of *prototypes* (and, symmetrically, *criticisms*: examples the prototypes do not cover) that stand for the model's decision regions, as in the Bayesian Case Model of Kim, Rudin and Shah (filed below).
+
+## Formally
+
+**Global surrogate.** Given the black box $f_\theta$, draw a sample $Z = \{z_1, \dots, z_N\}$ from the input distribution (or the training data $D$), label it with the black box's predictions $f_\theta(z_i)$, and fit an interpretable model $g \in \mathcal{G}$ (a small tree, a sparse linear model) to the *predictions*:
+
+$$
+g^* \;=\; \arg\min_{g \in \mathcal{G}} \;\; \frac{1}{N} \sum_{i=1}^{N} \big( f_\theta(z_i) - g(z_i) \big)^2 .
+$$
+
+The surrogate is evaluated by its fidelity $1 - \frac{1}{N}\sum_i (f_\theta(z_i) - g(z_i))^2$: a $g^*$ with, say, $R^2 = 0.9$ against the black box is read as "the tree explains 90% of the model's behavior". The honest reading is weaker — high fidelity certifies the *approximation*, not that $g^*$'s internal logic matches $f_\theta$'s; the two can agree on $Z$ for different reasons.
+
+**Aggregated local attributions.** With local attributions $\phi_i(x)$ (e.g. SHAP values), global importance of feature $j$ is a population statistic such as $\mathbb{E}_x\big[|\phi_j(x)|\big]$ or the mean $\mathbb{E}_x[\phi_j(x)]$, and *dependence plots* show $\phi_j(x)$ against $x_j$ to reveal the model's learned response shape — the additive model's component plot, recovered empirically.
+
+**Partial dependence and ICE.** For feature $j$ and value $v$,
+
+$$
+\mathrm{PD}_j(v) \;=\; \mathbb{E}_{x_{-j}}\big[\, f_\theta(x_{-j},\, v) \,\big],
+$$
+
+the average prediction when feature $j$ is forced to $v$ while the rest of each observed input stays fixed. The **Individual Conditional Expectation (ICE)** plot keeps the expectation out: it shows the *curves* $v \mapsto f_\theta(x_{-j}^{(i)}, v)$ for individual inputs $i$ (Goldstein et al., filed below). Where the curves all follow the PD average, the average is honest; where they criss-cross, the aggregate hides heterogeneous (and possibly opposite) effects.
+
+**Prototypes and criticisms.** The Bayesian Case Model chooses a small set of prototype examples $P$, each carrying a sparse set of salient features, by maximizing the likelihood of a generative model in which each data point is explained by its nearest prototype; criticisms are points poorly explained by any prototype — the examples a prototype-only summary must not be allowed to hide.
+
+## In context
+
+Global explanations are the aggregate endpoint of the branch's **Local Post-Hoc Explanations** — aggregation of local attributions is the most-used route from one to the other, declared below as an *informs* edge to the sibling that formalizes it (and, one family over, to the GNN explainability node which uses the same aggregation logic). The distillation route *reuses* the **decision-trees** node's model class: a global surrogate is usually a tree trained on black-box outputs, and Tan et al.'s auditing protocol compares the tree trained on labels with the tree trained on predictions. The node also shares DNA with **Intrinsically Interpretable Models**: a global surrogate is, in effect, an interpretable model trained post hoc, so the same model families (trees, additive models) serve both the design culture and the summary culture. The standing caveat: a global summary is a *second model* and inherits every faithfulness worry of the **Faithfulness of Explanations** node — summaries that look clean can average away exactly the behaviors that matter.
+
+## Further reading
+
+The bundle holds one entry per construction: the ICE-plot paper (goldstein-2015-ice), the Bayesian Case Model (kim-2014-case), Distill-and-Compare auditing (tan-2018-distill), and the local-to-global SHAP aggregation (lundberg-2020-global).

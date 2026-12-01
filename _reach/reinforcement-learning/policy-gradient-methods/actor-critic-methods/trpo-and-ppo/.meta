@@ -1,0 +1,119 @@
+---
+id: trpo-and-ppo
+---
+# Trust Regions and Proximal Optimization
+
+## What it is
+
+This group holds the two algorithms that made deep policy-gradient
+reinforcement learning *reliable*: **TRPO** (Trust Region Policy
+Optimization, 2015) and **PPO** (Proximal Policy Optimization, 2017).
+Both answer one question: **how far is a single policy update allowed
+to move?** A policy gradient tells you which direction to nudge a
+policy's parameters, but nothing about how big the nudge may safely be
+— and in reinforcement learning a step that is too large does not just
+learn slowly, it can destroy the behavior the agent already has, in a
+single update. TRPO answers the question with a hard mathematical
+constraint on how much the new policy may differ from the old one; PPO
+answers it with a cheap modification of the training objective that
+achieves most of the same effect. PPO, the younger of the two, became
+the single most used reinforcement-learning algorithm in practice.
+
+## The idea
+
+Why does a policy gradient need a leash at all? The gradient is a
+*local* object: it describes the slope of expected performance at the
+current policy, accurate only in a small neighborhood of it. Vanilla
+policy-gradient methods take a parameter step of some fixed size along
+that slope. But the mapping from parameters to behavior is wildly
+nonlinear: a moderate step in parameter space can correspond to a new
+policy that behaves completely differently — placing probability on
+different actions entirely — and a small error in the estimated
+gradient direction gets amplified. When the new policy strays that
+far, the gradient that was computed *for the old policy* no longer
+says anything about where performance went. The result is the classic
+failure mode of early deep policy search: a training run makes steady
+progress, takes one unlucky large step, and collapses to a policy far
+worse than anything it had reached before.
+
+The shared idea of everything in this group is to **treat the update
+itself as the thing to be constrained**, rather than trusting a step
+size. Two ingredients:
+
+1. **A local surrogate.** Instead of asking "how good is the new
+   policy?" (unanswerable without running it), ask "what does a
+   first-order approximation, evaluated at the old policy, predict
+   about the new one?" This surrogate — an importance-weighted
+   advantage estimate, a direct descendant of the policy gradient
+   theorem — is cheap to compute on the data the agent just
+   collected, but only trustworthy while the new policy stays close
+   to the old one.
+
+2. **A pessimistic bound.** Both algorithms rest on the same
+   theoretical observation, due to Kakade and Langford (2002) and
+   sharpened by TRPO: the true performance of the new policy is at
+   least *(surrogate improvement)* minus *(a penalty that grows with
+   how far the new policy has moved, measured by KL divergence)*. If
+   you maximize the surrogate *while keeping the divergence small*,
+   you are maximizing a guaranteed lower bound on true performance —
+   improvement becomes (approximately) monotonic.
+
+TRPO implements this literally: maximize the surrogate subject to a
+hard constraint that the average KL divergence between old and new
+policy stay under a budget δ. The resulting update turns out to be a
+*natural gradient* step, and TRPO's engineering (conjugate gradient,
+line search) is what made that computable in deep networks. PPO
+implements the same spirit with a different mechanism: clip the
+probability ratio between old and new policy at $1 \pm \epsilon$
+inside the objective itself, so the loss simply stops rewarding
+further movement — no constraint, no second-order machinery, just
+ordinary first-order optimization of a shaped objective. The two
+architecture children beneath this one are the two concrete
+realizations of this one principle, and they belong side by side for
+exactly that reason.
+
+Both methods are on-policy actor-critic algorithms (hence their
+place in this parent): a value-function *critic* supplies the
+advantage estimates that both need, and both share the same
+variance-reduction machinery — generalized advantage estimation
+(GAE, Schulman et al. 2016), which both papers' authors developed
+alongside and which is the group's third child, the shared estimator
+beneath the two architectures.
+
+## In context
+
+What this group builds on: the **policy gradient theorem** — the
+surrogate objective that both children optimize is its importance-
+weighted form; the group takes that gradient and adds the missing
+half, a principled step-size rule. TRPO additionally inherits the
+**natural gradient** idea from the optimization literature. In the
+reinforcement-learning family, both sit inside on-policy actor-
+critic methods, alongside the simpler A2C-style updates that accept
+the step-size risk. Their main competitors are the off-policy
+actor-critic family (DDPG, TD3, SAC), which buys sample efficiency
+through replay buffers rather than buying stability through
+constrained updates.
+
+What builds on this group: nearly everything practical. PPO is the
+workhorse of modern on-policy RL — from game-playing agents to
+robotics — and, most consequentially, of **reinforcement learning
+from human feedback**, where the clipped PPO objective is the
+standard optimizer for aligning large language models with human
+preferences. An honest caveat, documented in this group's library:
+careful studies (Engstrom et al., 2020) found that much of the
+measured gap between PPO and TRPO comes not from the clipped
+objective but from the many small implementation choices around it —
+a reason the two are best understood together.
+
+## Further reading
+
+The defining papers of both children — Schulman et al., *Trust
+Region Policy Optimization* (2015) and Schulman et al., *Proximal
+Policy Optimization Algorithms* (2017) — live in the reinforcement-
+learning family library. This group's own `_literature/` carries the
+works the two siblings share: the Kakade–Langford paper that first
+proved a policy-improvement lower bound (the theoretical parent of
+the whole group), the generalized advantage estimation paper that
+supplies both algorithms' advantage estimator, and the Engstrom et
+al. case study that dissects what actually makes PPO and TRPO
+differ.

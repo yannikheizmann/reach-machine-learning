@@ -1,0 +1,56 @@
+---
+id: group-robustness
+---
+# Group Robustness
+
+## What it is
+
+Group robustness is the refusal to average. A model's pooled accuracy is a weighted mean over subpopulations, and a mean lets the big and easy subsidize the small and hard: a classifier can *gain* overall accuracy while collapsing on the minority combination — waterbirds photographed on land, patients from the one rural hospital, comments mentioning the one demographic — and the aggregate number never shows it. Group robustness replaces the mean with the *maximum*: partition the evaluation (and then the training) by group, report the worst group, and optimize the worst group. The node covers the metric, the training objectives built on it — group distributionally robust optimization above all — and the methods that reach worst-group performance *without* group annotations, which is where the field's most usable practical results live.
+
+## The idea
+
+The metric comes first. Worst-group accuracy — $\max_g \mathbb{E}[\ell_{0\text{-}1} \mid g]$ over groups $g$ defined by the label together with the environment or spurious attribute — is a deliberately pessimistic number: the deployment guarantee for a model shipped to *all* groups. It is also the diagnostic that makes spurious correlations visible, since a shortcut model shows its signature group gap precisely there. The same computation is slice-based fairness when $g$ is a demographic group, which is why the fairness sibling and this node read like two projections of one object.
+
+Then the training. If the pooled objective is what lets the model sacrifice minority groups, replace it: minimize the worst group's loss instead of the average group's loss. Group DRO does exactly this, and does it with a strikingly simple learning dynamic — keep a per-group weight, raise the weights of the groups currently doing worst, and the worst-group error falls while average accuracy drops a little: the tradeoff is honest and priced, not eliminated. The classical DRO machinery underneath (worst case over an uncertainty set of distributions near the empirical one) is the same objective the operations-research community had studied for years, imported to deep learning.
+
+But group labels are expensive, and the group boundary is often known only after the failure ("waterbirds on land" was not a category until models failed on it). So the third movement drops the annotations: let a short-lived standard model *find* the hard examples — the ones it misclassifies early are overwhelmingly the minority groups — then retrain with those upweighted (Just Train Twice), or freeze the learned representation and retrain only the last layer on a group-balanced sample (deep feature reweighting / last-layer re-training). The discovery that made these methods work is itself a group-robustness result: standard training, properly regularized and *under*-parameterized, learns surprisingly good representations in which the core features are present alongside the shortcut — the corruption is concentrated in the decision layer, so replacing the decision layer recovers worst-group performance at minutes of compute. What all of these methods still require is a *validation set with group annotations* — the honest caveat of the literature is that worst-group gains evaporate if even hyperparameter selection is tuned on pooled accuracy.
+
+The theory adds a cautionary note that connects this node to its spurious-correlations sibling: capacity and worst-group error pull in opposite directions. Overparameterized models fit minority examples by memorizing them, so the surest group-robustness recipe may be the least fashionable one — balance the groups by subsampling and let an overparameterized model loose on what remains.
+
+## Formally
+
+**The metric.** Examples $(x, y)$ carry a spurious attribute $a$ (the notation departure established at the spurious-correlations node), and $g = (y,a) \in \mathcal{G}$ is the group. For a model $f_\theta$ with 0-1 loss $\ell_{0\text{-}1}$, the worst-group error is
+
+$$\mathrm{Err}_{\mathrm{wg}}(\theta) \;=\; \max_{g \in \mathcal{G}}\; \mathbb{E}\bigl[\ell_{0\text{-}1}(f_\theta(x), y) \mid g\bigr].$$
+
+The pooled error $\mathbb{E}[\ell_{0\text{-}1}]$ can approach zero while $\mathrm{Err}_{\mathrm{wg}}$ stays large — the formal statement of "the average hides the gap."
+
+**Group DRO.** With per-group risks $R_g(\theta) = \mathbb{E}[\mathcal{L}(\theta) \mid g]$ (notation table: $\mathcal{L}(\theta)$ is the training loss), the group-DRO objective is the two-player zero-sum game
+
+$$\min_{\theta}\; \max_{q \,\in\, \Delta^{|\mathcal{G}|}}\; \sum_{g \in \mathcal{G}} q_g\, R_g(\theta),$$
+
+where $\Delta^{|\mathcal{G}|}$ is the simplex over groups: the *adversary* $q$ puts all mass on the currently-worst group, and the learner minimizes against it. The game is solved by online mirror descent on both sides: gradient descent on $\theta$, and exponentiated-gradient (multiplicative-weights) updates on the group weights,
+
+$$q_g \;\propto\; \exp\bigl(\eta\, R_g(\theta)\bigr),$$
+
+so groups with high loss see their weight grow exponentially (rate $\eta$) and the objective tracks the worst group smoothly rather than jumping between argmaxes. This is the finite, known-groups instance of the older and more general distributionally robust program: minimize $\sup_{P \in \mathcal{U}} \mathbb{E}_{P}[\ell]$ over an uncertainty set $\mathcal{U}$ of distributions near the empirical one. Namkoong and Duchi's stochastic method for $f$-divergence balls made such objectives trainable at SGD cost and showed the robust objective behaves like *mean plus a variance penalty* — regularization as robustness. For a worst-case over *all* distributions the problem is uninformative (a single worst example dominates); the choice of divergence and radius is the choice of which deviations one prepares for.
+
+**Groups unknown (unbounded group DRO).** Hashimoto and colleagues protect groups one cannot enumerate: over the $\chi^2$-ball of radius $r$ around the data distribution, the DRO risk
+
+$$\mathcal{R}_{\mathrm{dro}}(\theta; r) \;=\; \sup_{Q \,:\, D_{\chi^2}(Q \,\|\, P) \le r}\; \mathbb{E}_{Q}\bigl[\ell(\theta; Z)\bigr]$$
+
+upweights high-loss examples; a mixture with a minority group of proportion $\alpha$ deviates from the overall distribution by $D_{\chi^2} \le (1/\alpha - 1)^2$, so minimizing $\mathcal{R}_{\mathrm{dro}}$ at radius $r_{\max} = (1/\alpha_{\min} - 1)^2$ bounds *every* group's risk, as long as each group keeps at least $\alpha_{\min}$ of the mass. No group identities ever enter the computation.
+
+**Without group annotations.** Just Train Twice runs standard training for $T$ steps (deliberately few, so it cannot memorize), collects the error set $E = \{(x_i, y_i) : \hat{f}_{\mathrm{id}}(x_i) \neq y_i\}$ — empirically dominated by minority groups — and retrains on the upweighted objective
+
+$$J_{\mathrm{up\text{-}ERM}}(\theta) \;=\; \lambda_{\mathrm{up}} \sum_{(x,y) \in E} \ell(f_\theta(x), y) \;+\; \sum_{(x,y) \notin E} \ell(f_\theta(x), y),$$
+
+closing most of the gap between ERM and group DRO while needing group labels only on a small validation set for tuning. Last-layer re-training makes the complementary observation: the *features* learned by standard training encode the core attributes well even when the classifier leans on the shortcut, so retraining a linear head on a group-balanced held-out sample — a procedure of minutes — matches or beats dedicated objectives. And the overparameterization analysis (Sagawa and colleagues, filed with the spurious-correlations sibling) supplies the data-side alternative: subsample the majority group to equalize group sizes and average training on the balanced remainder, which turns capacity from an enemy of worst-group error into a friend.
+
+## In context
+
+The node is the objective response of this family: spurious-correlations explains why the pooled objective betrays the minority groups, this node rewrites the objective, and the WILDS benchmark (filed at the family level, with group DRO as its training-side companion) standardized the worst-group evaluation on real distribution shifts. Its evaluation discipline is a grouped split, which is why it reuses the practice family's group-and-time-aware-splits methodology. The fairness sibling shares the computation: worst-group over demographic slices is slice-based fairness, and the group-DRO paper's precursor (Hashimoto and colleagues) was framed as fairness-without-demographics — the declared edge records the borrowing. The tension with the benign side of learning theory is the live research frontier: the same overparameterization that helps average accuracy everywhere hurts worst-group error here, and subsampling-the-majority — using *less* data — is currently a winning move, a fact the generalization-theory family has only begun to digest. What the node does *not* promise is a free lunch: every method here trades some average accuracy for worst-group accuracy and requires at least validation-time knowledge of what the groups are; when even that is unavailable, the spurious-correlations sibling's environment-invariance program is the alternative bet, with its own honest ledger.
+
+## Further reading
+
+The defining works live in `_literature/`: Namkoong and Duchi's stochastic DRO method (namkoong-2016-dro), the machinery under the group objectives; Hashimoto and colleagues' *Fairness Without Demographics in Repeated Loss Minimization* (hashimoto-2018-dro), the unbounded-group DRO bound; Rahimian and Mehrotra's review (rahimian-2022-dro) for the operations-research lineage; Liu and colleagues' *Just Train Twice* (liu-2021-jtt) and Kirichenko, Izmailov and Wilson's *Last Layer Re-Training is Sufficient for Robustness to Spurious Correlations* (kirichenko-2023-llr) for the annotation-free program. The group-DRO paper itself (sagawa-2020-groupdro) and the WILDS benchmark (koh-2021-wilds) are filed in the family-level bundle; the overparameterization investigation (sagawa-2020-overparam) with its spurious-correlations sibling.

@@ -1,0 +1,50 @@
+---
+id: deduplication-and-filtering
+---
+# Deduplication and Filtering
+
+## What it is
+
+Before a web-scale corpus can train a language model, two hygiene operations run over it at enormous scale: **deduplication** — finding and removing the same content twice, whether byte-identical copies, near-duplicate variants (the same article with a different footer), or verbatim substrings quoted inside other documents — and **filtering** — scoring every document for language, quality, and safety, and dropping what fails. This is the *language-model-side* account of that machinery: what changes when the corpus is fifteen trillion tokens and the pipeline must make a single linear pass over petabytes on a cluster. The mathematics of near-duplicate detection itself (MinHash sketches, locality-sensitive hashing, semantic deduplication) lives in the practice family's *Deduplication and Cleaning* node, which this node reuses; what is new at pretraining scale is the engineering that makes the machinery run at all, the language-model-based filters that turned quality scoring into a learning problem, and the discovery that these stages *interact* — deduplicate too aggressively or filter too strictly, and the model is worse, not better.
+
+## The idea
+
+**Why remove duplicates from a *training* corpus at all?** Not to save disk space. Three findings drive it. Lee and colleagues (the *Deduplicating Training Data Makes Language Models Better* study, filed with the practice family) showed that duplication is the dominant driver of verbatim memorization — models trained on deduplicated corpora recall their training data an order of magnitude less, which is a privacy statement as much as a generalization one. Repeats also concentrate gradient signal: a document seen a thousand times is, to the loss, a document with a thousand times the weight, so the effective mixture is hijacked by whatever happens to be mirrored most. And the same matching machinery, pointed *outward*, is the field's only defense against **benchmark contamination** — detecting that a held-out test item (or its near-duplicate) sat in the training data, which silently invalidates the evaluation.
+
+**Exact deduplication is a hash table; near-deduplication is the hard part.** Byte-identical documents die by hashing (one pass, exact lookup — no mathematics worth the name). The web's repeats are *near*-duplicates, and detecting them at a scale where comparing all pairs is quadratically impossible is exactly what the practice family's MinHash/locality-sensitive-hashing machinery was built for; at this scale the same sketches run distributed, on clusters, over the full crawl history. Beyond near-duplicates lies **substring duplication** — the same paragraph quoted in ten thousand pages — which suffix-array methods (Lee and colleagues' approach) strip out by finding maximal repeated substrings in linear-ish time. Substring dedup is a blunter instrument: it removes quotation and boilerplate wholesale, and ablations (FineWeb's, among others) found it *hurts* more than it helps for general web text — one of the clearest demonstrations that "more deduplication" is not a free good.
+
+**Filtering became a learning problem.** The first filters were rules (C4's heuristics, documented with the T5 node). The next generation trains a small language model on the crawl itself and asks it a question no human could scale to: *does this page read like sentences a language model would say?* CCNet (Wenzek and colleagues) scores every sentence by its likelihood under a small fastText-based or neural LM and keeps only high-likelihood sentences — the discovery being that "text an LM finds predictable" is a workable proxy for "text a human wrote on purpose." The generation after that scores documents with quality classifiers (the curation sibling's account) and toxicity classifiers. Gopher's training study (Rae and colleagues) was the systematic demonstration that these choices are first-order: their filtered-versus-unfiltered comparisons moved downstream accuracy by margins comparable to doubling model size.
+
+**The stages interact, and the trade-offs were mapped empirically.** FineWeb's ablations — training matched small models on candidate corpora to *test* each pipeline decision — found, for instance, that global deduplication across all crawl snapshots lost to per-snapshot deduplication for general-purpose text (older snapshots contain material the modern web has retired; removing it everywhere, forever, is not free), and that filtering and deduplication must be tuned together, because a strong quality filter already removes much of what deduplication targets.
+
+## Formally
+
+The exact-match stage treats a document as a string $x$ and computes a fingerprint $h(x)$ (a cryptographic hash, MD5 or SHA-1, over the extracted text). Two documents are duplicates iff $h(x) = h(x')$; with a cryptographic hash, $\Pr[h(x) = h(x')] = 2^{-|h|}$ for distinct inputs, effectively $0$, so the hash table $\{h(x) \mapsto x\}$ implements exact set membership in one linear pass.
+
+**Near-duplicate detection at scale** reuses the practice node's machinery — a document maps to a MinHash sketch $\phi(x)$ of $r$ components; candidate pairs arise via LSH banding; a pair is a duplicate when its estimated Jaccard similarity $\hat J$ exceeds a threshold $\tau$ — and the pretraining-scale contribution is the blocking structure: sketches are computed map-reduce style over crawl snapshots, banded keys become partition keys so all candidates for one band co-locate, and near-duplicate *clusters* (not pairs) are collapsed by keeping a canonical member. Since clusters merge transitively (A≈B, B≈C but A≉C), the pipeline resolves each connected component to one representative — a policy choice the practice node's pairwise math does not settle.
+
+**Bloom-filter membership for the live question.** Once the corpus is built, the recurring query is *membership*: was this sequence seen in training? A Bloom filter represents the set with a bit array of $m$ bits and $k$ independent hash functions $h_1, \dots, h_k$: insert $x$ by setting bits $h_j(x)$; query $x$ by checking them. With $n$ elements inserted and uniform hashing, the false-positive rate is
+
+$$
+\mathrm{FPR} \;=\; \Big(1 - e^{-kn/m}\Big)^{k},
+$$
+
+minimized near $k = (m/n)\ln 2$ at $\mathrm{FPR} \approx 0.618^{\,m/n}$ — a 1% false-positive rate costs about ten bits per element, so membership testing for a trillion-token corpus costs terabytes, not petabytes. This is the data structure behind Dolma's decontamination stage and behind Marone and Van Durme's **Data Portraits**: a sketch of the training corpus that answers "has the model already encountered this example?" in constant time per query, at a few percent of the corpus's size — the bookkeeping that makes post-hoc contamination audits cheap enough to run.
+
+**LM-based sentence filtering (CCNet).** Train a small LM $f_{\text{ref}}$ on an earlier filtered corpus; for each candidate sentence $s = (s_1, \dots, s_\ell)$ compute its mean per-token log-likelihood
+
+$$
+\bar{\ell}(s) \;=\; \frac{1}{\ell} \sum_{t=1}^{\ell} \log f_{\text{ref}}(s_t \mid s_{<t}),
+$$
+
+and keep $s$ iff $\bar{\ell}(s) \geq \tau$. Sentences that are boilerplate, gibberish, or machine-generated junk score far below human prose under the reference LM, so the threshold implements "keep what reads like the language we have already chosen to keep" — the self-referential bet of learned filtering, and the same next-token cross-entropy the pretraining objective itself uses, one scale down, pointed at the data instead of the model.
+
+**Substring deduplication** (used, as the ablations say, sparingly) builds a suffix array $A$ of the concatenated corpus; with the longest-common-prefix array, every substring occurring in more than $\rho$ documents can be enumerated in time $O(T)$ for corpus length $T$, and each repeated region is masked from training — the formal machinery is Lee and colleagues' (filed with the practice family).
+
+## In context
+
+This is the hygiene child of *Pretraining Data Pipelines*, interleaved in practice with its curation sibling: the classifier scores of the one and the sketches of the other consume each other's output (a quality filter's survivors then get deduplicated; a dedup policy's survivors then get scored). Its declared edges say the two debts explicitly: it **reuses** the practice family's *Deduplication and Cleaning*, which owns the Jaccard/MinHash/LSH mathematics and the memorization results this node industrializes — the practice node's declared edge in return records the flow; and it **reuses** the *Next-Token Prediction* node, because the CCNet-style quality filter is literally the pretraining objective's own cross-entropy, computed under a small reference model and used as a data score. The contamination side of this node is what the family's *Synthetic Data and Provenance* branch tracks with lineage records and what any honest evaluation of LLMs depends on: the Data Portraits idea — sketch the corpus once, answer membership queries forever — is the minimal bookkeeping the field now treats as a precondition for trustworthy benchmark claims.
+
+## Further reading
+
+The defining works live in `_literature/`: Wenzek and colleagues' *CCNet* (wenzek-2020-ccnet), the LM-scored filtering pipeline that became the template for language-identification-and-quality passes at scale; Rae and colleagues' *Scaling Language Models* — the Gopher training study (rae-2022-gopher), the systematic quality-filter analysis; and Marone and Van Durme's *Data Portraits* (marone-2023-dataportraits), the sketch-based membership artifact for training-data transparency. Broder's MinHash, Lee and colleagues' deduplication-memorization study, Abbas and colleagues' SemDeDup, Kreutzer and colleagues' crawl audit, and Golchin and Surdeanu's contamination study — the machinery this node runs at scale — are filed with the practice family's deduplication node; the FineWeb ablations that mapped the deduplication/filtering interaction are filed with the curation sibling.

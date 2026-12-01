@@ -1,0 +1,41 @@
+---
+id: approximate-inference
+---
+# Approximate Inference
+
+## What it is
+
+Bayesian machine learning tells you exactly what to compute — a posterior distribution over everything you do not know, given everything you do — and then leaves you with an integral you cannot do. **Approximate inference** is the collection of escape hatches: the methods that replace the impossible exact computation with a feasible one, at a known and controllable price. Nearly every successful application of Bayesian reasoning to a nontrivial model runs through one of the approaches grouped here.
+
+This node is the grouping node for those approaches. Its children are the three great escape routes — plus one special case — by which the impossible integral is avoided:
+
+- **Variational Inference** — the *optimization* route: pick a family of candidate distributions, find the member of the family that best matches the true posterior, and use it as a stand-in.
+- **Markov Chain Monte Carlo** — the *sampling* route: construct a random walk whose long-run distribution is the posterior itself, and let averages over the walk approximate posterior expectations.
+- **Sequential Monte Carlo** — the *population* route: evolve a large cloud of weighted samples through the data, resampling as evidence arrives.
+- **Expectation Propagation** — the *local* route: approximate the posterior factor by factor, passing messages that keep the pieces consistent, using a KL direction opposite to variational inference's.
+- **The Laplace Approximation** — the *local geometry* route: find the single most plausible setting of the unknowns and pretend the posterior is a Gaussian centered there.
+- **Likelihood-Free Inference** — the *simulation* route for models so complex that not even the likelihood can be written down, only sampled from.
+
+## The idea
+
+**Why the posterior is usually not computable.** A Bayesian model specifies a joint distribution $p(x, z)$ over observed data $x$ (in a dataset $D$) and unknown quantities $z$ — latent variables, parameters, both. Bayes' rule then demands the posterior $p(z \mid x) = p(x, z)/p(x)$, whose denominator — the *evidence* or marginal likelihood — is an integral over every possible value of $z$. Three distinct computations, each a high-dimensional integral, stand between the model and its answers: the normalizing constant $p(x)$, the posterior itself, and the posterior expectations one actually wants (means, predictive probabilities, decision risks). For models with thousands of unknowns these integrals have no closed form, and numerical quadrature dies of dimensionality long before it dies of runtime. Worse, the difficulty is not an accident of modeling style: exact inference in graphical models is NP-hard in general (Dagum & Luby, 1993), with cost growing exponentially in the graph's *treewidth* — so the wall is structural, not a temporary shortage of cleverness.
+
+**The three escape routes, and their prices.**
+
+1. **Optimization** (variational inference). Turn the inference problem — an integral — into an optimization problem, which is the kind computers are best at. Posit a tractable family of distributions $\mathcal{Q}$ (say, factorized or Gaussian) and search for the member closest to the posterior, typically by minimizing a KL divergence — equivalently maximizing a lower bound on the log-evidence (the ELBO). The price: the answer is only as good as the family. It is *biased by construction*, usually underestimating uncertainty, but it is fast, scales to large data, and always terminates with a usable answer.
+
+2. **Sampling** (MCMC, sequential Monte Carlo). Replace integrals with averages over random draws. Under conditions the sampler can be proven to honor, the estimates converge to the truth — the price is paid in *time and diagnostics*: convergence can be orders of magnitude slower than the variational alternative, it is often hard to tell whether it has happened, and each new answer requires fresh computation.
+
+3. **Local approximations** (Laplace, expectation propagation). Avoid the integral by never leaving the neighborhood of tractability: the Laplace approximation summarizes the posterior by a single Gaussian at its mode — cheap, but blind to skew and multimodality; expectation propagation builds the approximation *locally*, matching each factor of the joint to the closest tractable term, which often fits better than global variational methods but comes with weaker guarantees (no objective that each step monotonically improves).
+
+The routes are not mutually exclusive, and mature systems mix them: variational proposals inside MCMC, Laplace warm-starts inside variational optimizers, Monte Carlo estimates of expectations that the variational family cannot express. Likelihood-free inference, the fourth child-group, inherits all of the above but starts from an even harder position — the model is a simulator, so the methods must work without ever evaluating $p(x \mid z)$ at all.
+
+**How to choose.** The honest rule of thumb: variational inference when data is plentiful and per-answer speed matters (topic models at industrial scale, amortized inference networks); MCMC when the answer must be trustworthy and the model is small enough to afford it (the Stan ecosystem); Laplace for a quick, rough summary around a good optimum; expectation propagation when the reverse-KL fit captures what forward-KL misses; likelihood-free methods when the model is a simulation you cannot invert.
+
+## In context
+
+This branch takes over exactly where *Exact Inference* stops: the junction-tree and message-passing algorithms there are exact but exponential in treewidth; everything here trades exactness for tractability in one of the ways above. The problem itself is defined in *Bayesian Inference*, and the whole branch is downstream of it — posterior, evidence, and predictive distribution are the objects being approximated. Two major consumers sit nearby: *Probabilistic Programming* systems are, in large part, compilers and packages for the algorithms in this branch (Stan compiles a model into Hamiltonian Monte Carlo; the black-box variational machinery ships inside Stan as ADVI), and *Bayesian Deep Learning* applies these same algorithms to the weights of neural networks, where both the scaling of variational inference and the exactness of MCMC are actively contested. Within the family's literature, the Blei–Kucukelbir–McAuliffe review (in the family library) is the standard orientation for the variational side, and Neal's chapter (family library) for the sampling side; this node's library adds the MCMC survey of Andrieu and colleagues, with Murphy's advanced textbook — already filed in the latent-variable-models family library — covering the same ground comparatively.
+
+## Further reading
+
+The great comparative survey of this branch — Andrieu, de Freitas, Doucet & Jordan's *An Introduction to MCMC for Machine Learning* — lives in `_literature/`; the inference chapters of Murphy's *Probabilistic Machine Learning: Advanced Topics* cover the same ground and are filed with the latent-variable-models family library; the defining reviews of the individual routes live in the family library one level up and in each child's own `_literature/`.

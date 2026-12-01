@@ -1,0 +1,54 @@
+---
+id: edit-and-set-distances
+---
+# Edit and Set Distances
+
+## What it is
+
+Everything else in this family assumes a data point is a vector of numbers. Much of the world's data is not: names and addresses, DNA sequences, code, sets of purchased items, the set of words in a document, the set of friends of a person. For such objects the question "how far apart are two data points?" needs a new footing — not geometry, but *operations*: how many edits does it take to turn one string into another, or how little do two sets overlap? Edit distance (Levenshtein distance) and the Jaccard set measures answer those two questions, and between them they carry the geometry of the distance toolbox — nearest neighbors, clustering, outlier finding, link prediction — into the non-numeric world. Spell-checkers, duplicate-record detection, bioinformatics alignment, and near-duplicate web page detection all run on exactly these measures.
+
+## The idea
+
+How do you measure the distance between two words? The natural human answer: count the smallest number of typos separating them — insertions, deletions, and substitutions of single characters. "kitten" and "sitting" are three edits apart (substitute k→s, substitute e→i, insert g). That count is the edit distance, and it behaves like a true distance: zero only for identical strings, symmetric, and never shorter than going through an intermediate word. Its biological twin weighs matches and mismatches by chemistry instead of counting unit edits, and that alignment formulation powers DNA and protein comparison. For sets the natural distance is even simpler: what fraction of the combined contents do the two sets *not* share? Two groups with the same members score zero; disjoint groups score one; everything else falls in between. That is the Jaccard measure — invented in 1912 to compare alpine plant habitats.
+
+## Formally
+
+**Edit (Levenshtein) distance.** Let $\Sigma$ be a finite alphabet and $s = s_1 \cdots s_m$, $t = t_1 \cdots t_n$ two strings over it. The **edit distance** $d_L(s, t)$ is the minimum number of single-character **insertions, deletions, and substitutions** that transform $s$ into $t$ (each costing $1$). It is computed by dynamic programming (Wagner & Fischer, 1974) over a table $E$, where $E_{ij}$ is the edit distance between the first $i$ characters of $s$ and the first $j$ characters of $t$:
+
+$$
+E_{ij} \;=\; \min \begin{cases}
+E_{i-1,\,j} + 1 & \text{(delete } s_i\text{)} \\
+E_{i,\,j-1} + 1 & \text{(insert } t_j\text{)} \\
+E_{i-1,\,j-1} + \mathbb{1}[s_i \ne t_j] & \text{(match or substitute)}
+\end{cases}
+$$
+
+with $E_{i,0} = i$ and $E_{0,j} = j$, and $d_L(s, t) = E_{m,n}$. The recursion costs $O(mn)$ time; the corresponding alignment of $s$ and $t$ can be read back off the table.
+
+**Metric-axiom check.** $d_L$ is a true metric: non-negative, zero only for identical strings, symmetric because every edit is reversible, and it obeys the triangle inequality — composing an optimal edit script from $s$ to $u$ with one from $u$ to $t$ edits $s$ into $t$ with at most the summed cost, so $d_L(s, t) \le d_L(s, u) + d_L(u, t)$. The classic variant with unit costs is therefore safe for metric indexes. **Hamming distance** — substitutions only, strings of equal length — is the restricted special case and also a metric (Hamming, 1950, error-correcting codes). Two relatives are *not*: the **Damerau–Levenshtein** distance adds adjacent transpositions as a fourth operation, but its usual "optimal string alignment" restriction (no substring edited twice) breaks the triangle inequality; and **dynamic time warping**, the sibling measure for continuous sequences, warps the time axis and sacrifices the triangle inequality as its price (Sakoe & Chiba, 1978). In bioinformatics, Needleman & Wunsch (1970) replace unit edit costs by a *scoring matrix* and maximize a global alignment score — a similarity, not a metric, since scores add and can be negative.
+
+**Jaccard distance.** For finite sets $A, B$, the **Jaccard index** (Jaccard, 1912) is the similarity
+
+$$
+J(A, B) \;=\; \frac{|A \cap B|}{|A \cup B|} \;\in\; [0, 1],
+$$
+
+the fraction of shared elements among all elements seen in either set, and the **Jaccard distance** is its complement
+
+$$
+d_J(A, B) \;=\; 1 - J(A, B) \;=\; \frac{|A \cup B| - |A \cap B|}{|A \cup B|}.
+$$
+
+**Metric-axiom check.** $d_J$ is a true metric — the triangle inequality holds (map each set to the indicator vector of its membership over a simplex, where $d_J$ becomes a normalized $L_1$ distance) — while $J$ itself is a similarity, not a distance, and is undefined for two empty sets by convention. Weighted variants extend both to vectors with non-negative weights.
+
+**Where they are the right choice.** Strings and sequences: spelling correction (a typo is a few edits from its intended word), record linkage and duplicate detection, log and code similarity, plagiarism and bioinformatics — and nearest-neighbor classification over sequences, where a query is classified by its closest training strings. Sets: near-duplicate detection via shingles (the set of word $n$-grams of a document), collaborative filtering and recommendation via item-set overlap, and link prediction in graphs, where the Jaccard coefficient of two vertices' neighborhoods is one of the classic heuristics scoring whether an edge should exist. In every case the measure buys the right to reuse all of distance-based ML — kNN, clustering, anomaly detection — on non-numeric data.
+
+**Where they are the wrong choice.** Edit distance counts *symbolic* differences and is blind to semantics: "color" and "colour" are one edit apart, while "color" and "chroma" are far apart though nearly synonymous — semantic embeddings are the modern fix. The $O(mn)$ dynamic program is expensive at scale, so string nearest-neighbor search needs specialized indexes (q-grams, BK-trees) and becomes approximate. Jaccard is volatile on small sets (one extra element swings the score badly), ignores multiplicity by default (multiset variants exist), and says nothing about *which* elements differ — only how many. And like every member of this family, all of them degrade when the objects are huge and differences are spread everywhere.
+
+## In context
+
+These measures extend the distance toolbox from $\mathbb{R}^d$ to strings and sets, and everything built on distances follows along: nearest-neighbor methods over sequences, duplicate detection, and set-based link prediction heuristics all consume them directly. Their lineage runs from Levenshtein's coding-theoretic origin (codes that survive insertions and deletions) through Wagner & Fischer's dynamic programming — the same table recurrence that powers sequence alignment in bioinformatics (Needleman–Wunsch) and the HMM-based sequence machinery of speech and biology. The Jaccard coefficient crossed from plant ecology into data mining and graph learning, where it remains a standard baseline. Their shared limitation — counting surface differences rather than meaning — is precisely the gap that learned string embeddings later fill, at the cost of abandoning these measures' guarantees.
+
+## Further reading
+
+The defining works live in `_literature/`: Levenshtein (1966) for the edit distance, Wagner & Fischer (1974) for the dynamic-programming computation, Hamming (1950) and Needleman & Wunsch (1970) for the coding-theoretic and biological branches, Jaccard (1912) for the set measure, and Sakoe & Chiba (1978) for the time-warping sibling of the family.

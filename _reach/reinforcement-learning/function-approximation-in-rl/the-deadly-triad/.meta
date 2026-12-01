@@ -1,0 +1,178 @@
+---
+id: the-deadly-triad
+---
+# The Deadly Triad
+
+## What it is
+
+The **deadly triad** is the name (Sutton and Barto's, Chapter 11.3 of
+their textbook) for a structural fact about reinforcement learning:
+**bootstrapping**, **off-policy learning**, and **function
+approximation** are each individually desirable, each pairwise
+compatible with convergence — and jointly capable of making the
+learned values diverge to infinity. Not slowly or subtly:
+geometrically, in a seven-state counterexample you can simulate in a
+few lines of code (Baird, 1995). Deep RL — DQN and everything after —
+runs all three legs at once: a neural network (approximation)
+bootstrapping from its own predictions, trained off-policy on replay
+data. That is not an accident of design; it is the design, chosen
+with eyes open, because each leg buys something nothing else can.
+This node is the diagnosis, the counterexample, and the inventory of
+countermeasures.
+
+## The idea
+
+Each ingredient earns its place. **Bootstrapping** — building update
+targets from the estimate itself, $r + \gamma \hat v(s')$ — gives
+low-variance learning signals after every step, without waiting for
+episodes to end (the temporal-difference family's founding trade).
+**Off-policy** data — learning about one policy while another acts —
+is what makes replay buffers, learning from demonstrations, and
+offline datasets possible (the on-policy-vs-off-policy axis, whose
+data-reuse benefit is the whole reason to accept the risk). **Function
+approximation** is what lets values generalize across states at all
+(this group's reason to exist).
+
+Any two are safe. Tabular off-policy TD (bootstrapping + off-policy,
+no approximation) converges by the standard contraction argument.
+On-policy TD with linear approximation (bootstrapping + function
+approximation, no off-policy) converges under the Tsitsiklis–Van Roy
+conditions — the projection into the function class, taken in the
+*right* geometry, preserves the contraction. Off-policy
+approximation *without* bootstrapping (Monte Carlo targets) is
+ordinary regression against fixed sampled returns — it cannot
+diverge, whatever the sampling distribution. The instability is a
+genuine triple interaction: a function approximator being fit toward
+targets that the same step just moved, on data from a distribution
+the update was never balanced against.
+
+Why does the triple fail? Because it closes a feedback loop with
+gain. Bootstrapping makes the target depend on the parameters being
+trained; approximation makes every update move predictions *everywhere*
+through shared features; off-policy data weights the loop by the
+importance ratios $\pi/\mu$, and nothing guarantees the product of
+the three effects shrinks anything. In expectation the update becomes
+a linear dynamical system, and the question "does TD converge?"
+becomes "are this matrix's eigenvalues in the stable half-plane?" —
+which for the triad has a famous "no" attached.
+
+## Formally
+
+**The expected-update dynamics.** For linear value approximation
+$\hat v(s; w) = x(s)^\top w$ and off-policy TD(0) with importance
+ratios $\rho_t = \pi(a_t \mid s_t)\, /\, \mu(a_t \mid s_t)$, the
+expected update is linear:
+
+$$\mathbb{E}[w_{t+1}] \;=\; (I - \alpha A)\, \mathbb{E}[w_t] +
+\alpha b, \qquad A = \mathbb{E}\bigl[\rho_t\, x_t (x_t - \gamma
+x_{t+1})^\top\bigr], \quad b = \mathbb{E}[\rho_t R_{t+1} x_t],$$
+
+with $x_t = x(s_t)$. Convergence requires the eigenvalues of $A$ to
+sit in the right half-plane (so $I - \alpha A$ is a contraction for
+small $\alpha$); on-policy sampling supplies exactly that —
+Tsitsiklis and Van Roy's theorem, in matrix language. Off-policy
+sampling breaks it: $d_\mu$ no longer matches the distribution the
+contraction needs, and $A$ can acquire eigenvalues with negative
+real part, making $|1 - \alpha \lambda| > 1$ for *every* step size
+$\alpha > 0$.
+
+**Baird's counterexample, with the actual update.** Seven states,
+two actions; the **solid** action always leads to $s_7$; the
+**dashed** action leads uniformly to one of $s_1, \dots, s_6$; all
+rewards are $0$; $\gamma = 0.99$. The behavior policy takes dashed
+with probability $6/7$, solid with $1/7$; the target policy always
+takes solid — whose true value is therefore $0$ everywhere (every
+state falls into $s_7$ and stays, undiscounted reward never arrives).
+Features in $\mathbb{R}^8$:
+
+$$x(s_i) = (2e_i,\; 0,\; 1)^\top \;\; (i \le 6), \qquad x(s_7) =
+(0, \dots, 0,\; 1,\; 2)^\top,$$
+
+initialized at $w_0 = (1,1,1,1,1,1,10,1)^\top$, so $\hat v(s_i) = 3$
+and $\hat v(s_7) = 12$. Dashed transitions carry $\rho = 0$ (the
+target policy never dashes), so all learning flows through solid
+transitions, weighted $\rho = 1/(1/7) = 7$. One solid update at an
+outer state, with $\delta = \gamma \hat v(s_7) - \hat v(s_i) =
+0.99(12) - 3 = 8.88$ and $\alpha = 0.01$, gives
+
+$$w_i \leftarrow w_i + \alpha \cdot 7 \cdot 8.88 \cdot 2 \approx
+1 + 1.24, \qquad w_8 \leftarrow w_8 + \alpha \cdot 7 \cdot 8.88
+\approx 1 + 0.62,$$
+
+and the shared last component $w_8$ drags $\hat v(s_7) = w_7 + 2w_8$
+*up* — to about $13.2$ — even though the update was meant to pull an
+outer state toward its target. The next round of outer updates then
+targets $0.99 \cdot 13.2$, still larger errors, still more pressure
+on $w_8$: the estimate inflates its own target. That is the loop with
+gain above one; in this example the projected Bellman equation has
+no solution at all, so there is nothing to converge to — the iterates
+grow without bound for every $\alpha > 0$.
+
+**The countermeasures, by mechanism.** (1) *Freeze the target.* The
+feedback is mediated by the target's dependence on the trained
+parameters; a target network cuts it — Zhang, Yao and Whiteson (2021)
+prove that Polyak-style target updates (plus projections and ridge
+regularization) make the very updates that diverge in Baird's
+example converge, in policy evaluation and control, discounted and
+average-reward alike (filed with the target-networks node). (2)
+*Follow a true gradient.* The semigradient is the criminal; gradient-TD
+methods (Sutton et al. 2009, filed here) instead descend a
+well-defined objective — the mean-square projected Bellman error
+$\mathrm{MSPBE}(w) = \| A w - b \|_{C^{-1}}^{2}$, with $C =
+\mathbb{E}[x x^\top]$ — whose true gradient is computable and stable
+off-policy; Baird's own proposal in the same 1995 paper, the residual
+algorithm, descends the mean-squared Bellman error and likewise
+cannot diverge, at a known cost in speed. Emphatic weighting
+(Sutton, Mahmood and White 2016) instead re-weights *when* updates
+apply so the effective state distribution follows the target policy —
+restoring the Tsitsiklis–Van Roy geometry (filed with the
+on-policy-vs-off-policy node). (3) *Damp the loop.* Decorrelate the
+data (experience replay), clip gradients and step sizes, regularize
+($\ell_2$ weight decay shrinks the effective feature norm the
+divergence feeds on), and — the policy-gradient tradition's
+trust-region idea — constrain each improvement step so that whatever
+loop gain exists never crosses one. Gordon (1995) showed early that
+approximation schemes which are nonexpansive fits ("averagers") keep
+approximate value iteration stable, however the loop is driven —
+filed with the group node above.
+
+## In context
+
+The triad's three incoming `informs` edges name its three
+stabilizers' homes: the target-networks node (the standard deep-RL
+countermeasure, now with theory), the experience-replay node
+(decorrelation as the data-side fix), and the on-policy-vs-off-policy
+node (the leg itself, and the data-reuse benefit that makes risking
+the triad rational). This node's declared edges: it `reuses` the
+Q-learning node, because the triad's canonical diagnosis is run on
+Q-learning's own update — the max-bootstrap that converges in tables
+and diverges on Baird's features; it `informs` the target-networks
+node, whose mechanism exists as the countermeasure to exactly this
+failure; and it `reuses` the on-policy-vs-off-policy node, whose
+behavior/target split is the leg the analysis cannot remove without
+giving up replay. Within the group, the triad is the
+*dynamics-side* face of function approximation: the
+state-representation node builds what the approximator expresses,
+the distributional-RL node changes what it predicts — and the triad
+governs whether iterating toward its own predictions converges at
+all, whichever loss sits on top. The deep-RL resolution of the whole
+story is deliberately reckless: the field kept all three legs,
+because they are what buys sample efficiency and scale, and manages
+the instability with engineering — and it mostly works, which is
+itself a standing puzzle between these nodes' theory and the
+practice one branch down.
+
+## Further reading
+
+Filed in `_literature/`: Baird's 1995 residual-algorithms paper (the
+counterexample and the first convergent repair), the gradient-TD
+paper (Sutton, Maei, Precup, Bhatnagar, Silver, Szepesvári and
+Wiewiora, ICML 2009 — the true-gradient family's founding entry), and
+the Melo–Meyn–Ribeiro analysis of Q-learning with linear function
+approximation (the control-case conditions — behavior policy close
+enough to the greedy one — under which the triad's third leg can be
+kept without divergence). The on-policy positive result is Tsitsiklis
+and Van Roy (1997), filed with the on-policy-vs-off-policy node; the
+target-network convergence theory with the target-networks node; the
+textbook's Chapter 11 treatment lives with the reinforcement-learning
+branch library.

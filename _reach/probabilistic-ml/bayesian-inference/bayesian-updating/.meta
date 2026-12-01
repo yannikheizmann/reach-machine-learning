@@ -1,0 +1,88 @@
+---
+id: bayesian-updating
+---
+# Bayesian Updating and the Posterior
+
+## What it is
+
+Bayesian updating is the fundamental operation of Bayesian machine learning: **revising a probability distribution over hypotheses in the light of data**. Before any data arrives, the modeler states a **prior** $p(\theta)$ — everything believed about the parameters $\theta$ of a model $f_\theta$ before looking at the evidence. After data $D = \{(x_i, y_i)\}_{i=1}^n$ arrives, Bayes' theorem converts prior plus data into a **posterior** $p(\theta \mid D)$ — the new, sharpened distribution of belief. This node is the mechanics of that conversion: the theorem itself, the decomposition of its pieces, the fact that updating can be done one observation at a time, and a complete worked example in which every quantity has a closed form.
+
+## The idea
+
+Every field that learns from data faces the same question: when new evidence comes in, how much should you change your mind? The non-Bayesian answer is to throw away what you believed and re-fit from scratch. The Bayesian answer is more disciplined: belief is always a distribution, evidence always multiplies it, and the multiplication rule of probability does the revision.
+
+The intuition is a courtroom. The prior is the standing suspicion before the trial; each piece of evidence is a witness whose testimony has a likelihood — how plausible is this testimony if the suspect is guilty, how plausible if innocent; the posterior is the suspicion after hearing it. Crucially, the mechanism is **multiplicative and order-free**: two witnesses heard in either order leave the court in exactly the same state of belief. That is why Bayesian updating is naturally *sequential* — a spam filter or an online learner can absorb one email at a time, with today's posterior serving as tomorrow's prior — and why the answer cannot depend on the order in which the data was collected.
+
+Two further observations drive everything else in this family. First, the likelihood is the only part of the data that enters the update, so the same machinery compares, combines, and pools models as well as fitting them. Second, the rule says nothing about how to *choose* the prior (that is the prior-choice node's problem) nor about how to *use* the posterior (the decision-theory node's problem) — updating itself is just the multiplication, normalization, and nothing more.
+
+## Formally
+
+Let $D = \{(x_i, y_i)\}_{i=1}^n$ be a dataset and $\theta$ the parameters of a model with likelihood $p(D \mid \theta)$. Bayes' theorem for parameters states
+
+$$
+p(\theta \mid D) \;=\; \frac{p(D \mid \theta)\, p(\theta)}{p(D)},
+$$
+
+with the **evidence decomposition**
+
+$$
+\underbrace{p(\theta \mid D)}_{\text{posterior}}
+\;\propto\;
+\underbrace{p(D \mid \theta)}_{\text{likelihood}}
+\cdot
+\underbrace{p(\theta)}_{\text{prior}},
+\qquad
+\underbrace{p(D)}_{\text{evidence}}
+= \int p(D \mid \theta)\, p(\theta)\, d\theta .
+$$
+
+The evidence $p(D)$ — also called the **marginal likelihood**, the subject of its own node in this family — does not depend on $\theta$; in the update it acts purely as the normalizing constant that makes the posterior integrate to one. For independent observations the likelihood factorizes, $p(D \mid \theta) = \prod_{i=1}^n p(y_i \mid x_i, \theta)$, which is what makes updating local.
+
+**Sequential updating.** Split the data into two batches, $D_1$ then $D_2$. Applying the theorem twice gives
+
+$$
+p(\theta \mid D_1, D_2)
+\;\propto\; p(D_2 \mid \theta)\, p(\theta \mid D_1)
+\;\propto\; p(D_2 \mid \theta)\, p(D_1 \mid \theta)\, p(\theta),
+$$
+
+and the right-hand side is symmetric in $D_1, D_2$: *batch order is irrelevant*, and **today's posterior is tomorrow's prior**. This recursion is the foundation of online learning and filtering; it is also the reason conjugate pairs (see the conjugacy node) matter — pairs for which the posterior stays in the prior's family make the recursion a closed-form bookkeeping exercise.
+
+**Prediction.** The **posterior predictive distribution** of a new point $(x_*, y_*)$ averages the likelihood over the posterior,
+
+$$
+p(y_* \mid x_*, D) \;=\; \int p(y_* \mid x_*, \theta)\, p(\theta \mid D)\, d\theta,
+$$
+
+in contrast to the plug-in forecast $\hat y = f_{\hat\theta}(x_*)$ that first collapses $\theta$ to a point estimate. Before any data, the same integral against the prior is the *prior predictive* $p(y_* \mid x_*)$ — the distribution of data the model says it expects, which is exactly what posterior predictive checks later compare against reality.
+
+**A worked example: the conjugate normal–normal model.** Observe $y_i \mid \theta \sim \mathcal N(\theta, \sigma^2)$ independently for $i = 1, \dots, n$ with $\sigma^2$ known, and place a normal prior $\theta \sim \mathcal N(\mu_0, \tau_0^2)$. In precision form ($r_0 = 1/\tau_0^2$, $s = 1/\sigma^2$), the update per single observation $y_i$ is
+
+$$
+p(\theta \mid y_{1:i}) \;\propto\; \exp\!\Big( s\, y_i \theta - \tfrac{s}{2}\theta^2 \Big)\; p(\theta \mid y_{1:i-1}),
+$$
+
+so each observation simply *adds precision*. After all $n$ observations, with $\bar y = \frac1n \sum_i y_i$:
+
+$$
+p(\theta \mid D) = \mathcal N\!\big(\mu_n, \tau_n^2\big), \qquad
+\frac{1}{\tau_n^2} = r_0 + n s, \qquad
+\mu_n = \tau_n^2 \big( r_0 \mu_0 + s \textstyle\sum_i y_i \big)
+= \frac{r_0}{r_0 + ns}\,\mu_0 \;+\; \frac{ns}{r_0 + ns}\,\bar y .
+$$
+
+The posterior mean is a **precision-weighted average of prior mean and data mean**, and the posterior is more concentrated than either contributor. Reading the extremes is instructive:
+
+- $n \to \infty$: $\mu_n \to \bar y$, $\tau_n^2 \to \sigma^2/n$ — *the likelihood swamps the prior*; any two reasonable priors give indistinguishable posteriors.
+- $n = 0$: the update returns the prior unchanged.
+- Sequentially, the $n$-observation posterior equals the one-at-a-time recursion: start with $(\mu_0, r_0)$ and after $y_i$ replace $r \leftarrow r + s$ and $\mu \leftarrow (r\,\mu + s\, y_i)/(r + s)$.
+
+A 95% **credible interval** reads directly off the posterior, $\mu_n \pm 1.96\,\tau_n$ — a statement *about $\theta$*, which is exactly what a confidence interval is not. Point summaries of the posterior recover the classical estimates as special cases: the posterior mean minimizes squared error, the posterior mode (the **MAP estimate**, subject of its own node) equals $\mu_n$ here and in general adds the prior as a penalty term on the likelihood — and with a flat prior it degenerates to maximum likelihood.
+
+## In context
+
+This node is the engine room of the Bayesian-inference family: the prior-choice node decides what $p(\theta)$ should be, the marginal-likelihood node studies the normalizing constant that is thrown away here, hierarchical models stack the machinery over itself, and decision theory consumes its output. The extension to models without closed-form posteriors is the entire approximate-inference branch — Markov chain Monte Carlo draws samples from $p(\theta \mid D)$, variational inference fits a tractable surrogate to it — and the classical-models branch's probabilistic classifiers are exactly this inversion run with class-conditional densities in place of $p(D \mid \theta)$. Historically the rule is older than its name: Bayes's 1763 essay (filed with the history branch) gave the special case, and Laplace — unaware of Bayes — made the general theorem the workhorse of his error theory, which is why the method was long called *inverse probability*; de Finetti later supplied the subjective-probability foundation and the representation theorem that tells modelers when iid-style modeling is licensed at all (exchangeability). The declared relations record the load-bearing versions of these connections.
+
+## Further reading
+
+The defining works live in `_literature/`: Laplace's founding memoir (in Stigler's English translation), de Finetti's exchangeability paper, Stigler's history of inverse probability, and Fienberg's account of how the method acquired Bayes's name. Textbook treatments with full worked examples are filed with the probabilistic-ML family (Murphy, Bishop, Gelman et al.) and this family's own grouping node (McElreath, Bernardo and Smith).

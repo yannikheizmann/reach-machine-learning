@@ -1,0 +1,36 @@
+---
+id: instance-and-panoptic-segmentation
+---
+# Instance and Panoptic Segmentation
+
+## What it is
+
+Instance segmentation answers the question semantic segmentation cannot: *which* one? Not just "these pixels are cars" but "these pixels are car #1, these are car #2" — a mask per individual object, fused with detection's boxes and classes. Panoptic segmentation then reconciles that with semantic segmentation's other half, by requiring one image description that labels every pixel *exactly once*, as either a countable **thing** (a specific car, a specific person) or an amorphous **stuff** region (road, sky, grass) — the union of both tasks with nothing double-counted and nothing left out. Together they are the perception primitive of robotics, driving, and every annotation pipeline that needs object-level ground truth, and they are the task side of a decade-long architecture arc from Mask R-CNN's third head to transformer mask decoding.
+
+## The idea
+
+**The instance move** (Mask R-CNN, He et al., 2017 — filed with @two-stage-detectors' library, where its architecture is treated): a detector that already outputs per-region boxes and classes can grow a mask head almost for free — attach a small fully convolutional network that predicts, *for each detected region*, a $28\times28$ binary mask for that region's object. Instance segmentation is thus detection plus one dense prediction per box; its engineering soul is RoI Align (sub-pixel feature sampling, below), the change without which the masks came out visibly misaligned.
+
+**The panoptic reconciliation** (Kirillov et al., filed with @dense-prediction-metrics' library): semantic and instance segmentation had grown apart — different models, different metrics, and outputs that *disagree* (a pixel can be "road" in one output and "car #3" in another, or "car" and "void" simultaneously). Panoptic segmentation declared that a scene description should be a partition: every pixel gets exactly one label, either stuff-class or instance-ID, unifying the two tasks under one metric — PQ — that scores detection quality and segmentation quality together. The name is deliberate: *pan* (all) + *optic* (seen). Practically, the first panoptic systems were literal mergers — run a semantic model and an instance model, then hand-write the arbitration rules (things over stuff, void where they disagree) — and their awkwardness is what motivated architectures that predict the partition natively: attaching mask heads to DETR's query slots made one model output things *and* stuff coherently.
+
+**The efficiency era.** Mask R-CNN was serial and heavy (proposals, then masks), so the deployment pressure that shaped detection shaped segmentation too: YOLACT (bolya-2019-yolact) computed masks in *real time* by decomposing them into a small shared basis plus per-instance coefficients — a prototypical-membership trick. SOLO (wang-2020-solo) went the anchor-free route, splitting instance masks by *location*: predict mask bases in one branch, which-instance in another, and instances emerge from a grid — instance segmentation without detection as a prerequisite. PointRend (kirillov-2020-pointrend) attacked the *quality* ceiling instead: the insight that mask boundaries are where error lives, and a renderer-style module that adaptively samples and refines only boundary points, spending compute where the metric-sensitive errors are. The honest note: panoptic's PQ is still dominated by stuff classes' area, instance quality on small objects remains the weak point across the whole family, and the field's annotation budgets mean "panoptic-quality" datasets are rare enough that models routinely see fewer distinct instances per image than they will meet at deployment.
+
+## Formally
+
+**Mask R-CNN's third head.** For each matched RoI $r$ with class $y_r$, the head predicts a mask logit map $m_r \in \mathbb{R}^{28 \times 28}$ *per class*, trained with binary cross-entropy restricted to the RoI's true class:
+
+$$\mathcal{L}_{\mathrm{mask}}(r) = -\sum_{p \in r} \Big[ \mathbb{1}\{p \in G\} \log \sigma(m_r[p]) + \mathbb{1}\{p \notin G\} \log \big(1 - \sigma(m_r[p])\big) \Big],$$
+
+with $G$ the ground-truth object's mask — per-class sigmoid masks rather than a softmax across classes, so different objects' masks do not compete for the same pixels *inside the loss*; the partition constraint is enforced afterward by pasting the highest-scoring instance over lower ones. **PQ**, the panoptic metric (its full treatment at @dense-prediction-metrics): segments are matched to ground truth by IoU > 0.5, uniquely — a prediction can match at most one ground-truth segment and vice versa — and
+
+$$\mathrm{PQ} \;=\; \underbrace{\frac{\sum_{(p, g) \in \mathrm{TP}} \mathrm{IoU}(p, g)}{|\mathrm{TP}| + \tfrac{1}{2}|\mathrm{FP}| + \tfrac{1}{2}|\mathrm{FN}|}}_{\text{matching quality}} \;=\; \underbrace{\overline{\mathrm{IoU}}_{\mathrm{TP}}}_{\mathrm{SQ}} \;\times\; \underbrace{\frac{|\mathrm{TP}|}{|\mathrm{TP}| + \tfrac{1}{2}|\mathrm{FP}| + \tfrac{1}{2}|\mathrm{FN}|}}_{\mathrm{RQ}},$$
+
+where $\mathrm{SQ}$ is *segmentation quality* (mean IoU of matched segments) and $\mathrm{RQ}$ is *recognition quality* (the F1-score of the segment-level matching) — the factorization makes the two failure sources readable from one number, and the unmatched-either-way "void" pixels expose disagreements instead of hiding them. **YOLACT's decomposition**, the real-time trick formalized: each instance mask is $\sigma\!\big(\sum_{k=1}^{B} c_k B_k[p]\big)$ with a shared basis $\{B_k\}$ (a $B$-channel prototype map computed once per image) and per-instance coefficients $c_k$ — instance identity collapses to a $B$-vector, so mask cost no longer scales with instance count.
+
+## In context
+
+Instance segmentation descends directly from @two-stage-detectors (Mask R-CNN is the lineage's last member) and, in its modern form, from @detection-transformer (mask heads on object queries produce panoptic partitions natively); it shares @semantic-segmentation's per-pixel objectives and @dense-prediction-metrics' evaluation machinery (mask AP, boundary IoU, PQ). Its outputs are the ground-truth generators for everything downstream — @promptable-segmentation's billion-mask dataset was built by SAM-like instance segmentation at scale, and the **robotics** family's manipulation stacks consume instance masks as their object hypotheses. Within @segmentation-cv's family it is the "things" half that panoptic unified with the "stuff" half of @semantic-segmentation.
+
+## Further reading
+
+The defining works live in `_literature/`: YOLACT (bolya-2019-yolact), SOLO (wang-2020-solo), and PointRend (kirillov-2020-pointrend). Mask R-CNN is filed with @two-stage-detectors' library and the panoptic formulation with @dense-prediction-metrics' library — both discussed in prose above.

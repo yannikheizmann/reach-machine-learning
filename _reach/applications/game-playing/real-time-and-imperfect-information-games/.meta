@@ -1,0 +1,40 @@
+---
+id: real-time-and-imperfect-information-games
+---
+# Real-Time and Imperfect-Information Games
+
+## What it is
+
+The two properties that broke the showcase recipe and forced it to evolve: *real time* (Dota 2, StarCraft II — hundreds of actions per minute, no turn in which to think) and *imperfect information* (poker — opponents hold cards you cannot see, so there is no single game state to evaluate and no value function to search toward). Both properties kill search — real-time games have no search budget, hidden-information games have no per-state value to back up — and both were cracked by replacing search with *population-scale self-play*: OpenAI Five at Dota 2 (2019), AlphaStar at StarCraft II (2019), and the poker line from DeepStack to Libratus (2017–18). The algorithm homes own those systems (AlphaStar and the OpenAI Five report are filed with the RL branch's self-play node; the poker papers with its showcase node — cited in prose throughout); this node owns the applied side: what it takes to connect a learner to a commercial game engine, and why the hardest part of the research was so often not the learning.
+
+## The idea
+
+**The engine-API problem.** A commercial game engine was not built for research. StarCraft II's full observation is a structured, hierarchical state object; its full action space is combinatorial — select units, then locations, then queued orders, yielding tens of thousands of semantically distinct actions, versus Atari's 18 buttons. DeepMind's response was itself a landmark of interface engineering: the SC2 API and learning environment (vinyals-2017-sc2api, this node's library) exposed feature layers, action abstractions and replays to researchers — a deliberate industrial-academic bridge without which AlphaStar could not have existed. The applied lesson generalizes: for any complex engine, *the action and observation interface is a research decision*, and shrinking a combinatorial action space to a learnable one (AlphaStar's ~500 effective actions; OpenAI Five's action-per-interval throttling) is where feasibility is won or lost. ViZDoom (kempka-2016-vizdoom) shows the other end: a deliberately simple 3D engine — raw pixels in, buttons out — built for learning research from day one; MineRL (guss-2019-minerl) the third pattern: take an unbounded sandbox game, add a curated dataset of human demonstrations so the task is learnable at all.
+
+**Real-time: search dies, scale compensates.** With actions every few frames and thousands of decisions per episode, tree search is hopeless; OpenAI Five won Dota 2 with plain PPO (the RL branch's inner optimizer, cited in prose) and massive self-play — no search at all — plus disciplined simplification (item restrictions, hero pool) that the team then *removed* one by one as agents improved. The simplification-ladder is itself applied methodology: engines are impossible in full, so the research program is a sequence of staged, explicit relaxations toward the full game.
+
+**Imperfect information: values become beliefs.** In poker, the state you must act on includes the opponent's hidden cards — unknown, but *distributed* according to play so far. There is no $V(s)$ independent of the opponent's strategy; the right solution concept is a Nash equilibrium of the full game, reached by regret minimization over information sets (the counterfactual-regret line, filed with the RL showcase node). The applied poker results — DeepStack's continual re-solving, Libratus beating top specialists over 120,000 hands — are equilibria-seeking systems with game-specific abstraction engineering, and their headline note for practitioners is the mirror of the perfect-information story: strength came from *game-theoretic structure*, not scale alone.
+
+## Formally
+
+Game-theoretic notation (a stated departure from this encyclopedia's generic letters): extensive-form game tree, information sets $\mathcal{I}$, strategies $\sigma$.
+
+**1. Imperfect information formally.** An information set $I \in \mathcal{I}$ is a set of tree nodes the acting player cannot distinguish: acting rationally means choosing a distribution $\sigma(I)$ over actions *the same for every node in $I$*. A per-node value function $V(s)$ is therefore not well-defined for a player who cannot tell $s$ — the object is the *belief* $b(I) = p(\text{nodes} \mid \text{history})$, and the behavioral target is a best response against the opponent's strategy distribution. The solution concept is the Nash equilibrium: strategies $\sigma_1^*, \sigma_2^*$ mutually best-responding; in two-player zero-sum games the equilibrium value is unique even when equilibria are not, which is why "solving" poker means one number.
+
+**2. Why search-based policy improvement collapses.** Perfect-information improvement (search → distill) relies on $V(s)$ existing per state; under imperfect information, a "search" would reveal nothing about the hidden nodes, and backing up values through an information set can *average over genuinely different situations* — the formal reason the AlphaGo recipe does not transfer, and the reason the poker line needed regret minimization: counterfactual regret at $I$ measures how much better acting with hindsight's best fixed action at $I$ would have been, and minimizing average regret guarantees convergence of the average strategy to equilibrium at rate $O(1/\sqrt{T})$ (the founding result is filed with the RL showcase node, cited in prose).
+
+**3. Real-time as an MDP with interface constraints.** A real-time game is an MDP at frame rate — 20–30 decisions per second — with an action space $\mathcal{A}$ built from engine primitives: StarCraft's is the hierarchical composition
+
+$$
+a = (\text{action-type},\ \text{arguments}) \;\Rightarrow\; |\mathcal{A}| \approx 10^5 \;\;\text{raw},\;\; \approx 500\;\; \text{after AlphaStar's abstraction},
+$$
+
+and the applied constraint is that policy-gradient estimators degrade with the effective branching: credit assignment must find the good action among thousands *per step*, thousands of steps per episode. Both headline systems answered by *structure*: action semantics (select-then-order) embedded in the interface, throttling (fixed decisions-per-minute caps, enforced in evaluation too, so the human comparison is fair), and curriculum via staged simplifications — engineering the action space is formally equivalent to choosing a parameterization of the policy class, and both headline results are as much about that choice as about any learning rule.
+
+## In context
+
+This node is the family's final era, and its `reuses` edges mark what it consumed: **self-play** (the population and opponent-generation machinery — AlphaStar's league, OpenAI Five's past-selves — is that node's, and both systems' papers are filed in its library), **game-playing-showcases** (the RL branch's narrative arc that this era completes, with the poker papers filed there), and **multi-agent-rl** (the general account of learning with other learners as part of the environment — what "an opponent" formally is). The engine-API papers this node files (SC2 API, ViZDoom, MineRL) are its applied contribution: the standardized testbeds through which the era's systems could exist at all, and the standing lesson — echoed by the family node's action-space study — that interface engineering is inseparable from the learning results it makes possible.
+
+## Further reading
+
+The applied-testbed anchors live in `_literature/`: the StarCraft II learning environment and API (vinyals-2017-sc2api), ViZDoom (kempka-2016-vizdoom), and the MineRL dataset and competition (guss-2019-minerl). The systems' own papers are filed at their algorithm homes and cited in prose: AlphaStar and the OpenAI Five report at the RL branch's self-play node; DeepStack, Libratus and the counterfactual-regret foundation at its showcase node.

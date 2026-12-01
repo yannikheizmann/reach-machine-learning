@@ -1,0 +1,97 @@
+---
+id: minimum-description-length
+---
+# Minimum Description Length
+
+## What it is
+
+The minimum description length (MDL) principle is a theory of model selection and statistical inference based on one idea: **the best model of data is the one that compresses the data best** — where "compresses" counts the bits needed to encode the model itself, not just the bits needed to encode the data given the model. Concretely, every statistical model can be turned into a code for data: a regression line, a decision tree, a mixture of Gaussians each specifies how to spend as few bits as possible describing the dataset it fits. MDL says to choose, among candidate models, the one minimizing the *total* message length — model plus data — and it converts the vague aesthetic preference for "simpler" models into an exact, measurable, bit-level trade-off between fit and complexity. Introduced by Jorma Rissanen in 1978, it is the computable, statistician's version of the compression view of learning: Kolmogorov complexity is its idealized, uncomputable ancestor, and BIC, regularization, pruning criteria, Bayesian evidence, and modern compression-based generalization bounds are its relatives.
+
+## The idea
+
+To explain data is to find a pattern that lets you say it briefly. A dataset of a thousand points lying on a line looks enormous, but "a thousand points on the line $y = 2x + 1$, coordinates rounded to three decimals" is a short sentence: the line compresses the data by letting each point cost only the bits of its deviation from the line, not its full coordinates. A model earns its keep by *rescuing* bits — the more real structure it captures, the fewer bits the residual description needs.
+
+But a model also costs bits: to use someone else's regression line they must send you the line itself. That is the whole tension. A model with more knobs can always fit better — with enough parameters you can pass a curve exactly through every training point — but each extra knob must itself be encoded, at a price that grows with the amount of precision in it. Overfitting, in this language, is *buying fit with parameters instead of with structure*: the interpolating curve spends many bits on its own description to save a few bits on the data, and because the noise it "explains" carries no pattern, none of those parameter-bits pay off on new data. The deep insight of MDL — the reason it is a principle and not just a heuristic — is that the price of parameters is not a knob you tune; an honest counting of the bits forces a specific penalty, which grows like $\tfrac{k}{2}\log n$ for $k$ parameters estimated from $n$ points. Regularization coefficients, which statistics had always chosen by convention or cross-validation, turn out to have values the coding argument dictates.
+
+The principle has two textbook forms, and the difference matters. **Two-part MDL** literally encodes "model, then data given model" — crude but transparent. **Predictive (mixture) MDL** never encodes the parameters at all: it encodes the data sequentially using a Bayes-like mixture over all parameter values, which turns out to be both shorter and more elegant, and which recasts model evaluation as a sequence of one-step-ahead predictions scored by log loss — connecting compression directly to online learning.
+
+## Formally
+
+Throughout, $\log$ is the natural logarithm (lengths in *nats*; divide by $\ln 2$ for bits) unless $\log_2$ is written. A dataset $D = \{(x_i, y_i)\}_{i=1}^n$ is drawn once; a model class is a parametric family $\mathcal{M}_k = \{p_\theta : \theta \in \Theta_k \subseteq \mathbb{R}^k\}$, a special case of a hypothesis space $\mathcal{H}$, indexed by its dimension $k$.
+
+### Codes and the $-\log p$ correspondence
+
+A lossless *prefix code* assigns to each possible message $x$ a binary codeword of length $\ell(x)$, no codeword a prefix of another. Kraft's inequality states that a code with lengths $\{\ell(x)\}_x$ exists iff
+
+$$\sum_x 2^{-\ell(x)} \le 1,$$
+
+and it makes probability distributions and codes the same object: given any distribution $p$ over outcomes, the lengths
+
+$$\ell(x) = \lceil -\log_2 p(x) \rceil$$
+
+satisfy Kraft, so *every distribution is a code* whose length on outcome $x$ is about $-\log p(x)$; conversely, every code induces a sub-probability distribution. This is the fundamental correspondence of the whole branch: **the ideal code length of $x$ under a model $p$ is $-\log p(x)$** — the model's surprise at $x$, measured in bits. Rarer-under-the-model events cost more to encode; fitting data well means assigning it high probability, which means spending few bits on it. The expected excess of this code over the best possible is the KL divergence — the reason cross-entropy loss and MDL are the same calculation in different vocabularies.
+
+### Two-part MDL and the forced $\tfrac{k}{2}\log n$ penalty
+
+Two-part MDL encodes the message "here is my model, then the data under it". Choosing within a class $\mathcal{M}_k$ means encoding some parameter value $\theta$ (a priori precision encoded by a distribution $w$ over $\Theta_k$) plus the data:
+
+$$L_{2\text{p}}(D \mid \mathcal{M}_k) = \min_{\theta \in \Theta_k}\; \underbrace{-\log w(\theta)}_{\text{bits for the model}} \;+\; \underbrace{-\log p_\theta(D)}_{\text{bits for the data}}.$$
+
+Model selection then minimizes $L_{2\text{p}}(D \mid \mathcal{M}_k)$ over $k$ as well. Two subtleties make this non-trivial. First, real-valued parameters cannot be encoded with finite precision at all, so $\theta$ must be quantized to a grid of width $\delta$: the description of a $k$-dimensional parameter costs about $k \log(1/\delta)$ bits, but truncating $\theta$ perturbs the likelihood. Second, the trade-off between these two costs selects the precision for you: $\delta \propto n^{-1/2}$ balances quantization error against encoding cost, and carrying the calculation through (Rissanen, 1978; 1989) yields the asymptotic two-part description length
+
+$$L_{2\text{p}}(D \mid \mathcal{M}_k) = -\log p_{\hat{\theta}}(D) + \frac{k}{2}\log n + O(k),$$
+
+where $\hat{\theta} = \hat{\theta}(D)$ is the maximum likelihood estimator. The famous $\tfrac{k}{2}\log n$ term — the *parametric complexity* — is not a chosen penalty but a consequence of honest counting; it coincides with the BIC penalty of Schwarz, derived here from coding rather than from Bayesian asymptotics. Log-likelihood gains smaller than $\tfrac{1}{2}\log n$ per extra parameter are therefore not evidence of better structure — a significance threshold that the sample size dictates rather than one chosen by convention.
+
+### Predictive (mixture) MDL
+
+Instead of encoding $\theta$, one can use a code that hedges over all of $\mathcal{M}_k$ at once, the *universal code* or mixture
+
+$$\bar{p}_w(D) = \int_{\Theta_k} p_\theta(D)\, w(\theta)\, d\theta,$$
+
+formally the Bayesian marginal likelihood with prior $w$ — but read as a *code*, not a belief: MDL makes no claim that $D$ was actually generated by $w$ or that $w$ expresses prior knowledge. Predictive MDL selects the model minimizing $-\log \bar{p}_w(D)$, and its sequential form is the reason for its name: since probabilities chain, $-\log \bar{p}_w(D) = \sum_t -\log \bar{p}_w(y_t \mid x_t, D_{<t})$ with $\bar{p}_w(y_t \mid x_t, D_{<t}) = \int p_\theta(y_t \mid x_t)\, w(\theta \mid D_{<t})\, d\theta$ the posterior predictive — the code is a *forecaster*, and its total code length is its cumulative one-step-ahead log loss. The gain over two-part codes is real: the mixture never spends bits naming a specific $\hat\theta$ yet is (asymptotically) never longer, and unlike two-part MDL it degrades gracefully when no member of $\mathcal{M}_k$ generated the data — it simply keeps the best-predicting parameters in play.
+
+### Universal coding, regret, and NML
+
+Both universal codes above are judged by **regret**: the excess code length relative to the best single model in the class, retrospectively,
+
+$$\mathcal{R}_{\bar{p}}(D) = -\log \bar{p}(D) + \log p_{\hat{\theta}(D)}(D),$$
+
+i.e. how many bits the hedge costs compared to the oracle that knew the best parameters in advance. A code is *universal* for $\mathcal{M}_k$ if $\mathcal{R}_{\bar{p}}(D) = o(n)$ — the hedge's overhead is sublinear in the data size. Shtarkov (1987) found the code with the *minimax-optimal* regret: the **normalized maximum likelihood** (NML) distribution
+
+$$\bar{p}_{\mathrm{NML}}(D) = \frac{p_{\hat{\theta}(D)}(D)}{Z_n}, \qquad Z_n = \sum_{D'} p_{\hat{\theta}(D')}(D'),$$
+
+the maximized likelihood renormalized over all datasets. Its worst-case regret is exactly $\log Z_n$, and no universal code can achieve less on every dataset — $\log Z_n$ is the intrinsic, data-independent complexity of the class $\mathcal{M}_k$ under $n$ samples, Rissanen's *stochastic complexity*. For regular parametric families (statement level, Rissanen, 1996),
+
+$$\log Z_n = \frac{k}{2}\log\frac{n}{2\pi} + \log\!\int_{\Theta}\!\sqrt{\det I(\theta)}\, d\theta + o(1),$$
+
+with $I(\theta)$ the Fisher information matrix: again $\tfrac{k}{2}\log n$ plus a *constant* determined by the geometry of the parameter space — the volume of the model in the Fisher metric. For some models (e.g. mixtures, and AR processes with near-unit roots) $Z_n$ diverges and NML must be modified (luckiness- or meta-two-part- or renormalized NML); this is the modern refinement of the theory, and the point where "unrestricted" MDL is seen to need the same care as any other statistical method.
+
+### Model selection as compression: a worked example
+
+Polynomial degree selection is the canonical demonstration. Take $n = 20$ points $D = \{(x_i, y_i)\}_{i=1}^n$ generated from a cubic with Gaussian noise of known scale $\sigma = 0.25$; model degree $d$ has $k = d+1$ parameters (coefficients, say, plus the noise scale fixed). Under a Gaussian noise model the data term is the sum of squared residuals measured in bits, $\mathrm{SSE}/(2\sigma^2 \ln 2)$, and the complexity term is the NML/two-part asymptotic $\tfrac{k}{2}\log_2 n$; terms common to all $d$ are dropped. Fitting four degrees to one such dataset:
+
+| degree $d$ | fit (SSE) | data term | parameter term $\tfrac{d+1}{2}\log_2 20$ | total length |
+|---|---|---|---|---|
+| $1$ (line) | $3.90$ | $45.0$ bits | $4.3$ bits | $49.3$ bits |
+| $3$ (cubic) | $0.72$ | $8.3$ bits | $8.6$ bits | $16.9$ bits |
+| $8$ | $0.70$ | $8.1$ bits | $19.5$ bits | $27.6$ bits |
+| $19$ (interpolates) | $0$ | $0$ bits | $43.2$ bits | $43.2$ bits |
+
+The cubic wins. Degree $8$ fits the residuals *slightly* better — it spends $0.2$ fewer bits on the data — but pays $10.8$ more bits for its five extra parameters: MDL keeps the cubic and rejects the improvement as noise, which is exactly what the $\tfrac{k}{2}\log n$ criterion says a genuine improvement must exceed. Degree $19$ achieves the perfect-looking fit of zero error, and the compression view cuts through it instantly: zero residuals "saves" $8.3$ bits over the cubic but spends $34.6$ additional parameter-bits to get them, so the interpolator is the *worst* compressed hypothesis on the list. That is the entire phenomenon of overfitting in one table: fit is free to buy with parameters, and bit-counting is the currency that exposes the purchase.
+
+### The prequential view: MDL as online learning
+
+The sequential form of predictive MDL is not a convenience — it is an identity with a different field. A universal code applied to a stream *is* a prediction strategy whose cumulative log loss equals its code length; its regret is then *cumulative log-loss regret* against the best fixed model chosen with hindsight — the very quantity minimized in online learning theory. Shtarkov's minimax regret $\log Z_n$ is the minimax cumulative log-loss regret for the class $\mathcal{M}_k$; the Bayesian mixture is the aggregation strategy that competes with all parameter values simultaneously; and Dawid's *prequential principle* (1984) — evaluate a model purely by its accumulated online forecasting record — is this identity phrased as a methodology. The practical payoffs run both ways: regret guarantees from online learning become "goodness of universal code" guarantees in MDL, and MDL's minimax constants explain which online log-loss games are hard.
+
+### What MDL buys, at a statement level
+
+MDL model selection (minimize $-\log \bar{p}$ over $k$) is asymptotically consistent for well-specified regular families: it selects the smallest $k$ containing the truth, with probability one. Predictive MDL remains sensible under misspecification — it converges to the model in the class minimizing KL divergence to the data-generating distribution — so the "truth" never needs to be among the candidates. Its known weakness is the mirror of its strength: with infinite or very complex model classes (nonparametrics, deep nets) the constants in $\log Z_n$ dominate, which is precisely the frontier where the deep-learning generalization debate now runs.
+
+## In context
+
+MDL is one of three canonical model-selection frameworks, and it informs the family branch that compares them: it informs **Model Selection and Structural Risk Minimization** by supplying the information-theoretic member of the trio (with cross-validation and capacity control as the others), and it reuses the machinery of **Information Theory for ML**, since every formula above is Shannon-theoretic ($-\log p$, Kraft, KL) applied to inference. The prequential identity above is the declared bridge to **Online Learning Theory**, where regret minimization and aggregating strategies make the same guarantees with no distributional assumptions; the edge declares the reuse. On the PAC side, Occam-style and sample-compression bounds are the counting analogue of the compression argument, and MDL informs **PAC Learning** with the bit-level version of that trade-off. Within probability, the mixture $\bar{p}_w$ *is* the Bayesian marginal likelihood — the node **Marginal Likelihood** declares the same-family edge from its side, with BIC the point of literal coincidence — and the description-length reading of variational inference (Hinton & van Camp, 1993: expected code length plus coding of the code) is the compression face of **the ELBO**; the declared edge records that MDL's objective appears there verbatim. Down in applied statistics, MDL criteria are already quietly at work as pruning rules in decision trees, description-length tie-breakers in rule induction, and structure scores in graphical-model learning. The idealized ancestor of all of it is the sibling node **Kolmogorov Complexity**: MDL is what remains when the ideal "shortest program" is replaced by "shortest encodable member of a family you can actually fit" — the approximation that makes the ideal theory usable, at the cost of results that hold relative to a model class rather than absolutely. The close cousin tradition not filed in this branch's own library is Wallace's minimum message length (MML) school, which builds the same message-length trade-off on strict-Bayes foundations (Wallace, 2005).
+
+## Further reading
+
+One line: the defining works live in `_literature/` — Rissanen's founding paper (1978) in the family library, then Rissanen's book (1989) and Fisher-information refinement (1996), Shtarkov's minimax code (1987), the Barron–Rissanen–Yu survey (1998), Hansen & Yu's applied survey (2001), Grünwald's comprehensive treatise (2007), and Wallace (2005) for the MML sibling.

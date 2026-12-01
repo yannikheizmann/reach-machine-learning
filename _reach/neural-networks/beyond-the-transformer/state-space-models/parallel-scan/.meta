@@ -1,0 +1,204 @@
+---
+id: parallel-scan
+---
+# The Parallel Scan
+
+## What it is
+
+The parallel scan is the algorithmic primitive that lets a *recurrence*
+be computed across a whole sequence at once. A scan (prefix operation)
+answers, for every position $t$ of a sequence, a question about
+everything up to and including $t$: the running sum, the running
+maximum — or, for a linear recurrence, the running state. Sequentially,
+position $t$ must wait for position $t-1$: the natural way to compute
+recurrences takes one step per token, which is exactly why recurrent
+networks lost the training-speed race to attention. The parallel scan
+breaks that dependency whenever the per-step update is an
+*associative* composition — a semigroup — so any stretch of the
+sequence can be combined in one shot and the results glued together
+by a divide-and-conquer tree of $O(\log L)$ depth instead of a chain
+of $L$ sequential hops. Linear recurrences qualify; nonlinear RNN
+cells do not. This one observation is the computational engine of the
+entire state-space-model family — S4's early convolutional
+formulation, S5's multi-input scan, Mamba's selective recurrence, the
+RWKV-style linear variants — and of the linear-recurrent line on the
+RNN side: still sequential in *semantics*, fully parallel in
+*computation*.
+
+## The idea
+
+The founding example is the prefix sum: given numbers
+$u_1, \dots, u_L$, compute all partial sums $S_t = \sum_{i \le t}
+u_i$. Doing it left-to-right costs $L$ sequential additions. But
+addition is associative — a sum over a range can be split anywhere,
+the two halves computed independently, then combined — so the range
+sums can be organized as a binary tree: combine adjacent pairs, then
+pairs of pairs, doubling the stride until the whole sequence is
+covered. Every prefix falls out of the tree in $O(\log L)$ levels of
+parallel work (Hillis and Steele's observation, 1986), and Blelloch's
+two-pass version (1990) made it *work-efficient* — total work
+proportional to $L$ rather than $L \log L$ — which is the form every
+modern implementation descends from. GPUs execute the tree levels
+across the sequence axis, so wall-clock time scales with the *depth*
+of the dependency, not its *length*.
+
+The jump to sequence models is the recognition that a linear
+recurrence's per-step update composes associatively. Write the
+recurrence as $h_t = a_t\, h_{t-1} + b_t$ (for state matrices and
+inputs; the exact shapes below). The state after position $t$ is the
+composition over the whole prefix of the elementary pair
+$(a, b) \mapsto (\text{scale}, \text{add})$, and composition of these
+pairs is associative:
+
+$$
+(a_2, b_2) \circ (a_1, b_1) \;=\; \bigl(a_2 a_1,\; a_2 b_1 + b_2\bigr)
+$$
+
+— a semigroup over sequence segments (formally: the monoid of affine
+maps $h \mapsto a h + b$, composed right-to-left). So the *states at
+all positions* are the prefix compositions of the pairs
+$((a_1,b_1), \dots, (a_L, b_L))$: a scan. Nothing about the
+composition is specific to position order — any binary partition of
+the sequence can be combined locally — which is why the whole
+sequence's states can be produced by the same $O(\log L)$-depth tree.
+And that is the whole story of why breaking the *linearity* taboo of
+classical RNNs was the decisive move: a nonlinear update $h_t =
+\phi(h_{t-1}, u_t)$ has no such associative composition (two adjacent
+steps genuinely cannot be merged), so it is chained forever — while a
+linear update is a matrix product over prefixes, and matrix products
+associate.
+
+## Formally
+
+**The scan abstraction.** Let $(S, \otimes)$ be a semigroup. Given
+$u_1, \dots, u_L \in S$, the scan (all-prefixes computation) returns
+
+$$
+p_t \;=\; u_1 \otimes u_2 \otimes \dots \otimes u_t, \qquad t = 1,
+\dots, L
+$$
+
+with $\otimes$ applied in order. Two complexity measures matter on a
+parallel machine: total **work** (the number of $\otimes$
+applications) and **depth** (the longest dependency chain). The
+sequential scan is work $L$, depth $L$. 
+
+**Hillis–Steele scan (1986).** The "doubling" schedule: at each level
+$\ell$, every position $t$ with $t > 2^\ell$ combines its running
+value with that of position $t - 2^\ell$. After $\lceil \log_2 L
+\rceil$ levels, every $p_t$ is complete: depth $O(\log L)$, work
+$O(L \log L)$ — the earliest and simplest parallel formulation, still
+used for short sequences and in early GPGPU kernels (it is literally
+the `cumsum` of the data-parallel programming model of the Hillis and
+Steell paper — in `_literature/` here).
+
+**Blelloch work-efficient scan (1990).** Two passes restore work
+$O(L)$ at depth $O(\log L)$: an *up-sweep* builds a balanced binary
+tree of range-combinations bottom-up (each internal node holds the
+combined value of its segment), and a *down-sweep* pushes the
+prefix-combinations of everything left of each node back down to the
+leaves. This is the canonical algorithm in the parallel-computing
+literature (Blelloch's survey of prefix sums and their applications,
+in `_literature/`; the textbook treatment in JáJá's parallel-algorithms
+monograph, also in `_literature/`) — and the mental model behind the
+GPU kernels that sequence models actually run.
+
+**Scanning a linear recurrence.** For the scalar, time-varying
+first-order recurrence (one channel of a selective SSM as in
+mamba's formulation, whose notation this node borrows — a stated
+departure from the generic table),
+
+$$
+h_t \;=\; \bar A_t\, h_{t-1} + \bar B_t\, u_t, \qquad
+y_t \;=\; C_t^\top h_t,
+$$
+
+identify the elementary element $x_t = (\bar A_t,\; \bar B_t u_t)
+\in S$ with $\otimes$ the affine composition above; then the state
+after $t$ steps is
+
+$$
+h_t \;=\; \Bigl(\prod_{i=s+1}^{t} \bar A_i\Bigr) h_s
+\;+\; \sum_{i=s+1}^{t} \Bigl(\prod_{j=i+1}^{t} \bar A_j\Bigr) \bar
+B_i u_i
+\;=\; \pi_S\Bigl(x_s \otimes \dots \otimes x_t\Bigr),
+$$
+
+for any starting index $s$ — i.e. *exactly* a prefix composition, and
+the tree computes all $L$ states in $O(\log L)$ depth. Two
+generalizations matter in practice. Vector states: for a
+state of dimension $N$, the "$a$" element is the $N \times N$
+product-matrix $\prod \bar A$ (the semigroup is $GL(N) \ltimes
+\mathbb{R}^N$); when $\bar A_t$ are simultaneously diagonalizable —
+the diagonal/S4D parameterization — each state coordinate is an
+independent scalar scan, which is what makes the selective scan
+affordable. Multi-input (MIMO) states: S5's consolidation (Smith,
+Warrington and Linderman, 2023, filed with the state-space-models
+family library) runs one scan per *state block* with matrix
+$\bar A$ acting across a batch of inputs — the same tree, one level
+of linear algebra richer, replacing S4's dual convolution/recurrence
+implementation with a single scan as the model's only training-time
+algorithm.
+
+**Training-time consequence.** Backpropagation through the scan
+re-uses the same tree (the backward pass of an associative operator
+is itself a scan over the adjoint segments), so gradients also cost
+$O(\log L)$ depth — the property whose absence made BPTT the
+sequential bottleneck of the recurrent-network family. The
+hardware-aware refinements (Mamba's kernel: fused scan steps in SRAM,
+checkpointed intermediates, recomputation in the backward pass) are
+IO-efficiency layers on top of the same $O(\log L)$-depth primitive —
+the flash-attention program's doctrine applied to a scan rather than
+a softmax matrix.
+
+**Why nonlinearity is excluded, precisely.** A chained nonlinear
+update has no semigroup structure: for $h_t = \phi(h_{t-1}, u_t)$
+there is in general no binary operator on *segments* (pairs of
+(input-segment, state-prefix) summaries) whose composition reproduces
+the chained update, because the nonlinearity entangles the state with
+each intermediate input in a way no per-segment summary can
+represent. This is the formal statement of "RNNs cannot be trained in
+parallel over the sequence axis" — the obstacle that the
+state-space and linear-recurrent families route around by making the
+recurrence linear and moving all nonlinearity *outside* the scanned
+operator (gates, elementwise activations on the outputs). RWKV and
+the linear-recurrent entries (filed in the sibling
+linear-recurrent-models group, whose first parallelization over
+sequence length — Martin and Cundy, 2018, filed there — predates the
+SSM wave and is the direct ancestor of this trick) inherit exactly
+this structure.
+
+## In context
+
+Within this family, the scan is the computational half of the
+state-space program: the sibling @s4 trains via the *convolution*
+form of the same linear recurrence (the kernel view: the scan's
+prefix products $\bar C \bar A^{i} \bar B$ as a convolution kernel —
+computable by FFT, but only because the dynamics are fixed across
+time), while @mamba makes the dynamics input-dependent, the
+convolution view dies, and the parallel scan is what restores
+parallel training — the declared `informs` edges record that both
+architectures' training speed rests on this primitive. Next door,
+the linear-recurrent-models group owns the RNN-side discovery of the
+same trick (Martin and Cundy 2018), and the hybrid-architectures
+group stacks the scanned layers with attention blocks that need no
+scan (their cost is a parallel matmul). Outside the neural-network
+family, the primitive is classical parallel computing: prefix sums
+and their applications is one of the canonical problems of the
+data-parallel and PRAM-algorithm literature (the three works in
+`_literature/`), where the same tree schedules sort, parse, and
+compress — the sequence models simply inherited the machinery.
+
+## Further reading
+
+The founding works of the primitive live in `_literature/`: Hillis
+and Steele (1986), the data-parallel algorithms paper that introduced
+the doubling scan; Blelloch (1990), the prefix-sums survey with the
+work-efficient two-pass algorithm and its applications; and JáJá
+(1992), the parallel-algorithms monograph that systematizes the
+complexity theory (work/depth, Brent's scheduling). The
+sequence-model uses are filed with their homes: S5 (Smith et al.,
+2023) with the state-space-models family library, Mamba (Gu and Dao,
+2023) at the neural-networks family level, and the RNN-side
+parallelization (Martin and Cundy, 2018) with the
+linear-recurrent-models sibling group.

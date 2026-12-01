@@ -1,0 +1,72 @@
+---
+id: stylegan
+---
+# StyleGAN
+
+## What it is
+
+StyleGAN (Karras, Laine and Aila, 2019) is the generator architecture that turned GANs from "impressive demos" into the most photorealistic — and, more lastingly, the most *controllable* — image generators of their era: its faces became the canonical "AI person". Style itself is the idea. Instead of pushing a random seed through a fixed feedforward network, StyleGAN first passes the seed through a learned **mapping network** into a *style space* $w$, and then feeds a style vector into every layer of image synthesis, where it re-scales and re-shifts each layer's activations — the same operation arbitrary style transfer used to repaint a photo, applied inside a generator, layer by layer, from coarse geometry down to fine texture. The payoff is a latent space organized the way a reader would want it: coarse-to-fine, with individual semantic factors (pose, age, hair, freckles) separated enough to be edited one at a time.
+
+## The idea
+
+Three architectural commitments define the lineage, in historical order. **Progressive growing** (Karras, Aila, Laine and Lehtinen, 2018): train the generator and discriminator on tiny $4\times4$ images first, then fade in each doubling of resolution, so the models never face high-frequency detail before the low-frequency structure underneath it is solid — stable, and it produced the first truly photorealistic megapixel faces; its side effect, phase-locked "blob" artifacts, is what the later versions worked to remove. **Style-based synthesis**: rather than one latent code entering at the network's bottom, a style enters *every* layer via adaptive instance normalization — the generator's last pixels depend on the style through hundreds of independent injection points. **A separate mapping network**: the raw seed space $z$ is not itself a good space to organize (the data's natural factors are entangled in whatever coordinates the seed distribution happens to have), so a small MLP re-expresses it into $w$, a space the generator can navigate meaningfully — and in which one can interpolate, average, truncate, and (the application that keeps the architecture alive) invert real images and edit them.
+
+## Formally
+
+*Notation departure:* as throughout this family, $z$ is the generator's random seed (not a pre-activation) and $D$ the discriminator (the project's dataset symbol does not appear). $G_\theta$ has parameters $\theta$; the style space is $\mathcal{W}$, with points $w$; activations are $a$.
+
+**Progressive growing.** The generator's layers are grouped by output resolution: layers $(s_0)$ synthesize a $4\times4$ image, and each subsequent block doubles it. Training starts with the $4\times4$ output only; when a block at resolution $2^{k}$ is added, its contribution is faded in over a window of training steps by a scalar $\alpha \in [0, 1]$:
+
+$$
+x_{2^k} \;=\; \mathrm{Upsample}\bigl(x_{2^{k-1}}\bigr) \;+\; \alpha \cdot \mathrm{Block}_{2^k}(x_{2^{k-1}}),
+$$
+
+so no layer is asked to model detail before the coarser scale beneath it is learned. Both players grow in lockstep.
+
+**The mapping network.** A small MLP $f: \mathcal{Z} \to \mathcal{W}$, eight layers in the original, transforms the seed:
+
+$$
+w \;=\; f(z), \qquad z \sim p_z \;\;\text{(e.g. each component uniform on } [-1, 1]\text{)}.
+$$
+
+No image is ever generated from $z$; $w$ is the latent space of the model. The network learns, in effect, the change of coordinates under which the data's generative factors are easiest to serve to the synthesis layers.
+
+**Style injection via AdaIN.** Let $a_i$ be the feature map (activations) produced at layer $i$ of the synthesis network, and let the style $w$ be transformed per layer by learned affine maps $A_i$ into a per-layer scale-and-shift pair $y_i = (y_{s,i},\, y_{b,i})$. Adaptive instance normalization — borrowed intact from real-time arbitrary style transfer (Huang and Belongie, 2017) — replaces each layer's feature statistics by the style's:
+
+$$
+\mathrm{AdaIN}(a_i,\, y_i) \;=\; y_{s,i} \odot \frac{a_i - \mu(a_i)}{\sigma(a_i)} + y_{b,i},
+$$
+
+with $\mu, \sigma$ computed per feature channel over the spatial positions, and $\odot$ channelwise scaling. Every layer of the generator is stylized this way: one $w$, hundreds of injections. **Stochastic variation**: per-pixel noise maps, scaled by learned per-channel coefficients $B_i$, are added to $a_i$ *before* each AdaIN, so that stochastic detail — hair strands, freckles, pores — has a dedicated input and stops occupying (and correlating through) $w$. **Style mixing**: during training, with small probability two seeds $z_1, z_2$ are drawn and $w_1$ is used for some layers, $w_2$ for the rest, forcing each style range to control only its own scales rather than co-adapting into a redundant code.
+
+**Truncation.** The tail of $w$ carries the worst quality (rare styles are sampled less). Average the mapping outputs over training data to get $\bar{w}$, and sample on the segment toward it:
+
+$$
+w' \;=\; \bar{w} + \psi\,\bigl(w - \bar{w}\bigr), \qquad \psi \in [0, 1],
+$$
+
+with $\psi$ small for maximal fidelity and $\psi = 1$ recovering full diversity. The trick is done in $\mathcal{W}$, not $\mathcal{Z}$ — feasible precisely because the mapping network hands back a space whose central region is meaningful.
+
+**StyleGAN2: weight demodulation.** AdaIN's explicit instance normalization both standardizes the *generator's own* activations away (causing characteristic droplet artifacts: the layer over-amplifies to survive normalization) and entangles each layer's style with its input statistics. Karras, Laine, Aittala, Hellsten, Lehtinen and Aila (2020) fold the style into the weights instead. With per-layer style scale $s$ from $A_i$, each weight $w_{ijk}$ is first **modulated**, then the layer is **demodulated** by its expected input energy, so the output statistics — not the operation — stay controlled:
+
+$$
+w'_{ijk} = s_i\, w_{ijk},
+\qquad
+w''_{ijk} = \frac{w'_{ijk}}{\sqrt{\sigma_j^2 + \epsilon}},
+\qquad
+\sigma_j^2 = \sum_{i,k} w'^{2}_{ijk},
+$$
+
+(indexing input channel $i$, output channel $j$, kernel position $k$), which removes the normalization-op artifacts; progressive growing is replaced by skipping connections and larger early resolutions; a **path-length regularization** term keeps the generator's Jacobian well-conditioned so that moving a fixed distance in $w$ moves the image a fixed perceptible amount — the property latent-space editing depends on.
+
+**StyleGAN3: alias-free synthesis.** Karras et al. (2021) observe that the conventional network's operations (striding, ReLU's pointwise nonlinearity, imperfect upsampling) break *translation equivariance*: the same content drawn at a sub-pixel offset generates visibly different images — the texture "sticks" to the pixel grid. Re-deriving every operation for a continuous signal viewpoint (nonlinearities with low-pass-preserving structure, critically sampled filters) makes the generator equivariant up to its own blur, and the texture artifacts dissolve.
+
+**Limited data and the inversion problem.** The discriminator's appetite is what limits datasets; Karras et al.'s **ADA** (2020) augments *discriminator inputs* adaptively — starting weak, strengthening exactly while the discriminator overfits — letting high-quality models train on tens of thousands of images instead of millions. The inverse question defines the architecture's second life: given a *real* image $x$, find a latent $w$ (or the extended per-layer sequence $w^+$ of Image2StyleGAN, Abdal, Qin and Wonka, 2019) such that $G(w) \approx x$. Once such a code exists, the generator's organized space can be edited on it — interpolate, attribute-shift, re-style — and projected back to the image; the survey of Xia, Zhang, Yang, Xue, Zhou and Yang (2022) maps the optimization- and encoder-based methods and the editing applications built on them. Inversion is what turned StyleGAN from a sampler into the standard substrate for attribute-controlled face editing, and it is the thread that survived the diffusion takeover of raw synthesis.
+
+## In context
+
+StyleGAN follows the adversarial-game lineage directly (declared edge to @generative-adversarial-networks) and reuses two neighbors' mechanisms: the style-injection operation is Huang and Belongie's AdaIN taken from the style-transfer branch (declared edge to @neural-style-transfer), and its ProGAN ancestor — like StyleGAN v1 itself — trained on the WGAN-GP critic loss of this family's Wasserstein branch (declared edge to @wgan; StyleGAN2 moved to the non-saturating logistic loss with $R_1$ regularization). It is the quality-and-controllability end of the family: WGAN fixed the loss geometry, conditional GANs and CycleGAN steered *what* is generated between domains, and StyleGAN made what comes out sharp enough — and its latent space smooth enough — that generation became editing. For unconditional image fidelity it has since been overtaken by the diffusion branch, which additionally reports likelihoods; what keeps the architecture in daily use is the one-pass generator speed, the crisp interpolation structure of $\mathcal{W}$, and the inversion-and-edit pipeline, which diffusion-based editing methods still benchmark against. What the lineage never obtained from its parent remains missing here: equilibrium guarantees for the training game, and principled coverage measurement — the truncation knob trades diversity for quality by hand, and no likelihood exists to audit what the $\psi < 1$ sample set dropped.
+
+## Further reading
+
+The defining works live in `_literature/`: Karras et al.'s progressive growing (2018), Huang and Belongie's AdaIN (2017), the original StyleGAN (2019), StyleGAN2 (2020), ADA (2020), StyleGAN3 (2021), Image2StyleGAN (Abdal et al., 2019), and the GAN-inversion survey (Xia et al., 2022).

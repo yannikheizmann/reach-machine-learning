@@ -1,0 +1,72 @@
+---
+id: label-propagation
+---
+# Label Propagation
+
+## What it is
+
+Label propagation is the classical graph-based method of semi-supervised learning. Take every data point you have — the few labeled ones and the many unlabeled ones — and make them the vertices of a graph, connecting points that are similar. Fix the known labels on the labeled vertices, like boundary conditions, and then let label information **flow along the edges** until every unlabeled vertex settles on a label distribution. Points end up colored by the labeled regions they are most connected to.
+
+A physical picture: sprinkle drops of colored ink on blotting paper — one drop per labeled point, a different color per class — and let the ink diffuse along the paper's fibers. The fibers are the graph's edges (thicker fiber = more similar points); every blank spot's final color is the blend of the inks it is connected to, weighted by how well connected it is. Label propagation computes exactly that blend, and — the elegant part — the final state has a **closed-form solution**: it is the solution of one linear system built from the graph Laplacian, no iteration required.
+
+## The idea
+
+Why should this work? Because of the clustering and smoothness assumptions of the parent node: if similar points tend to share labels, then *similarity itself is a channel of information about labels*. The unlabeled data reveal which points are similar to which — knowledge labeled data alone cannot give — and the graph is that knowledge made explicit. A decision boundary that cuts through a dense cluster would force many strongly connected points to disagree; propagating labels and then reading off predictions never draws such a boundary: the propagation *smooths the labels over the data's own geometry*.
+
+The method family works out to three equivalent views of one computation:
+
+1. **Iteration** — every unlabeled point repeatedly replaces its label guess by the weighted average of its neighbors' guesses; the labeled points are pinned. This converges.
+2. **Energy minimization** — the fixed point is the unique minimizer of a quadratic "labels should not jump across edges" energy — the discrete version of a Dirichlet problem.
+3. **Random walks** — the value at an unlabeled point is the probability that a random walker starting there hits a labeled point of that class *first*. The propagation is an absorbing Markov chain, and the closed form is its fundamental matrix.
+
+The graph Laplacian ties all three together, and it is the same operator that powers spectral clustering and Laplacian eigenmaps — the manifold assumption in matrix form.
+
+## Formally
+
+**Setting.** The labeled part is $D_L = \{(x_i, y_i)\}_{i=1}^{l}$, the unlabeled part $D_U = \{x_i\}_{i=l+1}^{n}$, with $c$ classes. Stack the labels into a matrix $Y \in \{0,1\}^{n \times c}$ whose labeled rows hold the one-hot labels and whose unlabeled rows are zero; write $Y_L$ for the top $l$ rows. The quantity to compute is a soft label matrix $F \in \mathbb{R}^{n \times c}$, predicted labels $\hat{y}_i = \arg\max_k F_{ik}$.
+
+**The similarity graph.** Let $g = (v, E, A)$ be a weighted graph with vertex set $v = \{1, \dots, n\}$ (one vertex per point, labeled and unlabeled alike), where vertices $i, j$ are joined when $x_i$ is among $x_j$'s $k$-nearest neighbors or vice versa ($k$-NN graph), with Gaussian weights
+$$A_{ij} = \exp\!\left(-\frac{\lVert x_i - x_j \rVert^2}{2\sigma^2}\right)$$
+on those edges and $A_{ij} = 0$ otherwise. Let $\Delta = \operatorname{diag}(A \mathbf{1})$ be the degree matrix (the symbol $\Delta$ is used here because $D$ is reserved for the dataset), $P = \Delta^{-1} A$ the row-stochastic transition matrix of the random walk on $g$, and $S = \Delta^{-1/2} A \Delta^{-1/2}$ the symmetrically normalized weight matrix. Block-partition $P$ into labeled/unlabeled blocks $P_{UL}, P_{UU}$, etc.
+
+**Propagation as iteration (Zhu & Ghahramani, 2002).** Initialize $F^{(0)} = Y$ and repeat on the unlabeled rows:
+$$F_U^{(t+1)} = P_{UU}\, F_U^{(t)} + P_{UL}\, Y_L, \qquad F_L^{(t)} = Y_L \text{ (pinned)}.$$
+Because $P_{UU}$ is substochastic (rows sum to $< 1$ whenever a walk can reach a labeled vertex), $\rho(P_{UU}) < 1$, so the iteration converges geometrically to
+$$\boxed{\; F_U^{\ast} = (I - P_{UU})^{-1} P_{UL}\, Y_L \;}$$
+— the closed-form solution: one sparse linear system instead of an unbounded loop. This is the classic **label propagation** update.
+
+**The harmonic view (Zhu, Ghahramani & Lafferty, 2003).** The same solution minimizes the Dirichlet-style energy
+$$\mathcal{E}(F) = \frac{1}{2} \sum_{i,j=1}^{n} A_{ij}\, \lVert F_i - F_j \rVert^2 \qquad \text{subject to } F_L = Y_L,$$
+where $F_i$ is row $i$ of $F$. Setting gradients to zero on the unlabeled rows gives the *harmonicity* condition $F_i = \sum_j P_{ij} F_j$: each unlabeled point's value is the weighted average of its neighbors' — the discrete Laplace equation with boundary conditions, so $F^{\ast}$ is a **harmonic function** on the graph. Three consequences:
+
+- **Maximum principle:** $F^{\ast}$ takes values in the convex hull of the boundary (labeled) values — no hallucinated confidence beyond what the seeds support.
+- **Random walk:** $F_{ik}^{\ast}$ equals the probability that a walker started at unlabeled vertex $i$, stepping along $P$, first hits an *absorbing* labeled vertex of class $k$; $(I - P_{UU})^{-1}$ is the absorbing chain's fundamental matrix (expected number of visits before absorption).
+- **Class mass normalization:** a walk from a point far inside a large unlabeled region is absorbed by whichever labeled points happen to exist, so the raw probabilities are skewed relative to the class priors; the fix is to rescale the columns of $F^{\ast}$ so the predicted class masses match the priors estimated from $D_L$.
+
+**Local and global consistency (Zhou et al., 2004).** Pinning the labels forever makes the solution fully transductive and sensitive to seed noise. The softer *label spreading* objective anchors the labels instead, with a strength traded off against smoothness:
+$$\mathcal{Q}(F) = \frac{1}{2} \lVert F - Y \rVert_F^2 \;+\; \mu \operatorname{tr}\!\bigl(F^{\top} \mathcal{L} F\bigr),
+\qquad \mathcal{L} = I - S,$$
+where $\mathcal{L}$ is the normalized graph Laplacian and $\operatorname{tr}(F^{\top} \mathcal{L} F) = \tfrac{1}{2}\sum_{i,j} S_{ij} \lVert F_i - F_j \rVert^2$ is the pairwise smoothness. The first term is *global* (every point remembers its initial label, real or zero); the second is *local* (labels vary smoothly across edges). Setting the gradient $F - Y + 2\mu \mathcal{L} F = 0$ to zero yields the closed form
+$$F^{\ast} = (I + \mu \mathcal{L})^{-1} Y \;=\; \beta\, (I - \alpha S)^{-1} Y,
+\qquad \alpha = \frac{\mu}{1 + \mu} \in (0,1), \quad \beta = \frac{1}{1+\mu},$$
+equivalently computed by the convergent iteration $F^{(t+1)} = \alpha S F^{(t)} + (1 - \alpha) Y$ (any $\alpha < 1$ converges). The scalar $\beta$ rescales $F$ uniformly and does not affect the argmax; $\alpha \to 1$ recovers the pure harmonic solution. No class mass normalization is needed here: the $Y$-term balances the classes.
+
+**One framework, and the inductive escape (Bengio, Delalleau & Le Roux, 2006).** The book chapter shows all of the above — propagation, harmonic functions, label spreading, mincut variants — to be quadratic criteria of the form $\lVert F - Y \rVert^2 + \mu F^{\top} M F$ for PSD matrices $M$ built from $A$, all solved by a linear system of size $n$. It also derives the **inductive formula**: for a *new* point $x$, the learned labeling extends as
+$$f_k(x) = \frac{1}{Z(x)} \sum_{i=1}^{n} A(x, x_i)\, F^{\ast}_{ik}$$
+(up to a normalizer $Z(x)$), evaluable in $O(n)$ — one similarity lookup against the training points instead of re-solving the system.
+
+**Manifold regularization (Belkin, Niyogi & Sindhwani, 2006).** The same idea inside a reproducing-kernel hypothesis space $\mathcal{H}$, turning the method fully inductive. With $\|\cdot\|_{\mathcal{H}}$ the RKHS norm and $f(x_i) = F_{ik}$-style point evaluations:
+$$\min_{f \in \mathcal{H}}\; \frac{1}{l} \sum_{i=1}^{l} \bigl(f(x_i) - y_i\bigr)^2 \;+\; \lambda\, \lVert f \rVert_{\mathcal{H}}^{2} \;+\; \frac{\lambda'}{(l+u)^2} \sum_{i,j=1}^{n} A_{ij} \bigl(f(x_i) - f(x_j)\bigr)^2.$$
+The representer theorem still applies (the Laplacian penalty is data-dependent but pointwise), so the minimizer is a finite expansion $\sum_i \alpha_i k(x, x_i)$; the graph term acts as an additional regularizer constraining $f$ to be smooth along the data manifold. The operator behind it — the graph Laplacian $\mathcal{L}$ — converges to the Laplace–Beltrami operator of the data manifold as samples densify (the same correspondence that powers Laplacian eigenmaps), which is the precise sense in which propagation *is* the manifold assumption.
+
+**Spectral reading.** Diagonalizing $\mathcal{L} = U \Lambda U^{\top}$: the smoothness term is $\operatorname{tr}(F^\top \mathcal{L} F) = \sum_m \lambda_m \lVert (U^\top F)_{m} \rVert^2$ — it penalizes the components of $F$ along high-eigenvalue (rapidly varying) graph directions. Propagation is a low-pass filter of the seed labels over the graph spectrum; in the harmonic limit it is the Green's function of the Laplacian restricted to the unlabeled block — the same object Zhu et al. reinterpret as a Gaussian-process covariance on the graph.
+
+**Practice and pitfalls.** Everything hinges on graph construction: $k$ and $\sigma$ decide which points are "similar", and a graph whose edges bridge class boundaries propagates errors with full mathematical confidence — on heterophilic data (edges preferentially joining unlike labels) propagation confidently produces wrong answers. Disconnected unlabeled components with no labeled seed are undefined under the pure harmonic method (the $Y$-anchor of Zhou et al. covers this case); heavy class imbalance requires the mass normalization machinery. Closed forms cost $O(n^3)$ dense or iterative/CG solves at $O(kn)$ per sweep on sparse graphs. And Bengio et al.'s curse-of-dimensionality analysis warns: the *local* similarity that the graph needs is only informative when the data concentrate near a low-dimensional manifold; in intrinsically high-dimensional problems the local neighborhoods that make propagation work are empty.
+
+## In context
+
+Label propagation descends from the graph-mincut formulation of Blum & Chawla (2001) — globally partitioning a similarity graph so that labels are constant inside components — and shares its central operator with spectral clustering and Laplacian eigenmaps: the graph Laplacian, treated in depth under *Manifold Learning*. Its descendant line runs into two families: modern graph learning — propagating a function over a graph and its normalized-Laplacian smoothing is the direct ancestor of message passing on graphs, and semi-supervised node classification is exactly the setting where a *given* graph replaces the constructed one — and the deep-learning revival of Iscen et al. (2019), where a $k$-NN graph built in a learned feature space, with Zhou-style spreading on top, rivals end-to-end deep semi-supervised training. Within this branch it is the *transductive* pole of the family: predictions exist for graph vertices, for new points only through the inductive formula — the inductive/transductive distinction itself is drawn in the graph-learning family. It contrasts with its siblings: consistency regularization generalizes "smooth over graph neighbors" to "smooth under input perturbations", while self-training and co-training instead turn predictions into targets. Method-wise, the classical transductive alternative was the margin-based TSVM of Joachims (filed in the parent node's library): the same low-density conviction, enforced by moving a margin instead of by diffusion.
+
+## Further reading
+
+The defining technical reports and papers — Zhu & Ghahramani's propagation report, the Gaussian-fields paper of Zhu, Ghahramani & Lafferty, Zhou et al.'s local-and-global consistency, the unifying book chapter by Bengio, Delalleau & Le Roux, and Belkin, Niyogi & Sindhwani's manifold regularization — live in `_literature/`.

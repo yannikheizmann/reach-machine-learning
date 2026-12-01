@@ -1,0 +1,29 @@
+---
+id: graph-tasks
+---
+# Tasks on Graphs
+
+## What it is
+
+Before asking *how* to learn from a graph, one has to ask *what the prediction should look like* — and on graphs that question has a famous three-part answer. A model can predict a property of a **vertex** (is this user a bot? what topic is this paper?), a property of a **pair of vertices** (should these two people be friends? which molecule completes this fact?), or a property of the **whole graph** (is this molecule toxic?). This node is the taxonomy every graph-learning paper, library, and benchmark is organized by: **node-level, edge-level, and graph-level prediction** — plus a fourth child that runs the logic backwards, **graph generation**, the task of producing new graphs rather than labeling given ones.
+
+## The idea
+
+The taxonomy is not arbitrary bookkeeping; the level of the answer changes everything about the learning problem.
+
+- **Node-level tasks** share one big graph between training and prediction. Labeled vertices are scarce, so the setup is semi-supervised, and all vertices — labeled and unlabeled — are seen at once. The model is used *on the same graph it was trained on* by default.
+- **Edge-level tasks** ask about pairs, and there are quadratically many pairs while only a vanishing fraction are edges — so the heart of the problem is *ranking* and dealing with the enormous, ambiguous sea of non-edges.
+- **Graph-level tasks** give the model *many small graphs* instead — each labeled with one answer. Now mini-batching is ordinary, but a variable-size structure must be squeezed into a fixed-size vector before any classifier can look at it.
+- **Graph generation** drops the labels entirely: learn the *distribution* a set of graphs came from, then sample new members of it.
+
+Choosing the level fixes the loss function (per-vertex cross-entropy, pairwise ranking losses, per-graph cross-entropy, likelihood), the evaluation protocol (per-vertex accuracy, AUC and hits@k, per-graph accuracy, distributional distances), and the sampling and batching machinery needed to train at all. This is why papers state their task before anything else.
+
+One unifying lens: all three prediction levels are the same architecture — a message-passing network that computes vertex representations — followed by a different *output head*. Node-level reads out one vertex; edge-level reads out a pair; graph-level reads out all of them at once. The `the-mpnn-framework` node describes that shared core; the `message-passing-networks` family explains how the vertex representations it needs are built; the children of this node describe what each output head must additionally worry about.
+
+## In context
+
+The three granularities descend from different pre-neural traditions — collective classification of vertices, the link-prediction heuristics of social network analysis, and graph kernels for whole-graph comparison — and each child keeps the shape of its ancestor's questions even after the methods became neural. The relations declared from this node (`reuses` to `the-mpnn-framework` and `message-passing-networks`) record that the modern versions of all these tasks are read-outs of the same message-passing machinery. Sibling families treat what the taxonomy leaves out: `classical-graph-ml` holds the hand-crafted-feature era of these same tasks, `shallow-embeddings-and-knowledge-graphs` the first learned representations evaluated on them, and `graph-benchmarks` the datasets on which each level is scored.
+
+## Further reading
+
+The survey-grade anchors of the whole task landscape live in `_literature/`: Wu and colleagues' comprehensive GNN survey (wu-2021-comprehensive-gnn), which organizes architectures partly by the tasks they serve; Hamilton's *Graph Representation Learning* lecture volume (hamilton-2020-graph-representation-learning), which teaches the field task-first; and Zhang, Cui and Zhu's survey of deep learning on graphs (zhang-2022-deep-learning-graphs). One framing document belongs to this node's story but is filed where it logically lives: Battaglia and colleagues' *Relational inductive biases, deep learning, and graph networks* (battaglia-2018-relational), which frames the field as building blocks from which node-, edge-, and graph-level models are assembled — its home is the `foundations/inductive-bias` node's library.

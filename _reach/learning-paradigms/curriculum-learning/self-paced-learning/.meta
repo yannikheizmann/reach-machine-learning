@@ -1,0 +1,48 @@
+---
+id: self-paced-learning
+---
+# Self-Paced Learning
+
+## What it is
+
+A curriculum — train on easy examples first, hard ones later — has to decide, for every example, whether the learner is *ready* for it yet. **Self-paced learning** (SPL) takes that decision away from the designer and gives it to the learner: at every moment, the model itself chooses which training examples to include, by preferring the ones it can already handle (its current low-loss examples) and postponing the ones it cannot. A schedule still exists — a *pace* parameter relaxes the preference over time so that progressively harder examples enter training — but nobody ranks the data in advance. The curriculum emerges from the optimization itself, one round of "learn from what you find easy" at a time.
+
+The idea was introduced by Kumar, Packer and Koller (2010) in the setting of latent-variable models, where it has a particularly clean reading: in a mixture model or an EM-style problem, training on the examples the current model already explains is exactly what prevents early optimization from being hijacked by outliers and misfits. From there it spread to the deep-learning era as the canonical *automatic curriculum*: robustness to label noise above all — a network that takes clean examples first cannot, early on, memorize corrupted ones it has not yet been shown.
+
+## The idea
+
+Think of how a student studies. Faced with a pile of exercises of wildly different difficulty, a good student does not work through them in a fixed order chosen by someone else, and does not attempt the hardest problem first while knowing nothing; they work through what they can do, and as competence grows, what "can do" means expands to cover more of the pile. The pile never changed — the selection rule tracked the student's own state.
+
+That is the design: sample selection becomes a *latent variable* of training, jointly optimized with the model. Concretely, training alternates between two steps: given the current model, admit the examples it finds easy (set the sample weights); given the chosen easy subset, update the model on it. As training proceeds, the pace parameter is relaxed, so "easy" is re-evaluated against a better model and the admitted set grows — typically until all examples are included. No difficulty score, no pacing curve, no teacher model: the model's own loss *is* the difficulty score, read out fresh at every round.
+
+Two things follow from this economy. First, SPL is trivially applicable — it attaches to any loss and needs no metadata — which is why it became the standard "plug-in curriculum" of the literature. Second, its preference is the exact opposite of hard-example mining: SPL de-emphasizes high-loss samples early on, while mining emphasizes them. Which is right depends on what high loss means — premature but necessary difficulty (mine it) or corruption and outliers (pace yourself past it). In noisy-label settings the second reading is the operative one, and it is no accident that the deep-learning revival of SPL (MentorNet, learning-to-teach) was aimed squarely at corrupted labels.
+
+## Formally
+
+Recall the standard setup: dataset $D = \{(x_i, y_i)\}_{i=1}^n$, model $f_\theta$, per-example loss $\ell_i(\theta) = \ell(f_\theta(x_i), y_i)$. Self-paced learning augments the objective with a *sample-weight* variable $v_i \in [0, 1]$ per example (a latent "include this example" decision) and a **self-paced regularizer** $g(v; \lambda)$ that controls how many samples are admitted:
+$$ \min_{\theta,\; v \in [0,1]^n} \; \sum_{i=1}^n v_i\, \ell_i(\theta) \;+\; g(v; \lambda). $$
+Training alternates coordinate-wise:
+
+- **Given $\theta$ (weights):** with the original, "hard" SPL choice
+$$ g(v; \lambda) \;=\; -\lambda \sum_{i=1}^n v_i, $$
+the inner minimization over $v_i$ decouples into a threshold rule on the current losses:
+$$ v_i^\star \;=\; \begin{cases} 1, & \ell_i(\theta) \leq \lambda, \\ 0, & \text{otherwise}, \end{cases} $$
+so exactly the examples the current model handles within the pace $\lambda$ are trained on.
+- **Given $v$ (parameters):** ordinary weighted empirical risk minimization,
+$$ \theta \leftarrow \arg\min_\theta \sum_{i=1}^n v_i\, \ell_i(\theta). $$
+
+The **pace parameter** $\lambda$ is annealed upward over training (equivalently, the constraint is relaxed), so the admitted set grows from a small easy core toward the whole dataset — the emergent easy-to-hard curriculum. A softer variant, obtained by choosing
+$$ g(v; \lambda) \;=\; \frac{\lambda}{2} \sum_{i=1}^n \bigl(v_i^2 - 2 v_i\bigr), $$
+yields the fractional weights $v_i^\star = \operatorname{clip}\bigl(1 - \ell_i(\theta)/\lambda\bigr) \in [0,1]$: examples are not all-or-nothing but fade in continuously as their loss drops below the pace. The hard and soft variants are the two ends of a design axis — binary selection is aggressive and outlier-proof, fractional selection is gentler and keeps some gradient pressure on borderline examples.
+
+The connection to the parent paradigm is exact: curriculum learning fixed a difficulty measurer $s$ and a pacing function $g(t)$ externally; SPL internalizes both — $s$ is the model's own loss (recomputed each round), and the schedule is the annealing of $\lambda$. The connection to latent-variable learning is also exact: with $v_i$ latent, the alternation above is a hard-EM-style algorithm in which the E-step selects the currently-explained data rather than softly reweighting it.
+
+## In context
+
+This node is the child of *Curriculum Learning* and inherits its parent's two design questions — what is easy, who sets the pace — with the distinctive answer "the learner, via its own loss." Its siblings in the automatic-curriculum family use other answers: transfer teachers score examples with a pretrained model, RL teachers learn a selection policy from the learner's progress (the bandit-driven automated curricula of the parent node), and MentorNet (Jiang et al. 2018) replaces the hand-set pace rule with a *learned* mentor network that outputs the sample weights, trained jointly with the student — a direct generalization of SPL aimed at corrupted labels, where the mentor's learned weighting reached state-of-the-art robustness on the noisy WebVision benchmark. The learning-to-teach framework (Fan et al. 2018) makes the same move one level more general: a teacher agent chooses not only the data but the loss and hypothesis space the student trains on.
+
+The concept's practical importance today is mostly as a robustness mechanism: easy-first selection is one of the recurring devices in the learning-with-noisy-labels toolbox (the practice branch collects that family), precisely because a loss-threshold rule is a cheap, unsupervised noise filter. Its limitation is the mirror of its economy: the model's own loss is a confounded difficulty signal — a high-loss example may be hard, or informative, or merely mislabeled, and SPL cannot tell these apart without help. Choosing the annealing of $\lambda$ is also a hyperparameter problem as delicate as any learning-rate schedule. The surveys of the parent node (Wang, Chen and Zhu's TPAMI survey) give the full taxonomy of self-paced regularizers and the hybrid designs that fix these weaknesses.
+
+## Further reading
+
+The defining works live in `_literature/`: Kumar, Packer and Koller's founding NIPS paper, MentorNet as the learned-pace generalization, and the learning-to-teach framework.

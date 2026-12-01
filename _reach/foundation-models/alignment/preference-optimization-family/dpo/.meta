@@ -1,0 +1,70 @@
+---
+id: dpo
+---
+# DPO
+
+## What it is
+
+Direct Preference Optimization (Rafailov and colleagues, NeurIPS 2023) is the method that removed reinforcement learning from RLHF's final stage — without changing what is being optimized. Its title states the theorem: *your language model is secretly a reward model*. The KL-regularized RLHF objective has a closed-form optimal policy in terms of the reward; that relation can be inverted to express the reward *through the policy itself*. Substituting this back into the reward-model training loss yields a simple, offline, supervised-style objective — DPO's loss — that trains the policy directly on preference pairs: no reward model to fit and serve, no sampling loop, no PPO. It became the default alignment stage of open post-training recipes almost overnight, and its derivation is the algebraic backbone of the entire preference-optimization family.
+
+## The idea
+
+**The observation.** RLHF's two stages do something odd: first fit a reward model $r_\phi$ to preferences, then optimize the policy against $r_\phi$ *under a KL tether*. But the tethered optimum is an explicit function of the reward — the policy is just the reference reweighted by $e^{r/\beta}$. So the reward and the optimal policy are two parameterizations of the same object. Why learn one, then use it to search for the other? Instead, *change variables*: write the reward as a function of the policy, and go straight after the policy.
+
+**The reward reparameterization.** Rearranging the closed-form optimum,
+
+$$
+r(x, y) \;=\; \beta \log \frac{\pi^{*}(y \mid x)}{\pi_{\text{ref}}(y \mid x)} \;+\; \beta \log Z(x),
+$$
+
+with $Z(x)$ the partition function. The two terms play sharply different roles. The log-ratio is *policy-relative reward*: how much more (or less) than the reference the candidate policy values $y$ — computable from any policy, no separate model needed. $Z(x)$ is a per-prompt constant that the RLHF derivation could not avoid — and the reason the reward-model detour seemed necessary. The decisive move is that **$Z(x)$ cancels**: every Bradley–Terry preference loss depends only on reward *differences* within the same prompt, so in any pairwise comparison the $\beta \log Z(x)$ terms subtract away. The reward model was never needed to be right about absolute scores — only differences — and differences are exactly what a policy's log-ratios already know.
+
+**What the loss does.** The resulting objective looks like logistic regression on a margin, where the "score" of a response is its log-ratio to the reference. Increasing the winner's ratio and decreasing the loser's raises the margin; the logistic saturation makes well-ordered pairs contribute little gradient — the loss automatically focuses on pairs the model still gets wrong. The gradient has a reading worth memorizing: DPO increases the relative log-probability of the winner, weighted by how badly the *implicit* reward model (the current policy) misjudged the pair — the same focusing effect the Bradley–Terry fit has, with the policy standing in for the reward model.
+
+**Honest caveats.** DPO inherits every bias in its labels (length, sycophancy — the preference-data node's catalog applies verbatim); it is offline, so without iterated data collection it can only learn the frozen dataset's distribution (the family node's on-policy discussion); and theory (the Azar line) shows the family's optima coincide with RLHF's only under assumptions noisy preference data violate — in practice the gap is closed by *iterated* DPO (fresh samples, fresh labels, repeat) rather than by the pure offline objective alone.
+
+## Formally
+
+**Notation:** prompt $x$, winner $y^{w}$, loser $y^{l}$, policy $\pi_\theta$, reference $\pi_{\text{ref}}$ (the SFT model, frozen), $\beta > 0$ the temperature inherited from the KL penalty, $\sigma(z) = 1/(1+e^{-z})$.
+
+**Step 1 — the RLHF optimum.** From the parent node's objective, per prompt $x$ the optimal policy satisfies
+
+$$
+\pi^{*}(y \mid x) \;=\; \frac{1}{Z(x)}\, \pi_{\text{ref}}(y \mid x)\, e^{\, r(x, y)/\beta}.
+$$
+
+**Step 2 — invert.** Solve for the reward:
+
+$$
+r(x, y) \;=\; \beta \log \frac{\pi^{*}(y \mid x)}{\pi_{\text{ref}}(y \mid x)} + \beta \log Z(x).
+$$
+
+**Step 3 — substitute into the preference likelihood.** The Bradley–Terry model says the observed preference has probability $P(y^{w} \succ y^{l} \mid x) = \sigma\big(r(x, y^{w}) - r(x, y^{l})\big)$. Substituting the reparameterized reward, the $Z(x)$ terms cancel in the difference:
+
+$$
+r(x, y^{w}) - r(x, y^{l}) \;=\; \beta \log \frac{\pi^{*}(y^{w} \mid x)}{\pi_{\text{ref}}(y^{w} \mid x)} \;-\; \beta \log \frac{\pi^{*}(y^{l} \mid x)}{\pi_{\text{ref}}(y^{l} \mid x)}.
+$$
+
+**Step 4 — the DPO loss.** Maximum likelihood over $\mathcal{D}_p = \{(x_i, y_i^{w}, y_i^{l})\}_{i=1}^{n_p}$ on the substituted model, with the current policy $\pi_\theta$ in place of $\pi^{*}$:
+
+$$
+\mathcal{L}_{\text{DPO}}(\theta) \;=\; -\,\mathbb{E}_{(x, y^{w}, y^{l}) \sim \mathcal{D}_p}\!\left[ \log \sigma\!\left( \beta \log \frac{\pi_\theta(y^{w} \mid x)}{\pi_{\text{ref}}(y^{w} \mid x)} \;-\; \beta \log \frac{\pi_\theta(y^{l} \mid x)}{\pi_{\text{ref}}(y^{l} \mid x)} \right) \right].
+$$
+
+**The gradient.** Differentiating (each response's log-ratio is the only $\theta$-dependent quantity):
+
+$$
+\nabla_\theta \mathcal{L}_{\text{DPO}} \;=\; -\,\beta\, \mathbb{E}\Big[ \sigma\big(\hat{r}_\theta(x, y^{l}) - \hat{r}_\theta(x, y^{w})\big) \Big( \underbrace{\nabla_\theta \log \pi_\theta(y^{w} \mid x)}_{\text{push up winner}} \;-\; \underbrace{\nabla_\theta \log \pi_\theta(y^{l} \mid x)}_{\text{push down loser}} \Big) \Big],
+$$
+
+where $\hat{r}_\theta(x, y) = \beta \log \frac{\pi_\theta(y \mid x)}{\pi_{\text{ref}}(y \mid x)}$ is the *implicit reward*. The coefficient $\sigma(\hat{r}_\theta(x,y^{l}) - \hat{r}_\theta(x,y^{w}))$ is large exactly when the implicit reward model ranks the pair wrongly — the self-pacing behavior noted above. (The $\log \pi_\theta$ terms here are sequence log-probabilities: sums over tokens; $\beta$ controls how aggressively ratios may move, exactly the dial the KL penalty tuned in RLHF.)
+
+**Interpretations and descendants.** The implicit-reward view generalizes: any preference stage admits "reward-free" objectives and reward models induced back out of trained policies — the $r$-to-$Q$ line (Rafailov and colleagues' follow-up, in `_literature/`) shows the induced object is a Q-function under MDP structure, unifying DPO-style losses with actor-critic and best-of-$n$ distillation. The practical recipe notes: $\beta$ small → aggressive ratio movement (fast gains, degeneration risk, effectively a weak tether); $\beta$ large → conservative SFT-near updates; length/margin regularization counter the label biases; and iterated DPO (sample from $\pi_\theta$, judge with a reward or AI labeler, update) recovers on-policy behavior — the Tajwar-and-colleagues analysis (in `_literature/`) isolates *why* that iteration matters: on-policy sampling plus a negative gradient is what relocates probability mass; pure positive-gradient methods (RAFT) cannot.
+
+## In context
+
+DPO `follows` RLHF — the parent node's objective is its derivation's premise; the loss `reuses` logistic regression (it is pairwise logistic regression on log-ratio margins, a fact recorded by the edge); and within its own family it is the derivation anchor: KTO and SimPO (`amends` edge, declared here, pointing at the sibling) modify DPO's pairing requirement and reference dependence respectively, while RRHF/RAFT (family node) are its non-BT cousins. Its label source in modern practice is usually an AI judge — the constitutional sibling's RLAIF program — making iterated DPO the *de facto* assembly line of contemporary post-training; Llama 3-class pipelines and essentially all open chat models use it in that role.
+
+## Further reading
+
+The defining works live in `_literature/`: the $r$-to-$Q$ unification (Rafailov and colleagues) and the on-policy-data analysis (Tajwar and colleagues). DPO itself (Rafailov and colleagues, 2023) and KTO (Ethayarajh and colleagues) are filed at the family level.

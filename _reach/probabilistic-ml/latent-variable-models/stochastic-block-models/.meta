@@ -1,0 +1,67 @@
+---
+id: stochastic-block-models
+---
+# Stochastic Block Models
+
+## What it is
+
+The **stochastic block model (SBM)** is the probability model that turns "finding communities in a network" into a statistics problem. Instead of scoring candidate partitions of a graph with a heuristic quality function, it *explains* the graph: every vertex carries a hidden group label (its **block**), and each potential edge is drawn independently with a probability that depends only on the two blocks at its endpoints. The observed network is the shadow these hidden labels cast. Communities are then no longer something to search for — they are the **latent variables** of a generative model, to be *inferred* like any other hidden quantity. Within this branch's recipe, the SBM is the exact structural twin of the Gaussian mixture model — hidden discrete labels picking between simple components — with one twist that changes everything: the latent labels attach to the *pairs* of observations through edges, not to isolated feature vectors, and that is what gives the model its distinctive theory, including sharp conditions under which recovery of the labels is provably possible and provably impossible.
+
+## The idea
+
+Why would explaining a graph be better than scoring it? Because a generative model makes community detection an *inference* problem with all the machinery this branch already owns: write the joint distribution over labels and edges, sum over the labelings, and fit by maximum likelihood — in practice, by the same expectation–maximization alternation that fits a mixture: guess soft block memberships, re-estimate the block-to-block edge rates, repeat (the E-step is harder than in a Gaussian mixture because the labels interact through every edge, so exact posterior sums are replaced by mean-field or Monte Carlo approximations).
+
+Three refinements make the model honest about real networks. First, real communities are dense *and* degree-heterogeneous: a block of one hub and many leaves has plenty of internal edges but they all touch the hub. The plain SBM cannot express that, so it splits such blocks into several — mistaking degree variation for structure. The **degree-corrected** SBM (Karrer and Newman, 2011) adds per-vertex propensities and fixes this; it is the variant actually used on data. Second, vertices need not belong to a single block: the **mixed-membership** extension (Airoldi, Blei, Fienberg and Xing, 2008) gives each vertex a distribution over blocks — latent Dirichlet allocation transplanted from documents to graphs. Third, the number of blocks should not be a hyperparameter someone guesses: the **Bayesian** SBM — Nowicki and Snijders' conjugate formulation, and especially Peixoto's nonparametric and hierarchical line — puts priors over the block structure itself and selects the number of blocks (and the depth of a nested hierarchy of blocks) by Bayesian model comparison, dissolving the arbitrary-resolution objections that plague modularity-style scoring.
+
+The model is also the field's sharpest theoretical laboratory. Because it is fully specified, one can ask a question heuristic community detection cannot even pose: *when is any algorithm at all able to find the planted blocks?* The answer — a **detectability phase transition**, with an impossible regime, a hard regime, and an easy regime — is summarized in the Formally section.
+
+## Formally
+
+*Notation departs from the project table where the network-science tradition requires it, and the departure is stated: $G = (V, E)$ is the input graph (the table's $g$), $n = |V|$ its number of vertices, $A \in \{0,1\}^{n \times n}$ its adjacency matrix. Latent labels $z_i$ reuse this branch's convention: $z$ is a latent variable.*
+
+**The generative model.** Each vertex $i$ carries a hidden label $z_i \in \{1, \dots, K\}$, drawn from mixing proportions $\pi$ ($\Pr[z_i = b] = \pi_b$). Given the labels, edges are drawn independently:
+
+$$
+\Pr[A_{ij} = 1 \mid z_i, z_j] \;=\; \omega_{z_i z_j},
+\qquad \omega \in [0,1]^{K \times K},
+$$
+
+so the likelihood of the whole graph factorizes over pairs:
+
+$$
+\Pr[A \mid z, \omega] \;=\; \prod_{i < j} \omega_{z_i z_j}^{A_{ij}} \bigl(1 - \omega_{z_i z_j}\bigr)^{1 - A_{ij}}.
+$$
+
+The matrix $\omega$ is the block structure itself: assortative communities are $\omega$'s with large diagonal entries; bipartite cores, disassortative exchange; the model does not care — blocks are not defined as "dense groups" but as *vertices with identical connection patterns*.
+
+**Inference.** Community detection is posterior inference over $z$: given $A$, compute
+
+$$
+\Pr[z \mid A] \;\propto\; \Pr[A \mid z, \hat{\omega}]\, \Pr[z],
+$$
+
+and report the MAP labeling (hard recovery) or the marginals $\Pr[z_i = b \mid A]$ (soft assignments — the analog of mixture responsibilities). For fixed $z$, the rates have closed-form maximum-likelihood estimates — $\hat{\omega}_{ab} = e_{ab} / (n_a n_b)$, the observed edges between blocks $a$ and $b$ divided by the number of possible pairs — so the fitting loop alternates a (mean-field or Gibbs) E-step over labels with these M-step counts: the EM pattern of the sibling nodes, adapted because the labels are coupled through the edges and the exact posterior does not factorize.
+
+**Degree correction.** The degree-corrected SBM replaces the constant block rate with per-vertex propensities $\theta_i > 0$ (constrained $\sum_{i:\, z_i = b} \theta_i = 1$):
+
+$$
+\Pr[A_{ij} = 1 \mid z, \theta] \;=\; \theta_i\, \theta_j\, \omega_{z_i z_j},
+$$
+
+so a block may contain hubs and leaves while remaining one block. Model selection between the plain and degree-corrected variants (by likelihood or Bayes factors) is itself a standard test of whether a graph's structure is more than its degree sequence.
+
+**Bayesian and nonparametric forms.** Nowicki and Snijders place conjugate priors on $(\omega, z)$ and estimate by Gibbs sampling. Peixoto's nonparametric formulation goes further: priors over the *number* of blocks and over $\omega$ itself (a microcanonical form imposes the block edge counts as hard constraints), so the Bayes factor between a two-block and a fifty-block explanation is computed, not assumed; nesting the same construction recursively yields a hierarchical model that infers communities *at every scale simultaneously* — the principled answer to the resolution-limit problem of modularity maximization.
+
+**The detectability transition, in outline.** In the sparse regime where the graph has bounded average degree — the realistic regime for social and biological networks — recovery of the labels has sharp limits. For two symmetric blocks with within-block rate $c_{\mathrm{in}}/n$ and cross-block rate $c_{\mathrm{out}}/n$ (average degree $c = (c_{\mathrm{in}} + c_{\mathrm{out}})/2$):
+
+- **Below the Kesten–Stigum threshold**, $|c_{\mathrm{in}} - c_{\mathrm{out}}| \le 2\sqrt{c}$: the posterior over $z$ carries a vanishing amount of information about the planted labels — *no* algorithm, efficient or not, can recover them better than a random guess (Decelle, Krzakala, Moore and Zdeborová, 2011, who located the transition with the cavity method and conjectured the algorithmic side; proved since).
+- **Above it**, simple spectral methods succeed — but not on $A$ itself, whose informative eigenvalue drowns in the bulk of localized eigenvectors; one iterates on the *non-backtracking* matrix, or runs belief propagation, which is the Bayes-optimal iteration.
+- For four or more blocks, an **intermediate "hard" region** opens between the information-theoretic threshold and the Kesten–Stigum one: the labels are recoverable in principle but believed to require exponential time — a natural laboratory for the computational costs of statistical inference. In the dense regime the question changes character again: exact recovery of every label is governed by a Chernoff–Hellinger distance between block-pair rate profiles (Abbe's monograph develops all of these thresholds).
+
+## In context
+
+The graph-learning family's *Community Detection* node (@community-detection) is this model's biggest customer: its Bayesian school *is* SBM inference, its account shows modularity to be (up to constants) maximum likelihood under an SBM with one frozen rate parameter — the freeze that produced modularity's resolution limit — and its historical entries (the original stochastic blockmodel of Holland, Laskey and Leinhardt; the degree-corrected variant of Karrer and Newman; the hierarchical Bayesian resolution of Peixoto) live in this graph-learning node's library, cited here in prose. Within this branch, the SBM reuses the EM sibling's alternation (with the coupling caveat above), is a same-family twin of the Gaussian mixture model (both are conditional-independence mixtures over a hidden discrete label — with the mixture's independence between observations replaced by pairwise edge-coupling), and its mixed-membership extension is latent Dirichlet allocation applied to a graph — the LDA sibling's Dirichlet prior doing the same job for vertices that it does for documents. The detectability theory, unique to the block-model setting, connects outward to statistical physics (cavity/replica methods) and to the spectral theory of this family: it explains precisely why naive spectral clustering fails on sparse graphs and what matrix to iterate on instead.
+
+## Further reading
+
+The defining lineage — Holland, Laskey and Leinhardt's original blockmodel, the degree-corrected variant, and Peixoto's hierarchical Bayesian resolution — is filed with the *Community Detection* node in the graph-learning family, cited in prose. This node's library holds the statistical-mechanics and statistical sides: Decelle and colleagues' phase-transition paper (decelle-2011-inference), Nowicki and Snijders' Bayesian estimation framework (nowicki-2001-blockstructures), Peixoto's nonparametric microcanonical formulation (peixoto-2017-microcanonical), Airoldi and colleagues' mixed-membership model (airoldi-2008-mmsbm), and Abbe's monograph on recovery limits (abbe-2018-community).

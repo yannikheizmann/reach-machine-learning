@@ -1,0 +1,149 @@
+---
+id: ddpg
+---
+# DDPG
+
+## What it is
+
+**Deep Deterministic Policy Gradient** (Lillicrap et al., 2016) is the
+algorithm that carried deep reinforcement learning from arcade games to
+robots: an off-policy actor-critic for **continuous action spaces**. It
+keeps everything that made DQN work on Atari — a replay buffer, a critic
+trained by regression onto bootstrapped targets, slowly-moving target
+networks — and replaces the intractable $\max$ over thousands of discrete
+actions with a **deterministic actor**: a network $\mu_\theta(s)$ that
+outputs one action directly, trained uphill on the critic's value
+landscape. The actor learns greedily, the behavior policy is the actor
+plus noise, and everything learns from replayed data.
+
+## The idea
+
+Two walls block DQN-style learning when actions are continuous — a
+torque, a joint angle, a steering command. First, the $\max$ over next
+actions is no longer a lookup over a finite set but an optimization over
+an uncountable one, impossible to do exactly inside every TD target.
+Second, the policy-gradient remedy (REINFORCE-style) learns slowly in
+high-dimensional continuous spaces because the noisy stochastic policy
+obscures the effect of the parameters on reward. DDPG's move, inherited
+from the deterministic policy gradient of Silver and colleagues (2014),
+is to make the actor **deterministic** and put all the randomness into
+the *behavior*: act with $\mu_\theta(s) + \text{noise}$, store what
+happened, and train the actor not by likelihood ratios but by asking the
+critic "which direction in action space increases your estimate?" and
+following it through the policy network. The max problem becomes a
+gradient computation — one can literally backpropagate from the critic's
+output through its action input into the actor's weights — and the
+deterministic policy gradient needs no importance correction at all
+because no action probability ever appears in the update. Exploration is
+injected externally, as noise added to the actor's output.
+
+## Formally
+
+RL notation is used throughout ($s, a, r$ for state, action, reward —
+$a$ departs from the table's "activation" meaning, as fixed by the
+parent branch; $\gamma \in [0,1)$ the discount). Let $\mu_\theta :
+\mathcal S \to \mathcal A$ be a deterministic policy, $Q_\phi(s, a)$ its
+critic, $\mathcal R$ the replay buffer of transitions
+$(s, a, r, s')$ collected by the behavior policy, and $d^\beta$ the
+state distribution the buffer induces.
+
+**The deterministic policy gradient theorem.** Define the off-policy
+objective — the value of the actor's actions averaged over the *replay*
+distribution,
+
+$$J(\theta) \;=\; \mathbb{E}_{s \sim d^\beta}\bigl[\,Q_\phi\bigl(s,\,
+\mu_\theta(s)\bigr)\bigr],$$
+
+Under the same regularity conditions as the stochastic policy-gradient
+theorem ($\nabla_a Q_\phi$ exists, $\nabla_\theta\mu_\theta$ is
+integrable so the derivative and the expectation may be exchanged),
+Silver, Lever, Heess, Degris, Wierstra and Riedmiller (2014) proved
+
+$$\nabla_\theta J(\theta) \;=\; \mathbb{E}_{s \sim d^\beta}\Bigl[
+\nabla_a Q_\phi(s, a)\big|_{a = \mu_\theta(s)} \;\cdot\;
+\nabla_\theta \mu_\theta(s) \Bigr],$$
+
+the sample estimate of which is what DDPG's actor actually follows. No
+$\pi(a\mid s)$ and no importance ratio appears — the update is
+structurally off-policy, Q-learning-style: any behavior policy that
+covers the states may generate $d^\beta$. The theorem also shows this
+gradient is the zero-variance limit of the stochastic policy gradient as
+the stochastic policy's action noise shrinks to zero — the two
+policy-gradient theorems are the same object at $\sigma \to 0$, which is
+why the declared `reuses` edge to the policy-gradient-theorem node is
+the honest statement of the lineage.
+
+**The algorithm.** Each iteration samples a minibatch from
+$\mathcal R$ and takes three gradient steps.
+
+*Critics.* The critic regresses onto a bootstrapped target built with
+**target networks** $Q_{\phi^-}, \mu_{\theta^-}$ — copies kept slowly in
+step with the learned weights by Polyak ("soft") averaging,
+
+$$\theta^- \leftarrow \tau\,\theta + (1 - \tau)\,\theta^-, \qquad
+\phi^- \leftarrow \tau\,\phi + (1 - \tau)\,\phi^-, \qquad \tau \ll 1,$$
+
+$$y \;=\; r + \gamma\, Q_{\phi^-}\bigl(s',\, \mu_{\theta^-}(s')\bigr),
+\qquad
+\mathcal L(\phi) \;=\; \mathbb{E}_{\mathcal R}\bigl[\bigl(Q_\phi(s,a)
+- y\bigr)^2\bigr].$$
+
+*Actor.* Following the DPG theorem, the actor maximizes the critic's
+value — equivalently backpropagates the critic's output through its
+action input:
+
+$$\nabla_\theta \widetilde J \;=\; \mathbb{E}_{\mathcal R}\Bigl[
+\nabla_a Q_\phi(s, a)\big|_{a = \mu_\theta(s)}\,
+\nabla_\theta \mu_\theta(s) \Bigr].$$
+
+*Behavior.* The data-generating policy is the actor plus exploration
+noise, $a_t = \mathrm{clip}\bigl(\mu_\theta(s_t) + \varepsilon_t\bigr)$
+with $\varepsilon_t \sim \mathcal N(0, \sigma^2 I)$ — temporally
+correlated Ornstein–Uhlenbeck noise in the original paper, plain
+Gaussian in later practice (Plappert et al., 2018, show that adding
+noise in *parameter* space instead is another workable exploration
+scheme).
+
+This is the whole algorithm: replay buffer (reused from DQN), soft
+target networks (the same trick, with a much smaller $\tau$), a critic
+like DQN's, and the deterministic actor in place of the argmax. Its
+known failure mode is inherited and amplified: off-policy data,
+bootstrapping, and function approximation are together the deadly
+triad, and the actor's maximization gives the critic's estimation noise
+a lever — the overestimation pathology the TD3 child diagnoses and
+repairs.
+
+## In context
+
+DDPG is the direct transplant of DQN's recipe into continuous control —
+the declared `follows` edge records that this is the same off-policy
+architecture with a differentiable actor standing in for the
+intractable max, and the `reuses` edges mark the two DQN components it
+takes over (experience replay, target networks) plus the
+policy-gradient-theorem lineage through the deterministic variant. The
+deterministic policy gradient itself was proved by Silver et al. (2014),
+whose paper is filed with the Policies node in the MDP family. Within
+its niche — physics-simulated continuous control (the MuJoCo suite of
+Todorov, Erez and Tassa became the de facto testbed, and Duan et al.'
+2016 rllab benchmark made comparisons systematic) — DDPG was the first
+deep method to match or beat the on-policy policy-gradient methods of
+the robotics literature while reusing data an order of magnitude more
+sample-efficiently. It is also famously brittle: across seeds and
+hyperparameters its performance swings wildly (documented at scale by
+Henderson et al., 2018), a fragility its successors pinned down. The
+line forward runs entirely inside this group: D4PG
+(Barth-Maron et al., 2018) distributed the idea and added distributional
+critics and $n$-step returns; **TD3** repaired its overestimation; **Soft
+Actor-Critic** replaced its deterministic actor with a
+maximum-entropy stochastic one and became the field's default.
+
+## Further reading
+
+The defining paper — Lillicrap et al., *Continuous control with deep
+reinforcement learning* — is filed with the reinforcement-learning
+branch library, as is Silver et al.'s deterministic policy gradient
+paper's parent lineage (the DPG paper itself sits with the Policies
+node). This node's library holds the surrounding works: the D4PG scale-up
+with distributional critics, parameter-space-noise exploration, the
+reproducibility study that documented DDPG's brittleness, and the MuJoCo
+physics-engine paper that fixed its benchmark world.

@@ -1,0 +1,169 @@
+---
+id: adversarial-bandits
+---
+# Adversarial Bandits
+
+## What it is
+
+The adversarial bandit deletes the nicest assumption in the stochastic model:
+there is no fixed reward distribution at all. An adversary — think of a casino
+that can rewire its machines every night, or a competing bidder — assigns an
+arbitrary loss to every arm in every round, and the learner, as always, sees
+only the loss of the arm it played. Remarkably, the game is still winnable: even
+against the worst possible loss sequence chosen *in advance*, the algorithm
+**Exp3** guarantees that its total excess loss over the best single arm in
+hindsight grows only like $\sqrt{T K}$ — the minimax rate, which no algorithm
+can beat. This is the bandit face of online learning: no statistics, no
+goodwill, only regret guarantees that hold for every sequence.
+
+## The idea
+
+The stochastic model trusts the world to have a nature; the adversarial model
+suspects it of having a schemer. The price of dropping the assumption is steep
+and known exactly: logarithmic regret becomes impossible — an adversary can
+make any fixed arm look good or bad at will, so no arm can ever be conclusively
+retired — and the best achievable is the $\sqrt{T}$ law of no-regret learning,
+fattened by $\sqrt K$ to pay for the bandit's one-entry feedback. The
+algorithmic trick is a two-step repair of the experts machinery. With full
+information (the *learning with expert advice* setting), multiplicative
+weights would already solve the problem: keep a weight per arm, downweight
+whatever did badly, and guarantee tracking the best arm. But bandit feedback
+reveals only *one* entry of the loss vector, so the update has almost nothing
+to eat. Repair one: **importance weighting** — divide the observed loss by the
+probability with which you played, producing an unbiased estimate of the whole
+vector. Repair two: that estimate's variance explodes when the play probability
+is small, so **mix in uniform exploration** at rate $\gamma$, bounding the
+variance by $K/\gamma$. The result, Exp3, is exponential weights fed an
+unbiased, variance-controlled surrogate — and the $\gamma$ knob is precisely
+the price of partial feedback, paid in regret.
+
+## Formally
+
+**The protocol.** Rounds $t = 1, \dots, T$; the learner holds a distribution
+$p_t$ over the $K$ arms, draws $a_t \sim p_t$, and suffers and observes the loss
+$\ell_t(a_t) \in [0, 1]$, where the full vector
+$\ell_t \in [0,1]^K$ is never revealed. The adversary is **oblivious**: the
+entire sequence $\ell_1, \dots, \ell_T$ is fixed before round 1 (it may know
+the algorithm but not its coin flips). Randomization is now *necessary* — any
+deterministic rule is a fixed arm-picking pattern, which a hostile sequence
+punishes with maximal loss. The regret, against the best single fixed arm in
+hindsight, is
+
+$$
+R_T \;=\; \mathbb{E}\Bigl[\sum_{t=1}^T \ell_t(a_t)\Bigr]
+\;-\; \min_{a \in \{1,\dots,K\}} \sum_{t=1}^T \ell_t(a),
+$$
+
+the expectation over the algorithm's own randomness. (Rewards convert to losses
+by $\ell = 1 - r$; as in the whole online-learning group, losses are indexed by
+round, not drawn from any dataset $D$.)
+
+**The lower bound.** For every algorithm,
+$\sup_{\ell_1, \dots, \ell_T} R_T = \Omega(\sqrt{T K})$. The two-armed case
+already forces $\sqrt T$: an adversary flipping a fair coin can make any
+learner chase noise while some fixed arm collects the lucky half, exactly as
+in the experts lower bound — and with bandit feedback the information per
+round shrinks by a factor $K$, which resurfaces as the extra $\sqrt K$. So any
+guarantee of order $\sqrt{TK}$ is optimal, and the only question is achieving
+it.
+
+**Exp3** (*Exponential-weight algorithm for Exploration and Exploitation*).
+Initialize weights $w_1(a) = 1$. At round $t$:
+
+$$
+p_t(a) \;=\; (1-\gamma)\,\frac{w_t(a)}{\sum_{b} w_t(b)} \;+\; \frac{\gamma}{K},
+\qquad
+a_t \sim p_t ,
+\qquad
+\hat y_t(a) \;=\; \frac{\mathbf{1}\{a = a_t\}\, \ell_t(a_t)}{p_t(a_t)},
+\qquad
+w_{t+1}(a) \;=\; w_t(a)\, e^{-\eta\, \hat y_t(a)} .
+$$
+
+**Why the estimator works.** $\hat y_t(a)$ is the *importance-weighted* loss:
+it equals the true $\ell_t(a)$ divided by the probability of having seen it,
+and is zero otherwise. Taking the expectation over the play,
+
+$$
+\mathbb{E}\bigl[\hat y_t(a)\bigr]
+\;=\; p_t(a) \cdot \frac{\ell_t(a)}{p_t(a)} \;=\; \ell_t(a),
+$$
+
+so $\hat y_t$ is an unbiased estimate of the full loss vector from a single
+observation. Its second moment is the price:
+$\mathbb{E}[\hat y_t(a)^2] = \ell_t(a)^2 / p_t(a)$, and summing over the
+mixture,
+
+$$
+\mathbb{E}\Bigl[\sum_a p_t(a)\, \hat y_t(a)^2\Bigr]
+\;=\; \sum_a \frac{\ell_t(a)^2}{p_t(a)}
+\;\le\; \frac{K}{\gamma},
+$$
+
+using $p_t(a) \ge \gamma/K$ and $\ell_t(a) \le 1$: the $\gamma$ exploration mix
+is exactly a variance cap, and it becomes tight when the weights concentrate.
+
+**The guarantee.** Replaying the potential analysis of exponential weights with
+the random surrogate in place of the true vector — Hoeffding's lemma is
+replaced by the second-moment bound above, because $\hat y_t$ is unbounded even
+though $\ell_t$ is not — and tuning $\eta, \gamma \sim \sqrt{K \ln K / T}$
+yields
+
+$$
+R_T \;\le\; 2\sqrt{T K \ln K} .
+$$
+
+A constant-factor refinement of the same analysis, or the follow-the-
+regularized-leader view with Tsallis entropy (which replaces the $\ln K$ in
+the weights' entropy with $\ln 2$-like behavior on the simplex corners), brings
+this down to the exactly optimal $\Theta(\sqrt{T K})$.
+
+**High-probability variants, in prose.** The bound above is on *expected*
+regret; an algorithm may be terrible on rare coin-flip sequences and still
+look fine on average. The high-probability fix, Exp3.P, keeps the importance
+weighting but adds a small constant to every estimated loss and a floor to the
+mixing — *implicit exploration* — so that no single unlucky sequence can
+destabilize the weights. The price is a $\sqrt{\ln T}$ factor; the reward is a
+bound that holds with probability $1 - \delta$ *simultaneously for all
+horizons*, which is what applications with a single run (no averaging over
+restarts) actually need.
+
+**Best of both worlds, in prose.** Exp3 pays $\sqrt T$ even on the friendliest
+stochastic instance — the algorithm cannot know it is not being fooled.
+Bubeck and Slivkins (2012) built the first algorithm that is safe against
+adversaries yet automatically accelerates to the stochastic $\log T$ rate when
+the world is in fact stationary, and Zimmert and Seldin's Tsallis-INF (2021)
+achieves the optimal rate in both regimes at once. This is the modern answer to
+the model-choice question: run the adversarially safe algorithm and let the
+data decide.
+
+## In context
+
+This node is the bandit branch's half of the no-assumptions program: the
+grouping node records that the whole branch runs on **Regret**, and this child
+is the child that needs the full strength of that machinery, since with no
+distribution there is no estimation to lean on. The declared `reuses` edge to
+**Learning with Expert Advice** is the algorithmic lineage: Exp3 *is* Hedge —
+the multiplicative-weights update descending from Littlestone and Warmuth's
+weighted majority — run on importance-weighted feedback, paying a $\sqrt K$
+surcharge for seeing one loss instead of all of them; the sibling node's
+analysis is the template for the one above, and the monographs filed there
+cover both settings. Within the branch, the relation to the stochastic sibling
+is complementary rather than competing: stochastic UCB wins when its
+assumptions hold ($\log T \ll \sqrt{T K}$), Exp3 wins whenever they quietly
+fail — drift, non-stationarity, adversarial tampering — and the
+best-of-both-worlds results fuse them. One generalization is important enough
+to be the next node: EXP4, the contextual version, replaces "arms" by
+"context-to-arm policies" and inherits this whole analysis. In practice the
+adversarial model is bought as *insurance* rather than out of paranoia — ad
+auctions, spam-resistant recommendation, and any environment where other
+agents react to your choices are only honestly modeled by it.
+
+## Further reading
+
+The defining works live in `_literature/`: Auer, Cesa-Bianchi, Freund and
+Schapire's *The Nonstochastic Multiarmed Bandit Problem* (the Exp3 and Exp3.P
+paper), Audibert and Bubeck's minimax-rate analysis, Bubeck and Slivkins's
+best-of-both-worlds paper, and Zimmert and Seldin's Tsallis-INF. The
+multiplicative-weights ancestry (Littlestone and Warmuth; Hannan's original
+no-regret idea) is filed with the learning-theory family and cited in prose.

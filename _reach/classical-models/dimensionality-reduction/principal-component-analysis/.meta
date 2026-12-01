@@ -1,0 +1,175 @@
+---
+id: principal-component-analysis
+---
+# Principal Component Analysis
+
+## What it is
+
+Principal Component Analysis (PCA) is the oldest, simplest and most widely
+used dimensionality-reduction method: given a cloud of data points, it finds
+the straight lines through the cloud along which the data vary most, and
+re-expresses every point by its coordinates along the few most informative of
+those lines. Everything else about the data — the directions in which almost
+nothing happens — is discarded. The result is the best possible linear
+compression of the dataset: no other projection onto the same number of axes
+retains more of the data's variance, or, equivalently, loses less in
+reconstruction error. PCA is the default first move on any tabular dataset:
+for visualization, for decorrelating features before a classifier, for
+denoising, and as the computational core of a surprising number of other
+methods (from facial recognition's "eigenfaces" to the initialization of
+t-SNE).
+
+## The idea
+
+Take a cloud of points and ask: along which direction is it most spread out?
+A direction in which the data barely move carries little information — every
+point has almost the same value there, so the coordinate can be replaced by a
+constant at almost no cost. A direction in which the data swing widely
+discriminates the points; it is worth keeping. PCA sorts all directions by
+this spread (the *variance*) and keeps the champions. The found directions
+— the **principal components** — are mutually perpendicular, so the kept
+coordinates are uncorrelated, which is why PCA doubles as a
+decorrelation/whitening tool.
+
+The same idea answers a second, seemingly different question. Suppose instead
+of compressing, one must *summarize*: replace each point by its position on
+the best-fitting flat plane (or line) of lowest dimension through the cloud —
+the plane such that the total squared distance from the points to the plane is
+smallest, Pearson's "line (and plane) of closest fit" from 1901. The
+projection onto that best-fitting subspace is precisely the projection onto
+the top principal components. Variance-maximization and
+minimum-reconstruction-error are two views of one optimization problem: what
+the projection keeps (variance) and what it loses (residual) add up to the
+total, so maximizing one minimizes the other. This duality is why PCA feels
+simultaneously like a summarizer (a fitted plane) and a filter (kept axes of
+variation).
+
+Two caveats define PCA's limits. It is *linear*: the components are straight
+directions, so any curvature or folding in the data is invisible to it — the
+manifold-learning branch exists for that case. And it is *scale-sensitive*:
+variance is measured in raw units, so a feature measured in millimeters
+overwhelms one measured in meters; features must be standardized first if
+their units are not comparable.
+
+## Formally
+
+Throughout this branch the data are $D = \{x_i\}_{i=1}^n \subset \mathbb{R}^d$
+with no labels — dimensionality reduction is unsupervised — and
+$z_i \in \mathbb{R}^m$ denotes the low-dimensional coordinates of $x_i$
+($m \ll d$); this $z$ departs from the network-notation table, following the
+subfield's established usage.
+
+**Setting.** Center the data so $\sum_i x_i = 0$ and collect it in the matrix
+$X \in \mathbb{R}^{n \times d}$ (rows = points). The sample covariance is
+$$
+\Sigma \;=\; \frac{1}{n} \sum_{i=1}^n x_i x_i^\top \;=\; \frac{1}{n} X^\top X
+\;\in\; \mathbb{R}^{d \times d},
+$$
+symmetric and positive semidefinite, hence with an orthonormal eigenbasis
+$\Sigma = V \Lambda V^\top$, eigenvalues
+$\lambda_1 \geq \lambda_2 \geq \dots \geq \lambda_d \geq 0$.
+
+**Variance maximization.** The first component is the unit direction
+maximizing the variance of the projection:
+$$
+\max_{\|w\| = 1} \; \mathrm{Var}(X w) \;=\; \max_{\|w\|=1}\; \frac{1}{n}
+\sum_i \langle w, x_i \rangle^2 \;=\; \max_{\|w\| = 1}\; w^\top \Sigma w .
+$$
+Every stationary point of $w^\top \Sigma w$ under the constraint
+$\|w\|^2 = 1$ satisfies, by Lagrange multipliers,
+$\Sigma w = \lambda w$: the stationary directions are exactly the
+eigenvectors of $\Sigma$, and the objective value there is the corresponding
+eigenvalue. Hence the optimum is the top eigenvector $v_1$, with variance
+$\lambda_1$. For $m$ components the problem becomes
+$$
+\max_{W \in \mathbb{R}^{d \times m}} \; \mathrm{tr}\!\left(W^\top \Sigma W
+\right) \quad \text{s.t.} \quad W^\top W = I_m,
+$$
+solved by $W = V_m = (v_1, \dots, v_m)$, the top-$m$ eigenvectors; the
+retained variance is $\sum_{j=1}^m \lambda_j$ and the **explained variance
+ratio** $\bigl(\sum_{j \leq m} \lambda_j\bigr) / \bigl(\sum_j \lambda_j\bigr)$
+is the standard tool for choosing $m$ (often via the elbow of the *scree
+plot* of $\lambda_j$).
+
+**Minimum reconstruction error — the duality.** In the reconstruction view one
+fits a rank-$m$ subspace and codes each point by its projection:
+$$
+\min_{W, \, \{z_i\}} \; \sum_{i=1}^n \bigl\| x_i - W z_i \bigr\|^2
+\qquad \text{s.t.} \quad W^\top W = I_m .
+$$
+For fixed $W$ the optimal code is the orthogonal projection
+$z_i = W^\top x_i$, and substituting turns the problem into maximizing
+$\mathrm{tr}(W^\top \Sigma W)$ — the variance problem above. So the closed-form
+solution of both is the same object:
+$$
+W^* = V_m, \qquad Z = X V_m \;\in\; \mathbb{R}^{n \times m}, \qquad
+\text{reconstruction } \hat{X} = Z V_m^\top .
+$$
+The minimal error is exactly $\sum_{j > m} \lambda_j$, the variance thrown
+away. In matrix form this is the **Eckart–Young theorem** (1936): the best
+rank-$m$ approximation to $X$ in squared Frobenius norm is
+$\hat{X} = U_m S_m V_m^\top$, obtained by truncating the singular value
+decomposition (SVD) of $X$. PCA is thus *the* closed-form solution of linear
+unweighted low-rank approximation — no iteration, no local optima.
+
+**Computation via the SVD.** Instead of forming $\Sigma$, factor the centered
+data directly:
+$$
+X \;=\; U S V^\top \quad\Longrightarrow\quad X^\top X = V S^2 V^\top,
+$$
+so the right singular vectors $V$ are the principal directions and the
+squared singular values obey $s_j^2 = n \lambda_j$. The SVD route is the one
+every library takes: it never squares the data (better numerical
+conditioning), one factorization yields both directions and scores, and it
+costs $O(n d \min(n,d))$ — or far less with randomized SVD (this node's
+library: Halko, Martinsson & Tropp), which approximates $V_m$ from a few
+random projections in $O(n d m)$ time when $d$ and $n$ are large.
+
+**Probabilistic PCA.** Tipping & Bishop (1999) embed PCA in a generative
+model: a latent $z \sim \mathcal{N}(0, I_m)$ is emitted through a linear map
+plus isotropic noise,
+$$
+x \;=\; W z + \mu + \varepsilon, \qquad \varepsilon \sim \mathcal{N}(0,
+\sigma^2 I_d),
+$$
+and the maximum-likelihood $(W, \mu, \sigma^2)$ is found in closed form (by
+EM or directly): the posterior-mean embedding $E[z \mid x]$ is a
+shrink-rescaled version of the PCA projection — the principal axes are the
+same, so probabilistic PCA is PCA read as a Gaussian latent-variable model,
+with a likelihood that finally tells you *how many* components the data
+support (via the marginal likelihood) and supports Bayesian mixtures of
+PCAs. The full probabilistic development belongs to the Latent Variable
+Models branch; this node keeps the pointer.
+
+**What to remember in practice.** Centering is mandatory; standardization is a
+value judgment (it is right when units are incomparable, wrong when variance
+is signal); components are sign-ambiguous; the components are *not* more
+interpretable than the data warrants (rotations of the top-$m$ subspace all
+explain the same variance — interpretations of single components can be
+chimeras); and PCA is blind to everything nonlinear.
+
+## In context
+
+PCA is the root of this whole branch and the reference point every other
+child argues against: Kernel PCA runs the same eigenproblem in a feature
+space; classical MDS reconstructs it from a distance matrix instead of
+coordinates (the same embedding, provably); ICA shares the linear-decomposition
+frame but replaces variance with statistical independence; and the manifold
+children reject the linear frame altogether — yet still typically run on
+PCA-preprocessed data. Its mathematical machinery is inherited wholesale from
+linear algebra — eigenvectors, the SVD, low-rank approximation — and the
+Eckart–Young theorem makes it the closed-form champion that autoencoders,
+matrix factorizations and compressive sensing all benchmark against. Its
+by-products are everywhere: whitening before ICA and for conditioning
+regression; eigenfaces in early face recognition; reconstruction error as a
+classical anomaly score; and PCA initialization, which massively improves the
+global structure of t-SNE visualizations. The probabilistic view connects it
+to Latent Variable Models, where its parameters become Bayesian objects.
+
+## Further reading
+
+The defining works live in `_literature/`: Pearson's 1901 best-fit lines,
+Hotelling's 1933 variance-maximizing components, the Eckart–Young low-rank
+theorem, Tipping & Bishop's probabilistic reading, Jolliffe & Cadima's modern
+review, and two computational companions — Shlens' tutorial and the
+randomized-SVD paper for large-scale computation.

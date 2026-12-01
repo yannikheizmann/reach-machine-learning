@@ -1,0 +1,36 @@
+---
+id: beta-vae
+---
+# β-VAE
+
+## What it is
+
+The β-VAE (Higgins et al., ICLR 2017) is a one-line modification of the variational autoencoder that launched the modern study of **disentangled representations**: multiply the KL term of the ELBO by a weight $\beta > 1$. The reconstruction term of the ordinary VAE stays untouched; only the price of code information rises. Pay it, and something remarkable happens: the latent dimensions self-organize so that individual coordinates capture individual generative factors of the data — an object's size, its position, its orientation — rather than tangled mixtures. β-VAE made "make my latents disentangled" a single hyperparameter of a principled objective, which is why it became one of the most-cited VAE variants and the seed of a whole subfield debating what disentanglement even is, and whether it can be had for free.
+
+## The idea
+
+The intuition is an information budget. The KL term measures how much information, in nats, the encoder transmits about each input relative to the prior — a *rate*. Turn $\beta$ up and the transmission cost of every latent dimension rises; under that pressure, the cheapest code survives by only spending capacity on structure that repeats consistently across the dataset. A single pixel's exact value is expensive and idiosyncratic — drop it. But "how large is the shape", "where is it", "which hue does it have" recur in every image, and encoding each of them in a *separate* dimension is the cheapest way to spend the surviving bits, because correlated, tangled codes pay the KL price many times over for overlapping information. The strong constraint, in other words, is a pressure toward *independent* causes of variation — which is what disentangled means operationally. Too much pressure, and the model buys nothing at all: the code collapses to the prior (the parent node's posterior-collapse failure), and reconstruction dies. β-VAE therefore trades reconstruction fidelity for interpretability, moving along exactly the curve that information theory calls the rate–distortion trade-off — and the follow-up work made that trade explicit and controllable.
+
+## Formally
+
+**Setup.** As in the parent node: unlabeled data $D = \{x_i\}_{i=1}^n$, encoder $q_\phi(z \mid x)$ (Gaussian, reparameterized), Gaussian-likelihood decoder $p_\theta(x \mid z)$, prior $p(z) = \mathcal{N}(0, I)$, latents $z$ per the variational-literature convention.
+
+**Objective.** With weight $\beta \ge 1$ on the KL term,
+
+$$\boxed{\;\mathcal{L}_\beta(\theta, \phi) \;=\; \mathbb{E}_{q_\phi(z \mid x)}\big[\log p_\theta(x \mid z)\big] \;-\; \beta\, \mathrm{KL}\big(q_\phi(z \mid x) \,\big\|\, p(z)\big).\;}$$
+
+$\beta = 1$ recovers the standard ELBO exactly; $\beta > 1$ tightens the information constraint beyond what likelihood alone would choose. The original paper also swapped the standard isotropic Gaussian prior for a factorial prior learned by a separate density model; the $\beta$ weight is the part that stuck.
+
+**The rate–distortion reading.** Define the *distortion* $D = \mathbb{E}\big[-\log p_\theta(x \mid z)\big]$ (expected negative reconstruction likelihood) and the *rate* $R = \mathrm{KL}(q_\phi(z \mid x) \,\|\, p(z))$ (average code information). Then $\mathcal{L}_\beta = -D - \beta R$, and varying $\beta$ traces the *rate–distortion frontier* of the model: every $\beta$ is a Lagrange multiplier choosing a point trading code cost against reconstruction fidelity. Burgess et al. (2018) sharpened this from diagnosis into mechanism: disentanglement improves along the frontier not by fixing $\beta$ but by *controlling capacity* — constrain $R \le C_t$ for a slowly growing budget $C_t$, and the model learns the recurring, axis-aligned factors first (position, scale, hue) before spending later capacity on nuisance detail. Their controlled-capacity formulation $\max_\theta D$ s.t. $R \le C$ recovers good reconstructions together with the disentangled codes that plain large-$\beta$ training sacrificed.
+
+**What the KL term is made of.** Chen et al. (2018) decomposed the aggregate KL into three information-theoretic pieces — the *index-code mutual information* $I_q(x; z)$ between data and code, the *total correlation* measuring dependence *between latent dimensions*, and the dimension-wise KL to the prior. Reweighting the aggregate KL turns out to penalize these unevenly, and the total-correlation term is the one whose suppression forces statistical independence *between coordinates* — the formal seat of the disentanglement effect, isolated explicitly by their β-TCVAE.
+
+**The honest limits.** Locatello et al. (ICML 2019, filed with the representation-learning node in the unsupervised-learning family) proved a sobering negative result: from unlabeled data alone — without inductive bias or supervision — no method can disentangle provably, in any sense, for all data-generating distributions; and empirically, the disentanglement scores of β-VAE-style models correlate only weakly across metrics and barely predict downstream usefulness. The β-VAE's codes are what its bias encourages on *particular* datasets (the canonical ones being synthetic shapes), not a general guarantee — which is the modern, calibrated reading of the original claim.
+
+## In context
+
+β-VAE is the first child of the variational-autoencoder node: it inherits the full ELBO machinery and modifies one weight — the smallest possible amendment, with the largest interpretive consequence. Its subject matter belongs as much to representation learning as to generation — the declared `informs` edge to that node records that it turned a generative training objective into the standard tool for studying disentangled representations (and that its key critic paper is filed there). Within the family, it stands opposite VQ-VAE's answer to the same pressure: β-VAE constrains *how much* the code says, VQ-VAE changes *what kind* of thing the code is. Against the GAN lineage, its cousin is InfoGAN-style latent-factor learning, which sought disentangled codes without a likelihood at all; the debate Locatello et al. settled (in the negative) spans both. The rate–distortion framing ties back to the description-length reading of the ELBO in the probabilistic-ML family: $\beta$ is literally a price per nat.
+
+## Further reading
+
+The defining paper (Higgins et al., ICLR 2017) and the two works that made the objective interpretable — Burgess et al.'s capacity-control/rate–distortion analysis and Chen et al.'s β-TCVAE decomposition — live in `_literature/`. The Locatello et al. critique is filed with the representation-learning node in the unsupervised-learning family.

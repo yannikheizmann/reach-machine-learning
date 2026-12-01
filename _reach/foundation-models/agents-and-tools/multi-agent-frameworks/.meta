@@ -1,0 +1,50 @@
+---
+id: multi-agent-frameworks
+---
+# Multi-Agent Frameworks
+
+## What it is
+
+A multi-agent framework is a system in which several instances of a language model — usually the same base model wearing different role prompts — run as separate agents that communicate to solve a task together: a planner that decomposes, workers that execute, a critic that reviews; a coder and a reviewer arguing until the code passes; a society of simulated people going about a small town's day. The framework is the fixed wiring around the conversations: who exists, who talks to whom, in what order, with what termination condition.
+
+## The idea
+
+Why split one task across several model instances, when a single agent already holds the whole capability? Four arguments recur, none fully settled:
+
+- **Context as a budget.** Each agent gets a fresh context window. Tasks whose raw material (a large codebase, a long debate, many documents) overflows one window can be partitioned: sub-tasks and their messes live in different contexts, and only distilled results travel between them.
+- **Division of cognitive labor.** A role prompt concentrates one instance's attention: the *critic* is told to find flaws, the *executor* to implement. Whether this improves answers or merely decorates them with opinions is an empirical question the field still argues about.
+- **Error correction by adversary.** If a generator and a verifier must exchange messages before finishing, a wrong answer has to survive a second instance reading it skeptically — debate as a self-check, one agent catching another's mistakes. (The obvious caveat: same base model, same blind spots — and the generator can simply *agree* with a confident critic, converging on the wrong answer faster.)
+- **Simulating the social.** For studying social systems — organizations, markets, human behavior — many agents *are* the point, not a means to an end: the target of the simulation is exactly what emerges from their interaction.
+
+The honest categorization of what is on the market, stripped of vendor branding, has roughly four shapes:
+
+1. **Conversation-driven frameworks.** Agents converse (with each other, with humans, or with tools) and the conversation *is* the program: task progress is made by exchanging messages. AutoGen (wu-2023-autogen) is the canonical research prototype — programmable agents whose conversations, tool calls, and human-in-the-loop turns the developer scripts.
+2. **Role-play societies.** Two or more agents are given interlocking role prompts and left to interact — CAMEL's (li-2023-camel) inception-prompted "AI user" and "AI assistant" cooperating on a task; the point includes *generating interaction data* and studying emergent cooperative (and degenerate) behavior in LLM societies.
+3. **Structured pipelines ("software-like").** Agents are assigned jobs from a software org chart — product manager, architect, engineer, QA — and pass artifacts down a defined workflow, the way MetaGPT-style systems standardize "standard operating procedures" into agent roles. The bet: software process conventions provide a scaffolding LLM chaos needs.
+4. **Social simulation.** Generative agents (park-2023-generative) — 25 instances, each a person with a memory stream, in a Sims-like town — built the reference architecture: believable behavior emerging from observation, memory, reflection, and planning, per agent.
+
+The recurring empirical caution, which the survey literature does document: more agents cost more tokens, multiply coordination failure modes (a misunderstanding between two agents propagates like a bug between two services), and do not reliably beat a single well-scaffolded agent on unitary tasks; the clear wins are in genuinely partitionable work (parallel search, debate-with-verification, simulation) and in failure *diagnosis* (one agent inspecting another's trajectory, the multi-agent form of the reflection pattern in the sibling node). What the frameworks genuinely standardized, whatever their task performance, is the *engineering substrate* — role abstraction, message passing, shared or private memory, termination and budget control — which is what the rest of this branch builds on.
+
+## Formally
+
+The formal object is a set of agents $\{1, \dots, K\}$, each a policy $P_{f_\theta}(\cdot \mid m_i, h_i)$ distinguished only by its role prompt $m_i$ and private history $h_i$ (same weights $\theta$ across agents, in the standard case — the roles, not the models, differ), communicating over a directed message graph $G = (V, E)$: a message from $j$ to $i$ is appended to $h_i$. A framework fixes the protocol: scheduling (rounds, turns, event-driven), visibility (broadcast, pairwise, blackboard), and termination (a stopping signal, a budget of steps, a consensus vote, or an external judge).
+
+**Generative agents' memory architecture** — the reference instantiation of long-term agent memory, and the bridge to the retrieval branch of this family. Each agent keeps a *memory stream* of timestamped natural-language observations $z_1, z_2, \dots$. Retrieval into context scores each memory by three factors:
+
+$$
+\text{score}(z) = \alpha \, \text{recency}(z) + \beta \, \text{importance}(z) + \gamma \, \text{relevance}(z),
+$$
+
+where recency is an exponential decay $\exp(-\lambda \Delta t)$ from last access, importance is a prompted 1–10 rating by the model itself at write time, and relevance is embedding similarity to the current situation. *Reflection* periodically synthesizes low-level streams into higher-level conclusions ("the group of agents talking near the fridge share an interest in the environment") which re-enter the stream as new memories — an agentic version of the chunking-and-summarization hierarchy of the RAG branch; *planning* then conditions on retrieved memories plus reflections. The ablations of Park and colleagues are the point: remove observation, reflection, or planning and believability measurably degrades — the architecture, not the model scale, carries the emergent behavior.
+
+**Debate as a protocol.** For question-answering variants, $K$ agents answer independently, then exchange answers over $R$ rounds, each revising given the others' positions; final answer by vote or judge. The mechanism is a *preference aggregation* over model outputs — a cousin of self-consistency (sampling several chains and voting) with a communication channel added; empirical results are mixed precisely because the agents' errors are correlated (same weights, similar prompts), which limits how much diversity the "jury" really has.
+
+**Cost and failure arithmetic.** For a task partitioned across $K$ agents with per-agent step-success $p$ and inter-agent misunderstanding probability $\epsilon$ per message, even the optimistic model of a pipeline of length $L$ gives success on the order of $p^{L/K} (1 - \epsilon)^{E}$ for $E$ exchanged messages — division of labor reduces the exponent on $p$ (shorter trajectories per agent) at the price of a new exponent on $\epsilon$ (coordination). Whether the trade pays is task-dependent — which is the honest summary of the empirical literature.
+
+## In context
+
+This node multiplies the branch's primitives: the agents are the branch-root loop, the tools are the tool-calling interface, the control discipline is the sibling scaffolds (a role-play is a prompt scaffold over *two* contexts; the critic-worker pattern is Reflexion's self-check with a second instance reading instead of the first one remembering). Its nearest formal relative elsewhere in the encyclopedia is **multi-agent reinforcement learning** — but the lineage is conceptual, stated in prose rather than machinery: MARL studies *trained* agents with reward-driven equilibria, while LLM multi-agent systems are prompted policies with no reward and no training loop; what crosses over are the *questions* (communication protocols, role specialization, emergent coordination, evaluation of joint behavior) and the vocabulary (cooperative vs. competitive, homogeneous vs. heterogeneous). The memory architecture above is the point where the RAG branch across the hall supplies the machinery: a memory stream scored by recency, importance, and relevance *is* retrieval-augmented generation pointed at the agent's own history. And the branch-wide caveats concentrate here: error compounding now has a second exponent (coordination), evaluation of emergent social behavior is its own open problem (see the **llm-evaluation** family), and a multi-agent system multiplies the injection surface by the number of contexts that read untrusted text.
+
+## Further reading
+
+The defining works live in `_literature/`: generative agents (park-2023-generative) for the memory–reflection–planning architecture and believable social simulation; CAMEL (li-2023-camel) for role-playing communicative agents; AutoGen (wu-2023-autogen) for the conversation-driven framework pattern; and Guo and colleagues' survey (guo-2024-masurvey) for the field's map of profiling, communication, capability growth, and open problems. Structured "SOP" frameworks of the MetaGPT style are described in prose as a category, deliberately uncited of vendors.

@@ -1,0 +1,36 @@
+---
+id: counterfactual-explanations
+---
+# Counterfactual Explanations
+
+## What it is
+
+A counterfactual explanation answers "why did the model say *this*?" with a *what-if*: "the prediction was *Denied*; if your income had been €2,000 higher and the loan term 1 year shorter, it would have been *Approved*." Instead of scoring features or fitting a surrogate, the method finds the *smallest change to the input that changes the prediction*. The form was introduced for machine learning by Wachter, Mittelstadt and Russell (*Counterfactual Explanations without Opening the Black Box*, filed below), who argued it is the explanation format that matters legally and ethically: it tells the affected person what to do differently — *recourse* — and needs no access to the model at all.
+
+## The idea
+
+Counterfactual thinking is how humans explain each other ("you would have caught the train if you had left five minutes earlier"), and it maps cleanly onto a model: search over inputs until the output flips to the desired target, keeping the change minimal and the counterfactual input *realistic*. The crucial design choices are what "minimal" means (every changed feature costs differently), what "realistic" means (the counterfactual must be someone who could exist — changing "age: 22" to "age: 102" is not actionable recourse), and whether the changed features can be *acted upon* at all (income is actionable, age is not — the actionability constraint of Ustun, Spangher and Liu, filed below).
+
+## Formally
+
+Fix a trained classifier $f_\theta$, an input $x$ with prediction $\hat{y} = f_\theta(x)$, and a desired outcome $y' \neq \hat{y}$. A counterfactual explanation is the solution of a constrained optimization:
+
+$$
+x' \;=\; \arg\min_{z \in \mathbb{R}^d} \;\; \mathcal{L}\big( f_\theta(z),\, y' \big) \;+\; \lambda \, d(x, z) \;+\; \gamma \, \Omega(z),
+$$
+
+with three terms doing the three jobs:
+
+- $\mathcal{L}(f_\theta(z), y')$ — the *validity loss*: $z$ must actually achieve the desired class ( Wachter et al.'s original form: $\mathcal{L} = \arg\min_{y''} \max\big(0, 1 - \mathbb{1}_{y'' \neq y'}(f_\theta(z) - f_\theta(z)_{y'})\big)$-style hinge on the logit margin);
+- $d(x, z)$ — the *cost of change*, typically a weighted Manhattan distance $\sum_i w_i |x_i - z_i|$ so that few, meaningful features change (Wachter et al.'s L1 formulation);
+- $\Omega(z)$ — *feasibility*: hard constraints $\mathcal{C}$ (causality: $z_{\text{age}} \geq x_{\text{age}}$; immutability: sex, race fixed) plus a data-manifold penalty keeping $z$ a plausible individual (Dandl et al.'s multi-objective version, filed below, makes each criterion a separate objective and returns a Pareto front of counterfactuals instead of one).
+
+The parameter $\lambda$ traces the trade-off between how *surely* the flip happens and how *cheaply* it does; multi-objective counterfactual generation (dandl-2020-moc) replaces the single weighted sum with a Pareto set.
+
+## In context
+
+Counterfactuals are the fourth child of **Local Post-Hoc Explanations**, and the only one whose artifact is another *input* rather than a score or a model. They are the natural sibling of the **adversarial-examples** node in this family's robustness branch — both solve "minimize $d(x, z)$ subject to $f_\theta(z) \neq f_\theta(x)$" — and the literature treats them as two faces of one perturbation problem; the difference is entirely in what $d$ and the constraints encode (an adversary wants *any* imperceptible flip; recourse wants a *feasible, actionable* one). That kinship is declared as a `same-family` edge below. Within the branch, counterfactuals also connect to **Global Explanations**: a *set* of counterfactuals covering a model's decision regions is a compact global description of its decision geometry. Compared with SHAP's attribution scores, counterfactuals say nothing about *how much* each feature mattered; they only exhibit one certified change — a deliberately austere explanation format.
+
+## Further reading
+
+The bundle holds the founding legal-ethical analysis (wachter-2019-counterfactual), the actionability/recourse formulation (ustun-2019-actionable), and the multi-objective state of the art (dandl-2020-moc).

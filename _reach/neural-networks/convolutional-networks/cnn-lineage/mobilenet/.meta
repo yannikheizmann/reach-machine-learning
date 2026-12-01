@@ -1,0 +1,51 @@
+---
+id: mobilenet
+---
+# MobileNet
+
+## What it is
+
+MobileNet (Howard et al., Google, 2017) is the lineage's turn from accuracy to **efficiency**: a network designed to run *on a phone*, not in a datacenter. Its contribution is the **depthwise-separable convolution** — the factorization of a standard convolution into a per-channel spatial filter (depthwise) followed by a per-position channel mixer (pointwise 1×1) — which cuts the computation of a convolutional layer by roughly 8–9× at almost no accuracy cost. MobileNet V1 ran ImageNet at 70.6% top-1 with 569 million multiply–accumulates, against VGG-16's 15.3 billion at 71.5%: about 27× less compute for one percentage point. The V2 and V3 refinements (inverted residuals, NAS-designed blocks) turned the design into a family that still powers on-device vision.
+
+## The idea
+
+A standard convolutional layer does two different jobs at once: it *filters space* (looking for local patterns) and it *combines channels* (mixing the pattern responses into features). Doing both jointly means every spatial filter must be learned for every input channel, and the two costs multiply. The MobileNet insight — arrived at independently in the same year by Chollet's Xception, and with roots in Sifre's scattering-transform work — is that the two jobs can be *split*: first filter each channel spatially on its own (depthwise), then mix channels point by point (pointwise). Each factor is cheap; the product is what was expensive.
+
+Two further knobs turn the architecture into a deployable family. The **width multiplier** $\alpha$ thins every layer's channels ($\alpha$ from 0.25 to 1.25): accuracy trades smoothly for size. The **resolution multiplier** $\rho$ shrinks the input (from 224² down to 128²): compute falls with the pixel count. The base architecture itself is conventional — a stem, then 13 factorized blocks, then global average pooling — because the point was never a new shape but a new operator economics.
+
+**V2** (Sandler et al., 2018) redesigned the block as an **inverted residual**: *expand* with a 1×1 convolution (×6 channels), depthwise-filter the wide tensor, then *project* back down with a linear 1×1 — with a residual shortcut around the whole thing where shapes allow. Two insights justify it: a narrow bottleneck layer should have **no nonlinearity** after it (ReLU zeroes negatives and destroys information when the representation is low-dimensional — so the projection is linear), and the expansion gives the cheap depthwise layer a *wide* space to filter in. **V3** (Howard et al., 2019) let neural architecture search find the block layout (the MnasNet lineage) and swapped in hard-swish activations and squeeze-excite modules.
+
+## Formally
+
+The factorized cost analysis is the node's core; notation follows the paper's (a stated departure from the general table).
+
+**Standard convolution.** Input: a $D_F \times D_F$ feature map with $M$ input channels. Kernel: $D_K \times D_K$. Output: $N$ channels. Every output channel filters every input channel at every position:
+$$\mathrm{MAC}_{\mathrm{std}} \;=\; D_K \cdot D_K \cdot M \cdot N \cdot D_F \cdot D_F .$$
+
+**Depthwise convolution.** One $D_K \times D_K$ filter per channel, never mixing channels:
+$$\hat{a}_{c,p,q} \;=\; \sigma\Big( b_c + \sum_{i,j=1}^{D_K} W^{\mathrm{dw}}_{c,i,j}\; a_{c,\,p+i-1,\,q+j-1} \Big), \qquad c = 1, \dots, M,$$
+costing $D_K D_K M D_F^2$ MACs.
+
+**Pointwise convolution.** A $1\times1$ convolution mixing channels at each position: $z_{c',p,q} = b'_{c'} + \sum_c W^{\mathrm{pw}}_{c',c}\, \hat{a}_{c,p,q}$, costing $M N D_F^2$ MACs.
+
+**The ratio.** The combined cost of the factorized pair relative to the standard convolution:
+$$\frac{D_K D_K M D_F^2 + M N D_F^2}{D_K D_K M N D_F^2} \;=\; \frac{1}{N} + \frac{1}{D_K^2}.$$
+For the workhorse case $D_K = 3$ and $N$ in the hundreds, the second term dominates: $\tfrac{1}{9} + \tfrac{1}{N} \approx 0.11$–$0.15$ — an **8–9× reduction** per layer. (This is the same algebra that VGG used to compare stacked 3×3s against one 7×7 — small kernels win — now applied to the channel axis as well.)
+
+**The multipliers.** With width multiplier $\alpha$ and resolution multiplier $\rho$, every layer's $N \to \alpha N$ and $D_F \to \rho D_F$, so compute scales by roughly $\alpha^2 \rho^2$ and parameters by $\alpha^2$: a smooth, interpretable dial family from $\alpha = 0.25$, $\rho = 0.714$ ($128^2)$ up to $\alpha = 1.25$.
+
+**V1's ledger.** The full network: 4.2M parameters, 569M MACs at $224^2$, 70.6% top-1 ImageNet — against VGG-16 (138M parameters, 15.3 GMACs, 71.5%) and GoogLeNet (6.8M, 1.55 GMACs, 71.0% in the same accounting).
+
+**The inverted residual (V2).** For an input $a^{(l)}$ with $k$ channels:
+$$a^{(l+1)} \;=\; a^{(l)} \;+\; \mathrm{Proj}\Big(\mathrm{DW}\big(\mathrm{ReLU6}(\mathrm{Expand}(a^{(l)}))\big)\Big) \quad (\text{stride } 1, \text{ matching widths}),$$
+where $\mathrm{Expand}$ is a $1\times1$ to $t k$ channels ($t = 6$), $\mathrm{DW}$ a $3\times3$ depthwise convolution, and $\mathrm{Proj}$ a *linear* $1\times1$ back to $k$ channels. The residual shortcut wraps the whole bottleneck (the inverse of ResNet's shape: wide inside, narrow outside), and the linearity of the projection is what preserves the low-dimensional information.
+
+**V3.** The searched blocks replace ReLU6 with **hard-swish**, $h(z) = z\,\frac{\mathrm{ReLU6}(z+3)}{6}$, add squeeze-and-excite channel attention, and redesign the expensive last stage and head — with the search reward explicitly trading accuracy against measured latency.
+
+## In context
+
+MobileNet reuses the residual shortcut (V2 onwards) and informs the general treatment of the convolution operator with its factorized form; Xception (Chollet, 2017) is its same-year same-family counterpart for server-scale models — filed with the dense-prediction family, whose DeepLab line made it a backbone — and ShuffleNet (Zhang et al., 2018) the grouped-convolution rival. Its deployment economics belong to the model-compression family in practice — that node treats compression *after* training, while MobileNet is the *architecture-native* route to the same goal. The lineage runs on from here: EfficientNet's blocks are MobileNetV2's inverted residuals under a scaling law, and V3's NAS ancestry points at the neural-architecture-search family. The depthwise convolution also got a second life at the accuracy frontier: it is the operator ConvNeXt scales to 7×7 as its attention-analogue.
+
+## Further reading
+
+Filed here: the V1 paper (Howard et al., 2017), V2 (Sandler et al., 2018), V3 (Howard et al., 2019), and ShuffleNet (Zhang et al., 2018).

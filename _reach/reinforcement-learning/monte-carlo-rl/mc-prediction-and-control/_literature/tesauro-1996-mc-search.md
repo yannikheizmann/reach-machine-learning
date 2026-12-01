@@ -1,0 +1,7 @@
+# On-line Policy Improvement using Monte-Carlo Search
+
+The bridge work between Monte Carlo control and the planning branch: Gerald Tesauro and Gregory Galperin, NIPS 1996, showing how to improve a policy on-line by playing out Monte Carlo simulations of candidate actions from the current state.
+
+## What the paper contains
+
+The idea — soon called *rollouts* — is to improve a policy not by changing its value function estimates everywhere, but at decision time: from the current state, try each candidate action, continue with the current (fixed) policy in simulation from each resulting successor, average the resulting returns, and pick the action whose simulated value is best. The policy being rolled out acts as its own soft evaluation model, so the composite "rollout policy" is provably no worse than the base policy, and often better — a one-step improvement guaranteed by the same unrolling argument as policy improvement, with the sampling handled by Monte Carlo averaging rather than by a model. In Tesauro's backgammon setting the improvement was immediate: a mediocre evaluation function, rolled out through Monte Carlo simulation at each move, beat the same function used directly. This is Monte Carlo prediction turned into search — the direct ancestor of the Monte Carlo tree search of the model-based branch, and the practical demonstration that whole-return averaging inside the control loop can substitute for both a model and a learned value function.

@@ -1,0 +1,54 @@
+---
+id: fraud-detection
+---
+# Fraud Detection
+
+## What it is
+
+Finding the tiny fraction of financial transactions that are crimes — stolen cards, forged identities, wash-trading rings, fake claims — before the money is gone. It is the anomaly-detection application with the most adversarial opponent and the clearest economics: fraud costs are measured in currency, defense costs in analyst hours, and the deployed system is not a classifier but a *business pipeline* — score every transaction in milliseconds, route the riskiest to humans, block the worst, and retrain everything continuously because the adversaries redesign their attacks the moment your detector adapts. The defining survey literature (phua-2010-survey, ngai-2011-fraud, bhattacharyya-2011-comparative — all in this node's library) maps a field that predates deep learning by a decade and has absorbed every method generation since: from logistic regression on hand-engineered features to graph learning over transaction networks to sequence models over cardholders' behavioral histories.
+
+## The idea
+
+**Why this is not a classification problem.** Textbook framing: label transactions, train a classifier, done. Every part of that framing fails on location. *Labels arrive late*: a fraudulent transaction is confirmed by a customer chargeback or an investigation — weeks after the fact — so the deployed model is always trained on yesterday's attack and validated on labels that may still flip. *The classes are absurdly imbalanced*: roughly 0.1–0.5% of card transactions are fraudulent, which makes accuracy meaningless, precision the operating metric, and the practice family's imbalance toolkit (resampling, cost-weighted losses — cited in prose) mandatory rather than optional. *The costs are asymmetric*: a false positive costs an analyst review and a customer's patience; a false negative costs the stolen amount and, for the victim, sometimes the account. And *the base is nonstationary twice over*: genuine purchasing behavior drifts (holidays, new merchants) *and* the fraud distribution is adversarially designed to sit inside that drifting normal.
+
+**The methods, in deployment order.** The classic supervised stack — gradient-boosted trees over engineered features (velocity features: spend in the last hour; deviation features: distance from this cardholder's typical amount, merchant, hour) — still anchors production systems, because it absorbs tabular structure, tolerates late labels, and explains itself to auditors. Around it, the field's additions: unsupervised anomaly scores over behavior profiles (the classical toolkit — isolation forests, one-class SVMs — deployed exactly as that node describes), which catch *new* attack patterns the labeled history has never seen; graph methods over the transaction network (shared devices, shared merchants, circular money flows) that catch *rings* invisible to per-transaction models; and sequence models that score a transaction as a deviation from the cardholder's own history — personal normalcy rather than population normalcy. The calibration literature (dal-pozzolo-2015-calibrating, this node's library) addresses the pipeline subtlety that resampling distorts: train on undersampled data and your probabilities are wrong by construction, which matters exactly when thresholds are cost-derived — the fix is a post-hoc recalibration.
+
+**The economics, made explicit.** The deployed system is run at a *chosen operating point*, and choosing it is a business decision: the decision threshold $\tau$ sets expected loss
+
+$$
+\mathbb{E}[\text{loss}] \;=\; C_{\text{FN}}\, \pi\, \mathrm{FNR}(\tau) \;+\; C_{\text{FP}}\, (1 - \pi)\, \mathrm{FPR}(\tau),
+$$
+
+with prevalence $\pi$ — and since $C_{\text{FP}} \ll C_{\text{FN}}$ but $(1-\pi) \gg \pi$, the two terms balance far out in the tail of the score distribution. Most transactions are auto-approved; a slice is challenged (3-D Secure, phone confirmation); a smaller slice is blocked outright; and the analyst queue is sized by staffing, i.e., by $C_{\text{FP}}$ in disguise. Evaluations that report accuracy — or even F1 — at an arbitrary threshold are decorations on this decision.
+
+## Formally
+
+**1. Setup.** Transactions $x_i \in \mathbb{R}^d$ (amount, merchant code, hour, velocity features, embeddings of device and session) with latent labels $y_i \in \{0, 1\}$ (fraud), prevalence $\pi = p(y{=}1) \approx 10^{-3}$. The deployed model outputs a score $s_\theta(x)$ (a calibrated probability $\hat{p}(y{=}1 \mid x)$ where labels permit; an anomaly score where they do not).
+
+**2. The cost-derived threshold.** With per-error costs $C_{\text{FP}}$ (review, friction) and $C_{\text{FN}}$ (expected loss), flag for review when the expected cost of not flagging exceeds flagging:
+
+$$
+\text{flag } x \iff C_{\text{FN}}\, s_\theta(x) \;>\; C_{\text{FP}}\, \big(1 - s_\theta(x)\big)
+\;\;\Longleftrightarrow\;\;
+s_\theta(x) \;>\; \tau^* = \frac{C_{\text{FP}}}{C_{\text{FP}} + C_{\text{FN}}},
+$$
+
+so the operating point is a function of the cost ratio alone — a fact that makes *calibration* a first-class requirement (an uncalibrated score's threshold means nothing), links the node to the threshold-tuning practice, and explains why undersampling (which distorts $s_\theta$'s scale) needs dal-pozzolo-2015-calibrating's recalibration step.
+
+**3. Metrics under extreme contamination.** With $\pi \approx 10^{-3}$: a "reasonable" detector with true-positive rate $0.9$ and false-positive rate $10^{-2}$ has positive predictive value
+
+$$
+\mathrm{PPV} \;=\; \frac{\pi \cdot \mathrm{TPR}}{\pi \cdot \mathrm{TPR} + (1 - \pi)\mathrm{FPR}} \;\approx\; \frac{9 \times 10^{-4}}{9 \times 10^{-4} + 10^{-2}} \;\approx\; 8\%,
+$$
+
+i.e., twelve of thirteen alerts are false — which is why precision–recall evaluation (the practice family's PR-curve node owns the analysis) is the deployable metric and ROC's area, dominated by the well-classified normal mass, flatters models that production would drown in alert noise.
+
+**4. Adversarial drift, formally.** The fraudster's problem is to produce attacks $x \sim p_{\text{adv}}$ that the defender's normal-model $\mathcal{N}_\theta$ scores low — and $p_{\text{adv}}$ *adapts to the deployed $\theta$* (the drift-detection node's dataset-shift theory in its adversarial form). Deployments answer with layered defenses whose layers age at different rates (population models retrained daily, per-account behavioral models continuously), and with monitoring of *precisions and chargeback rates* — the ground truth that catches detector decay — rather than of static test-set metrics.
+
+## In context
+
+The node is this family's adversarial child and the practice family's twin imports are its declared `reuses` edges: **class-imbalance** (the resampling and cost-weighting the $10^{-3}$ prevalence forces) and **threshold-tuning** (the cost-derived operating point of §2, which is that node's arithmetic instantiated in currency), plus **drift-detection-and-monitoring** (the retraining-and-monitoring loop that an adaptive adversary makes non-optional). The unsupervised layers are the classical-anomaly-detection node's algorithms deployed (isolation forests over transaction features — cited in prose from that node's library), and the ring-detection layer is the graph-learning family's social-network machinery pointed at money flows. Within the applications family, the finance domain node carries the market-level context (this node is the rare-event half of that story), and the sibling children are the same objective under different adversaries: intrusion detection (an opponent with research budgets), industrial inspection (no opponent, extreme precision), AIOps (no opponent, extreme scale).
+
+## Further reading
+
+The survey and calibration anchors live in `_literature/`: the comprehensive data-mining fraud survey (phua-2010-survey), the classification-framework review of financial-fraud detection (ngai-2011-fraud), the comparative study of data-mining methods on real card data (bhattacharyya-2011-comparative), and the undersampling-calibration analysis (dal-pozzolo-2015-calibrating). The general anomaly and imbalance machinery is filed with the classical-models and practice families, cited in prose above.

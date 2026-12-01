@@ -1,0 +1,89 @@
+---
+id: model-agnostic-meta-learning
+---
+# Model-Agnostic Meta-Learning (MAML)
+
+## What it is
+
+Model-agnostic meta-learning — **MAML**, Finn, Abbeel and Levine, 2017 — is the optimization-based answer to a deceptively simple question: *can we choose the starting point of training so that a few gradient steps go very far?* Instead of training a network to solve one task, MAML trains it to be *easy to adapt*: its learned object is not a solution but an **initialization** $\theta$ from which a handful of gradient steps on a few new examples reaches a good model for a new task. "Model-agnostic" is precise: nothing in the method knows what the model is — the same two-loop procedure applies to a small convnet, a policy network in reinforcement learning, or any differentiable system, because the meta-learning happens entirely through gradients. Its parent node (Few-Shot Learning) sets the bi-level objective in its full generality; this node is the deep dive into the method itself: the meta-gradient through the inner loop, the price of computing it, and the family of approximations — first-order MAML, Reptile, implicit differentiation — that trade exactness for speed.
+
+## The idea
+
+Training ordinarily starts from a random initialization and walks slowly to a solution. MAML's observation is that the *starting point* is a free parameter nobody was optimizing. Across a family of tasks, each task pulls training toward its own solution; the ordinary learner follows one pull, while the meta-learner asks: where is the point from which *every* task in the family is only a few steps away? That point is what the outer loop learns. The training procedure therefore rehearses adaptation itself: sample a task, build its support and query sets, take $J$ inner gradient steps from the current initialization, measure the *post-adaptation* loss on the query set, and backpropagate that measurement *through the inner steps* into the initialization. The initialization is thereby optimized for the performance it produces after adaptation — not for the loss it starts with (a point that is easy to train *from* need not be a point that is good *to be*).
+
+The signature difficulty is the phrase *through the inner steps*: the adapted parameters are a function of the initialization, built from the inner learning rate $\alpha$, the support loss, and the chain rule; differentiating query loss with respect to the initialization therefore requires differentiating *gradient descent itself*, which produces second-order (Hessian) terms. Everything that makes MAML practical — and everything that distinguishes its successors — is a stance on those Hessian terms: pay for them (exact MAML), drop them (first-order MAML), replace the whole unrolled trajectory by a weight-change average (Reptile), or bypass the trajectory via the implicit-function theorem (implicit MAML).
+
+## Formally
+
+**The bi-level objective.** Following the parent node's formalism: tasks $\tau \sim p(\mathcal T)$, each with support set $S_\tau$ and query set $Q_\tau$; a model $f_\theta$ with parameters $\theta$; support and query losses $\mathcal{L}^{\mathrm{sup}}_\tau$, $\mathcal{L}^{\mathrm{query}}_\tau$. The inner loop takes $J$ steps,
+
+$$
+\theta_\tau^{(j+1)} \;=\; \theta_\tau^{(j)} - \alpha\, \nabla_\theta\, \mathcal{L}^{\mathrm{sup}}_\tau\bigl(\theta_\tau^{(j)}\bigr),
+\qquad \theta_\tau^{(0)} = \theta,
+$$
+
+and the outer loop minimizes
+
+$$
+\mathcal{L}(\theta) \;=\; \mathbb{E}_{\tau}\Bigl[\, \mathcal{L}^{\mathrm{query}}_\tau\bigl(\theta_\tau^{(J)}\bigr) \Bigr],
+\qquad \hat{y} = f_{\theta_\tau^{(J)}}(x) .
+$$
+
+**The meta-gradient.** For $J = 1$ (write $\theta' = \theta_\tau^{(1)}$) the chain rule through the inner update gives the parent's expression
+
+$$
+\nabla_\theta\, \mathcal{L}^{\mathrm{query}}_\tau(\theta')
+\;=\;
+\Bigl(\, I \;-\; \alpha\, \nabla_\theta^2\, \mathcal{L}^{\mathrm{sup}}_\tau(\theta) \Bigr)
+\nabla_{\theta'}\, \mathcal{L}^{\mathrm{query}}_\tau(\theta'),
+$$
+
+and for $J > 1$ the prefactor becomes a *product* of such terms evaluated along the inner trajectory,
+
+$$
+\nabla_\theta\, \mathcal{L}^{\mathrm{query}}_\tau\bigl(\theta_\tau^{(J)}\bigr)
+\;=\;
+\Bigl[\, \prod_{j=0}^{J-1} \bigl(I - \alpha\, H_\tau^{(j)}\bigr)^{\!\top} \Bigr]\,
+\nabla_{\theta_\tau^{(J)}}\, \mathcal{L}^{\mathrm{query}}_\tau\bigl(\theta_\tau^{(J)}\bigr),
+\qquad
+H_\tau^{(j)} = \nabla_\theta^2\, \mathcal{L}^{\mathrm{sup}}_\tau\bigl(\theta_\tau^{(j)}\bigr),
+$$
+
+read right-to-left: the gradient of query loss at the *end* of the trajectory, carried back through each step's local curvature. The expression is exact and expensive — each Hessian is a $|\theta| \times |\theta|$ object, and even in matrix-free (Hessian–vector) form the backward pass must remember or recompute the entire inner trajectory. This cost, and the numerical delicacy of second derivatives, is what the approximations target.
+
+**First-order MAML (FOMAML).** Drop the prefactor and apply the query-loss gradient *evaluated at the adapted parameters* directly at $\theta$:
+
+$$
+\nabla_\theta\, \mathcal{L}^{\mathrm{query}}_\tau(\theta') \;\approx\; \nabla_{\theta'}\, \mathcal{L}^{\mathrm{query}}_\tau(\theta') .
+$$
+
+Computationally this is two independent chains (inner, then outer) glued at the end — no unrolling, no Hessians. Empirically it retains most of MAML's few-shot performance.
+
+**Reptile: the weight-change, or outer-product, view.** Nichol, Achiam and Levine (2018; filed in the meta-learning node's library) go further and do not differentiate through the inner loop at all: sample one task, run $J$ inner steps, then nudge the initialization toward the adapted weights,
+
+$$
+\theta \;\leftarrow\; \theta + \beta\,\bigl(\theta_\tau^{(J)} - \theta\bigr) .
+$$
+
+Their analysis of the expected update is the interpretive payoff: $\mathbb{E}[\theta_\tau^{(J)} - \theta]$ decomposes into a term proportional to the *joint-training* gradient (minimizing average task loss) plus an **alignment term** — and the update direction is, to first order, the leading direction of the matrix $\mathbb{E}\bigl[g_\tau\, g_\tau^{\top}\bigr]$ built from each task's total inner-loop gradient $g_\tau = \sum_j \nabla \mathcal{L}^{\mathrm{sup}}_\tau(\theta_\tau^{(j)})$. Reptile moves the initialization toward the *common component of all tasks' gradient trajectories* — the outer-product view of the title — and matches full MAML on the standard benchmarks while being first-order and cheap. Read in weight space, its update *is* a **task vector** (adapted minus initial weights, averaged over tasks): the modern task-arithmetic family is this observation industrialized (the `informs` edge to the task-vectors node).
+
+**Implicit MAML.** Rajeswaran, Finn, Kakade and Levine (2019) observe that the inner loop's *destination*, not its trajectory, is what matters: at an exact inner optimum $\theta_\tau^{*}(\theta)$, the stationarity condition $\nabla_\theta \mathcal{L}^{\mathrm{sup}}_\tau(\theta_\tau^{*}) = 0$ defines $\theta_\tau^{*}$ implicitly, and the implicit-function theorem yields
+
+$$
+\nabla_\theta\, \theta_\tau^{*} \;=\; \bigl(\nabla_\theta^2 \mathcal{L}^{\mathrm{sup}}_\tau(\theta_\tau^{*})\bigr)^{-1},
+\qquad
+\nabla_\theta\, \mathcal{L}^{\mathrm{query}}_\tau(\theta_\tau^{*})
+\;=\; H^{-1}\, \nabla_{\theta_\tau^{*}}\, \mathcal{L}^{\mathrm{query}}_\tau(\theta_\tau^{*}) ,
+$$
+
+computable by a few Hessian-inverse-vector (conjugate-gradient) solves — no unrolled graph, no memory growing with $J$, and better-conditioned inner optima. The same latent-space spirit, pushed further, replaces $\theta$ itself by a low-dimensional embedding optimized in the inner loop: Rusu and colleagues' **LEO** (2019) adapts only a small latent code while the bulk of the network stays frozen.
+
+**What does MAML actually learn?** Two sharply different readings coexist. The Bayesian one (Grant, Finn, Levine, Darrell and Griffiths, 2018) recasts the bi-level objective as inference in a hierarchical model — $\theta$ is a shared parameter, each task gets task-local parameters, and MAML is a *partial-marginalization* posterior inference; this explains both the second-order terms (curvature-weighted likelihood corrections) and why first-order approximations work. The empirical one (Raghu, Raghu, Bengio and Vinyals, 2020) asks whether the learned initialization is primed for *rapid learning* or merely contains *reusable features* — and finds feature reuse dominant: freezing the network body during adaptation barely hurts on the standard benchmarks, so the **ANIL** variant (inner loop on the head only) matches MAML at a fraction of the cost. Alongside these, Antoniou, Edwards and Storkey's systematic treatment (2019) diagnosed MAML's practical pathologies — inner-loop overfitting to the support set, sensitivity to the inner learning rate, and gradient instability — and issued the design fixes (per-layer rates, derivative-order annealing, learnable inner-loop parameters) the community adopted; Finn, Xu and Levine's probabilistic extension (2018) replaces the point initialization with a distribution, so that adapted models come with calibrated uncertainty rather than point masses.
+
+## In context
+
+Within few-shot learning this node and its sibling **Prototypical Networks** (`same-family` edge declared here) are the two canonical episodic methods — adaptation as *gradient steps* versus adaptation as *distance to class means* — and their division is exactly the optimization-based/metric-based split of the parent's taxonomy. Downstream, MAML's bi-level template is the design pattern behind learned optimizers, hypergradients, and meta-learned priors of every kind; the `reuses` edge to gradient-based optimization records that both loops are plain gradient descent — the novelty is what is differentiated through, not the optimizer — and the `informs` edges to fine-tuning strategies and task vectors record the two modern inheritances: fine-tuning analysis gained a formal object (the learned initialization, a starting point certified "a few steps from every task"), and weight-space task arithmetic descends directly from Reptile's weight-change update. The method's RL career is the meta-reinforcement-learning branch, where MAML's policy adaptation over a handful of rollouts is the standard instantiation of the task-distribution view. The field's sober counterpoint is the baseline critique (Chen et al., 2019, filed with the parent node): with strong pretrained backbones, plain fine-tuning rivals episodic meta-learning — a result that recasts MAML's learned initialization as the principled version of what good pretraining already delivers. The defining paper (Finn et al., 2017) and Reptile (Nichol et al., 2018) live in the family-level and meta-learning libraries; this node's `_literature/` holds the interpretation, approximation, and critique lines.
+
+## Further reading
+
+The defining works — MAML (Finn, Abbeel and Levine, 2017) in the learning-paradigms family library, Reptile (Nichol, Achiam and Levine, 2018) in the meta-learning node's library — are referenced in prose. This node's `_literature/` holds the analysis and successor line: the hierarchical-Bayesian reading (Grant et al. 2018), the probabilistic extension (Finn, Xu and Levine 2018), the practitioners' overhaul (Antoniou et al. 2019), the implicit-gradient reformulation (Rajeswaran et al. 2019), the latent-space LEO (Rusu et al. 2019), and the feature-reuse critique with ANIL (Raghu et al. 2020).

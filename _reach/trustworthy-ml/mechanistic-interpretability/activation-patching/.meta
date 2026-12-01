@@ -1,0 +1,54 @@
+---
+id: activation-patching
+---
+# Activation Patching and Attribution Graphs
+
+## What it is
+
+**Activation patching** is the mechanistic-interpretability branch's causal-inference instrument: to find which internal components (which layer, which head, which direction of the residual stream) carry the information a behavior depends on, one *swaps activations* — run the model on a clean input and a corrupted input, copy a chosen activation from the clean run into the corrupted run, and see how much of the correct behavior is restored. The spread of "see how much" across positions, layers and components is a causal map of the computation. Its modern extension, **attribution graphs** (circuit tracing), traces information flow through a whole model at once, drawing the graph of which components influenced which.
+
+## The idea
+
+Correlation is the interpretability branch's disease — a component *activates* before a behavior, but did it *cause* it? Patching makes the question operational: replace the component's activation with its value from a run that would have produced a different output, and check whether the output follows the activation or the input. If restoring a clean activation into the corrupted run restores the correct answer, the component carries *necessary* information; if patching a component from a run with a different answer changes an otherwise correct answer, the component carries *sufficient* influence. The method entered NLP as **causal mediation analysis** — Vig et al. (2020, filed below) used it to dissect how language models process gender bias, decomposing the total effect into direct and mediated paths — and became the workhorse of circuit discovery: the indirect-object-identification circuit of GPT-2-small (Wang et al., filed below) was found and verified with path patching, i.e. patching along specific source→destination edges rather than whole activations.
+
+The refinement that keeps the tool honest is **causal scrubbing** (Alignment Forum, Redwood Research — a framing referenced in prose, as the write-up lives outside the archival literature): an interpretability hypothesis specifies exactly which edges carry which information; scrubbing *randomizes* everything the hypothesis claims irrelevant and tests whether the model's output distribution is unchanged. If the hypothesis is right, scrubbing costs nothing; if it is wrong, behavior breaks. Hypothesis testing, not anecdote.
+
+## Formally
+
+Let $f_\theta$ be the model, $x$ a clean input with correct behavior, and $x'$ a corrupted input (a permuted, contrastive, or adversarial variant) with measurably different behavior. Write $a_\ell(x)$ for the activation at layer $\ell$ (a neuron, a head's output, a residual-stream position, or a direction) on input $x$.
+
+**Patching.** The corrupted-with-patch run replaces activations selectively:
+
+$$
+a_\ell(x') \;\longmapsto\; a_\ell(x) \qquad \text{at the chosen } (\ell, \text{site}) \text{ only},
+$$
+
+with all other corrupted activations unchanged, and one measures the *restoration*
+
+$$
+\Delta_{\ell} \;=\; \mathcal{M}\big(f_\theta(x' \mid a_\ell \!\leftarrow\! a_\ell(x))\big) \;-\; \mathcal{M}\big(f_\theta(x')\big),
+$$
+
+where $\mathcal{M}$ is a behavior metric (logit of the correct token, task accuracy). Scanning $\ell$ over layers gives a **layerwise causal trace**; scanning over heads gives a component-level map; restricting $x - x'$ to a single feature's presence (the "activation difference") turns the trace into feature-level causal attribution.
+
+**Causal mediation analysis (Vig et al.).** Treat the intervention as a *mediator*: the total effect (TE) of $x' \to x$ on the output decomposes into the direct effect (DE) — paths that bypass the patched site — and the natural direct/indirect effects familiar from the causal-inference literature (Pearl's framework, home: the causal-machine-learning node of this family):
+
+$$
+\mathrm{TE} \;=\; \mathrm{DE} + \mathrm{IE},
+$$
+
+with the indirect effect (IE) estimated by the patching experiment itself: the mediated flow through the site. This imports the formalism of the family's **causal-machine-learning** branch wholesale (declared *reuses* edge below).
+
+**Path patching (Wang et al.).** Patch one *edge* — the contribution $a_\ell \to a_{\ell'}$ from source component $\ell$ to destination $\ell'$ — leaving every other path of the same component untouched; iterating path patches yields the minimal subgraph whose edges reproduce the behavior: a **circuit**, stated as testable claim.
+
+**Knowledge editing by causal tracing (ROME; Meng et al., filed below).** The same machinery in reverse: causal tracing locates the (layer, site) whose activations uniquely support a factual association — "The Eiffel Tower is in Rome" fails where "in Paris" succeeds — and a rank-one update to that layer's weights $\Delta W = \big( \hat{a}\, a_\ell(x)^{\top} \big) / \big( a_\ell(x)^{\top} \hat{a}_\ell \big)$ *writes* the fact, editing the model's stored knowledge. Knowledge editing — ROME and successors such as MEND (Mitchell et al., 2022, cited in prose) — is patching's constructive application: localize with interventions, then intervene permanently.
+
+**Attribution graphs (circuit tracing; Lindell et al., filed below).** At frontier scale, exhaustive patching is infeasible; attribution graphs instead replace nonlinearities with sparse linear approximations, trace every important information path from prompt through the residual stream of every layer to the output, and draw the result as a labeled graph — the model's computation rendered as a wiring diagram a human can read (and intervene on).
+
+## In context
+
+Patching is the branch's hinge between hypothesis and proof: the **Circuits Program**'s subgraphs, the **Induction Heads** claims, and the **Sparse Autoencoders**' feature-level claims are all verified with patching experiments. It *reuses* the causal-inference formalism of this family's **causal-machine-learning** node — mediation analysis is imported essentially unchanged (declared edge). The observability direction of the interpretability branch — **probing** — is the correlational twin that patching was invented to out-perform: a probe says "the information is here", a patch says "the model *uses* it here". Attribution graphs, in turn, are the tool the branch currently bets on for the scaling question: they are what made single-forward-pass tracing possible on production-scale models. Honest notes: patching measures necessity/sufficiency *relative to the chosen corruption $x'$* — different corruptions yield different, sometimes contradictory, maps (the "backup heads" phenomenon: ablating one head makes others take over, so pure ablation underestimates the circuit); patching can only find the causal structure of behaviors one can cleanly corrupt and measure; and results are typically established per-model, per-behavior, with no guarantee the circuit generalizes across scales.
+
+## Further reading
+
+The bundle holds the methodological sequence: causal mediation analysis for NLP (vig-2020-mediation), the ROME knowledge-editing method (meng-2022-rome), the first full circuit found by path patching (wang-2022-ioi), and circuit tracing / attribution graphs (lindell-2025-circuit-tracing).
