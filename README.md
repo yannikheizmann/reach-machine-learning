@@ -11,7 +11,7 @@
 </p>
 
 <p align="center">
-  <a href="https://yannikheizmann.github.io/reach-machine-learning/">Explore the graph</a> ·
+  <a href="https://yannikheizmann.github.io/reach-machine-learning/"><b>Live demo →</b></a> ·
   <a href="_reach/">Browse the source</a> ·
   <a href="https://github.com/yannikheizmann/reach">Discover reach</a> ·
   <a href="GOAL.md">Read the creation charter</a>
@@ -32,6 +32,8 @@ This is an independent content project and a substantial public example of
 **[reach](https://github.com/yannikheizmann/reach)**. The encyclopedia supplies
 the knowledge; reach supplies the compiler and interactive reader. This
 repository uses reach — it is not a fork of the application.
+
+**[Explore the interactive encyclopedia — live demo on GitHub Pages →](https://yannikheizmann.github.io/reach-machine-learning/)**
 
 ## Read a field, not just a list
 
