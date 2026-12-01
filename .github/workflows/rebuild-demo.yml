@@ -1,0 +1,36 @@
+name: rebuild-demo
+
+# The encyclopedia demo (docs/) is compiled from reach's webapp
+# sources, which live in the private yannikheizmann/reach repo.
+# When this repo's content changes, ask reach to rebuild the demo
+# (its publish-ml-demo workflow does the compile and pushes docs/
+# back here).
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - '_reach/**'
+      - 'GOAL.md'
+      - 'GRAPH.json'
+      - '.github/workflows/rebuild-demo.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  trigger:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Dispatch the rebuild in reach
+        env:
+          ML_TOKEN: ${{ secrets.ML_DEMO_TOKEN }}
+        run: |
+          code=$(curl -sS -o /dev/null -w '%{http_code}' -X POST \
+            -H "Authorization: Bearer ${ML_TOKEN}" \
+            -H "Accept: application/vnd.github+json" \
+            https://api.github.com/repos/yannikheizmann/reach/dispatches \
+            -d '{"event_type":"ml-content-changed"}')
+          echo "dispatch status: ${code}"
+          test "${code}" = 204
