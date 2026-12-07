@@ -1,14 +1,9 @@
 name: rebuild-demo
 
-# Rebuilds this repo's demo (docs/) — the compiled reach webapp —
-# whenever the encyclopedia content changes, plus a daily run that
-# picks up webapp-logic changes from the private reach repo (the
-# trigger for those can't live there, so this polls: a push to
-# reach is reflected here within a day, or immediately via a
-# manual run).
-#
-# Content lives here; webapp sources and the compiler live in
-# reach. This workflow joins the two and pushes docs/ back.
+# Content lives here; the compiler and viewer live in the public reach
+# repository. Rebuild daily or on content changes and deploy an artifact.
+# Never commit generated files back with GITHUB_TOKEN: besides requiring
+# write access, those pushes do not trigger a legacy Pages build.
 
 on:
   push:
@@ -32,17 +27,23 @@ concurrency:
 jobs:
   rebuild:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pages: read
     steps:
       - name: Checkout reach-machine-learning (content + demo)
         uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - name: Checkout reach (webapp sources + compiler)
-        env:
-          REACH_TOKEN: ${{ secrets.REACH_TOKEN }}
-        run: |
-          git clone --depth 1 \
-            "https://x-access-token:${REACH_TOKEN}@github.com/yannikheizmann/reach.git" \
-            reach
+        uses: actions/checkout@v4
+        with:
+          repository: yannikheizmann/reach
+          path: reach
+          persist-credentials: false
+
+      - uses: actions/configure-pages@v5
 
       - uses: astral-sh/setup-uv@v6
 
@@ -53,7 +54,9 @@ jobs:
         # hung fetches for any paper not yet cached in _reach/.
         run: |
           cd reach && uv sync --frozen && cd ..
-          rsync -a reach/webapp/ build-webapp/
+          rsync -a --exclude='__probe.html' --exclude='data/.pdf-cache' \
+            --exclude='.DS_Store' --exclude='*.md' --exclude='layouts/bench' \
+            reach/webapp/ build-webapp/
           reach/.venv/bin/python - <<'EOF'
           import os, socket, sys
           socket.setdefaulttimeout(45)
@@ -62,22 +65,21 @@ jobs:
           main()
           EOF
 
-      - name: Publish docs/
-        run: |
-          rsync -a --delete --delete-excluded \
-            --exclude='__probe.html' \
-            --exclude='data/.pdf-cache' \
-            --exclude='.DS_Store' \
-            --exclude='*.md' \
-            --exclude='layouts/bench' \
-            build-webapp/ docs/
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add -A docs
-          if git diff --cached --quiet; then
-            echo "docs unchanged — nothing to publish"
-            exit 0
-          fi
-          git commit -m "Rebuild demo from reach@$(git -C reach rev-parse --short HEAD)"
-          git push
-          echo "published → https://yannikheizmann.github.io/reach-machine-learning/"
+      - name: Upload compiled viewer
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: build-webapp
+
+  deploy:
+    needs: rebuild
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy compiled viewer
+        id: deployment
+        uses: actions/deploy-pages@v4
